@@ -5,7 +5,7 @@ import { mathBuildFile, mathBuildSource, MATH_RUNTIME_BUNDLES } from '../../src/
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../../src/math/mathRuntimeIo';
 import { formalizationDigest, type FormalizationCandidate } from '../../src/math/formalization';
 import { eraseFormalizationProofs, formalizationTargets } from '../../src/math/formalizationSource';
-import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
+import { getLeanTaskEnvironment, type LeanTaskEnvironment, type LeanTaskEnvironmentConfig } from '../../src/math/leanTaskEnvironment';
 import { LAKE_CONFIGURATION_FILES } from '../../src/math/mathConstructionSources';
 import type { LibraryPack } from '../../src/math/libraryPacks';
 import { leanStatementContextCommands } from '../../src/math/leanStatementContext';
@@ -70,9 +70,9 @@ export function structureContextFixture() {
 
 export function syntheticElaboration(input: string, environment: LeanTaskEnvironment = 'standard',
   options: { detailedContext?: boolean; semanticContext?: boolean; structureContext?: boolean; boundedLibraryContext?: boolean;
-    libraryPack?: LibraryPack } = {}) {
+    libraryPack?: LibraryPack; recorded?: LeanTaskEnvironmentConfig } = {}) {
   const source = eraseFormalizationProofs(input), sourceSha256 = mathDigest(source), targets = formalizationTargets(source);
-  const config = getLeanTaskEnvironment(environment), environmentDigest = 'd'.repeat(64), toolIdentity = 'e'.repeat(64);
+  const config = options.recorded ?? getLeanTaskEnvironment(environment), environmentDigest = 'd'.repeat(64), toolIdentity = 'e'.repeat(64);
   const query = 'import Lean\nimport Formalization\n' + leanStatementContextCommands(
     targets.map(item => ({ id: item.name, name: item.name })), [{ module: 'Formalization', file: 'Formalization.lean' }],
     '.lake/formalization-context.json', { detailedContext: options.detailedContext,

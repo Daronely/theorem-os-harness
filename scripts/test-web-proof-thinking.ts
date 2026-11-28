@@ -100,7 +100,7 @@ const text = {
 const capabilities = { available: true, model, providerId: provider.id, key: 'server', limits: webFormalizationLimits,
   defaults: webFormalizationDefaults, providers: [{ ...provider, defaultModel: model, key: 'server' }] };
 const session: WebSession = { draftOwner: 'proof-thinking-ui-fixture', csrfToken: 'proof-ui-fixture-csrf', auth: 'none', providers: [provider],
-  environments: [{ id: 'mathlib', name: 'Mathlib · UI fixture', description: 'No Lean execution', toolchain: 'leanprover/lean4:v4.33.0' }], templates: [],
+  environments: [{ id: 'mathlib', name: 'Mathlib · UI fixture', description: 'No Lean execution', toolchain: 'leanprover/lean4:v4.36.0' }], templates: [],
   defaults: { model, effort: 'max', maxTurns: 0, maxRunSeconds: 0, workers: 4, coordination: 'cooperative', environment: 'mathlib' },
   limits: webLimits, runtime: { ready: true, message: 'Synthetic proof replay only' }, runs: { runs: [], version: 'proof-ui-fixture' } };
 

@@ -1,6 +1,6 @@
 # TheoremOS 数学工具与可视化目录
 
-截至 2026 年 11 月 23 日，目录收录 131 项数学工具和资料入口，面向 TheoremOS 的 [Lean 4.33.0 与固定 Mathlib 环境](../../resources/mathlib/environment.json)。每项列出用途、可交付的结果、适用条件和上游来源。许可指所列组件；分发具体版本时还需核对其依赖、数据和素材。
+截至 2026 年 11 月 23 日，目录收录 131 项数学工具和资料入口，面向 TheoremOS 的 [Lean 4.36.0 与固定 Mathlib 环境](../../resources/mathlib/environment.json)。每项列出用途、可交付的结果、适用条件和上游来源。许可指所列组件；分发具体版本时还需核对其依赖、数据和素材。
 
 [使用说明与 34 项实测记录](README.md)列出了参考环境中的版本和小样例。另有 SymPy、PySAT、VisualProof、JSXGraph 和 Graphviz 的基础验证。宿主实际可调用的命令以该次运行的 `manifest.json` 为准。
 

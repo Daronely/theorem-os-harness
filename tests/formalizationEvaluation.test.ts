@@ -254,7 +254,7 @@ describe('saved semantic verdict and compiler observation scoring', () => {
     expect(report.overall.cases).toBe(7);
     expect(report.overall.upstreamLabelAgreement).toEqual({ numerator: 2, denominator: 7, rate: 2 / 7 });
     expect(report.overall.use).toContain('not-a-held-out-result');
-    expect(report.toolchain).toMatchObject({ source: 'leanprover/lean4:v4.8.0', runtimeDefault: 'leanprover/lean4:v4.33.0' });
+    expect(report.toolchain).toMatchObject({ source: 'leanprover/lean4:v4.8.0', runtimeDefault: 'leanprover/lean4:v4.36.0' });
     expect(test.compileToolchains).toEqual({ 'leanprover/lean4:v4.33.0': 2 });
     expect(report.decisionsSha256).toBe(mathDigest(fs.readFileSync(decisions.file)));
   });

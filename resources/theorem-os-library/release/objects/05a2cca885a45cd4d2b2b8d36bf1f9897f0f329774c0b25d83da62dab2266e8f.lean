@@ -89,15 +89,11 @@ theorem isBounded_numericalRange (T : E →L[ℂ] E) : Bornology.IsBounded (nume
 /-- Eigenvalues lie in the numerical range. -/
 theorem mem_numericalRange_of_eigenvector {T : E →L[ℂ] E} {μ : ℂ} {x : E} (hx : x ≠ 0)
     (hTx : T x = μ • x) : μ ∈ numericalRange T := by
-  have hn : ((‖x‖ ^ 2 : ℝ) : ℂ) ≠ 0 := by
-    have := norm_ne_zero_iff.mpr hx
-    exact_mod_cast pow_ne_zero 2 this
   have h := div_norm_sq_mem_numericalRange T hx
   have e : ⟪x, T x⟫_ℂ / ((‖x‖ ^ 2 : ℝ) : ℂ) = μ := by
     rw [hTx, inner_smul_right, inner_self_eq_norm_sq_to_K, ← RCLike.ofReal_eq_complex_ofReal,
-      ← RCLike.ofReal_pow, mul_div_assoc]
-    change μ * (((‖x‖ ^ 2 : ℝ) : ℂ) / ((‖x‖ ^ 2 : ℝ) : ℂ)) = μ
-    rw [div_self hn, mul_one]
+      ← RCLike.ofReal_pow, mul_div_assoc,
+      div_self (RCLike.ofReal_ne_zero.2 (pow_ne_zero 2 (norm_ne_zero_iff.2 hx))), mul_one]
   rwa [e] at h
 
 theorem mem_numericalRange_of_hasEigenvalue {T : E →L[ℂ] E} {μ : ℂ}

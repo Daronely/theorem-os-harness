@@ -84,7 +84,7 @@ describe('verificationKit', () => {
     expect(fs.readFileSync(path.join(folder, 'Submission.lean'), 'utf8')).toBe(proof);
     expect(fs.readFileSync(path.join(folder, 'Original.lean'), 'utf8')).toBe(source);
     expect(fs.readFileSync(path.join(folder, 'Check.lean'), 'utf8')).toBe('import Submission\n\n#print axioms A.main\n#print axioms A.other\n');
-    expect(fs.readFileSync(path.join(folder, 'lean-toolchain'), 'utf8')).toBe('leanprover/lean4:v4.33.0\n');
+    expect(fs.readFileSync(path.join(folder, 'lean-toolchain'), 'utf8')).toBe('leanprover/lean4:v4.36.0\n');
     const readme = fs.readFileSync(path.join(folder, 'README.txt'), 'utf8');
     expect(readme).toContain('lake build Submission');
     expect(readme).not.toContain('lake exe cache get');

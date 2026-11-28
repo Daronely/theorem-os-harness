@@ -130,7 +130,7 @@ may identify its native toolchain or an Elan home containing the pinned 4.8.0
 toolchain. The command resolves the native binaries, rejects unresolved Elan
 shims and checks the compiler and Lake versions before starting the tests.
 The legacy trusted cache root identifies the package directory, or supply
-`--legacy-packages` explicitly. The current Lean 4.33 tests
+`--legacy-packages` explicitly. The current Lean 4.36 tests
 also require the installed toolchain under the usual `~/.elan/toolchains` path.
 The command runs offline without model calls and fails on any failed, skipped
 or todo test. Missing dependencies must be fixed before this check can pass.

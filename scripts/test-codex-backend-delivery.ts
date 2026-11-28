@@ -263,8 +263,8 @@ export async function verifyNativeProofDelivery(input: { repository: string; exe
     else prepareSub2apiProfile(profile, state.model, state.effort);
     const userHome = os.homedir();
     const elanHome = process.env.ELAN_HOME || path.join(userHome, '.elan');
-    const toolchain = path.join(elanHome, 'toolchains/leanprover--lean4---v4.33.0');
-    assert.ok(fs.existsSync(path.join(toolchain, 'bin/lean')), 'Native delivery acceptance requires Lean 4.33.0.');
+    const toolchain = path.join(elanHome, 'toolchains/leanprover--lean4---v4.36.0');
+    assert.ok(fs.existsSync(path.join(toolchain, 'bin/lean')), 'Native delivery acceptance requires Lean 4.36.0.');
     const environment = { HOME: userHome, PATH: `${toolchain}/bin:${path.dirname(process.execPath)}:/usr/bin:/bin`,
       ELAN_HOME: elanHome, LEAN_PATH: '', LEAN_SYSROOT: '', NO_PROXY: '127.0.0.1,localhost',
       ...(!input.webProvider && { SUB2API_WESTLAKE_API_KEY: apiKey }), DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap',

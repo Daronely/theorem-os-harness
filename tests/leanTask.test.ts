@@ -252,7 +252,7 @@ end User
     const manifest = JSON.parse(fs.readFileSync(path.join(receipt.projectRoot, 'lake-manifest.json'), 'utf8'));
     expect(receipt.environment).toBe('mathlib');
     expect(receipt.environmentDigest).toBe(environment.dependencyDigest);
-    expect(environment.mathlibRevision).toBe('db584cd6d46c92f209a44c0f1c829460d327499d');
+    expect(environment.mathlibRevision).toBe('fc4f59e577feb1a4956671bc04ac18aaaf8cd842');
     expect(environment.toolchain).toBe(LOCAL_EXAMPLE_TOOLCHAIN);
     expect(manifest.packages).toHaveLength(9);
     expect(manifest.packages.find((item: { name: string }) => item.name === 'mathlib')).toMatchObject({

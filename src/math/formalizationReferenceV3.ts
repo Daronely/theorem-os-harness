@@ -5,7 +5,7 @@ import { formalizationReferenceResultSchema as legacyResultSchema, formalization
 export { formalizationReferenceInputSchema, type FormalizationReferenceInput } from './formalizationReferenceV2';
 import { representationProgramLines } from './formalizationReferenceV3Program';
 import { eraseFormalizationProofs, formalizationTargets } from './formalizationSource';
-import { getLeanTaskEnvironment } from './leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment, type LeanTaskEnvironmentConfig } from './leanTaskEnvironment';
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from './leanSource';
 import { isSimpleLeanName, leanScopeCommands, maskLeanCommentsAndStrings } from './leanSyntax';
 import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
@@ -236,38 +236,43 @@ function querySource(input: FormalizationReferenceInput): string {
 }
 
 /** Deterministic host files are also rebuilt when validating persisted evidence. */
-export function formalizationReferenceFiles(input: FormalizationReferenceInput): Record<string, string> {
+export function formalizationReferenceFiles(input: FormalizationReferenceInput,
+  environment: LeanTaskEnvironmentConfig = getLeanTaskEnvironment(input.environment)): Record<string, string> {
   input = formalizationReferenceInputSchema.parse(input);
   const candidateTargets = formalizationTargets(input.candidateSource).map(item => item.name);
   const referenceTargets = formalizationTargets(input.referenceSource).map(item => item.name);
   if (input.pairs.length !== candidateTargets.length || input.pairs.length !== referenceTargets.length ||
       input.pairs.some(pair => !candidateTargets.includes(pair.candidateTarget) || !referenceTargets.includes(pair.referenceTarget)))
     throw new Error('reference_target_mapping_incomplete');
-  return { ...getLeanTaskEnvironment(input.environment).files,
+  return { ...environment.files,
     'ReferenceCandidate.lean': carrierSource(input.candidateSource, 'candidate'),
     'ReferenceGold.lean': carrierSource(input.referenceSource, 'reference'),
     [FORMALIZATION_REFERENCE_QUERY]: querySource(input) };
 }
 
 /** Validate saved advisory evidence against the exact request and host-generated files. */
-export function assertFormalizationReferenceResult(input: FormalizationReferenceInput, value: unknown): asserts value is FormalizationReferenceResult {
+/** `environmentDigest` binds the receipt to its enclosing request; otherwise any recorded environment of this id is checked. */
+export function assertFormalizationReferenceResult(input: FormalizationReferenceInput, value: unknown,
+  environmentDigest?: string): asserts value is FormalizationReferenceResult {
   input = formalizationReferenceInputSchema.parse(input);
   const parsed = formalizationReferenceResultSchema.parse(value);
   if (parsed.schema === 'theoremos.formalization-reference.v1') {
-    assertLegacyResult(input, value);
+    assertLegacyResult(input, value, environmentDigest);
     return;
   }
   const result = parsed;
   const invalid = () => { throw new Error('formalization_reference_evidence_invalid'); };
+  const recorded = recordedLeanTaskEnvironment(input.environment, result.environmentDigest);
   if (result.inputDigest !== mathDigest(canonicalMathJson(input)) ||
       result.candidateSourceSha256 !== mathDigest(input.candidateSource) || result.referenceSourceSha256 !== mathDigest(input.referenceSource) ||
-      result.environment !== input.environment || result.environmentDigest !== getLeanTaskEnvironment(input.environment).dependencyDigest ||
+      result.environment !== input.environment || !recorded ||
+      environmentDigest !== undefined && result.environmentDigest !== environmentDigest ||
       canonicalMathJson(result.pairs.map(pair => ({ candidateTarget: pair.candidateTarget, referenceTarget: pair.referenceTarget }))) !== canonicalMathJson(input.pairs))
     invalid();
   const allEstablished = result.pairs.every(pair => pair.candidateToReference.status === 'established' && pair.referenceToCandidate.status === 'established');
   if ((result.status === 'established') !== allEstablished) invalid();
   let expected: Record<string, string> | undefined;
-  try { expected = formalizationReferenceFiles(input); } catch (cause) {
+  try { expected = formalizationReferenceFiles(input, recorded!); } catch (cause) {
     if (cause instanceof Error && cause.message === 'reference_target_mapping_incomplete') invalid();
     // Unsupported source syntax only carries an unsupported, unknown receipt.
   }

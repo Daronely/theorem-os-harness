@@ -1,0 +1,53 @@
+diff --git a/Pantograph/Frontend/InfoTree.lean b/Pantograph/Frontend/InfoTree.lean
+--- a/Pantograph/Frontend/InfoTree.lean
++++ b/Pantograph/Frontend/InfoTree.lean
+@@ -31,6 +31,7 @@ protected def Info.stx? : Info → Option Syntax
+   | .ofPartialTermInfo    info => info.stx
+   | .ofDelabTermInfo      info => info.stx
+   | .ofErrorNameInfo      info => info.stx
++  | .ofChoiceResolutionInfo info => info.stx
+ /-- Is the `Syntax` for this `Lean.Elab.Info` original, or synthetic? -/
+ protected def Info.isOriginal (i : Info) : Bool :=
+   match i.stx? with
+@@ -167,6 +168,7 @@ partial def InfoTree.toString (t : InfoTree) (ctx?: Option Elab.ContextInfo := .
+       | .ofPartialTermInfo  _ => pure "[partial_term]"
+       | .ofDelabTermInfo _ => pure "[delab_term]"
+       | .ofErrorNameInfo _ => pure "[error_name]"
++      | .ofChoiceResolutionInfo _ => pure "[choice_resolution]"
+       let children ← children.toList.mapM λ t' => do
+         t'.toString ctx options (indent := indent + 1)
+       let children := String.join children
+diff --git a/Repl.lean b/Repl.lean
+--- a/Repl.lean
++++ b/Repl.lean
+@@ -58,6 +58,8 @@ def runCoreM { α } (coreM : CoreM α) : EMainM α := do
+     currNamespace,
+     openDecls,
+     options,
++    optionFlags := .ofOptions options,
++    optionFlags_eq := rfl,
+     initHeartbeats     :=  ← IO.getNumHeartbeats,
+     cancelTk?,
+   }
+@@ -239,19 +241,14 @@ def env_add (args : Protocol.EnvAdd) : EMainM Protocol.EnvAddResult := withInher
+     | .ok t => pure t
+     | .error e => Protocol.throw $ .errorParse e
+   let decl := if isTheorem then
+-    Lean.Declaration.thmDecl <| Lean.mkTheoremValEx
+-      (name := name)
+-      (levelParams := levelParams)
+-      (type := type)
+-      (value := value)
+-      (all := [])
++    Lean.Declaration.thmDecl { name, levelParams, type, value, all := [] }
+   else
+     Lean.Declaration.defnDecl <| Lean.mkDefinitionValEx
+       (name := name)
+       (levelParams := levelParams)
+       (type := type)
+       (value := value)
+-      (hints := Lean.mkReducibilityHintsRegularEx 1)
++      (hints := .regular 1)
+       (safety := Lean.DefinitionSafety.safe)
+       (all := [])
+   Lean.addDecl decl

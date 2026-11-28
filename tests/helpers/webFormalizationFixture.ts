@@ -4,7 +4,7 @@ import { formalizationDigest, formalizationInputDigest, formalizationRequestSche
   type FormalizationEvidence, type ReviewedFormalizationEvidence, type DirectFormalizationEvidence } from '../../src/math/formalization';
 import { defaultFormalizationWorkflow, formalizationModelConfigurationDigest } from '../../src/math/formalizationWorkflow';
 import type { FormalizationPlan } from '../../src/math/formalizationPlan';
-import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
+import { getLeanTaskEnvironment, type LeanTaskEnvironmentConfig } from '../../src/math/leanTaskEnvironment';
 import { mathDigest } from '../../src/math/mathRuntimeIo';
 import { LEAN_STATEMENT_CONTEXT_PROTOCOL } from '../../src/math/leanStatementSemantic';
 import { fidelityReferenceInput } from '../../src/math/formalizationFidelity';
@@ -14,20 +14,25 @@ import { candidateFixture, semanticReviewFixture, syntheticElaboration } from '.
 
 export const webFormalizationStatement = 'For every natural number n, prove n + 1 = 1 + n.';
 // Compilation and model receipts below are synthetic contract data. The saved guarded correspondence
-// receipt was generated locally on 2026-11-02 with Lean 4.33.0 and no model. Tests replay it unchanged.
-export function webReviewedFormalizationEvidence(input: WorkerFormalizationInput): ReviewedFormalizationEvidence {
+// receipt was generated locally on 2026-11-29 with Lean 4.36.0 by the real comparator and no model. Tests replay it unchanged.
+// The Lean 4.33.0 receipt of 2026-11-02 stays in web-formalization-fidelity-v2.json.gz for saved-evidence checks.
+/** `environment` may be a recorded older environment, for saved evidence generated before a Lean upgrade. */
+export function webReviewedFormalizationEvidence(input: WorkerFormalizationInput,
+  environment: LeanTaskEnvironmentConfig = getLeanTaskEnvironment(input.environment)): ReviewedFormalizationEvidence {
+  if (environment.id !== input.environment) throw new Error('fixture_environment_mismatch');
   const round = 1, author = { model: input.model, effort: input.effort, profile: '/synthetic', executable: '/no-model' };
   const workflow = { ...defaultFormalizationWorkflow(author), maxPlanningRounds: input.maxPlanningRounds, reviewScheduling: 'parallel' as const };
   const r = formalizationRequestSchema.parse({ schema: 'theorem-os.formalization-request.v3', problemId: input.id,
     statement: input.original, statementSha256: mathDigest(input.original), environment: input.environment,
-    environmentDigest: getLeanTaskEnvironment(input.environment).dependencyDigest, execution: 'model', ...author,
+    environmentDigest: environment.dependencyDigest, execution: 'model', ...author,
     buildManifestRef: '/synthetic-build.json', buildDigest: 'a'.repeat(64), maxRounds: input.maxRounds, maxRunSeconds: input.maxRunSeconds,
     maxTotalTokens: input.maxTotalTokens, maxTurnSeconds: 0, maxCompileSeconds: 0, workflow,
     fidelityPolicy: 'task-preserving-v2', contextProtocol: input.contextProtocol ?? LEAN_STATEMENT_CONTEXT_PROTOCOL });
   const rawCandidate = { ...candidateFixture(input.original), source: 'theorem addition (n : Nat) : n + 1 = 1 + n := by sorry\n' };
   // The web formalization schemas accept only the standard and mathlib environments that this fixture uses.
   const elaborated = syntheticElaboration(rawCandidate.source, 'standard', { detailedContext: true, semanticContext: true,
-    structureContext: true, ...(r.contextProtocol === 'kernel-v3' ? { boundedLibraryContext: true } : {}) });
+    structureContext: true, ...(r.contextProtocol === 'kernel-v3' ? { boundedLibraryContext: true } : {}),
+    ...(environment.dependencyDigest !== getLeanTaskEnvironment(input.environment).dependencyDigest ? { recorded: environment } : {}) });
   const candidate = { ...rawCandidate, source: elaborated.source };
   const snapshot = elaborated.snapshot as Parameters<typeof formalizationReviewInput>[2];
   const inputDigest = formalizationInputDigest(r, candidate), snapshotDigest = elaborated.snapshotDigest;
@@ -41,10 +46,12 @@ export function webReviewedFormalizationEvidence(input: WorkerFormalizationInput
       mathematics: input.original, targetNames: ['addition'], assumptionIds: [] }] };
   const planDigest = formalizationDigest(plan);
   const planInput = { problemId: r.problemId, statement: r.statement, environment: r.environment,
-    toolchain: getLeanTaskEnvironment(r.environment).toolchain, round, planningRound: 1 };
+    toolchain: environment.toolchain, round, planningRound: 1 };
   const generationInput = { problemId: r.problemId, statement: r.statement, environment: r.environment,
-    toolchain: getLeanTaskEnvironment(r.environment).toolchain, round, plan, planDigest };
-  const saved = JSON.parse(gunzipSync(fs.readFileSync(new URL('../fixtures/web-formalization-fidelity-v2.json.gz', import.meta.url))).toString());
+    toolchain: environment.toolchain, round, plan, planDigest };
+  const fixture = environment.toolchain === 'leanprover/lean4:v4.33.0' ? 'web-formalization-fidelity-v2.json.gz'
+    : 'web-formalization-fidelity-v2-lean4.36.json.gz';
+  const saved = JSON.parse(gunzipSync(fs.readFileSync(new URL('../fixtures/' + fixture, import.meta.url))).toString());
   const reviews = workflow.reviewers.map(({ id }) => {
     const reviewInput = formalizationReviewInput(r, candidate, snapshot, translation, { reviewerId: id, planDigest });
     const review = semanticReviewFixture(reviewInput);
@@ -78,8 +85,9 @@ export function webReviewedFormalizationEvidence(input: WorkerFormalizationInput
 }
 
 /** Synthetic generation/compilation evidence; it contains no semantic review or invented reviewer sessions. */
-export function webDirectFormalizationEvidence(input: WorkerFormalizationInput): DirectFormalizationEvidence {
-  const reviewed = webReviewedFormalizationEvidence(input);
+export function webDirectFormalizationEvidence(input: WorkerFormalizationInput,
+  environment: LeanTaskEnvironmentConfig = getLeanTaskEnvironment(input.environment)): DirectFormalizationEvidence {
+  const reviewed = webReviewedFormalizationEvidence(input, environment);
   const { workflow: _workflow, fidelityPolicy: _policy, ...baseRequest } = reviewed.request;
   const request = { ...baseRequest, reviewMode: 'direct' as const };
   const { plan: _plan, planDigest: _planDigest, ...generationInput } = reviewed.generation.input;
@@ -88,7 +96,8 @@ export function webDirectFormalizationEvidence(input: WorkerFormalizationInput):
     workflow: _evidenceWorkflow, ...base } = reviewed;
   // The recorded review receipt stays standard-only; direct compilation follows the actual task environment.
   const elaborated = syntheticElaboration(reviewed.candidate.source, input.environment, { detailedContext: true, semanticContext: true,
-    structureContext: true, ...(request.contextProtocol === 'kernel-v3' ? { boundedLibraryContext: true } : {}) });
+    structureContext: true, ...(request.contextProtocol === 'kernel-v3' ? { boundedLibraryContext: true } : {}),
+    ...(environment.dependencyDigest !== getLeanTaskEnvironment(input.environment).dependencyDigest ? { recorded: environment } : {}) });
   return { ...base, schema: 'theorem-os.formalization-evidence.v4', authority: 'compiler',
     method: 'generation-and-compilation', semanticReview: 'not-performed', request,
     sourceSha256: elaborated.sourceSha256, targets: elaborated.targets,

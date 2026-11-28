@@ -151,6 +151,7 @@ export const errors: Record<string, string> = {
   "这次提交对应的形式化已删除，请发起新研究。": "The formalization for this submission was deleted. Start a new research task.",
   "自动证明运行环境尚未就绪。": "The automatic proof service is not ready yet.",
   "Lean 原题或环境已改变，请重新形式化确认，或作为普通 Lean 题目创建。": "The Lean problem or environment has changed. Formalize and confirm it again, or create a regular Lean problem.",
+  '这份形式化来自旧版 Lean 环境，可以查看，但不能用于新的证明，请重新形式化。': 'This formalization comes from an older Lean environment. You can view it, but it cannot be used for a new proof. Formalize it again.',
   "继续研究必须保留原运行的形式化来源。": "Continuing research must keep the original run's formalization source.",
   "已有研究使用这份原题，请先删除相关研究记录。": "Research runs use this original problem. Delete those run records first.",
   "请提供当前核对版本。": "Provide the current version being reviewed.",

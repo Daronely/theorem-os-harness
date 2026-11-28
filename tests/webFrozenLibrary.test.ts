@@ -43,7 +43,7 @@ describe('Web workbench frozen hand-written library', () => {
     const authoring = JSON.parse(fs.readFileSync(new URL('../resources/theorem-os-library/authoring.json', import.meta.url), 'utf8'));
     expect(release.pack.modules).toHaveLength(53);
     expect(webLibraryCatalog().identity).toMatchObject(authoring.library);
-    expect(webLibraryCatalog().identity.revision).toBe('2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.33.0-r4');
+    expect(webLibraryCatalog().identity.revision).toBe('2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.36.0-r5');
     expect(release.digest).toBe(libraryPackDigest(release.pack));
     const upstream = release.pack.modules.filter(module => module.origin.kind === 'upstream');
     expect(upstream).toHaveLength(44);
@@ -64,9 +64,13 @@ describe('Web workbench frozen hand-written library', () => {
       expect(module.source).toMatch(/Sources(?: and provenance)?:/u);
       expect(module.origin).toEqual(record.origin);
       expect(module.origin).toMatchObject({ kind: 'run', commit: expect.stringMatching(/^[a-f0-9]{40}$/u),
-        receiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), environmentDigest: release.environmentDigest });
-      expect(mathDigest(module.source)).toBe(record.sourceSha256);
-      expect(fs.readFileSync(new URL('../resources/theorem-os-library/' + record.sourceFile, import.meta.url), 'utf8')).toBe(module.source);
+        receiptDigest: expect.stringMatching(/^[a-f0-9]{64}$/u), environmentDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+      // The run origin keeps the environment it was verified in; the release source is checked in the current one.
+      expect(mathDigest(module.source)).toBe(record.compilation.sourceSha256);
+      expect(record.compilation).toMatchObject({ status: 'compiled', environmentDigest: release.environmentDigest, sorryAxAbsent: true });
+      const authoredSource = fs.readFileSync(new URL('../resources/theorem-os-library/' + record.sourceFile, import.meta.url), 'utf8');
+      expect(mathDigest(authoredSource)).toBe(record.sourceSha256);
+      if (authoredSource !== module.source) expect(record.compatibilityPatch).toBe('lean4.36.0.patch');
     }
   });
 

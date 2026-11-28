@@ -26,7 +26,7 @@
     <a href="https://westlakenlp.com/"><img alt="WestlakeNLP Lab" src="https://img.shields.io/badge/Lab-WestlakeNLP-1e3a5f?style=flat&amp;labelColor=292524"></a>
     <a href="./docs/releases/v0.1.0.md"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-57534e?style=flat&amp;labelColor=292524"></a>
     <a href="https://github.com/HuggingMath/theorem-os/actions/workflows/verify.yml"><img alt="Verify TheoremOS CI" src="https://img.shields.io/github/actions/workflow/status/HuggingMath/theorem-os/verify.yml?branch=main&amp;style=flat&amp;labelColor=292524&amp;label=CI"></a>
-    <a href="./examples/getting-started/README.md"><img alt="Lean 4.33.0" src="https://img.shields.io/badge/Lean-4.33.0-2f6f56?style=flat&amp;labelColor=292524"></a>
+    <a href="./examples/getting-started/README.md"><img alt="Lean 4.36.0" src="https://img.shields.io/badge/Lean-4.36.0-2f6f56?style=flat&amp;labelColor=292524"></a>
     <a href="./LICENSE"><img alt="License AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-c95633?style=flat&amp;labelColor=292524"></a>
   </p>
   <br>
@@ -65,7 +65,7 @@ https://github.com/user-attachments/assets/57562769-aa15-474c-87ff-73265f097ec8
 
 | 你想做什么 | 推荐入口 | 需要准备 |
 | --- | --- | --- |
-| **免密钥体验独立 Lean 验收闭环** | [小题示例与回放](./examples/getting-started/README.md) | Linux、Bun 1.2+、Lean 4.33.0（无需模型 API Key） |
+| **免密钥体验独立 Lean 验收闭环** | [小题示例与回放](./examples/getting-started/README.md) | Linux、Bun 1.2+、Lean 4.36.0（无需模型 API Key） |
 | **使用在线云端工作台** | [在线工作台](https://app.theoremos.top/) · [申请内测](https://github.com/HuggingMath/TheoremOS/issues/new?template=early-access.yml) | 白名单邮箱与支持 Responses API 的模型 Key |
 | **本地 Docker Compose 自部署网页工作台** | [工作台部署指南](./docs/web-workbench.md) · [`compose.yml`](./apps/web/compose.yml) | Linux、Docker Compose、`/dev/fuse`（完整 Mathlib 环境） |
 | **替换 M1–M5 研究策略并跑基准对比** | [组件替换示例](./examples/components/README.md) · [IMO2026 示例](./examples/imo2026/README.md) | Codex CLI、Elan/Lean、Bubblewrap 与 FUSE |
@@ -77,7 +77,7 @@ https://github.com/user-attachments/assets/57562769-aa15-474c-87ff-73265f097ec8
 ```bash
 git clone https://github.com/HuggingMath/theorem-os.git && cd theorem-os
 bun install --frozen-lockfile
-elan toolchain install leanprover/lean4:v4.33.0
+elan toolchain install leanprover/lean4:v4.36.0
 
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
 bun run math doctor --lean-only

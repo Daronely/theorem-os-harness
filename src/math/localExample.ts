@@ -7,7 +7,7 @@ import { hashMathFormalSourceDeclaration } from './leanSource';
 import { mathGitText } from './mathGit';
 import { assertMathCanonicalPath } from './paths';
 
-export const LOCAL_EXAMPLE_TOOLCHAIN = 'leanprover/lean4:v4.33.0';
+export const LOCAL_EXAMPLE_TOOLCHAIN = 'leanprover/lean4:v4.36.0';
 export const LOCAL_EXAMPLE_STATEMENT = 'namespace Tutorial\n\ntheorem add_zero (n : Nat) : n + 0 = n := by sorry\n\ntheorem zero_add (n : Nat) : 0 + n = n := by sorry\n\nend Tutorial\n';
 export const LOCAL_EXAMPLE_PROOF = LOCAL_EXAMPLE_STATEMENT.replace('by sorry', 'by rfl').replace('by sorry', 'by exact Nat.zero_add n');
 export const LOCAL_EXAMPLE_FAILED_PROOF = LOCAL_EXAMPLE_STATEMENT.replaceAll('by sorry', 'by rfl');

@@ -1,6 +1,6 @@
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { maskLeanCommentsAndStrings } from '../math/leanSyntax';
-import { knowledgeGoalSurfaceShape, knowledgeResidualViews, splitStatement } from './theoremKnowledgeGoal';
+import { knowledgeGoalSurfaceShape, knowledgeResidualViews, splitIffConclusion, splitStatement } from './theoremKnowledgeGoal';
 import type { TheoremKnowledgeBase, TheoremKnowledgeEntry } from './theoremKnowledge';
 import { createKnowledgeRelationIndex, type KnowledgeRelation } from './theoremKnowledgeRelations';
 
@@ -138,6 +138,21 @@ function conclusionKey(value: string): string | undefined {
   return offset ? key.replace(/\b_b(\d+)\b/gu, (_name, index: string) => `_b${Number(index) - offset}`) : key;
 }
 
+/** Number binders by first use, so propositions with different binder lists compare by shape. */
+function binderShape(value: string): string {
+  const names = new Map<string, string>();
+  return value.replace(/\b_b\d+\b/gu, name => {
+    if (!names.has(name)) names.set(name, `_b${names.size}`);
+    return names.get(name)!;
+  });
+}
+
+/** Propositions a goal-only target could be closed by: the conclusion and, for a top-level iff, either side. */
+function conclusionFits(value: string): string[] {
+  const key = splitStatement(value)?.conclusion;
+  return key === undefined ? [] : [key, ...splitIffConclusion(key) ?? []].map(binderShape);
+}
+
 const equationSides = (value: string) => /^([^=<>:!]+?)\s*=\s*([^=<>]+)$/u.exec(conclusion(value));
 
 function goalShape(value: string) {
@@ -240,7 +255,7 @@ function prepareSearch(base: KnowledgeSearchBase, options: Omit<KnowledgeSearchO
         field(item.description), field(item.provenance.map(origin => origin.problemId).join(' '))],
         nameTerms: field(item.name.split('.').at(-1)!), interfaceTerms: field(interfaceText(type), true),
         conclusionTerms: field(interfaceText(conclusion(type)), true),
-        conclusionKey: conclusionKey(type),
+        conclusionKey: conclusionKey(type), conclusionFits: conclusionFits(type),
         reflexiveEquation: (() => { const sides = equationSides(type);
           return Boolean(sides && canonical(sides[1]!) === canonical(sides[2]!)); })(),
         normalizedType: text(type).toLowerCase().replace(/\s+/gu, ''), surfaceShape: includeSurfaceShapes ? knowledgeGoalSurfaceShape(type) : undefined };
@@ -372,6 +387,7 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
     goalTerms = terms(goal, true), normalizedGoal = canonical(goalTarget(goal));
   const genericEquality = goalOnly && !primaryGroups.length && Boolean(equationSides(goalTarget(goal)));
   const targetConclusionKey = goalOnly ? conclusionKey(goalTarget(goal)) : undefined;
+  const targetFit = goalOnly ? conclusionFits(goalTarget(goal))[0] : undefined;
   const identifier = query.trim().replace(/^_root_\./u, '').toLowerCase();
   const nameQuery = /^[\p{L}_][\p{L}\p{M}\p{N}_'.]*$/u.test(identifier);
   const relevant = [...new Set([...primary, ...goalTerms])];
@@ -418,7 +434,8 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
     }
     const tier = goalOnly ? 1 : nameScore ? 4 : main.length ? 3 : dependencies.length ? 2 : matched.length ? 1 : 0;
     const exactMatch: 'name' | 'type' | undefined = nameScore ? 'name' : exactGoal ? 'type' : undefined;
-    return { ...document, score, tier, matched, eligible: eligible && score > 0, exactMatch, lowInformationMatch };
+    const conclusionFit = Number(targetFit !== undefined && document.conclusionFits.includes(targetFit));
+    return { ...document, score, tier, matched, eligible: eligible && score > 0, exactMatch, lowInformationMatch, conclusionFit };
   };
   const assessed = (lookup ? lookup({ primary, goalOnly, normalizedGoal, goalSurface, identifier, nameQuery }) : documents).map(assess);
   if (!assessed.some(hit => hit.eligible && !hit.lowInformationMatch)) {
@@ -430,7 +447,9 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
   }
   const compareRelevance = (left: typeof assessed[number], right: typeof assessed[number]) =>
     Number(left.lowInformationMatch) - Number(right.lowInformationMatch) ||
-    right.tier - left.tier || right.score - left.score || left.item.id.localeCompare(right.item.id);
+    // Among equal scores, a conclusion that closes the target outranks the arbitrary digest order.
+    right.tier - left.tier || right.score - left.score || right.conclusionFit - left.conclusionFit ||
+    left.item.id.localeCompare(right.item.id);
   const scored = assessed.filter(hit => hit.eligible).sort(compareRelevance);
   type Group = { key: string; groupScore: number; declarations: Map<string, typeof scored> };
   const groupRows = (rows: typeof scored) => {
@@ -448,7 +467,8 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
   const compareVersions = (left: typeof scored[number], right: typeof scored[number]) => {
     const a = versionPreference(left.item, options), b = versionPreference(right.item, options);
     for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return b[index]! - a[index]!;
-    return right.tier - left.tier || right.score - left.score || left.item.id.localeCompare(right.item.id);
+    return right.tier - left.tier || right.score - left.score || right.conclusionFit - left.conclusionFit ||
+      left.item.id.localeCompare(right.item.id);
   };
   const selectVersion = (group: Group) => {
     const declarations = [...group.declarations.values()];

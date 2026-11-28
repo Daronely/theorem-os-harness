@@ -1,14 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { parse as parseToml } from 'smol-toml';
-import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 
 describe('fixed Lean task environments', () => {
-  it('preserves the existing standard and Mathlib receipt bindings', () => {
+  it('pins the current standard and Mathlib receipt bindings', () => {
     expect(getLeanTaskEnvironment('standard').dependencyDigest)
-      .toBe('8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2');
+      .toBe('7cd199b8744418ab314e29c99b9c0432a06de3564bdfcc7e1b95a9be383e01a9');
     expect(getLeanTaskEnvironment('mathlib').dependencyDigest)
-      .toBe('c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db');
+      .toBe('c7d5cf55e182a082cd42869ec94656a48032afee154a2bdac4ec8553e738afb5');
+  });
+
+  it('resolves a saved receipt digest to the Lean 4.33 environment it recorded, and nothing else', () => {
+    for (const id of ['standard', 'mathlib'] as const)
+      expect(recordedLeanTaskEnvironment(id, getLeanTaskEnvironment(id).dependencyDigest)).toBe(getLeanTaskEnvironment(id));
+    const standard = recordedLeanTaskEnvironment('standard', '8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2')!;
+    const mathlib = recordedLeanTaskEnvironment('mathlib', 'c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db')!;
+    expect(standard.toolchain).toBe('leanprover/lean4:v4.33.0');
+    expect(standard.files['lean-toolchain']).toBe('leanprover/lean4:v4.33.0\n');
+    expect(mathlib.toolchain).toBe('leanprover/lean4:v4.33.0');
+    expect(mathlib.mathlibRevision).toBe('db584cd6d46c92f209a44c0f1c829460d327499d');
+    expect(Object.isFrozen(standard.files) && Object.isFrozen(mathlib.files)).toBe(true);
+    expect(recordedLeanTaskEnvironment('standard', mathlib.dependencyDigest)).toBeUndefined();
+    expect(recordedLeanTaskEnvironment('mathlib', standard.dependencyDigest)).toBeUndefined();
+    expect(recordedLeanTaskEnvironment('mathlib', 'f'.repeat(64))).toBeUndefined();
   });
 
   it('pins a separate Lean 4.8 environment with its source-era manifest and library layout', () => {

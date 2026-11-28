@@ -48,36 +48,36 @@ def pauli : Fin 4 → Matrix (Fin 2) (Fin 2) ℂ := ![1, pauliX, pauliY, pauliZ]
 lemma pauli_apply (a : Fin 4) (i j : Fin 2) :
     pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],
       ![![1, 0], ![0, -1]]] a i j := by
-  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, one_apply]
+  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.one_apply]
 
 /-! ### The multiplication table -/
 
 @[simp] lemma pauliX_mul_self : pauliX * pauliX = 1 := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, mul_apply, Fin.sum_univ_two, one_apply]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
 
 @[simp] lemma pauliY_mul_self : pauliY * pauliY = 1 := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliY, mul_apply, Fin.sum_univ_two, one_apply]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliY, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
 
 @[simp] lemma pauliZ_mul_self : pauliZ * pauliZ = 1 := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliZ, mul_apply, Fin.sum_univ_two, one_apply]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliZ, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
 
 lemma pauliX_mul_pauliY : pauliX * pauliY = I • pauliZ := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 lemma pauliY_mul_pauliX : pauliY * pauliX = -I • pauliZ := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 lemma pauliY_mul_pauliZ : pauliY * pauliZ = I • pauliX := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 lemma pauliZ_mul_pauliY : pauliZ * pauliY = -I • pauliX := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 lemma pauliZ_mul_pauliX : pauliZ * pauliX = I • pauliY := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 lemma pauliX_mul_pauliZ : pauliX * pauliZ = -I • pauliY := by
-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
+  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
 
 @[simp] lemma pauli_mul_self (a : Fin 4) : pauli a * pauli a = 1 := by
   fin_cases a <;> simp
@@ -108,13 +108,13 @@ lemma trace_pauli (a : Fin 4) : (pauli a).trace = if a = 0 then 2 else 0 := by
 theorem trace_pauli_mul_pauli (a b : Fin 4) :
     (pauli a * pauli b).trace = if a = b then 2 else 0 := by
   fin_cases a <;> fin_cases b <;>
-    simp [pauliX, pauliY, pauliZ, Matrix.trace, Fin.sum_univ_two, one_apply] <;> norm_num
+    simp [pauliX, pauliY, pauliZ, Matrix.trace, Fin.sum_univ_two, Matrix.one_apply] <;> norm_num
 
 /-- The completeness relation `∑ a, (σ_a)_ij (σ_a)_kl = 2 δ_il δ_jk`. -/
 theorem sum_pauli_apply_mul (i j k l : Fin 2) :
     ∑ a, pauli a i j * pauli a k l = if i = l ∧ j = k then 2 else 0 := by
   fin_cases i <;> fin_cases j <;> fin_cases k <;> fin_cases l <;>
-    simp [Fin.sum_univ_four, pauliX, pauliY, pauliZ, one_apply] <;> norm_num
+    simp [Fin.sum_univ_four, pauliX, pauliY, pauliZ, Matrix.one_apply] <;> norm_num
 
 /-! ### Expansion in a complete family -/
 
@@ -125,7 +125,7 @@ theorem eq_sum_trace_smul_of_completeness {n α K : Type*} [Fintype n] [Decidabl
     (hB : ∀ i j k l, ∑ a, B a i j * B a k l = if i = l ∧ j = k then c else 0)
     (A : Matrix n n K) : A = c⁻¹ • ∑ a, (B a * A).trace • B a := by
   ext x y
-  simp only [Matrix.smul_apply, Matrix.sum_apply, Matrix.trace, Matrix.diag, mul_apply, smul_eq_mul]
+  simp only [Matrix.smul_apply, Matrix.sum_apply, Matrix.trace, Matrix.diag, Matrix.mul_apply, smul_eq_mul]
   have key : ∑ a, (∑ k, ∑ l, B a k l * A l k) * B a x y = c * A x y := by
     calc ∑ a, (∑ k, ∑ l, B a k l * A l k) * B a x y
         = ∑ k, ∑ l, A l k * ∑ a, B a k l * B a x y := by

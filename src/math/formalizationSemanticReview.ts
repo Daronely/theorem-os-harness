@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { FormalizationTranslation } from './formalization';
-import { getLeanTaskEnvironment, type LeanTaskEnvironment } from './leanTaskEnvironment';
+import { getLeanTaskEnvironment, type LeanTaskEnvironment, type LeanTaskEnvironmentConfig } from './leanTaskEnvironment';
 import type { LeanStatementContext } from './leanStatementContext';
 import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
 import { assertFormalizationFidelity, formalizationFidelitySchema, fidelityReviewInstructions,
@@ -79,14 +79,18 @@ export type ReviewEnvironmentContext = {
   revisionBasis: 'supplied-provenance' | 'runtime-pin-for-source-toolchain' | 'no-mathlib';
 };
 
-/** Only version metadata crosses this seam; labels, references and source identities stay private. */
+/**
+ * Only version metadata crosses this seam; labels, references and source identities stay private.
+ * `recorded` replaces the current pins when a saved request names a superseded environment.
+ */
 export function resolveReviewEnvironment(source: { sourceToolchain: string; sourceMathlibRevision?: string },
-  requested: LeanTaskEnvironment | 'auto'): ReviewEnvironmentContext {
+  requested: LeanTaskEnvironment | 'auto', recorded?: LeanTaskEnvironmentConfig): ReviewEnvironmentContext {
   const legacy = source.sourceToolchain === 'leanprover/lean4:v4.8.0';
   const environment = requested === 'auto' ? legacy ? 'mathlib-4.8' : 'mathlib' : requested;
-  const active = getLeanTaskEnvironment(environment);
+  if (recorded && recorded.id !== environment) throw new Error('review_environment_record_mismatch');
+  const active = recorded ?? getLeanTaskEnvironment(environment);
   const sameToolchain = active.toolchain === source.sourceToolchain;
-  const knownToolchain = legacy || source.sourceToolchain === getLeanTaskEnvironment('mathlib').toolchain;
+  const knownToolchain = legacy || source.sourceToolchain === (recorded ?? getLeanTaskEnvironment('mathlib')).toolchain;
   const revisionMatches = !source.sourceMathlibRevision || source.sourceMathlibRevision === active.mathlibRevision;
   return { sourceToolchain: source.sourceToolchain, sourceMathlibRevision: source.sourceMathlibRevision ?? null,
     environment, toolchain: active.toolchain, mathlibRevision: active.mathlibRevision ?? null,

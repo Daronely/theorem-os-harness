@@ -1,6 +1,7 @@
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 import mathlibResource from '../../resources/mathlib/environment.json';
+import mathlib433Resource from '../../resources/mathlib/environment-4.33.json';
 import mathlib48Resource from '../../resources/mathlib/environment-4.8.json';
 import openaiMathResource from '../../resources/openai-math/environment.json';
 import cartierSupportResource from '../../resources/openai-cartier-support/environment.json';
@@ -36,6 +37,7 @@ function configuration(id: LeanTaskEnvironment, toolchain: string, files: Readon
       ...(packageLibraryDirectory ? { packageLibraryDirectory } : {}) })) });
 }
 
+const standardFilesFor = (toolchain: string) => Object.freeze({ ...standardFiles, 'lean-toolchain': `${toolchain}\n` });
 const standard = configuration('standard', LOCAL_EXAMPLE_TOOLCHAIN, standardFiles);
 const gitRevision = z.string().regex(/^[0-9a-f]{40}$/u);
 const packageSchema = z.object({
@@ -54,6 +56,7 @@ const pinnedResource = <Id extends 'mathlib' | 'openai-math', Toolchain extends 
   }).strict(),
 }).strict();
 const resource = pinnedResource('mathlib', LOCAL_EXAMPLE_TOOLCHAIN).parse(mathlibResource);
+const resource433 = pinnedResource('mathlib', 'leanprover/lean4:v4.33.0').parse(mathlib433Resource);
 // The OpenAI math comparator challenges pin their own Lean release and Mathlib revision.
 const resourceOpenaiMath = pinnedResource('openai-math', 'leanprover/lean4:v4.34.1').parse(openaiMathResource);
 const resource48 = z.object({
@@ -67,7 +70,7 @@ const resource48 = z.object({
   }).strict(),
 }).strict().parse(mathlib48Resource);
 
-function mathlibConfiguration(selected: typeof resource | typeof resource48 | typeof resourceOpenaiMath): LeanTaskEnvironmentConfig {
+function mathlibConfiguration(selected: typeof resource | typeof resource433 | typeof resource48 | typeof resourceOpenaiMath): LeanTaskEnvironmentConfig {
   const rootPackage = selected.manifest.packages.find(item => item.name === 'mathlib');
   const lakefile = parseToml(selected.lakefile);
   const requirements = lakefile.require as { name?: unknown; git?: unknown; rev?: unknown }[] | undefined;
@@ -206,6 +209,16 @@ function reviewedCharacterEnvironment(): LeanTaskEnvironmentConfig {
 }
 const openaiCharacter = reviewedCharacterEnvironment();
 
+// Earlier releases pinned these environments under the same ids. Saved receipts name their exact
+// digest, so they remain checkable as historical evidence; new work always uses the current pins.
+const superseded: readonly LeanTaskEnvironmentConfig[] = Object.freeze([
+  configuration('standard', 'leanprover/lean4:v4.33.0', standardFilesFor('leanprover/lean4:v4.33.0')),
+  mathlibConfiguration(resource433),
+]);
+if (superseded.map(item => item.dependencyDigest).join() !==
+    '8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2,c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db')
+  throw new Error('lean_task_superseded_environment_changed');
+
 /** Dependency choices are supplied by this runtime, never by task source or a caller URL. */
 export function getLeanTaskEnvironment(id: LeanTaskEnvironment = 'standard'): LeanTaskEnvironmentConfig {
   if (id === 'standard') return standard;
@@ -215,4 +228,14 @@ export function getLeanTaskEnvironment(id: LeanTaskEnvironment = 'standard'): Le
   if (id === 'openai-math-cartier-reviewed-v1') return openaiCartier;
   if (id === 'openai-math-character-reviewed-v1') return openaiCharacter;
   throw new Error('lean_task_environment_unavailable');
+}
+
+/**
+ * The current or a superseded environment with this id and exact digest, for checking saved evidence.
+ * It never selects an environment for new work.
+ */
+export function recordedLeanTaskEnvironment(id: LeanTaskEnvironment, dependencyDigest: string): LeanTaskEnvironmentConfig | undefined {
+  const current = getLeanTaskEnvironment(id);
+  if (current.dependencyDigest === dependencyDigest) return current;
+  return superseded.find(item => item.id === id && item.dependencyDigest === dependencyDigest);
 }

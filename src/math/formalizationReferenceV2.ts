@@ -1,7 +1,7 @@
 // Frozen bounded-binder-correspondence-v2 generator and validator for saved receipts.
 import { z } from 'zod';
 import { eraseFormalizationProofs, FORMALIZATION_SOURCE_MAX_BYTES, formalizationTargets } from './formalizationSource';
-import { getLeanTaskEnvironment } from './leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment, type LeanTaskEnvironmentConfig } from './leanTaskEnvironment';
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from './leanSource';
 import { isSimpleLeanName, leanScopeCommands, maskLeanCommentsAndStrings } from './leanSyntax';
 import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
@@ -215,33 +215,38 @@ function querySource(input: FormalizationReferenceInput): string {
 }
 
 /** Deterministic host files are also rebuilt when validating persisted evidence. */
-export function formalizationReferenceFiles(input: FormalizationReferenceInput): Record<string, string> {
+export function formalizationReferenceFiles(input: FormalizationReferenceInput,
+  environment: LeanTaskEnvironmentConfig = getLeanTaskEnvironment(input.environment)): Record<string, string> {
   input = formalizationReferenceInputSchema.parse(input);
   const candidateTargets = formalizationTargets(input.candidateSource).map(item => item.name);
   const referenceTargets = formalizationTargets(input.referenceSource).map(item => item.name);
   if (input.pairs.length !== candidateTargets.length || input.pairs.length !== referenceTargets.length ||
       input.pairs.some(pair => !candidateTargets.includes(pair.candidateTarget) || !referenceTargets.includes(pair.referenceTarget)))
     throw new Error('reference_target_mapping_incomplete');
-  return { ...getLeanTaskEnvironment(input.environment).files,
+  return { ...environment.files,
     'ReferenceCandidate.lean': carrierSource(input.candidateSource, 'candidate'),
     'ReferenceGold.lean': carrierSource(input.referenceSource, 'reference'),
     [FORMALIZATION_REFERENCE_QUERY]: querySource(input) };
 }
 
 /** Validate saved advisory evidence against the exact request and host-generated files. */
-export function assertFormalizationReferenceResult(input: FormalizationReferenceInput, value: unknown): asserts value is FormalizationReferenceResult {
+/** `environmentDigest` binds the receipt to its enclosing request; otherwise any recorded environment of this id is checked. */
+export function assertFormalizationReferenceResult(input: FormalizationReferenceInput, value: unknown,
+  environmentDigest?: string): asserts value is FormalizationReferenceResult {
   input = formalizationReferenceInputSchema.parse(input);
   const result = formalizationReferenceResultSchema.parse(value);
   const invalid = () => { throw new Error('formalization_reference_evidence_invalid'); };
+  const recorded = recordedLeanTaskEnvironment(input.environment, result.environmentDigest);
   if (result.inputDigest !== mathDigest(canonicalMathJson(input)) ||
       result.candidateSourceSha256 !== mathDigest(input.candidateSource) || result.referenceSourceSha256 !== mathDigest(input.referenceSource) ||
-      result.environment !== input.environment || result.environmentDigest !== getLeanTaskEnvironment(input.environment).dependencyDigest ||
+      result.environment !== input.environment || !recorded ||
+      environmentDigest !== undefined && result.environmentDigest !== environmentDigest ||
       canonicalMathJson(result.pairs.map(pair => ({ candidateTarget: pair.candidateTarget, referenceTarget: pair.referenceTarget }))) !== canonicalMathJson(input.pairs))
     invalid();
   const allEstablished = result.pairs.every(pair => pair.candidateToReference.status === 'established' && pair.referenceToCandidate.status === 'established');
   if ((result.status === 'established') !== allEstablished) invalid();
   let expected: Record<string, string> | undefined;
-  try { expected = formalizationReferenceFiles(input); } catch { /* Unsupported inputs only carry unknown evidence. */ }
+  try { expected = formalizationReferenceFiles(input, recorded!); } catch { /* Unsupported inputs only carry unknown evidence. */ }
   if (!expected) {
     if (result.status === 'established' || result.files.length || result.evidence) invalid();
     return;

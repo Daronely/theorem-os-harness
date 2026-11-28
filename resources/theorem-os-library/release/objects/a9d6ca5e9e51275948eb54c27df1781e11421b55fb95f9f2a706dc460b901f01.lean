@@ -61,14 +61,14 @@ lemma piTensor_eq_zero_of_eq_zero {a : ι → Matrix m n R} {i : ι} (h : a i = 
 theorem piTensor_mul [DecidableEq ι] [Fintype n] (a : ι → Matrix m n R) (b : ι → Matrix n p R) :
     piTensor a * piTensor b = piTensor fun i => a i * b i := by
   ext x z
-  simp only [mul_apply, piTensor_apply]
+  simp only [Matrix.mul_apply, piTensor_apply]
   rw [Fintype.prod_sum]
   simp [Finset.prod_mul_distrib]
 
 theorem piTensor_one [DecidableEq ι] [DecidableEq m] :
     piTensor (fun _ : ι => (1 : Matrix m m R)) = 1 := by
   ext x y
-  simp only [piTensor_apply, one_apply]
+  simp only [piTensor_apply, Matrix.one_apply]
   rw [Fintype.prod_boole]
   by_cases h : x = y
   · simp [h]
@@ -178,7 +178,7 @@ lemma siteOp_apply (q : ι) (u : Matrix m m R) (x y : ι → m) :
   rw [siteOp, piTensor_apply, ← Finset.mul_prod_erase _ _ (Finset.mem_univ q)]
   simp only [↓reduceIte]
   congr 1
-  rw [Finset.prod_congr rfl fun i hi => by rw [if_neg (Finset.ne_of_mem_erase hi), one_apply],
+  rw [Finset.prod_congr rfl fun i hi => by rw [if_neg (Finset.ne_of_mem_erase hi), Matrix.one_apply],
     Finset.prod_boole]
   simp
 
@@ -240,7 +240,7 @@ def permOp (σ : Equiv.Perm m) : Matrix m m R := fun x y => if x = σ y then 1 e
 
 @[simp] lemma permOp_one : (permOp 1 : Matrix m m R) = 1 := by
   ext x y
-  by_cases h : x = y <;> simp [one_apply, h]
+  by_cases h : x = y <;> simp [Matrix.one_apply, h]
 
 /-- For an involution `f` of basis words, `fun x y => if x = f y then 1 else 0` is `permOp`. -/
 lemma permOp_toPerm {f : m → m} (hf : Function.Involutive f) :
@@ -251,7 +251,7 @@ variable [Fintype m]
 theorem permOp_mul (σ τ : Equiv.Perm m) :
     (permOp σ * permOp τ : Matrix m m R) = permOp (σ * τ) := by
   ext x z
-  simp only [mul_apply, permOp_apply, ite_mul, one_mul, zero_mul, Equiv.Perm.mul_apply]
+  simp only [Matrix.mul_apply, permOp_apply, ite_mul, one_mul, zero_mul, Equiv.Perm.mul_apply]
   rw [Finset.sum_eq_single (τ z)]
   · by_cases h : x = σ (τ z) <;> simp [h]
   · intro y _ hy

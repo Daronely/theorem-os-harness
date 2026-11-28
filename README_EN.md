@@ -27,7 +27,7 @@
     <a href="https://westlakenlp.com/"><img alt="WestlakeNLP Lab" src="https://img.shields.io/badge/Lab-WestlakeNLP-1e3a5f?style=flat&amp;labelColor=292524"></a>
     <a href="./docs/releases/v0.1.0.md"><img alt="Release v0.1.0" src="https://img.shields.io/badge/release-v0.1.0-57534e?style=flat&amp;labelColor=292524"></a>
     <a href="https://github.com/HuggingMath/theorem-os/actions/workflows/verify.yml"><img alt="Verify TheoremOS CI" src="https://img.shields.io/github/actions/workflow/status/HuggingMath/theorem-os/verify.yml?branch=main&amp;style=flat&amp;labelColor=292524&amp;label=CI"></a>
-    <a href="./examples/getting-started/README.md"><img alt="Lean 4.33.0" src="https://img.shields.io/badge/Lean-4.33.0-2f6f56?style=flat&amp;labelColor=292524"></a>
+    <a href="./examples/getting-started/README.md"><img alt="Lean 4.36.0" src="https://img.shields.io/badge/Lean-4.36.0-2f6f56?style=flat&amp;labelColor=292524"></a>
     <a href="./LICENSE"><img alt="License AGPL-3.0-only" src="https://img.shields.io/badge/license-AGPL--3.0--only-c95633?style=flat&amp;labelColor=292524"></a>
   </p>
   <br>
@@ -66,7 +66,7 @@ https://github.com/user-attachments/assets/57562769-aa15-474c-87ff-73265f097ec8
 
 | What you want to do | Where to start | Requirements |
 | --- | --- | --- |
-| **Replay local Lean verification (no API key)** | [Getting-Started Example](./examples/getting-started/README.md) | Linux, Bun 1.2+, Lean 4.33.0 (stdlib only; zero LLM calls) |
+| **Replay local Lean verification (no API key)** | [Getting-Started Example](./examples/getting-started/README.md) | Linux, Bun 1.2+, Lean 4.36.0 (stdlib only; zero LLM calls) |
 | **Try the hosted cloud workbench** | [Cloud Workbench](https://app.theoremos.top/) · [Request Access](https://github.com/HuggingMath/TheoremOS/issues/new?template=early-access.yml) | Allowlisted email &amp; Responses API key |
 | **Self-host the workbench via Docker Compose** | [Workbench Deployment Guide](./docs/web-workbench.md) · [`compose.yml`](./apps/web/compose.yml) | Linux, Docker Compose, `/dev/fuse` (full Mathlib image) |
 | **Swap M1–M5 research policies &amp; benchmark** | [Component Example](./examples/components/README.md) · [IMO2026 Guide](./examples/imo2026/README.md) | Codex CLI, Elan/Lean, Bubblewrap &amp; FUSE |
@@ -78,7 +78,7 @@ Run the standalone standard-library example on your host (no Mathlib download or
 ```bash
 git clone https://github.com/HuggingMath/theorem-os.git && cd theorem-os
 bun install --frozen-lockfile
-elan toolchain install leanprover/lean4:v4.33.0
+elan toolchain install leanprover/lean4:v4.36.0
 
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
 bun run math doctor --lean-only

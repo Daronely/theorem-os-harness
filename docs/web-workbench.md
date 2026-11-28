@@ -2,7 +2,7 @@
 
 `apps/web` 提供独立网页和 HTTP API，通过 Docker 启动一次性的求解 worker，复用现有 `runSolver()`、原题固定机制和最终 Lean 验收。CLI 不依赖此服务。
 
-网页新任务统一使用 **TheoremOS 数学环境**：Lean 4.33.0、Mathlib `db584cd6d46c92f209a44c0f1c829460d327499d` 和 `theorem-os/core` 固定发布库（53 个模块）。自然语言、Lean、模板和普通草稿都使用这个环境；证明、形式化和预检查 API 省略 `environment` 时也选择它，内部标识仍为 `mathlib`。
+网页新任务统一使用 **TheoremOS 数学环境**：Lean 4.36.0、Mathlib `fc4f59e577feb1a4956671bc04ac18aaaf8cd842` 和 `theorem-os/core` 固定发布库（53 个模块）。自然语言、Lean、模板和普通草稿都使用这个环境；证明、形式化和预检查 API 省略 `environment` 时也选择它，内部标识仍为 `mathlib`。
 
 形式化沙箱校验库的构建收据、源码和 `.olean`，再提供只读副本；查库 API 同时返回 Lean、Mathlib 和自有库声明的真实类型与导入模块。候选显式导入的自有库依赖闭包会进入宿主编译证据，证明交接继续使用这份冻结源码。每道题按需导入，避免为普通编译加载全部模块。
 
@@ -85,7 +85,7 @@ docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml up -d --no-b
 
 新建研究首个例题是「自然数加零」，与首轮试用卡一致：证明对任意自然数 n，都有 n + 0 = n，只需 Lean 标准库。其后保留平方和公式、有限维柯西–施瓦茨不等式、素数无穷性和三次舒尔不等式四组 Mathlib 例题。五题均有完整中英文自然语言原题与对应 Lean 陈述。首页「试试例题」展开自然语言例题选择器，选题填入原文与环境。选题本身不调用模型。已有 Lean 模式内保留对应 Lean 例题，以及自然数加法、命题逻辑和实数多项式三项入门示例。
 
-例题数据统一维护在 `apps/web/problemExamples.ts`。「自然数加零」使用 `theorem add_zero_trial (n : Nat) : n + 0 = n := by sorry`，模板及替换为 `by rfl` 的证明均通过固定 Lean 4.33.0 标准库检查；其余四个 Lean 声明已通过固定 Mathlib 环境的离线编译检查。界面中的例题证明位置保留 `sorry`，声明可编译不表示证明已完成。`test:web-formalize` 覆盖两种入口、中英文原文、替换确认、环境匹配、显式提交和窄屏布局。
+例题数据统一维护在 `apps/web/problemExamples.ts`。「自然数加零」使用 `theorem add_zero_trial (n : Nat) : n + 0 = n := by sorry`，模板及替换为 `by rfl` 的证明均通过固定 Lean 4.36.0 标准库检查；其余四个 Lean 声明已通过固定 Mathlib 环境的离线编译检查。界面中的例题证明位置保留 `sorry`，声明可编译不表示证明已完成。`test:web-formalize` 覆盖两种入口、中英文原文、替换确认、环境匹配、显式提交和窄屏布局。
 
 提交后停留在对话内，点击结果入口查看「研究协作」。这里显示实际保存的任务、Agent 分工、源码与检查回执，也可检索知识库。旧任务的计划修改和指导记录仍可查阅。
 
@@ -147,7 +147,7 @@ docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml up -d --no-b
 
 知识检索提供声明、前提、来源、源码、依赖和消费者，区分已记录检查的定理与 advisory finding。可以把引用加入指导草稿。新研究默认使用本账号最新的非空知识目录，并在创建时固定不可变 catalog digest；也可明确选择历史版本或选择不使用历史知识。基于旧运行继续研究时，未明确改选的目录沿用旧运行的固定版本；新环境仍需重新检查历史证据。运行结束或取消前，worker 会尝试导出实际成果，服务保存新 catalog 版本。「归档知识」另保存当前运行的观测、全部已记录事件、各版本源码、检查及命令回执，下载包带摘要和覆盖说明。归档成功或收到新的成果目录后，知识检索会更新可选目录；选择「最新知识目录」时更新当前搜索，明确选择的历史版本会保留。切换目录或搜索时清除旧详情，引用始终绑定实际查看的记录和目录。归档不是可直接恢复执行的 solver checkpoint。
 
-Mathlib 题目还会自动检索随 worker 冻结的版本化 Lean 库目录，在普通 Lean 和已确认自然语言形式化两种证明入口安装最多四个相关模块及其依赖。目录保存公开接口，源码按摘要单独保存；检索后才读取选中模块。显式 `Submission.Library.*` 导入始终保留完整依赖闭包，原题源码字节不变。默认私有目录 `theorem-os/core` 的版本 `2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.33.0-r4` 包含固定 Lean 4.33.0 / Mathlib 环境兼容的 53 个模块、1,964 条定理与定义接口。r3 的 50 个模块保持原有源码字节和完整模块元数据，其中包括 44 个上游模块，以及有限不等式、有限概率矩、整除、多项式根与插值、有限计数与纤维容量、离散求和与递推六个本地模块。r4 新增同余与中国剩余定理（23 条定理）、有限凸组合与 Jensen 不等式（22 条定理）、Gram 矩阵与最小二乘（22 条定理），合计再补入 67 条定理，并复用已验证的 50 个旧模块编译产物。累计九个本地模块通过 host-authored 库规范 run 验收，`authoring.json` 保留全部真实 run、源码 commit、回执及编译摘要，源码副本位于 `authored/`。上游声明及 `Sources:` 文档继续保留，兼容修改和源码摘要见 `compatibility.json` 与补丁。版本、目录摘要、包摘要和各文件摘要共同固定所选内容；标准库题目不安装该 Mathlib 库。其他 Mathlib 库可通过路径和固定目录摘要配置，构建与运行必须使用同一目录，见 [版本化库目录](library-catalog.md)。
+Mathlib 题目还会自动检索随 worker 冻结的版本化 Lean 库目录，在普通 Lean 和已确认自然语言形式化两种证明入口安装最多四个相关模块及其依赖。目录保存公开接口，源码按摘要单独保存；检索后才读取选中模块。显式 `Submission.Library.*` 导入始终保留完整依赖闭包，原题源码字节不变。默认私有目录 `theorem-os/core` 的版本 `2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.36.0-r5` 包含固定 Lean 4.36.0 / Mathlib 环境兼容的 53 个模块、1,964 条定理与定义接口。r3 的 50 个模块保持原有源码字节和完整模块元数据，其中包括 44 个上游模块，以及有限不等式、有限概率矩、整除、多项式根与插值、有限计数与纤维容量、离散求和与递推六个本地模块。r4 新增同余与中国剩余定理（23 条定理）、有限凸组合与 Jensen 不等式（22 条定理）、Gram 矩阵与最小二乘（22 条定理），合计再补入 67 条定理，并复用已验证的 50 个旧模块编译产物。r5 将 r4 的 53 个模块整体迁移到 Lean 4.36.0 / Mathlib `fc4f59e`：11 个模块按上游改名修改了证明（`pmfMixture` 的定义体改用 `PMF.ofFintype`，类型不变），声明名称、导入和 1,964 条接口保持不变，全部模块在新环境重新编译并通过公理检查，见 [r5 升级说明](../resources/theorem-os-library/README.md#r5-lean-436-upgrade)。累计九个本地模块通过 host-authored 库规范 run 验收，`authoring.json` 保留全部真实 run、源码 commit、回执及编译摘要，源码副本位于 `authored/`。上游声明及 `Sources:` 文档继续保留，兼容修改和源码摘要见 `compatibility.json` 与补丁。版本、目录摘要、包摘要和各文件摘要共同固定所选内容；标准库题目不安装该 Mathlib 库。其他 Mathlib 库可通过路径和固定目录摘要配置，构建与运行必须使用同一目录，见 [版本化库目录](library-catalog.md)。
 
 worker 镜像通过 `scripts/prepare-web-library.ts` 直接调用固定 Lean 编译该目录，陈述预检从 `/opt/theoremos-library/.lake/build/lib/lean` 读取相同模块；证明运行仍独立重检所选冻结文件。没有个人历史 catalog 的新账号也能检索已安装库；host 在模型调用前尝试完整的 12 条应用候选，每个分支须关闭全部目标，实际调用只在通过 Lean 检查的证明包含库声明引用后记录。快照来源与兼容范围见 `resources/theorem-os-library/README.md`，不随公开网站导出。
 
@@ -338,8 +338,8 @@ bun run web
 
 | 环境 | Lean 工具链 | Mathlib commit |
 | --- | --- | --- |
-| Lean 标准库 | `leanprover/lean4:v4.33.0` | 无 |
-| Mathlib | `leanprover/lean4:v4.33.0` | `db584cd6d46c92f209a44c0f1c829460d327499d` |
+| Lean 标准库 | `leanprover/lean4:v4.36.0` | 无 |
+| Mathlib | `leanprover/lean4:v4.36.0` | `fc4f59e577feb1a4956671bc04ac18aaaf8cd842` |
 
 Mathlib 模板包含以下形式的原题，任务要求模型构造证明，`ring` 可用于完成这个目标：
 

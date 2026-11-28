@@ -13,7 +13,7 @@
 安装 Elan 后，准备示例固定的编译器：
 
 ```bash
-elan toolchain install leanprover/lean4:v4.33.0
+elan toolchain install leanprover/lean4:v4.36.0
 ```
 
 从项目根目录执行 `bun install --frozen-lockfile`。配置了数学环境文件时，

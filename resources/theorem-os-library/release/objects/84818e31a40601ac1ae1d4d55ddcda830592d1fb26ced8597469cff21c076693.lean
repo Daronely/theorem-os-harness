@@ -124,7 +124,7 @@ theorem prob_inter_avoid_le (hp : ∀ ω, 0 ≤ p ω) {N : ι → Finset ι}
     rw [← Finset.prod_sdiff (Finset.inter_subset_right (s₁ := T))]
     exact mul_le_of_le_one_left
       (Finset.prod_nonneg fun j _ => sub_nonneg.2 (hx1 j))
-      (Finset.prod_le_one (fun j _ => sub_nonneg.2 (hx1 j))
+      (Finset.prod_le_one₀ (fun j _ => sub_nonneg.2 (hx1 j))
         fun j _ => sub_le_self _ (hx0 j))
   have hU : Disjoint (T \ N i) (N i) := Finset.sdiff_disjoint
   have hiU : i ∉ T \ N i := fun h => hiT (Finset.mem_sdiff.1 h).1

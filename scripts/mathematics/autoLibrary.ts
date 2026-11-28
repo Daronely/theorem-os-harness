@@ -130,7 +130,7 @@ export async function autoLibrary(argv: string[]): Promise<number> {
       + '  the pack a challenge installs: the hand pack plus pool modules whose requirements and environment match.\n'
       + 'usage (offline): --pool DIR --run RESULT.json|state.json [--live true]\n'
       + '  report pool modules the run\'s solution imports; --live true also inspects current worker sources.\n'
-      + 'replay --directory NEW_DIR (offline): preset planner and solver outputs checked with real Lean v4.33.0; no model calls.\n'
+      + 'replay --directory NEW_DIR (offline): preset planner and solver outputs checked with real Lean v4.36.0; no model calls.\n'
       + 'Host-configured Auto requires autoLibraryDirectory; pack also requires --challenge-id ID --workspace NEW_DIR.\n'
       + 'Pool modules must match the base binding and every visible source digest; legacy records cannot enter a configured build.');
     return 0;

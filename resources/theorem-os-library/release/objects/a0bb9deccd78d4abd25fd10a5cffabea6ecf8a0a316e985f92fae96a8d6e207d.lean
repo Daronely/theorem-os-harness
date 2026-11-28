@@ -122,7 +122,7 @@ theorem exists_isIndepSet_sum_le (S : Finset V) :
   have hvI : v ∉ I := fun h => (mem_filter.1 (hIS h)).2 (Or.inl rfl)
   refine ⟨insert v I, insert_subset hvS (hIS.trans (filter_subset _ _)), ?_, ?_⟩
   · rw [coe_insert]
-    refine hI.insert_of_notMem (by simpa using hvI) fun b hb => ?_
+    refine hI.insert_of_notMem fun b hb => ?_
     have hb' := (mem_filter.1 (hIS hb)).2
     exact ⟨fun h => hb' (Or.inr h), fun h => hb' (Or.inr h.symm)⟩
   have hcardN : #{w ∈ S | w = v ∨ G.Adj v w} = #{w ∈ S | G.Adj v w} + 1 := by

@@ -177,7 +177,7 @@ theorem biasedMass_mul_le (hp₀ : 0 ≤ p) (hpq : p ≤ q) (hq₁ : q ≤ 1) (s
     biasedMass p s * biasedMass q t ≤ biasedMass p (s ∩ t) * biasedMass q (s ∪ t) := by
   unfold biasedMass
   rw [← Finset.prod_mul_distrib, ← Finset.prod_mul_distrib]
-  refine Finset.prod_le_prod (fun x _ => by split_ifs <;> nlinarith) fun x _ => ?_
+  refine Finset.prod_le_prod₀ (fun x _ => by split_ifs <;> nlinarith) fun x _ => ?_
   by_cases hs : x ∈ s <;> by_cases ht : x ∈ t <;> simp [hs, ht]
   all_goals nlinarith
 

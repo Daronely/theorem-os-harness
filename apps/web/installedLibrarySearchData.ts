@@ -2,7 +2,7 @@
 import type { InstalledLibrarySearchIndex } from './installedLibraryTypes';
 
 export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
-  "catalogDigest": "615d45c2236296bb3e3bb7f22b0516022f7fb2d02f3444a55898a7250c728e6f",
+  "catalogDigest": "3a58ad292aa13aa8f0324bf81e10ca8cb78f2b00ebf6dcaf622889ac6ddf89be",
   "modules": {
     "Submission/Library/TheoremOS/Algebra/FiniteSums.lean": {
       "sha256": "bfbeadbbc68d114ea341f34c49095a4575dea2641901f9ddb7b06b3715d24e85",
@@ -842,7 +842,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Analysis/FiniteInequalities.lean": {
-      "sha256": "a179021dbf37cc89a206cf2a09d18104d7113168a7045ff5ee840b5f46b498df",
+      "sha256": "609d75ccb80963224bbdbdfb4f439784e698a81bc960ef68b82ef0b16c895ab2",
       "entries": {
         "TheoremOS.Analysis.FiniteInequalities.weighted_cauchy_sq": {
           "summary": {
@@ -4328,7 +4328,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Combinatorics/GraphIndependence.lean": {
-      "sha256": "8fe8bb8b33dd9da1441c8aa2b7eb6b414295f3aff14b0777b6e0ce06ab7bcad7",
+      "sha256": "a0bb9deccd78d4abd25fd10a5cffabea6ecf8a0a316e985f92fae96a8d6e207d",
       "entries": {
         "TheoremOS.Combinatorics.card_le_mul_indepNum_of_coloring": {
           "summary": {
@@ -7727,7 +7727,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/LinearAlgebra/NumericalRange.lean": {
-      "sha256": "b8ec1a3f74d2d6602c8800b85dcdbba64816597bbc50e6f12417b3fd0c123f9a",
+      "sha256": "05a2cca885a45cd4d2b2b8d36bf1f9897f0f329774c0b25d83da62dab2266e8f",
       "entries": {
         "TheoremOS.LinearAlgebra.numericalRange": {
           "summary": {
@@ -8005,7 +8005,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/LinearAlgebra/Pauli.lean": {
-      "sha256": "ed6621adf73595592cae28590f633f3066371e2e2166ce06b923d67b6750249d",
+      "sha256": "131b01c32b9a6e13243c3cd34a6b3b75f8354d5121268341c0608a4205439c83",
       "entries": {
         "TheoremOS.LinearAlgebra.pauliX": {
           "summary": {
@@ -8072,10 +8072,10 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
         },
         "TheoremOS.LinearAlgebra.pauliX_mul_self": {
           "summary": {
-            "zh": "The Pauli basis `σ₀ = 1, σ₁ = X, σ₂ = Y, σ₃ = Z`. -/\ndef pauli : Fin 4 → Matrix (Fin 2) (Fin 2) ℂ := ![1, pauliX, pauliY, pauliZ]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = pauliX := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliY := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliZ := rfl\n\nlemma pauli_apply (a : Fin 4) (i j : Fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, one_apply]\n\n/-! ### The multiplication table",
-            "en": "The Pauli basis `σ₀ = 1, σ₁ = X, σ₂ = Y, σ₃ = Z`. -/\ndef pauli : Fin 4 → Matrix (Fin 2) (Fin 2) ℂ := ![1, pauliX, pauliY, pauliZ]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = pauliX := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliY := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliZ := rfl\n\nlemma pauli_apply (a : Fin 4) (i j : Fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, one_apply]\n\n/-! ### The multiplication table"
+            "zh": "The Pauli basis `σ₀ = 1, σ₁ = X, σ₂ = Y, σ₃ = Z`. -/\ndef pauli : Fin 4 → Matrix (Fin 2) (Fin 2) ℂ := ![1, pauliX, pauliY, pauliZ]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = pauliX := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliY := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliZ := rfl\n\nlemma pauli_apply (a : Fin 4) (i j : Fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.one_apply]\n\n/-! ### The multiplication table",
+            "en": "The Pauli basis `σ₀ = 1, σ₁ = X, σ₂ = Y, σ₃ = Z`. -/\ndef pauli : Fin 4 → Matrix (Fin 2) (Fin 2) ℂ := ![1, pauliX, pauliY, pauliZ]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = pauliX := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliY := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliZ := rfl\n\nlemma pauli_apply (a : Fin 4) (i j : Fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.one_apply]\n\n/-! ### The multiplication table"
           },
-          "text": "theoremos.linearalgebra.paulix_mul_self\npaulix_mul_self : paulix * paulix = 1\nfrozen library declaration from submission.library.theoremos.linearalgebra.pauli.\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, one_apply]\n\n/-! ### the multiplication table\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, one_apply]\n\n/-! ### the multiplication table\n在给定条件下，所示两个表达式相等。\nunder the stated conditions, the two displayed expressions are equal.\npaulix * paulix = 1\n\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, one_apply]\n\n/-! ### the multiplication table"
+          "text": "theoremos.linearalgebra.paulix_mul_self\npaulix_mul_self : paulix * paulix = 1\nfrozen library declaration from submission.library.theoremos.linearalgebra.pauli.\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, matrix.one_apply]\n\n/-! ### the multiplication table\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, matrix.one_apply]\n\n/-! ### the multiplication table\n在给定条件下，所示两个表达式相等。\nunder the stated conditions, the two displayed expressions are equal.\npaulix * paulix = 1\n\nthe pauli basis `σ₀ = 1, σ₁ = x, σ₂ = y, σ₃ = z`. -/\ndef pauli : fin 4 → matrix (fin 2) (fin 2) ℂ := ![1, paulix, pauliy, pauliz]\n\n@[simp] lemma pauli_zero : pauli 0 = 1 := rfl\n@[simp] lemma pauli_one : pauli 1 = paulix := rfl\n@[simp] lemma pauli_two : pauli 2 = pauliy := rfl\n@[simp] lemma pauli_three : pauli 3 = pauliz := rfl\n\nlemma pauli_apply (a : fin 4) (i j : fin 2) :\n    pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -i], ![i, 0]],\n      ![![1, 0], ![0, -1]]] a i j := by\n  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [paulix, pauliy, pauliz, matrix.one_apply]\n\n/-! ### the multiplication table"
         },
         "TheoremOS.LinearAlgebra.pauliY_mul_self": {
           "summary": {
@@ -8325,7 +8325,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/LinearAlgebra/PiTensor.lean": {
-      "sha256": "22c52b5262712c46c1a5ec9dae24ede60be864b9d1f682cd817eb4fa9e1b3859",
+      "sha256": "a9d6ca5e9e51275948eb54c27df1781e11421b55fb95f9f2a706dc460b901f01",
       "entries": {
         "TheoremOS.LinearAlgebra.piTensor": {
           "summary": {
@@ -9003,7 +9003,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Probability/BiasedProduct.lean": {
-      "sha256": "a8739fbeb0615c8fcd1f6aef183bf15b2b9eb7f151789a3608e0b6d30f957278",
+      "sha256": "9dd1d05fd7640b7eb93176f0fe8d0d7959f3db24252acb964441dfb215475934",
       "entries": {
         "TheoremOS.Probability.biasedMass": {
           "summary": {
@@ -9358,7 +9358,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Probability/Concentration.lean": {
-      "sha256": "7bc2540161cb898e92a1fd4c822dc8f5048d9cc5dcb2086e20ba27a13a4046b1",
+      "sha256": "678bdfd86dacaee25d3cdebaa26c2b608caec7ac296e99fec9f92c1a644260c5",
       "entries": {
         "TheoremOS.Probability.sum_filter_le_exp_mul_sum": {
           "summary": {
@@ -10753,7 +10753,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Probability/LocalLemma.lean": {
-      "sha256": "db500be9d975635235705897769f341628251a3068b3248233b3fde9aab00e89",
+      "sha256": "84818e31a40601ac1ae1d4d55ddcda830592d1fb26ced8597469cff21c076693",
       "entries": {
         "TheoremOS.Probability.avoid": {
           "summary": {
@@ -11744,7 +11744,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Probability/SphereLaw.lean": {
-      "sha256": "3c569900ec867ad38d4f388aca9b648c3bfd18710a1280d506699e3659acce4a",
+      "sha256": "7fcb2106df3b3f83d86378b89ed8c16827ce6bb63116dcf2dabec210fc212002",
       "entries": {
         "TheoremOS.Probability.sphereLaw": {
           "summary": {
@@ -12078,7 +12078,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/Probability/TreeReconstruction.lean": {
-      "sha256": "68ac1bf40522a747f5905b2ffa7ed7de2d9ae19d3415abdcf0d92ea43552beba",
+      "sha256": "103343fde66aa18239f8cb7bf48a36e281d62b049d708605b01a696edba76d77",
       "entries": {
         "TheoremOS.Probability.pmfTV": {
           "summary": {
@@ -12190,7 +12190,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
             "zh": "The law of the observation when the root state is uniform on `ι`.",
             "en": "The law of the observation when the root state is uniform on `ι`."
           },
-          "text": "theoremos.probability.pmfmixture\npmfmixture (law : ι → pmf α) : pmf α\nfrozen library declaration from submission.library.theoremos.probability.treereconstruction.\nthe law of the observation when the root state is uniform on `ι`.\nthe law of the observation when the root state is uniform on `ι`.\n定义一个概率质量函数。\ndefines a probability mass function.\n(pmf.uniformoffintype ι).bind law\nthe law of the observation when the root state is uniform on `ι`.\nthe law of the observation when the root state is uniform on `ι`.\n参数 law\ninput law\n概率质量函数\nprobability mass function\nι → pmf α\n参数 ι α β\ninput ι α β\n类型\ntype\ntype*\n结构条件\nstructure\n有限类型及其枚举\nfinite type with an enumeration\nfintype ι\n结构条件\nstructure\n类型非空\nnonempty type\nnonempty ι"
+          "text": "theoremos.probability.pmfmixture\npmfmixture (law : ι → pmf α) : pmf α\nfrozen library declaration from submission.library.theoremos.probability.treereconstruction.\nthe law of the observation when the root state is uniform on `ι`.\nthe law of the observation when the root state is uniform on `ι`.\n定义一个概率质量函数。\ndefines a probability mass function.\n(pmf.offintype (fun _ : ι => (fintype.card ι : ℝ≥0∞)⁻¹) (by\n    rw [finset.sum_const, finset.card_univ, nsmul_eq_mul]\n    exact ennreal.mul_inv_cancel (by simp [fintype.card_ne_zero]) (by simp))).bind law\nthe law of the observation when the root state is uniform on `ι`.\nthe law of the observation when the root state is uniform on `ι`.\n参数 law\ninput law\n概率质量函数\nprobability mass function\nι → pmf α\n参数 ι α β\ninput ι α β\n类型\ntype\ntype*\n结构条件\nstructure\n有限类型及其枚举\nfinite type with an enumeration\nfintype ι\n结构条件\nstructure\n类型非空\nnonempty type\nnonempty ι"
         },
         "TheoremOS.Probability.pmfMixture_apply": {
           "summary": {
@@ -12678,7 +12678,7 @@ export const installedLibrarySearchData: InstalledLibrarySearchIndex = {
       }
     },
     "Submission/Library/TheoremOS/RepresentationTheory/GroupFourier.lean": {
-      "sha256": "1c7941dad0d9e6c4a998b9bca99057d78a18a2b093364df4c401f1656e6a1ea7",
+      "sha256": "844c91bdc1b46e8745b5863a1cd07eddcaedac6971ad85f5d57911b36bad7d30",
       "entries": {
         "TheoremOS.RepresentationTheory.groupConv": {
           "summary": {

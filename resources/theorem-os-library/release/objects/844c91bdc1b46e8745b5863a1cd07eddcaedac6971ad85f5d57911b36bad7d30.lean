@@ -698,8 +698,6 @@ theorem adjoint_groupAverage (hρ : IsUnitaryRepresentation ρ) :
     LinearMap.adjoint (groupAverage ρ) = groupAverage ρ := by
   rw [← groupFourier_uniform, adjoint_groupFourier hρ]
   congr 1
-  funext g
-  simp [uniform]
 
 /-- `sampleOperator`-style averages `|Ω|⁻¹ ∑_ω ρ (P ω)` as continuous linear maps. -/
 theorem toContinuousLinearMap_groupFourier_pushLaw {Ω : Type*} [Fintype Ω] (P : Ω → G) :

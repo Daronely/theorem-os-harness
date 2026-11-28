@@ -27,7 +27,7 @@ After signing in, you will arrive at the main workbench. The main prompt box acc
 In the upper portion of the settings section, configure your model and reasoning effort:
 
 1. **Model Provider, Model, and API Key**: Select a **"Model provider"** from the platform's deployed dropdown list, then enter the **"Model"** name and your **"API Key"**. There is no custom Base URL field; your chosen provider and model must support the Responses API, and your key must match the selected provider. You can click **"Check key and model"** to verify credentials—note that this button only queries the provider's model list without invoking an inference model, so passing the list check does not guarantee that Responses API inference calls have been live-tested.
-2. **Mathematics Environment and Reasoning Effort**: New tasks use the unified **TheoremOS mathematics environment** with Lean 4.33.0, Mathlib and 53 TheoremOS library modules. Set the desired **"Reasoning effort"**. Frozen tasks and historical evidence retain their original environment.
+2. **Mathematics Environment and Reasoning Effort**: New tasks use the unified **TheoremOS mathematics environment** with Lean 4.36.0, Mathlib and 53 TheoremOS library modules. Set the desired **"Reasoning effort"**. Frozen tasks and historical evidence retain their original environment.
 
 Newly entered keys are temporary by default and clear on refresh. If account key storage is enabled, explicitly choose **"Save to my account"** in natural-language Settings. The same checkbox in Lean Model connection starts unchecked; only selecting it before submission saves or replaces an account key. Saved keys are encrypted, only their last four characters are shown, and you can delete them at any time.
 

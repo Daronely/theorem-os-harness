@@ -2,14 +2,14 @@
   "schema": "theorem-os.web-library-compatibility.v1",
   "originCommit": "2902dec1e973bd70dad0444a8dc2320cf81d90fd",
   "environment": "mathlib",
-  "environmentDigest": "c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db",
-  "toolchain": "leanprover/lean4:v4.33.0",
-  "mathlibRevision": "db584cd6d46c92f209a44c0f1c829460d327499d",
+  "environmentDigest": "c7d5cf55e182a082cd42869ec94656a48032afee154a2bdac4ec8553e738afb5",
+  "toolchain": "leanprover/lean4:v4.36.0",
+  "mathlibRevision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "release": {
     "id": "theorem-os/core",
-    "revision": "2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.33.0-r4",
-    "catalogDigest": "615d45c2236296bb3e3bb7f22b0516022f7fb2d02f3444a55898a7250c728e6f",
-    "environmentDigest": "c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db"
+    "revision": "2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.36.0-r5",
+    "catalogDigest": "3a58ad292aa13aa8f0324bf81e10ca8cb78f2b00ebf6dcaf622889ac6ddf89be",
+    "environmentDigest": "c7d5cf55e182a082cd42869ec94656a48032afee154a2bdac4ec8553e738afb5"
   },
   "modules": 53,
   "entries": 1964,
@@ -23,7 +23,7 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "8790ff4ea9eca00489f91446c3ccbd45191d7d53fe90d652ea8529daa9b20c9c"
+        "oleanSha256": "72349dd3c1f511bdc0ebcaa0d6ba7169632d173d2ba424f71726691b657b0dac"
       }
     },
     {
@@ -35,32 +35,34 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "397a554406943e5a014be8d085c9b45dc7eb39ec37fa7a060ce9cf0eedd4a857"
+        "oleanSha256": "b87a3d26378c71fa9c2ab33d31d3bb65fa42ac417e564c0be3e49c50b0a305a5"
       }
     },
     {
       "file": "TheoremOS/LinearAlgebra/PiTensor.lean",
       "upstreamSourceSha256": "507c05b5a2ad7bf864948001dffa47a1f4a88683a6373b0982a4c0be0d512e62",
       "importRenamedSourceSha256": "507c05b5a2ad7bf864948001dffa47a1f4a88683a6373b0982a4c0be0d512e62",
-      "sourceSha256": "22c52b5262712c46c1a5ec9dae24ede60be864b9d1f682cd817eb4fa9e1b3859",
+      "sourceSha256": "a9d6ca5e9e51275948eb54c27df1781e11421b55fb95f9f2a706dc460b901f01",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "829c84bdc2f52dd22f68a287193f4f8e7fcba4a340d0e68945de8e56d4bc8709"
-      }
+        "oleanSha256": "2fd67bcaa5cfb5d8d555876cb45fcfd4d2de61e2598426b2c0fa4627eefce4be"
+      },
+      "lean4330SourceSha256": "22c52b5262712c46c1a5ec9dae24ede60be864b9d1f682cd817eb4fa9e1b3859"
     },
     {
       "file": "TheoremOS/LinearAlgebra/Pauli.lean",
       "upstreamSourceSha256": "e14f08c0f98127e41b5403b98bca599af79806b86de2fffe69d76548e52ffee5",
       "importRenamedSourceSha256": "e074d65184d8bf4e6795d88f986c85dc45fdf9ba44013b3f766e9190bf740f84",
-      "sourceSha256": "ed6621adf73595592cae28590f633f3066371e2e2166ce06b923d67b6750249d",
+      "sourceSha256": "131b01c32b9a6e13243c3cd34a6b3b75f8354d5121268341c0608a4205439c83",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "27bae9814fc5536d7d6b8151d8547f55aafb9d4c4fd2c3fa8a33a54d9f043d54"
-      }
+        "oleanSha256": "7c1a48e8d9509946c4abb06c4461f3eb7d4a8b701475ff58ae8f4612b8d68a53"
+      },
+      "lean4330SourceSha256": "ed6621adf73595592cae28590f633f3066371e2e2166ce06b923d67b6750249d"
     },
     {
       "file": "TheoremOS/InformationTheory/Shearer.lean",
@@ -71,20 +73,21 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "e684612c9401030478bff4e5c063a5e3b0f07f423c4838974cce0ceda1a3ba79"
+        "oleanSha256": "b3781484c8c83668f7f46ed5eec276875296cfef12a4e34cb1ea0461e6758f09"
       }
     },
     {
       "file": "TheoremOS/Probability/BiasedProduct.lean",
       "upstreamSourceSha256": "e2894cb5ee689c12b30e6aedb2a0f5f2f9938ed6940b1fe48d4111eb0d7ae6c5",
       "importRenamedSourceSha256": "3aba352332d21d1e23cd5129c31c5e2324001b565e172d08e61052e3aaf9e86a",
-      "sourceSha256": "a8739fbeb0615c8fcd1f6aef183bf15b2b9eb7f151789a3608e0b6d30f957278",
+      "sourceSha256": "9dd1d05fd7640b7eb93176f0fe8d0d7959f3db24252acb964441dfb215475934",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "0b23b4623b040b6b39b4a334742bf8a596b6e6c3cbf06f542939e4a80bed8e97"
-      }
+        "oleanSha256": "a0ab73e1ffe9b28ed74f75aded78a2d528ba19c8903cc4e27d74a176aa1753e6"
+      },
+      "lean4330SourceSha256": "a8739fbeb0615c8fcd1f6aef183bf15b2b9eb7f151789a3608e0b6d30f957278"
     },
     {
       "file": "TheoremOS/Combinatorics/RamseyLower.lean",
@@ -95,20 +98,21 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "227731ee5c91851fd70b3d56fa2591a6b3e382e1331026ce6df7c8d12e4e0273"
+        "oleanSha256": "72fef865ee28520d5a9ccb49e0ec4264723de8b945e9b3987234e0374ec08213"
       }
     },
     {
       "file": "TheoremOS/Probability/Concentration.lean",
       "upstreamSourceSha256": "67a3444833069538a7de9c07c09926510e88ddc6a50b4dbddeba95078228c189",
       "importRenamedSourceSha256": "7f4b81c456990832101e726c12a45c08688f8d075000327d147caeed75c56c23",
-      "sourceSha256": "7bc2540161cb898e92a1fd4c822dc8f5048d9cc5dcb2086e20ba27a13a4046b1",
+      "sourceSha256": "678bdfd86dacaee25d3cdebaa26c2b608caec7ac296e99fec9f92c1a644260c5",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "bd8ffbbbc076a90097310af0248bc4e86b7afbac6d3d3170f3e7920e0ecd17e8"
-      }
+        "oleanSha256": "8e48ed94fe61256a84835005e85dc3da5be34480684b269706750b996128269b"
+      },
+      "lean4330SourceSha256": "7bc2540161cb898e92a1fd4c822dc8f5048d9cc5dcb2086e20ba27a13a4046b1"
     },
     {
       "file": "TheoremOS/InformationTheory/Divergence.lean",
@@ -119,32 +123,34 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "2f1b002c828e104e4367791c519f5832048b5825c344a9b575def4ef51d49ea1"
+        "oleanSha256": "34a5a5f4183b63f8907ac9696eade3cf767d0626fda9f29bfde1b0fce306ced6"
       }
     },
     {
       "file": "TheoremOS/Probability/LocalLemma.lean",
       "upstreamSourceSha256": "3b411fad6d2db4b8fe26b7c6958cdc198918f04f4429da74acddcc5cfeb19633",
       "importRenamedSourceSha256": "50c6809fcf8d04d37f724b2880ff81a6deef29fbb4773489c9581c711d39e28a",
-      "sourceSha256": "db500be9d975635235705897769f341628251a3068b3248233b3fde9aab00e89",
+      "sourceSha256": "84818e31a40601ac1ae1d4d55ddcda830592d1fb26ced8597469cff21c076693",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "b85d15dd65e28b4120de75ed1b2b86209952579a9a77dc26e7ee4e797a7ea725"
-      }
+        "oleanSha256": "d71551df5d484060cf1be7bde6e33c1abb4687477357fedcdc619014e298981a"
+      },
+      "lean4330SourceSha256": "db500be9d975635235705897769f341628251a3068b3248233b3fde9aab00e89"
     },
     {
       "file": "TheoremOS/Probability/SphereLaw.lean",
       "upstreamSourceSha256": "8da2473c0e75d137696cdff9115e38b658402ba3bd7ba03d5521d1344e86cc0c",
       "importRenamedSourceSha256": "8da2473c0e75d137696cdff9115e38b658402ba3bd7ba03d5521d1344e86cc0c",
-      "sourceSha256": "3c569900ec867ad38d4f388aca9b648c3bfd18710a1280d506699e3659acce4a",
+      "sourceSha256": "7fcb2106df3b3f83d86378b89ed8c16827ce6bb63116dcf2dabec210fc212002",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "063849d2be5c20f74e3214b570f35ab7931144b5879025d383bda05af5af5ef6"
-      }
+        "oleanSha256": "f85e791fbf9bcc4af13fbb110c542788778d8c0fbb1b48162b4234ac3bbdc2c7"
+      },
+      "lean4330SourceSha256": "3c569900ec867ad38d4f388aca9b648c3bfd18710a1280d506699e3659acce4a"
     },
     {
       "file": "TheoremOS/Probability/GaussianIBP.lean",
@@ -155,23 +161,126 @@
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "fc141cd517312cca80d05b3b641f7ee541e68e26ff7cec8fa1fbd2d93d3feebe"
+        "oleanSha256": "3509989ebbf8fafc0594279f0b45e6d8614f9b28519ba96d11e9a9f272aafb8d"
       }
     },
     {
       "file": "TheoremOS/Probability/TreeReconstruction.lean",
       "upstreamSourceSha256": "cf91591ad7ab77463ba4c64dee04529a87e730716380bc87a569359d2485f54e",
       "importRenamedSourceSha256": "cf91591ad7ab77463ba4c64dee04529a87e730716380bc87a569359d2485f54e",
-      "sourceSha256": "68ac1bf40522a747f5905b2ffa7ed7de2d9ae19d3415abdcf0d92ea43552beba",
+      "sourceSha256": "103343fde66aa18239f8cb7bf48a36e281d62b049d708605b01a696edba76d77",
       "proofAdapted": true,
       "declarationInterfacesPreserved": true,
       "compilation": {
         "status": "compiled",
-        "oleanSha256": "c528cfc79864aba99c4a5c7b6e04a01fe1f33863dc1e8ef8274e5db8eea0391a"
-      }
+        "oleanSha256": "327253b53ad4315d8a6a9c1a7dd2b3d3c2bec31f277f0422d44afd3c58a91f51"
+      },
+      "lean4330SourceSha256": "68ac1bf40522a747f5905b2ffa7ed7de2d9ae19d3415abdcf0d92ea43552beba"
     }
   ],
-  "compatibilityPatch": "lean4.33.0.patch",
+  "compatibilityPatches": [
+    "lean4.33.0.patch",
+    "lean4.36.0.patch"
+  ],
+  "environmentUpgrade": {
+    "date": "2026-11-29",
+    "patch": "lean4.36.0.patch",
+    "appliedTo": {
+      "id": "theorem-os/core",
+      "revision": "2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.33.0-r4",
+      "catalogDigest": "615d45c2236296bb3e3bb7f22b0516022f7fb2d02f3444a55898a7250c728e6f",
+      "environmentDigest": "c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db"
+    },
+    "from": {
+      "toolchain": "leanprover/lean4:v4.33.0",
+      "mathlibRevision": "db584cd6d46c92f209a44c0f1c829460d327499d",
+      "environmentDigest": "c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db"
+    },
+    "declarationInterfacesPreserved": true,
+    "modules": [
+      {
+        "file": "Submission/Library/TheoremOS/Analysis/FiniteInequalities.lean",
+        "r4SourceSha256": "a179021dbf37cc89a206cf2a09d18104d7113168a7045ff5ee840b5f46b498df",
+        "sourceSha256": "609d75ccb80963224bbdbdfb4f439784e698a81bc960ef68b82ef0b16c895ab2",
+        "origin": "run"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Combinatorics/GraphIndependence.lean",
+        "r4SourceSha256": "8fe8bb8b33dd9da1441c8aa2b7eb6b414295f3aff14b0777b6e0ce06ab7bcad7",
+        "sourceSha256": "a0bb9deccd78d4abd25fd10a5cffabea6ecf8a0a316e985f92fae96a8d6e207d",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/LinearAlgebra/NumericalRange.lean",
+        "r4SourceSha256": "b8ec1a3f74d2d6602c8800b85dcdbba64816597bbc50e6f12417b3fd0c123f9a",
+        "sourceSha256": "05a2cca885a45cd4d2b2b8d36bf1f9897f0f329774c0b25d83da62dab2266e8f",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/LinearAlgebra/Pauli.lean",
+        "r4SourceSha256": "ed6621adf73595592cae28590f633f3066371e2e2166ce06b923d67b6750249d",
+        "sourceSha256": "131b01c32b9a6e13243c3cd34a6b3b75f8354d5121268341c0608a4205439c83",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/LinearAlgebra/PiTensor.lean",
+        "r4SourceSha256": "22c52b5262712c46c1a5ec9dae24ede60be864b9d1f682cd817eb4fa9e1b3859",
+        "sourceSha256": "a9d6ca5e9e51275948eb54c27df1781e11421b55fb95f9f2a706dc460b901f01",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Probability/BiasedProduct.lean",
+        "r4SourceSha256": "a8739fbeb0615c8fcd1f6aef183bf15b2b9eb7f151789a3608e0b6d30f957278",
+        "sourceSha256": "9dd1d05fd7640b7eb93176f0fe8d0d7959f3db24252acb964441dfb215475934",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Probability/Concentration.lean",
+        "r4SourceSha256": "7bc2540161cb898e92a1fd4c822dc8f5048d9cc5dcb2086e20ba27a13a4046b1",
+        "sourceSha256": "678bdfd86dacaee25d3cdebaa26c2b608caec7ac296e99fec9f92c1a644260c5",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Probability/LocalLemma.lean",
+        "r4SourceSha256": "db500be9d975635235705897769f341628251a3068b3248233b3fde9aab00e89",
+        "sourceSha256": "84818e31a40601ac1ae1d4d55ddcda830592d1fb26ced8597469cff21c076693",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Probability/SphereLaw.lean",
+        "r4SourceSha256": "3c569900ec867ad38d4f388aca9b648c3bfd18710a1280d506699e3659acce4a",
+        "sourceSha256": "7fcb2106df3b3f83d86378b89ed8c16827ce6bb63116dcf2dabec210fc212002",
+        "origin": "upstream"
+      },
+      {
+        "file": "Submission/Library/TheoremOS/Probability/TreeReconstruction.lean",
+        "r4SourceSha256": "68ac1bf40522a747f5905b2ffa7ed7de2d9ae19d3415abdcf0d92ea43552beba",
+        "sourceSha256": "103343fde66aa18239f8cb7bf48a36e281d62b049d708605b01a696edba76d77",
+        "origin": "upstream",
+        "definitionBodiesChanged": [
+          {
+            "name": "TheoremOS.Probability.pmfMixture",
+            "reason": "Mathlib fc4f59e turned PMF.uniformOfFintype into a deprecated alias of a Measure; the uniform PMF is now written with PMF.ofFintype. The type is unchanged and pmfMixture_apply still states the same values."
+          }
+        ]
+      },
+      {
+        "file": "Submission/Library/TheoremOS/RepresentationTheory/GroupFourier.lean",
+        "r4SourceSha256": "1c7941dad0d9e6c4a998b9bca99057d78a18a2b093364df4c401f1656e6a1ea7",
+        "sourceSha256": "844c91bdc1b46e8745b5863a1cd07eddcaedac6971ad85f5d57911b36bad7d30",
+        "origin": "upstream"
+      }
+    ],
+    "axiomCheck": {
+      "entries": 1964,
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorryAxAbsent": true
+    }
+  },
   "excluded": [],
   "authoredModules": "authoring.json"
 }

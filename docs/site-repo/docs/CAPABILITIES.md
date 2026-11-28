@@ -8,7 +8,7 @@ The tables below list what is available today in the browser workspace (research
 
 ## Browser workspace capabilities (research preview)
 
-The web workspace (`https://app.theoremos.top`) is built for self-contained mathematical propositions with explicit assumptions and conclusions, as well as single-file Lean tasks expressible in the unified TheoremOS mathematics environment: Lean 4.33.0, Mathlib and 53 TheoremOS library modules. Frozen tasks and historical evidence retain their original environment.
+The web workspace (`https://app.theoremos.top`) is built for self-contained mathematical propositions with explicit assumptions and conclusions, as well as single-file Lean tasks expressible in the unified TheoremOS mathematics environment: Lean 4.36.0, Mathlib and 53 TheoremOS library modules. Frozen tasks and historical evidence retain their original environment.
 
 | Area | Entry point | Behavior and current boundaries |
 | :--- | :--- | :--- |

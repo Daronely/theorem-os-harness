@@ -1,0 +1,245 @@
+--- a/Submission/Library/TheoremOS/Analysis/FiniteInequalities.lean
++++ b/Submission/Library/TheoremOS/Analysis/FiniteInequalities.lean
+@@ -237,7 +237,7 @@
+     (hx : ∀ i ∈ s, -1 ≤ x i) :
+     (∏ i ∈ s, (1 + x i)) ≤ Real.exp (∑ i ∈ s, x i) := by
+   rw [Real.exp_sum]
+-  exact prod_le_prod (fun i hi => by linarith [hx i hi])
++  exact prod_le_prod₀ (fun i hi => by linarith [hx i hi])
+     (fun i _ => by simpa [add_comm] using Real.add_one_le_exp (x i))
+ 
+ /-- The finite-product version of `1 + a + b ≤ (1 + a)(1 + b)` for nonnegative inputs. -/
+--- a/Submission/Library/TheoremOS/Combinatorics/GraphIndependence.lean
++++ b/Submission/Library/TheoremOS/Combinatorics/GraphIndependence.lean
+@@ -122,7 +122,7 @@
+   have hvI : v ∉ I := fun h => (mem_filter.1 (hIS h)).2 (Or.inl rfl)
+   refine ⟨insert v I, insert_subset hvS (hIS.trans (filter_subset _ _)), ?_, ?_⟩
+   · rw [coe_insert]
+-    refine hI.insert_of_notMem (by simpa using hvI) fun b hb => ?_
++    refine hI.insert_of_notMem fun b hb => ?_
+     have hb' := (mem_filter.1 (hIS hb)).2
+     exact ⟨fun h => hb' (Or.inr h), fun h => hb' (Or.inr h.symm)⟩
+   have hcardN : #{w ∈ S | w = v ∨ G.Adj v w} = #{w ∈ S | G.Adj v w} + 1 := by
+--- a/Submission/Library/TheoremOS/LinearAlgebra/NumericalRange.lean
++++ b/Submission/Library/TheoremOS/LinearAlgebra/NumericalRange.lean
+@@ -89,15 +89,11 @@
+ /-- Eigenvalues lie in the numerical range. -/
+ theorem mem_numericalRange_of_eigenvector {T : E →L[ℂ] E} {μ : ℂ} {x : E} (hx : x ≠ 0)
+     (hTx : T x = μ • x) : μ ∈ numericalRange T := by
+-  have hn : ((‖x‖ ^ 2 : ℝ) : ℂ) ≠ 0 := by
+-    have := norm_ne_zero_iff.mpr hx
+-    exact_mod_cast pow_ne_zero 2 this
+   have h := div_norm_sq_mem_numericalRange T hx
+   have e : ⟪x, T x⟫_ℂ / ((‖x‖ ^ 2 : ℝ) : ℂ) = μ := by
+     rw [hTx, inner_smul_right, inner_self_eq_norm_sq_to_K, ← RCLike.ofReal_eq_complex_ofReal,
+-      ← RCLike.ofReal_pow, mul_div_assoc]
+-    change μ * (((‖x‖ ^ 2 : ℝ) : ℂ) / ((‖x‖ ^ 2 : ℝ) : ℂ)) = μ
+-    rw [div_self hn, mul_one]
++      ← RCLike.ofReal_pow, mul_div_assoc,
++      div_self (RCLike.ofReal_ne_zero.2 (pow_ne_zero 2 (norm_ne_zero_iff.2 hx))), mul_one]
+   rwa [e] at h
+ 
+ theorem mem_numericalRange_of_hasEigenvalue {T : E →L[ℂ] E} {μ : ℂ}
+--- a/Submission/Library/TheoremOS/LinearAlgebra/Pauli.lean
++++ b/Submission/Library/TheoremOS/LinearAlgebra/Pauli.lean
+@@ -48,36 +48,36 @@
+ lemma pauli_apply (a : Fin 4) (i j : Fin 2) :
+     pauli a i j = ![![![1, 0], ![0, 1]], ![![0, 1], ![1, 0]], ![![0, -I], ![I, 0]],
+       ![![1, 0], ![0, -1]]] a i j := by
+-  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, one_apply]
++  fin_cases a <;> fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.one_apply]
+ 
+ /-! ### The multiplication table -/
+ 
+ @[simp] lemma pauliX_mul_self : pauliX * pauliX = 1 := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, mul_apply, Fin.sum_univ_two, one_apply]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
+ 
+ @[simp] lemma pauliY_mul_self : pauliY * pauliY = 1 := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliY, mul_apply, Fin.sum_univ_two, one_apply]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliY, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
+ 
+ @[simp] lemma pauliZ_mul_self : pauliZ * pauliZ = 1 := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliZ, mul_apply, Fin.sum_univ_two, one_apply]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliZ, Matrix.mul_apply, Fin.sum_univ_two, Matrix.one_apply]
+ 
+ lemma pauliX_mul_pauliY : pauliX * pauliY = I • pauliZ := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ lemma pauliY_mul_pauliX : pauliY * pauliX = -I • pauliZ := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ lemma pauliY_mul_pauliZ : pauliY * pauliZ = I • pauliX := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ lemma pauliZ_mul_pauliY : pauliZ * pauliY = -I • pauliX := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ lemma pauliZ_mul_pauliX : pauliZ * pauliX = I • pauliY := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ lemma pauliX_mul_pauliZ : pauliX * pauliZ = -I • pauliY := by
+-  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, mul_apply, Fin.sum_univ_two]
++  ext i j; fin_cases i <;> fin_cases j <;> simp [pauliX, pauliY, pauliZ, Matrix.mul_apply, Fin.sum_univ_two]
+ 
+ @[simp] lemma pauli_mul_self (a : Fin 4) : pauli a * pauli a = 1 := by
+   fin_cases a <;> simp
+@@ -108,13 +108,13 @@
+ theorem trace_pauli_mul_pauli (a b : Fin 4) :
+     (pauli a * pauli b).trace = if a = b then 2 else 0 := by
+   fin_cases a <;> fin_cases b <;>
+-    simp [pauliX, pauliY, pauliZ, Matrix.trace, Fin.sum_univ_two, one_apply] <;> norm_num
++    simp [pauliX, pauliY, pauliZ, Matrix.trace, Fin.sum_univ_two, Matrix.one_apply] <;> norm_num
+ 
+ /-- The completeness relation `∑ a, (σ_a)_ij (σ_a)_kl = 2 δ_il δ_jk`. -/
+ theorem sum_pauli_apply_mul (i j k l : Fin 2) :
+     ∑ a, pauli a i j * pauli a k l = if i = l ∧ j = k then 2 else 0 := by
+   fin_cases i <;> fin_cases j <;> fin_cases k <;> fin_cases l <;>
+-    simp [Fin.sum_univ_four, pauliX, pauliY, pauliZ, one_apply] <;> norm_num
++    simp [Fin.sum_univ_four, pauliX, pauliY, pauliZ, Matrix.one_apply] <;> norm_num
+ 
+ /-! ### Expansion in a complete family -/
+ 
+@@ -125,7 +125,7 @@
+     (hB : ∀ i j k l, ∑ a, B a i j * B a k l = if i = l ∧ j = k then c else 0)
+     (A : Matrix n n K) : A = c⁻¹ • ∑ a, (B a * A).trace • B a := by
+   ext x y
+-  simp only [Matrix.smul_apply, Matrix.sum_apply, Matrix.trace, Matrix.diag, mul_apply, smul_eq_mul]
++  simp only [Matrix.smul_apply, Matrix.sum_apply, Matrix.trace, Matrix.diag, Matrix.mul_apply, smul_eq_mul]
+   have key : ∑ a, (∑ k, ∑ l, B a k l * A l k) * B a x y = c * A x y := by
+     calc ∑ a, (∑ k, ∑ l, B a k l * A l k) * B a x y
+         = ∑ k, ∑ l, A l k * ∑ a, B a k l * B a x y := by
+--- a/Submission/Library/TheoremOS/LinearAlgebra/PiTensor.lean
++++ b/Submission/Library/TheoremOS/LinearAlgebra/PiTensor.lean
+@@ -61,14 +61,14 @@
+ theorem piTensor_mul [DecidableEq ι] [Fintype n] (a : ι → Matrix m n R) (b : ι → Matrix n p R) :
+     piTensor a * piTensor b = piTensor fun i => a i * b i := by
+   ext x z
+-  simp only [mul_apply, piTensor_apply]
++  simp only [Matrix.mul_apply, piTensor_apply]
+   rw [Fintype.prod_sum]
+   simp [Finset.prod_mul_distrib]
+ 
+ theorem piTensor_one [DecidableEq ι] [DecidableEq m] :
+     piTensor (fun _ : ι => (1 : Matrix m m R)) = 1 := by
+   ext x y
+-  simp only [piTensor_apply, one_apply]
++  simp only [piTensor_apply, Matrix.one_apply]
+   rw [Fintype.prod_boole]
+   by_cases h : x = y
+   · simp [h]
+@@ -178,7 +178,7 @@
+   rw [siteOp, piTensor_apply, ← Finset.mul_prod_erase _ _ (Finset.mem_univ q)]
+   simp only [↓reduceIte]
+   congr 1
+-  rw [Finset.prod_congr rfl fun i hi => by rw [if_neg (Finset.ne_of_mem_erase hi), one_apply],
++  rw [Finset.prod_congr rfl fun i hi => by rw [if_neg (Finset.ne_of_mem_erase hi), Matrix.one_apply],
+     Finset.prod_boole]
+   simp
+ 
+@@ -240,7 +240,7 @@
+ 
+ @[simp] lemma permOp_one : (permOp 1 : Matrix m m R) = 1 := by
+   ext x y
+-  by_cases h : x = y <;> simp [one_apply, h]
++  by_cases h : x = y <;> simp [Matrix.one_apply, h]
+ 
+ /-- For an involution `f` of basis words, `fun x y => if x = f y then 1 else 0` is `permOp`. -/
+ lemma permOp_toPerm {f : m → m} (hf : Function.Involutive f) :
+@@ -251,7 +251,7 @@
+ theorem permOp_mul (σ τ : Equiv.Perm m) :
+     (permOp σ * permOp τ : Matrix m m R) = permOp (σ * τ) := by
+   ext x z
+-  simp only [mul_apply, permOp_apply, ite_mul, one_mul, zero_mul, Equiv.Perm.mul_apply]
++  simp only [Matrix.mul_apply, permOp_apply, ite_mul, one_mul, zero_mul, Equiv.Perm.mul_apply]
+   rw [Finset.sum_eq_single (τ z)]
+   · by_cases h : x = σ (τ z) <;> simp [h]
+   · intro y _ hy
+--- a/Submission/Library/TheoremOS/Probability/BiasedProduct.lean
++++ b/Submission/Library/TheoremOS/Probability/BiasedProduct.lean
+@@ -177,7 +177,7 @@
+     biasedMass p s * biasedMass q t ≤ biasedMass p (s ∩ t) * biasedMass q (s ∪ t) := by
+   unfold biasedMass
+   rw [← Finset.prod_mul_distrib, ← Finset.prod_mul_distrib]
+-  refine Finset.prod_le_prod (fun x _ => by split_ifs <;> nlinarith) fun x _ => ?_
++  refine Finset.prod_le_prod₀ (fun x _ => by split_ifs <;> nlinarith) fun x _ => ?_
+   by_cases hs : x ∈ s <;> by_cases ht : x ∈ t <;> simp [hs, ht]
+   all_goals nlinarith
+ 
+--- a/Submission/Library/TheoremOS/Probability/Concentration.lean
++++ b/Submission/Library/TheoremOS/Probability/Concentration.lean
+@@ -120,7 +120,7 @@
+   rw [sum_biasedMass_mul_prod_mul_prod]
+   calc ∏ x, (p * exp (t * d x * (1 - p)) + (1 - p) * exp (-(t * d x * p)))
+       ≤ ∏ x, exp ((t * d x) ^ 2 / 8) :=
+-        Finset.prod_le_prod (fun x _ => add_nonneg (mul_nonneg hp₀ (exp_pos _).le)
++        Finset.prod_le_prod₀ (fun x _ => add_nonneg (mul_nonneg hp₀ (exp_pos _).le)
+           (mul_nonneg (by linarith) (exp_pos _).le)) fun x _ => bernoulli_exp_le hp₀ hp₁ _
+     _ = exp ((∑ x, d x ^ 2) / 4 * t ^ 2 / 2) := by
+         rw [← exp_sum]
+--- a/Submission/Library/TheoremOS/Probability/LocalLemma.lean
++++ b/Submission/Library/TheoremOS/Probability/LocalLemma.lean
+@@ -124,7 +124,7 @@
+     rw [← Finset.prod_sdiff (Finset.inter_subset_right (s₁ := T))]
+     exact mul_le_of_le_one_left
+       (Finset.prod_nonneg fun j _ => sub_nonneg.2 (hx1 j))
+-      (Finset.prod_le_one (fun j _ => sub_nonneg.2 (hx1 j))
++      (Finset.prod_le_one₀ (fun j _ => sub_nonneg.2 (hx1 j))
+         fun j _ => sub_le_self _ (hx0 j))
+   have hU : Disjoint (T \ N i) (N i) := Finset.sdiff_disjoint
+   have hiU : i ∉ T \ N i := fun h => hiT (Finset.mem_sdiff.1 h).1
+--- a/Submission/Library/TheoremOS/Probability/SphereLaw.lean
++++ b/Submission/Library/TheoremOS/Probability/SphereLaw.lean
+@@ -132,7 +132,7 @@
+ 
+ instance isProbabilityMeasure_ambientSphereLaw [Nontrivial E] :
+     IsProbabilityMeasure (ambientSphereLaw E) := by
+-  exact Measure.isProbabilityMeasure_map measurable_subtype_coe.aemeasurable
++  unfold ambientSphereLaw; infer_instance
+ 
+ lemma ambientSphereLaw_apply {s : Set E} (hs : MeasurableSet s) :
+     ambientSphereLaw E s = sphereLaw E ((↑) ⁻¹' s) :=
+--- a/Submission/Library/TheoremOS/Probability/TreeReconstruction.lean
++++ b/Submission/Library/TheoremOS/Probability/TreeReconstruction.lean
+@@ -197,11 +197,14 @@
+ variable {ι α β : Type*} [Fintype ι] [Nonempty ι]
+ 
+ /-- The law of the observation when the root state is uniform on `ι`. -/
+-def pmfMixture (law : ι → PMF α) : PMF α := (PMF.uniformOfFintype ι).bind law
++def pmfMixture (law : ι → PMF α) : PMF α :=
++  (PMF.ofFintype (fun _ : ι => (Fintype.card ι : ℝ≥0∞)⁻¹) (by
++    rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
++    exact ENNReal.mul_inv_cancel (by simp [Fintype.card_ne_zero]) (by simp))).bind law
+ 
+ theorem pmfMixture_apply (law : ι → PMF α) (a : α) :
+     pmfMixture law a = (Fintype.card ι : ℝ≥0∞)⁻¹ * ∑ i, law i a := by
+-  simp [pmfMixture, PMF.bind_apply, PMF.uniformOfFintype_apply, tsum_fintype, Finset.mul_sum]
++  simp [pmfMixture, PMF.bind_apply, PMF.ofFintype_apply, tsum_fintype, Finset.mul_sum]
+ 
+ theorem toReal_pmfMixture_apply (law : ι → PMF α) (a : α) :
+     (pmfMixture law a).toReal = (∑ i, (law i a).toReal) / Fintype.card ι := by
+@@ -212,7 +215,7 @@
+ /-- Any PMF on `ι` with all weights `(card ι)⁻¹` mixes to `pmfMixture`. -/
+ theorem bind_eq_pmfMixture (μ : PMF ι) (hμ : ∀ i, μ i = (Fintype.card ι : ℝ≥0∞)⁻¹)
+     (law : ι → PMF α) : μ.bind law = pmfMixture law := by
+-  congr 1; exact PMF.ext fun i => by rw [hμ, PMF.uniformOfFintype_apply]
++  congr 1; exact PMF.ext fun i => by rw [hμ, PMF.ofFintype_apply]
+ 
+ theorem pmfMixture_eq_zero_iff (law : ι → PMF α) (a : α) :
+     pmfMixture law a = 0 ↔ ∀ i, law i a = 0 := by
+--- a/Submission/Library/TheoremOS/RepresentationTheory/GroupFourier.lean
++++ b/Submission/Library/TheoremOS/RepresentationTheory/GroupFourier.lean
+@@ -698,8 +698,6 @@
+     LinearMap.adjoint (groupAverage ρ) = groupAverage ρ := by
+   rw [← groupFourier_uniform, adjoint_groupFourier hρ]
+   congr 1
+-  funext g
+-  simp [uniform]
+ 
+ /-- `sampleOperator`-style averages `|Ω|⁻¹ ∑_ω ρ (P ω)` as continuous linear maps. -/
+ theorem toContinuousLinearMap_groupFourier_pushLaw {Ω : Type*} [Fintype Ω] (P : Ω → G) :

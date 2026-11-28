@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
 import { canonicalMathJson, mathDigest, readMathText, syncMathDirectory, writeMathFrozen, writeMathJsonDurable } from './mathRuntimeIo';
 import { assertMathCanonicalPath } from './paths';
-import { getLeanTaskEnvironment } from './leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment, type LeanTaskEnvironmentConfig } from './leanTaskEnvironment';
 import { bootstrapLeanTask, readLeanTaskReceipt } from './leanTask';
 import { libraryPackDigest, parseLibraryPack, type LibraryPack } from './libraryPacks';
 import { eraseFormalizationProofs, formalizationTargets } from './formalizationSource';
@@ -182,18 +182,25 @@ export const formalizationDigest = (value: unknown): string => mathDigest(canoni
 export const formalizationInputDigest = (request: FormalizationRequest, candidate: FormalizationCandidate): string =>
   formalizationDigest({ requestDigest: formalizationDigest(request), candidate });
 
+/** The environment a saved request recorded. Only new requests and resumed runs require the current pins. */
+function requestEnvironment(request: Pick<FormalizationRequest, 'environment' | 'environmentDigest'>): LeanTaskEnvironmentConfig {
+  const environment = recordedLeanTaskEnvironment(request.environment, request.environmentDigest);
+  if (!environment) throw new Error('formalization_request_environment_unknown');
+  return environment;
+}
+
 /** Only the source, host observation and blind translation cross the shared semantic review seam. */
 export function formalizationReviewInput(request: FormalizationRequest, candidate: FormalizationCandidate,
   snapshot: z.infer<typeof formalizationSnapshotSchema>, translation: FormalizationTranslation,
   reviewer: { reviewerId?: string; planDigest?: string } = {}): StructuredReviewInput {
   const inputDigest = formalizationInputDigest(request, candidate), caseId = 'case_' + inputDigest;
-  const environment = getLeanTaskEnvironment(request.environment);
+  const environment = requestEnvironment(request);
   return { schema: 'theorem-os.formalization-review-input.v2', role: 'recheck', caseId, baseInputDigest: inputDigest,
     original: request.statement, header: '', candidate: candidate.source,
     observation: { schema: 'theorem-os.formalization-review-observation.v2', caseId, inputDigest,
       sourceSha256: snapshot.sourceSha256,
       environment: resolveReviewEnvironment({ sourceToolchain: environment.toolchain,
-        ...(environment.mathlibRevision ? { sourceMathlibRevision: environment.mathlibRevision } : {}) }, request.environment),
+        ...(environment.mathlibRevision ? { sourceMathlibRevision: environment.mathlibRevision } : {}) }, request.environment, environment),
       status: 'elaborated', snapshot: snapshot as ReviewStatementSnapshot,
       snapshotDigest: formalizationDigest(snapshot), diagnostics: '' },
     translation, ...reviewer, ...(request.fidelityPolicy ? { fidelityPolicy: request.fidelityPolicy } : {}) };
@@ -328,7 +335,7 @@ function assertRequestWorkflow(request: FormalizationRequest): void {
   if (request.retrieval && (request.schema !== 'theorem-os.formalization-request.v3' || !request.workflow || request.environment !== 'mathlib'))
     throw new Error('formalization_retrieval_requires_planned_mathlib_v3');
   if (request.retrieval) {
-    const environment = getLeanTaskEnvironment(request.environment);
+    const environment = requestEnvironment(request);
     if (request.retrieval.environmentDigest !== request.environmentDigest || request.retrieval.toolchain !== environment.toolchain ||
         request.retrieval.mathlibRevision !== environment.mathlibRevision)
       throw new Error('formalization_retrieval_environment_mismatch');
@@ -389,7 +396,7 @@ export function assertFormalizationEvidence(evidence: FormalizationEvidence): vo
       new Set(e.sessions.map(item => item.threadId)).size !== 3 ||
       e.sessions.some(item => item.model !== r.model || item.effort !== r.effort) ||
       e.generation.input.problemId !== r.problemId || e.generation.input.statement !== r.statement ||
-      e.generation.input.environment !== r.environment || e.generation.input.toolchain !== getLeanTaskEnvironment(r.environment).toolchain ||
+      e.generation.input.environment !== r.environment || e.generation.input.toolchain !== requestEnvironment(r).toolchain ||
       e.generation.input.round !== e.round || e.sessions[0]!.inputDigest !== formalizationDigest(e.generation.input) ||
       e.sessions[0]!.outputDigest !== formalizationDigest(e.generation.output) ||
       canonicalMathJson({ ...e.generation.output, source: eraseFormalizationProofs(e.generation.output.source) }) !== canonicalMathJson(e.candidate) ||
@@ -405,7 +412,7 @@ export function assertFormalizationEvidence(evidence: FormalizationEvidence): vo
 function assertDirectEvidence(e: DirectFormalizationEvidence): void {
   const r = e.request, generation = e.generation, input = generation.input, session = e.sessions[0]!;
   if (input.problemId !== r.problemId || input.statement !== r.statement || input.environment !== r.environment ||
-      input.toolchain !== getLeanTaskEnvironment(r.environment).toolchain || input.round !== e.round ||
+      input.toolchain !== requestEnvironment(r).toolchain || input.round !== e.round ||
       input.plan !== undefined || input.planDigest !== undefined || input.retrieval !== undefined || input.exemplars !== undefined ||
       canonicalMathJson({ ...generation.output, source: eraseFormalizationProofs(generation.output.source) }) !== canonicalMathJson(e.candidate) ||
       eraseFormalizationProofs(e.candidate.source) !== e.candidate.source || session.role !== 'generate' ||
@@ -443,7 +450,7 @@ function assertWorkflowEvidence(e: ReviewedFormalizationEvidence): void {
   const configs = [w.planner, author, w.backtranslator, ...w.reviewers];
   if (observed.plan.digest !== formalizationDigest(observed.plan.output) ||
       planInput.problemId !== r.problemId || planInput.statement !== r.statement || planInput.environment !== r.environment ||
-      planInput.toolchain !== getLeanTaskEnvironment(r.environment).toolchain || planInput.round !== e.round ||
+      planInput.toolchain !== requestEnvironment(r).toolchain || planInput.round !== e.round ||
       w.maxPlanningRounds > 0 && planInput.planningRound > w.maxPlanningRounds ||
       e.generation.input.problemId !== r.problemId || e.generation.input.statement !== r.statement ||
       e.generation.input.environment !== r.environment || e.generation.input.toolchain !== planInput.toolchain ||
@@ -475,7 +482,8 @@ function assertWorkflowEvidence(e: ReviewedFormalizationEvidence): void {
       if (!('fidelity' in review) || !review.fidelity || !correspondence) return fail();
       const libraryPack = assertFormalizationLibraryPack(r.library, [e.candidate.source, review.fidelity.sourceContract!.source],
         'libraryPack' in correspondence ? correspondence.libraryPack : undefined);
-      assertFormalizationReferenceResult(fidelityReferenceInput(e.snapshot as ReviewStatementSnapshot, review.fidelity, libraryPack), correspondence);
+      assertFormalizationReferenceResult(fidelityReferenceInput(e.snapshot as ReviewStatementSnapshot, review.fidelity, libraryPack),
+        correspondence, r.environmentDigest);
       if (correspondence.status !== 'established') return fail();
     } else if (correspondence) return fail();
   }
@@ -484,7 +492,7 @@ function assertWorkflowEvidence(e: ReviewedFormalizationEvidence): void {
     const libraryPack = assertFormalizationLibraryPack(r.library, [e.candidate.source, w.reference.source],
       'libraryPack' in observed.reference ? observed.reference.libraryPack : undefined);
     assertFormalizationReferenceResult({ candidateSource: e.candidate.source, referenceSource: w.reference.source,
-      environment: r.environment, pairs: w.reference.pairs, ...(libraryPack ? { libraryPack } : {}) }, observed.reference);
+      environment: r.environment, pairs: w.reference.pairs, ...(libraryPack ? { libraryPack } : {}) }, observed.reference, r.environmentDigest);
     if (observed.reference.status !== 'established') return fail();
   }
 }
@@ -493,7 +501,7 @@ export function assertFormalizationCompiledCandidate(value: FormalizationCompile
   const e = formalizationCompiledCandidateSchema.parse(value), r = e.request;
   assertRequestWorkflow(r);
   if (e.requestDigest !== formalizationDigest(r) || r.statementSha256 !== mathDigest(r.statement) ||
-      r.environmentDigest !== getLeanTaskEnvironment(r.environment).dependencyDigest ||
+      !recordedLeanTaskEnvironment(r.environment, r.environmentDigest) ||
       e.inputDigest !== formalizationInputDigest(r, e.candidate) || r.maxRounds > 0 && e.round > r.maxRounds)
     throw new Error('formalization_evidence_input_mismatch');
   if (hasStructureContext(r.contextProtocol) && e.snapshot.targets.some(item => !item.context.structures))
@@ -514,7 +522,7 @@ export function assertFormalizationCompiledCandidate(value: FormalizationCompile
 
 function assertCompilationEvidence(e: FormalizationCompiledCandidate): void {
   const diagnostics = e.compilation.diagnostics, latest = diagnostics.latest as Record<string, unknown> | undefined;
-  const config = getLeanTaskEnvironment(e.request.environment);
+  const config = requestEnvironment(e.request);
   const query = 'import Lean\nimport Formalization\n' + leanStatementContextCommands(
     e.targets.map(item => ({ id: item.name, name: item.name })), [{ module: 'Formalization', file: 'Formalization.lean' }],
     '.lake/formalization-context.json', e.request.schema === 'theorem-os.formalization-request.v3' ?

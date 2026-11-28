@@ -105,7 +105,7 @@ catalog flow remains supported.
 Production Web enablement requires a separate migration. `formalizationSeed.ts`
 currently chooses a raw pack, which the configured bootstrap rejects with
 `library_host_sources_conflict`. Web offers `standard` and `mathlib` environments
-with the existing Lean 4.33 default; a Lean 4.34.1 host release needs a compatible
+with the existing Lean 4.36 default; a host release built for another Lean version needs a compatible
 bootstrap environment. The image preparation script also publishes the complete
 catalog and source objects under agent-readable `/opt/theoremos-library`.
 Deployment must isolate these files from restricted agents; disabling the catalog

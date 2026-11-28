@@ -77,7 +77,7 @@ const capabilities: WebFormalizationCapabilities = {
 const session: WebSession = {
   draftOwner: 'formalization-progress-ui-fixture', csrfToken: 'ui-fixture-csrf', auth: 'none', providers: [provider],
   environments: [{ id: 'mathlib', name: 'Mathlib · UI fixture', description: 'UI fixture; no Lean execution',
-    toolchain: 'leanprover/lean4:v4.33.0' }], templates: [],
+    toolchain: 'leanprover/lean4:v4.36.0' }], templates: [],
   defaults: { model, effort: 'max', maxTurns: 0, maxRunSeconds: 0, workers: 1, coordination: 'cooperative', environment: 'mathlib' },
   limits: webLimits, runtime: { ready: true, message: 'UI fixture only; no model or Lean execution' },
   runs: { runs: [], version: 'ui-fixture' },
@@ -98,7 +98,7 @@ function background(status: WebFormalizationBackgroundReview['status'], updatedA
 }
 function report(review: WebFormalizationBackgroundReview, updatedAt: string): WebFormalizationReport {
   return { schema: 'theorem-os.web-formalization-report.v1', problemId: 'galois-ui-fixture', original, statement: source2,
-    environment: 'mathlib', toolchain: 'leanprover/lean4:v4.33.0', mathlibRevision: null, model, effort: 'max', rounds: 2,
+    environment: 'mathlib', toolchain: 'leanprover/lean4:v4.36.0', mathlibRevision: null, model, effort: 'max', rounds: 2,
     targets: [{ name: 'ui_fixture_only', lines: { start: 5, end: 7 } }], correspondences: [], coverage: [], backtranslation: null,
     reviews: [], semanticReview: 'not-performed', evidenceSha256, approvedAt: updatedAt, backgroundReview: review };
 }

@@ -4,14 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // Build-time only: use the worker's installed Lean, never a prebuilt Pantograph binary.
 const sourceCommit = '0ee70917fb93a5421157119362ecde806a4d881b';
 const sourceArchiveSha256 = '86c5f61ac931346378eaf53b76b98c83c7f4d39d477a6be61e8304d209b8eb56';
-const toolchain = process.env.THEOREMOS_PANTOGRAPH_TOOLCHAIN ?? 'leanprover/lean4:v4.33.0';
-if (!['leanprover/lean4:v4.33.0', 'leanprover/lean4:v4.34.1'].includes(toolchain))
+const toolchain = process.env.THEOREMOS_PANTOGRAPH_TOOLCHAIN ?? 'leanprover/lean4:v4.36.0';
+if (!['leanprover/lean4:v4.34.1', 'leanprover/lean4:v4.36.0'].includes(toolchain))
   throw new Error('Unsupported Pantograph build toolchain.');
 const versionNumber = toolchain.split(':v')[1];
+// Lean 4.36 changed InfoTree and kernel declaration APIs; upstream has no release for it yet.
+const sourcePatchesByToolchain: Record<string, string[]> = { 'leanprover/lean4:v4.36.0': ['lean4.36.0.patch'] };
 const sourceUrl = `https://codeload.github.com/stanford-centaur/Pantograph/tar.gz/${sourceCommit}`;
 const output = path.resolve(process.argv[2] || '/opt/theoremos-pantograph');
 if (fs.existsSync(output)) throw new Error('Use a new Pantograph installation directory.');
@@ -50,6 +53,11 @@ try {
   // The upstream commit specifies 4.33.1. Only this isolated build checkout selects the target;
   // problem toolchains and the worker's frozen Mathlib dependency manifest stay intact.
   fs.writeFileSync(path.join(source, 'lean-toolchain'), toolchain + '\n');
+  const sourcePatches = (sourcePatchesByToolchain[toolchain] ?? []).map(name => {
+    const file = fileURLToPath(new URL(`./pantograph/${name}`, import.meta.url));
+    run('git', ['apply', '--whitespace=nowarn', file]);
+    return { file: `scripts/pantograph/${name}`, sha256: sha256(file) };
+  });
   const leanVersion = run('lean', ['--version'], { capture: true });
   if (!leanVersion.startsWith(`Lean (version ${versionNumber},`))
     throw new Error(`Pantograph requires the installed Lean ${versionNumber} toolchain.`);
@@ -85,7 +93,7 @@ try {
   fs.cpSync(path.join(source, '.lake/build/lib/lean'), path.join(output, 'lib/lean'), { recursive: true });
   fs.copyFileSync(path.join(source, 'LICENSE'), path.join(output, 'LICENSE'));
   json(path.join(output, 'provenance.json'), { schema: 'theorem-os.pantograph-build.v1', sourceCommit, sourceUrl,
-    sourceArchiveSha256, upstreamToolchain, toolchain, leanVersion, version,
+    sourceArchiveSha256, upstreamToolchain, toolchain, leanVersion, version, sourcePatches,
     buildCommand: ['lake', '--no-cache', 'build', 'repl'], packages: packages.map(({ name, url, rev }) => ({ name, url, rev })) });
   collect(output);
   json(path.join(output, 'manifest.json'), { schema: 'theorem-os.pantograph-backend.v1', sourceCommit, toolchain,

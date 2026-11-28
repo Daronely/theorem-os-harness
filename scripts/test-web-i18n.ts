@@ -25,7 +25,7 @@ const runner: WebRunner = {
   async formalize() { throw new Error('The language check must not start formalization'); },
   async run(_input, send) {
     send({ type: 'result', result: { status: 'evaluated_passed', proof, report: { turns: 2, solveWallMs: 31_000, usage: { totalTokens: 48_000 },
-      environment: { toolchain: 'leanprover/lean4:v4.33.0', mathlibRevision: 'f'.repeat(40) },
+      environment: { toolchain: 'leanprover/lean4:v4.36.0', mathlibRevision: 'f'.repeat(40) },
       candidateCheck: { passed: true, results: [{ theoremName: 'fixture', status: 'kernel_verified' }] },
       evaluator: { status: 'passed', method: 'host-lean-kernel-all-targets',
         verification: { sourceDigest: 'e'.repeat(64), verification: { results: [{ theoremName: 'fixture', status: 'kernel_verified' }] } } } } } });

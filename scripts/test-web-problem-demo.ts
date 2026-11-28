@@ -76,7 +76,7 @@ config.providers = [{ id: 'sub2api', name: '本地模拟提供商', baseUrl: `ht
 const service = createWebService(config, runner, { sample: null });
 const at = new Date().toISOString();
 const mathematicalExplanation: WebExplanationDocument = { schema: 'theorem-os.web-explanation.v1', target: 'addition', language: 'zh',
-  toolchain: 'leanprover/lean4:v4.33.0', mathlibRevision: null, overview: '这是自然数加法交换律的一个实例。下面逐步对应原题与 Lean 证明。', axioms: [],
+  toolchain: 'leanprover/lean4:v4.36.0', mathlibRevision: null, overview: '这是自然数加法交换律的一个实例。下面逐步对应原题与 Lean 证明。', axioms: [],
   sections: [{ name: 'addition', kind: 'theorem', target: true, title: '自然数与 1 的加法恒等式',
     statement: '对任意 $n\\in\\mathbb N$，证明 $n+1=1+n$。', lines: { start: 1, end: 2 }, signature: { start: 1, end: 1 }, unexplained: [], statementReviews: [],
     steps: [

@@ -120,7 +120,7 @@ theorem sum_biasedMass_mul_exp_le (hp₀ : 0 ≤ p) (hp₁ : p ≤ 1) (d : α �
   rw [sum_biasedMass_mul_prod_mul_prod]
   calc ∏ x, (p * exp (t * d x * (1 - p)) + (1 - p) * exp (-(t * d x * p)))
       ≤ ∏ x, exp ((t * d x) ^ 2 / 8) :=
-        Finset.prod_le_prod (fun x _ => add_nonneg (mul_nonneg hp₀ (exp_pos _).le)
+        Finset.prod_le_prod₀ (fun x _ => add_nonneg (mul_nonneg hp₀ (exp_pos _).le)
           (mul_nonneg (by linarith) (exp_pos _).le)) fun x _ => bernoulli_exp_le hp₀ hp₁ _
     _ = exp ((∑ x, d x ^ 2) / 4 * t ^ 2 / 2) := by
         rw [← exp_sum]

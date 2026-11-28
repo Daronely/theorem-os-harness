@@ -77,7 +77,7 @@ it('retains complete local meaning beyond the library quota only for a frozen v3
   } }]), ['scope'], { boundedLibraryContext: true })).toThrow('math_statement_elaboration_invalid');
 });
 
-const lean = path.join(os.homedir(), '.elan', 'toolchains', 'leanprover--lean4---v4.33.0', 'bin', 'lean');
+const lean = path.join(os.homedir(), '.elan', 'toolchains', 'leanprover--lean4---v4.36.0', 'bin', 'lean');
 it.skipIf(!fs.existsSync(lean))('omits only oversized types per root while preserving ordinary contexts and propagating other Lean errors', async () => {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'statement-bound-')));
   try {
@@ -117,7 +117,7 @@ it.skipIf(!fs.existsSync(lean))('omits only oversized types per root while prese
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 }, 30000);
 
-for (const version of ['4.8.0', '4.33.0']) {
+for (const version of ['4.8.0', '4.33.0', '4.36.0']) {
   const executable = version === '4.8.0' && process.env.THEOREMOS_TEST_LEGACY_ELAN_ROOT
     ? path.join(process.env.THEOREMOS_TEST_LEGACY_ELAN_ROOT, 'bin', 'lean')
     : path.join(os.homedir(), '.elan', 'toolchains', 'leanprover--lean4---v' + version, 'bin', 'lean');

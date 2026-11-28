@@ -5,7 +5,7 @@ import { assertFormalizationCompiledCandidate, assertFormalizationEvidence, form
   type FormalizationCompiledCandidate, type FormalizationEvidence, type FormalizationRequest } from '../../src/math/formalization';
 import { assertFormalizationAuditResult } from '../../src/math/formalizationAudit';
 import { reportedTotalTokens } from '../../src/solver/usageBudget';
-import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest } from '../../src/math/mathRuntimeIo';
 import { LEAN_STATEMENT_CONTEXT_PROTOCOL } from '../../src/math/leanStatementSemantic';
 import { webLimits } from './config';
@@ -40,32 +40,34 @@ const recordPath = (owner: string, id: string) => {
   return [...directory(owner), id];
 };
 
-/** Bound evidence is checked on generation, reading, confirmation and handoff to research. */
-export function verifyWebFormalizationEvidence(value: unknown, formalization: WebFormalization): FormalizationEvidence {
+/** Bound evidence is checked on generation, reading, confirmation and handoff to research.
+ * Saved evidence is read in the environment its request recorded; `current` requires today's pins (new work and handoff). */
+export function verifyWebFormalizationEvidence(value: unknown, formalization: WebFormalization, current = true): FormalizationEvidence {
   const evidence = formalizationEvidenceSchema.parse(value);
   if (Buffer.byteLength(evidence.candidate.source) > webLimits.maxSourceBytes) throw new Error('formalization_source_too_large');
   assertFormalizationEvidence(evidence);
-  verifyWebFormalizationRequest(evidence.request, formalization);
+  verifyWebFormalizationRequest(evidence.request, formalization, current);
   if (evidence.execution !== 'model' || !evidence.modelInvoked ||
       (formalization.reviewMode === 'direct') !== (evidence.schema === 'theorem-os.formalization-evidence.v4'))
     throw new Error('formalization_binding_mismatch');
   return evidence;
 }
-export function verifyWebCompiledCandidate(value: unknown, formalization: WebFormalization): FormalizationCompiledCandidate {
+export function verifyWebCompiledCandidate(value: unknown, formalization: WebFormalization, current = true): FormalizationCompiledCandidate {
   const compiled = formalizationCompiledCandidateSchema.parse(value);
   if (Buffer.byteLength(compiled.candidate.source) > webLimits.maxSourceBytes) throw new Error('formalization_source_too_large');
   assertFormalizationCompiledCandidate(compiled);
-  verifyWebFormalizationRequest(compiled.request, formalization);
+  verifyWebFormalizationRequest(compiled.request, formalization, current);
   return compiled;
 }
-function verifyWebFormalizationRequest(request: FormalizationRequest, formalization: WebFormalization): void {
+function verifyWebFormalizationRequest(request: FormalizationRequest, formalization: WebFormalization, current: boolean): void {
   const workflow = request.workflow;
   const contextProtocol = formalization.contextProtocol ?? 'kernel-v2';
   if (request.schema !== 'theorem-os.formalization-request.v3' || request.contextProtocol !== contextProtocol ||
     !readableContextProtocols.includes(contextProtocol) ||
     request.reviewMode !== formalization.reviewMode || request.problemId !== formalization.id || request.statement !== formalization.original ||
     request.statementSha256 !== mathDigest(formalization.original) || request.environment !== formalization.environment ||
-    request.environmentDigest !== getLeanTaskEnvironment(formalization.environment).dependencyDigest ||
+    (current ? request.environmentDigest !== getLeanTaskEnvironment(formalization.environment).dependencyDigest
+      : !recordedLeanTaskEnvironment(formalization.environment, request.environmentDigest)) ||
     request.model !== formalization.model || request.effort !== formalization.effort ||
     request.execution !== 'model' ||
     request.maxRounds !== (formalization.maxRounds ?? 3) || request.maxRunSeconds !== (formalization.maxRunSeconds ?? 1800) ||
@@ -143,12 +145,19 @@ export class WebFormalizations {
     if (!record || record.owner !== owner) throw new WebStorageError(404, '形式化任务不存在或不属于当前会话。');
     return record;
   }
-  private evidence(record: Record) {
+  /** Reading and confirming accept a recorded older environment; `current` is for handing the evidence to new research. */
+  private evidence(record: Record, current = false) {
     try {
-      const evidence = verifyWebFormalizationEvidence(this.storage.getRecord([...recordPath(record.owner, record.formalization.id), 'evidence.json']), record.formalization);
+      const evidence = verifyWebFormalizationEvidence(this.storage.getRecord([...recordPath(record.owner, record.formalization.id), 'evidence.json']),
+        record.formalization, false);
+      if (current && evidence.request.environmentDigest !== getLeanTaskEnvironment(evidence.request.environment).dependencyDigest)
+        throw new WebStorageError(409, '这份形式化来自旧版 Lean 环境，可以查看，但不能用于新的证明，请重新形式化。');
       if (formalizationDigest(evidence) !== record.evidenceSha256) throw new Error('formalization_evidence_changed');
       return evidence;
-    } catch { throw new WebStorageError(409, '形式化证据无效或已改变，请重新生成。'); }
+    } catch (error) {
+      if (error instanceof WebStorageError) throw error;
+      throw new WebStorageError(409, '形式化证据无效或已改变，请重新生成。');
+    }
   }
   read(owner: string, id: string): WebFormalization {
     const record = this.required(owner, id), value = record.formalization;
@@ -196,7 +205,7 @@ export class WebFormalizations {
   confirmed(owner: string, id: string): { formalization: WebFormalization; evidence: FormalizationEvidence } {
     const record = this.required(owner, id);
     if (record.formalization.status !== 'confirmed') throw new WebStorageError(409, '请先确认原题与 Lean 声明的对应关系。');
-    const evidence = this.evidence(record);
+    const evidence = this.evidence(record, true);
     return { formalization: this.withReport(record), evidence };
   }
   /** Starts or retries research from confirmed frozen evidence; it never calls the formalizer again. */
@@ -207,7 +216,7 @@ export class WebFormalizations {
     if (item.status !== 'confirmed' || item.workflow !== 'solve') throw new WebStorageError(409, '请先完成原题形式化。');
     if (provider.id !== (item.providerId ?? 'sub2api') || record.provider && record.provider.baseUrl !== provider.baseUrl)
       throw new WebStorageError(409, '模型服务地址已改变，请创建新任务。');
-    const evidence = this.evidence(record);
+    const evidence = this.evidence(record, true);
     const input: WorkerFormalizationInput = { id, original: item.original, environment: item.environment, model: item.model,
       effort: item.effort, apiKey, provider, maxRunSeconds: item.maxRunSeconds ?? 1800,
       contextProtocol: evidence.request.contextProtocol,
@@ -334,7 +343,7 @@ export class WebFormalizations {
     const metadata = record.formalization.compiled;
     if (!metadata) return;
     const candidate = verifyWebCompiledCandidate(this.storage.getRecord([
-      ...recordPath(record.owner, record.formalization.id), 'compiled', `${metadata.digest}.json`]), record.formalization);
+      ...recordPath(record.owner, record.formalization.id), 'compiled', `${metadata.digest}.json`]), record.formalization, false);
     if (formalizationCompiledCandidateDigest(candidate) !== metadata.digest || metadata.source !== candidate.candidate.source ||
         metadata.sourceSha256 !== candidate.sourceSha256) throw new Error('formalization_binding_mismatch');
     return candidate;

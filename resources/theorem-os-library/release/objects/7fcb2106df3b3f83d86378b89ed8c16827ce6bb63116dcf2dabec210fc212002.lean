@@ -132,7 +132,7 @@ lemma measurableEmbedding_sphere_val : MeasurableEmbedding ((↑) : sphere (0 : 
 
 instance isProbabilityMeasure_ambientSphereLaw [Nontrivial E] :
     IsProbabilityMeasure (ambientSphereLaw E) := by
-  exact Measure.isProbabilityMeasure_map measurable_subtype_coe.aemeasurable
+  unfold ambientSphereLaw; infer_instance
 
 lemma ambientSphereLaw_apply {s : Set E} (hs : MeasurableSet s) :
     ambientSphereLaw E s = sphereLaw E ((↑) ⁻¹' s) :=

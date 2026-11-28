@@ -197,11 +197,14 @@ section Mixture
 variable {ι α β : Type*} [Fintype ι] [Nonempty ι]
 
 /-- The law of the observation when the root state is uniform on `ι`. -/
-def pmfMixture (law : ι → PMF α) : PMF α := (PMF.uniformOfFintype ι).bind law
+def pmfMixture (law : ι → PMF α) : PMF α :=
+  (PMF.ofFintype (fun _ : ι => (Fintype.card ι : ℝ≥0∞)⁻¹) (by
+    rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
+    exact ENNReal.mul_inv_cancel (by simp [Fintype.card_ne_zero]) (by simp))).bind law
 
 theorem pmfMixture_apply (law : ι → PMF α) (a : α) :
     pmfMixture law a = (Fintype.card ι : ℝ≥0∞)⁻¹ * ∑ i, law i a := by
-  simp [pmfMixture, PMF.bind_apply, PMF.uniformOfFintype_apply, tsum_fintype, Finset.mul_sum]
+  simp [pmfMixture, PMF.bind_apply, PMF.ofFintype_apply, tsum_fintype, Finset.mul_sum]
 
 theorem toReal_pmfMixture_apply (law : ι → PMF α) (a : α) :
     (pmfMixture law a).toReal = (∑ i, (law i a).toReal) / Fintype.card ι := by
@@ -212,7 +215,7 @@ theorem toReal_pmfMixture_apply (law : ι → PMF α) (a : α) :
 /-- Any PMF on `ι` with all weights `(card ι)⁻¹` mixes to `pmfMixture`. -/
 theorem bind_eq_pmfMixture (μ : PMF ι) (hμ : ∀ i, μ i = (Fintype.card ι : ℝ≥0∞)⁻¹)
     (law : ι → PMF α) : μ.bind law = pmfMixture law := by
-  congr 1; exact PMF.ext fun i => by rw [hμ, PMF.uniformOfFintype_apply]
+  congr 1; exact PMF.ext fun i => by rw [hμ, PMF.ofFintype_apply]
 
 theorem pmfMixture_eq_zero_iff (law : ι → PMF α) (a : α) :
     pmfMixture law a = 0 ↔ ∀ i, law i a = 0 := by

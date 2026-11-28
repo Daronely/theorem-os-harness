@@ -1,7 +1,7 @@
 import { formalizationDigest, type FormalizationEvidence } from '../../src/math/formalization';
 import { collapsed, count, identifierChar, lineEnds, offsetSpans, type SourceOffsets } from '../../src/math/informalizationAlignment';
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from '../../src/math/leanSource';
-import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
+import { recordedLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import { maskLeanComments } from '../../src/math/leanSyntax';
 import { webFormalizationAspects, webFormalizationRelationRank, type WebExplanationSpan, type WebFormalizationCorrespondence, type WebFormalizationReport } from './shared';
 
@@ -114,7 +114,10 @@ export function formalizationCorrespondences(evidence: FormalizationEvidence, so
 
 /** The comparison page preserves whether a statement was independently reviewed or only compiled. */
 export function formalizationReport(evidence: FormalizationEvidence): WebFormalizationReport {
-  const statement = lineEnds(evidence.candidate.source), environment = getLeanTaskEnvironment(evidence.request.environment);
+  const statement = lineEnds(evidence.candidate.source);
+  // The report names the Lean and Mathlib the evidence was checked in, not today's pins.
+  const environment = recordedLeanTaskEnvironment(evidence.request.environment, evidence.request.environmentDigest);
+  if (!environment) throw new Error('formalization_request_environment_unknown');
   const masked = maskLeanComments(statement), regions = inspectLeanDeclarationRegions(masked);
   const declarations = inspectScopedLeanDeclarations(masked), original = evidence.request.statement;
   const targets = evidence.targets.map(target => {

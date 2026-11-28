@@ -16,6 +16,8 @@ import { assertFormalizationEvidence, formalizationCompiledCandidate, formalizat
 import { mailsCompletion } from '../apps/web/completionMail';
 import { shareSnapshot } from '../apps/web/share';
 import { mathDigest } from '../src/math/mathRuntimeIo';
+import { recordedLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
+import { formalizationReport } from '../apps/web/formalizationReport';
 import { LEAN_STATEMENT_CONTEXT_PROTOCOL } from '../src/math/leanStatementSemantic';
 
 import { semanticReviewFixture, syntheticElaboration } from './helpers/formalizationFixture';
@@ -776,6 +778,31 @@ describe('online formalization ownership and evidence handoff', () => {
     expect(result.formalization).toMatchObject({ status: 'error', reason });
     for (const hidden of [detail, 'Private diagnostic excerpt.', KEY]) expect(JSON.stringify(result)).not.toContain(hidden);
     expect(runner.runs).toHaveLength(0);
+  });
+
+  it('reads saved Lean 4.33 evidence in its recorded environment but hands only current-environment evidence to research', async () => {
+    const alice = await client(), current = await create(alice), pending = runner.pending.at(-1)!;
+    const recorded = recordedLeanTaskEnvironment(pending.input.environment,
+      '8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2')!;
+    expect(recorded.toolchain).toBe('leanprover/lean4:v4.33.0');
+    const reviewedInput = { ...pending.input, reviewMode: undefined }, reviewedRecord = { ...current, reviewMode: undefined };
+    for (const [saved, formalization] of [[webDirectFormalizationEvidence(pending.input, recorded), current],
+      [webReviewedFormalizationEvidence(reviewedInput, recorded), reviewedRecord]] as const) {
+      expect(() => verifyWebFormalizationEvidence(saved, formalization, false)).not.toThrow();
+      expect(formalizationReport(saved)).toMatchObject({ toolchain: 'leanprover/lean4:v4.33.0', mathlibRevision: null });
+      expect(() => verifyWebFormalizationEvidence(saved, formalization)).toThrow('formalization_binding_mismatch');
+    }
+    // A new 4.36 review must not carry a 4.33 correspondence receipt.
+    const fresh = webReviewedFormalizationEvidence(reviewedInput), old = webReviewedFormalizationEvidence(reviewedInput, recorded);
+    expect(() => verifyWebFormalizationEvidence(fresh, reviewedRecord)).not.toThrow();
+    const mixed = structuredClone(fresh);
+    mixed.workflow!.reviews[0]!.correspondence = old.workflow!.reviews[0]!.correspondence;
+    expect(() => assertFormalizationEvidence(mixed)).toThrow();
+    // A worker result is new work: evidence from the old environment is refused.
+    pending.send({ type: 'result', status: 'approved', evidence: webDirectFormalizationEvidence(pending.input, recorded) });
+    pending.resolve(); await settle();
+    expect((await (await request(alice, `/api/formalizations/${current.id}`)).json()).formalization)
+      .toMatchObject({ status: 'error', reason: 'formalization_binding_mismatch' });
   });
 
   it('binds new evidence to the chosen token budget while accepting persisted legacy budgets', async () => {

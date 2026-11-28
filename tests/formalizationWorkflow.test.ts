@@ -727,7 +727,7 @@ describe('parallel review retries after a validated revision request', () => {
     // Reuse an authentic saved comparison only for its exact complete input;
     // scheduling tests must never launch Lean or manufacture an acceptance.
     const saved = JSON.parse(gunzipSync(fs.readFileSync(
-      new URL('./fixtures/web-formalization-fidelity-v2.json.gz', import.meta.url))).toString());
+      new URL('./fixtures/web-formalization-fidelity-v2-lean4.36.json.gz', import.meta.url))).toString());
     const f = fixture(workflow => {
       workflow.reviewScheduling = 'parallel'; workflow.maxPlanningRounds = 0;
       if (reviewerCount === 3) workflow.reviewers.push({ ...workflow.reviewers[1], id: 'reviewer-3' });

@@ -127,7 +127,7 @@ const sections: WebExplanationDocument['sections'] = [
 
 export const schurDemoExplanation: WebExplanationDocument = {
   schema: 'theorem-os.web-explanation.v1', target: 'SchurCubic.schur', language: 'zh',
-  toolchain: 'leanprover/lean4:v4.33.0', mathlibRevision: null,
+  toolchain: 'leanprover/lean4:v4.36.0', mathlibRevision: null,
   overview: '先定义差值，再证明恒等分解与排序非负引理，最后覆盖六种变量顺序。',
   axioms: [], sections: [...sections].sort((left, right) => left.lines.start - right.lines.start),
   metrics: { declarations: 4, steps: sections.reduce((n, section) => n + section.steps.length, 0),

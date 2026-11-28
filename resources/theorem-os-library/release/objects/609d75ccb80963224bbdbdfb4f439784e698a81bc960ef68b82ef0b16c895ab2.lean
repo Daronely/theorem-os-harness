@@ -237,7 +237,7 @@ theorem prod_one_add_le_exp_sum (s : Finset ι) (x : ι → ℝ)
     (hx : ∀ i ∈ s, -1 ≤ x i) :
     (∏ i ∈ s, (1 + x i)) ≤ Real.exp (∑ i ∈ s, x i) := by
   rw [Real.exp_sum]
-  exact prod_le_prod (fun i hi => by linarith [hx i hi])
+  exact prod_le_prod₀ (fun i hi => by linarith [hx i hi])
     (fun i _ => by simpa [add_comm] using Real.add_one_le_exp (x i))
 
 /-- The finite-product version of `1 + a + b ≤ (1 + a)(1 + b)` for nonnegative inputs. -/

@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lean: ['4.33.0', '4.34.1']
+        lean: ['4.34.1', '4.36.0']
     env:
       THEOREMOS_TEST_LEAN_VERSION: ${{ matrix.lean }}
       # Mocked project fixtures also probe elan; use the installed matrix release.
@@ -160,7 +160,7 @@ jobs:
       - name: Verify dependency snapshots and receipt cache bindings
         run: bunx vitest run --maxWorkers=4 tests/verifierSealedEnvironmentCache.test.ts tests/mathProofEnvironment.test.ts tests/leanProbeSnapshot.test.ts
       - name: Verify sealed roles, native team sessions and historical inspection without models
-        if: matrix.lean == '4.33.0'
+        if: matrix.lean == '4.36.0'
         run: bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/codexSessionAgentControl.test.ts
       - name: Verify projected proof contracts and retained source contexts
         run: bunx vitest run --maxWorkers=4 tests/taskTypeContract.test.ts tests/projectionNotation.test.ts tests/taskSourceImplicitInstances.test.ts tests/taskSourceMacroProjection.test.ts tests/taskSourceNotationHints.test.ts tests/taskSourceNotationContext.test.ts

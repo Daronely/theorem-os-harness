@@ -58,7 +58,7 @@ async function main(): Promise<number> {
     component: { type: 'string' }, workers: { type: 'string' }, help: { type: 'boolean' },
   } });
   if (values.help) {
-    console.log(`Usage: theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare: create a small Lean-only problem and freeze the build and configuration.\ncheck: run the startup preflight without a model.\nsolve / resume: use the saved configuration (default: single agent, unlimited dispatches, time and tokens).\nreplay: prepare a NEW directory and check two preset candidates with real Lean; no model or provider connection.\nUse the pinned historical revision to prepare cooperative or custom-component examples.\nInstall leanprover/lean4:v4.33.0 first. Keep the same build and environment when resuming.`);
+    console.log(`Usage: theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare: create a small Lean-only problem and freeze the build and configuration.\ncheck: run the startup preflight without a model.\nsolve / resume: use the saved configuration (default: single agent, unlimited dispatches, time and tokens).\nreplay: prepare a NEW directory and check two preset candidates with real Lean; no model or provider connection.\nUse the pinned historical revision to prepare cooperative or custom-component examples.\nInstall leanprover/lean4:v4.36.0 first. Keep the same build and environment when resuming.`);
     return 0;
   }
   const action = positionals[0];

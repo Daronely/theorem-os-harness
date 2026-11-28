@@ -44,7 +44,7 @@ bun run math evaluate-formalization --phase prepare \
   --source-split test
 ```
 
-ProofNetVerif examples using Lean 4.8 should retain that source version in provenance. This runtime defaults to Lean 4.33. A compilation result under a different version must keep its actual toolchain; a version mismatch can affect compilation and does not change the original semantic labels.
+ProofNetVerif examples using Lean 4.8 should retain that source version in provenance. This runtime defaults to Lean 4.36. A compilation result under a different version must keep its actual toolchain; a version mismatch can affect compilation and does not change the original semantic labels.
 
 Use `--source-split validation` or `--source-split test` when the source file is an export of that upstream partition. Every case retains the supplied split; there is no reassignment. The manifest and score record `splitConfiguration: {"method":"supplied-upstream","split":"test"}` (or `validation`). Put the upstream partition, dataset revision, export procedure and any sample selection in provenance. This records the supplier's partition declaration; the offline command does not verify it against a remote source. An upstream split cannot be combined with `--validation-percent` or `--split-seed`.
 
@@ -232,7 +232,7 @@ Compilation is a separate observation. Leave `compileStatus` as `unknown` unless
 {
   "method": "host-lean",
   "sourceSha256": "<sha256 of header plus candidate>",
-  "toolchain": "leanprover/lean4:v4.33.0",
+  "toolchain": "leanprover/lean4:v4.36.0",
   "exitCode": 0,
   "timedOut": false,
   "logSha256": "<sha256 of the saved compiler log>"

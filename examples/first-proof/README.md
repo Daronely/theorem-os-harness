@@ -128,7 +128,7 @@ bun scripts/mathematics/verifyFirstProofOffline.ts \
   --build-manifest /absolute/path/to/builds/BUILD_ID/manifest.json
 ```
 
-需要已安装 `leanprover/lean4:v4.33.0` 以及本项目的本地验证沙箱。练习题不依赖 Mathlib。输出 `candidate-checks.json` 保存两次真实检查，`offline-fixture.json` 明确标注 `benchmark: false` 和 `modelInvoked: false`，并核对错误拒绝、修复通过和独立 S3 证据。
+需要已安装 `leanprover/lean4:v4.36.0` 以及本项目的本地验证沙箱。练习题不依赖 Mathlib。输出 `candidate-checks.json` 保存两次真实检查，`offline-fixture.json` 明确标注 `benchmark: false` 和 `modelInvoked: false`，并核对错误拒绝、修复通过和独立 S3 证据。
 
 ## 汇总与证据口径
 

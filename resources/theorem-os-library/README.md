@@ -8,11 +8,13 @@ The nine local modules follow the [project license](../../LICENSE). The grant
 for the 44 modules does not change the license of the rest of the upstream repository.
 
 The upstream library targets Lean 4.34.1. The current release,
-`2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.33.0-r4`, includes 53 modules
-under the Web workbench's Lean 4.33.0 and Mathlib
-`db584cd6d46c92f209a44c0f1c829460d327499d`, with 1,964 searchable theorem and
-definition interfaces. All 50 modules from r3 retain their source bytes and
-complete module metadata, including their upstream or library-spec run origins.
+`2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.36.0-r5`, includes 53 modules
+under the Web workbench's Lean 4.36.0 and Mathlib
+`fc4f59e577feb1a4956671bc04ac18aaaf8cd842`, with 1,964 searchable theorem and
+definition interfaces. r5 ports r4 to the new environment; see
+[the r5 upgrade](#r5-lean-436-upgrade). Up to r4, the 50 modules from r3
+retained their source bytes and complete module metadata, including their
+upstream or library-spec run origins.
 The compatible r1 release added the 13 previously excluded upstream modules
 (484 interfaces):
 Littlewood polynomials, hypercontractivity, tensor and Pauli matrices, Shearer
@@ -54,12 +56,39 @@ Only these three modules require new compilation for r4; the verified compiled
 outputs of the 50 prior modules are reused after checking their source and
 output hashes.
 
+## r5: Lean 4.36 upgrade
+
+On 2026-11-29, r5 moved all 53 r4 modules from Lean 4.33.0 / Mathlib
+`db584cd6d46c92f209a44c0f1c829460d327499d` to Lean 4.36.0 / Mathlib
+`fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. Eleven modules needed proof changes
+for upstream Mathlib renames and API changes; `lean4.36.0.patch` records them
+against the r4 sources. Ten of these are upstream modules (graph independence,
+numerical range, Pauli and tensor matrices, biased products, concentration,
+the local lemma, sphere laws, tree reconstruction, group Fourier analysis).
+The eleventh is the local `Analysis/FiniteInequalities`. The other 42 modules
+keep their r4 source bytes. Every module keeps its r4 origin, imports, declared
+names and all 1,964 indexed statements; `compatibility.json` lists the r4 and
+r5 source SHA-256 of each changed module under `environmentUpgrade`. One
+definition body changed: Mathlib `fc4f59e` made `PMF.uniformOfFintype` a
+deprecated alias of a measure, so `TheoremOS.Probability.pmfMixture` now builds
+the uniform PMF with `PMF.ofFintype`; its type and `pmfMixture_apply` are
+unchanged (`definitionBodiesChanged` in `compatibility.json`). All 53
+modules were compiled from scratch in the new environment, and `#print axioms`
+over the 1,964 interfaces reports only `propext`, `Classical.choice` and
+`Quot.sound`. The r5 changes to the 44 upstream modules are TheoremOS
+modifications distributed under the same AGPL-3.0-only grant;
+`upstream-grant.json` still identifies the r4 inputs that the grant names.
+
 All nine local modules were verified through host-authored library-spec runs and
 extracted with `keepOriginals`, preserving the complete submitted modules. Their
 `origin.kind` is `run`, with the actual run ID, source commit and receipt digest.
 `authoring.json` retains all nine origins, source and compiled output SHA-256 values,
 and successful axiom checks; source copies and their provenance notes are
 under `authored/TheoremOS/`. These verification runs invoked no solver model.
+The authored copies keep the submitted bytes; `sourceSha256` names them. Each
+record's `compilation` describes the r5 release source in Lean 4.36, and
+`history` keeps the r4 compilation record. Only `Analysis/FiniteInequalities`
+differs from its authored copy, by the change in `lean4.36.0.patch`.
 
 Each catalog module records its source SHA-256 and either its upstream origin or
 its library-spec run origin. The catalog contains searchable public interfaces;
