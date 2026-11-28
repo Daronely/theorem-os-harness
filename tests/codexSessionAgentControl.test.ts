@@ -8,6 +8,7 @@ import type { NativeAgentControlOptions } from '../src/runtime/nativeAgentContro
 import { nativeAgentControlModelCatalog } from '../src/runtime/nativeAgentControl';
 import { readMathAgentSkill } from '../src/runtime/agentSkills';
 import { deferred } from './helpers/async';
+import { stopProofWriter } from '../src/solver/proofWriter';
 
 const fixture = String.raw`
 const fs = require('node:fs'), path = require('node:path'), readline = require('node:readline');
@@ -319,6 +320,22 @@ describe('native AgentControl stdio integration without model calls', () => {
     await session.close();
     expect(cancelled).toHaveBeenCalledOnce();
     expect((await session.stopForFreeze!()).status).toBe('stopped');
+  });
+
+  it('lets the proof writer freeze once shutdown cancels a host callback left by the turn', async () => {
+    host = { request: async (request, _connection, { signal }) => {
+      if (request.operation === 'recordUsage') await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      return { result: { sessionId: request.sessionId } };
+    } };
+    session = await createCodexMathSession({ ...options, nativeAgentControl: host,
+      environment: { ...options.environment, HOLD_HOST_CALLBACK: '1' } });
+    expect(await session.run('Finish with a pending lifecycle report.', 'task', directory, () => {})).toBe('completed');
+    const record: { writerStopUnconfirmed?: { at: number; reason: string } } = {};
+    const events: string[] = [], current = session;
+    await stopProofWriter({ session: current, record, workerId: 'lead', close: () => current.close(), save: () => {},
+      deferred: reason => events.push('deferred:' + reason), confirmed: reason => events.push('confirmed:' + reason) });
+    expect(events).toEqual(['deferred:turn-not-settled', 'confirmed:turn-not-settled']);
+    expect(record.writerStopUnconfirmed).toBeUndefined();
   });
 
   it('waits for the native terminal handoff and guard release before reporting a completed writer', async () => {

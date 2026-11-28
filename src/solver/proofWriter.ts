@@ -17,17 +17,32 @@ export async function stopProofWriter(input: {
   close: () => Promise<void>;
   save: () => void;
   deferred: (reason: string) => void;
+  /** The writer was confirmed stopped only after `close` cancelled its pending work. */
+  confirmed?: (reason: string) => void;
 }): Promise<void> {
-  let stopped: Awaited<ReturnType<NonNullable<MathAgentSession['stopForFreeze']>>> | undefined;
-  try { stopped = await input.session.stopForFreeze?.(); }
-  catch { stopped = { status: 'unconfirmed', reason: 'shutdown-failed' }; }
+  const stopped = await confirmStopped(input.session);
   if (stopped?.status !== 'stopped') {
     const reason = stopped?.reason ?? 'writer-stop-confirmation-unavailable';
+    // Persist the quarantine before closing, so a crash during shutdown cannot reuse a live writer.
     input.record.writerStopUnconfirmed = { at: Date.now(), reason };
     input.deferred(reason);
     input.save();
-    try { await input.close(); } catch { /* Persisted quarantine controls subsequent reuse. */ }
+    let closed = true;
+    try { await input.close(); } catch { closed = false; /* Persisted quarantine controls subsequent reuse. */ }
+    // An interrupted turn can leave host callbacks pending. Closing cancels them and
+    // stops the process, so ask again instead of failing a writer that has stopped.
+    if (closed && (await confirmStopped(input.session))?.status === 'stopped') {
+      input.record.writerStopUnconfirmed = undefined;
+      input.save();
+      input.confirmed?.(reason);
+      return;
+    }
     throw new Error('math_writer_stop_unconfirmed:' + input.workerId + ':' + reason);
   }
   await input.close();
+}
+
+async function confirmStopped(session: MathAgentSession) {
+  try { return await session.stopForFreeze?.(); }
+  catch { return { status: 'unconfirmed', reason: 'shutdown-failed' } as const; }
 }

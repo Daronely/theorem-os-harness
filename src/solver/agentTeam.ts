@@ -502,7 +502,8 @@ export class AgentResearchTeam {
     if (!session) return;
     await stopProofWriter({ session, record: worker, workerId: worker.id,
       close: async () => { await session.close(); this.nativeIdle.delete(worker.id); }, save: () => this.input.save(),
-      deferred: reason => this.input.emit('team_writer_stop_deferred', { workerId: worker.id, reason }) });
+      deferred: reason => this.input.emit('team_writer_stop_deferred', { workerId: worker.id, reason }),
+      confirmed: reason => this.input.emit('team_writer_stop_confirmed', { workerId: worker.id, reason }) });
     this.nativeControl.writerStopped(worker.id);
     worker.writerProcess = undefined; this.input.save();
   }
@@ -984,7 +985,8 @@ export class AgentResearchTeam {
           if (signal.aborted && !closingSession) await current.interrupt().catch(() => {});
           await stopProofWriter({ session: current, record: worker, workerId: worker.id,
             close: async () => { await closeSession(current); entry.session = undefined; usage.sessionClosed(sessionId); },
-            save: () => this.input.save(), deferred: reason => this.input.emit('team_writer_stop_deferred', { workerId: worker.id, reason }) });
+            save: () => this.input.save(), deferred: reason => this.input.emit('team_writer_stop_deferred', { workerId: worker.id, reason }),
+      confirmed: reason => this.input.emit('team_writer_stop_confirmed', { workerId: worker.id, reason }) });
           this.nativeControl.writerStopped(worker.id);
           worker.writerProcess = undefined;
         }

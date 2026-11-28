@@ -777,7 +777,8 @@ export async function runResearchLead(input: {
           // The planner's response never becomes a proof candidate. Stop its process before
           // pausing the execution clock and wait in the host, outside any model turn.
           await stopProofWriter({ session: turnSession, record: research, workerId: worker.id, close, save,
-            deferred: reason => emit('proof_ready_freeze_deferred', { reason }) });
+            deferred: reason => emit('proof_ready_freeze_deferred', { reason }),
+            confirmed: reason => emit('proof_ready_freeze_confirmed', { reason }) });
           team.leadWriterStopped(); state.writerProcess = undefined; save();
           if (planApprovalStatus(state) === 'pending') {
             retries = 0;
@@ -795,7 +796,8 @@ export async function runResearchLead(input: {
           if (request) {
             if (skillMode) {
               await stopProofWriter({ session: turnSession, record: research, workerId: worker.id,
-                close, save, deferred: reason => emit('proof_ready_freeze_deferred', { reason }) });
+                close, save, deferred: reason => emit('proof_ready_freeze_deferred', { reason }),
+            confirmed: reason => emit('proof_ready_freeze_confirmed', { reason }) });
               if (team) { team.leadWriterStopped(); state.writerProcess = undefined; save(); }
             }
             else await close();
@@ -814,7 +816,8 @@ export async function runResearchLead(input: {
           // The runtime has settled the turn and stopped new requests. Reap all remaining
           // writer processes before the ordinary source freeze and independent host check.
           await stopProofWriter({ session: turnSession, record: research, workerId: worker.id, close, save,
-            deferred: reason => emit('proof_ready_freeze_deferred', { ...singleSubmission, reason }) });
+            deferred: reason => emit('proof_ready_freeze_deferred', { ...singleSubmission, reason }),
+            confirmed: reason => emit('proof_ready_freeze_confirmed', { ...singleSubmission, reason }) });
           if (team) { team.leadWriterStopped(); state.writerProcess = undefined; save(); }
           access.assertHarnessCurrent?.();
           if (access.researchSkill) assertMathAgentSkillsCurrent([access.researchSkill]);
