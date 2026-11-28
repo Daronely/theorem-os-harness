@@ -16,6 +16,7 @@ process.stdin.on('end', () => {
   const id = argument('--resume') || argument('--session-id') || 'native-' + crypto.randomUUID();
   const returnedId = scenario === 'foreign-id' ? 'foreign-native-session' : id;
   fs.appendFileSync(path.join(profile, 'cli-peer-calls.jsonl'), JSON.stringify({ args, prompt, stdin, promptFile: file,
+    promptMode: file ? fs.lstatSync(file).mode & 0o777 : undefined,
     cwd: process.cwd(), home: process.env.HOME, cache: process.env.XDG_CACHE_HOME, fixtureEnvironment: process.env.CLI_FIXTURE_VALUE }) + '\n');
   const send = value => process.stdout.write(JSON.stringify(value) + '\n');
   const init = { kind: 'init', ...(scenario !== 'missing-id' ? { session: { id: returnedId } } : {}) };
@@ -52,6 +53,12 @@ process.stdin.on('end', () => {
   if (scenario === 'bad-output-subset') final.stats.reasoning = 6;
   if (scenario === 'overflow-usage') final.stats.input = Number.MAX_SAFE_INTEGER;
   if (scenario === 'nonzero') { process.stderr.write('private provider secret\n'); process.exitCode = 19; }
+  if (scenario === 'submit-then-final') {
+    // The native turn hands off through the completion file, then ends with its usage-bearing final record.
+    fs.writeFileSync(path.join(process.cwd(), 'completed.json'), '{"current":true}');
+    setTimeout(() => { if (format === 'json') process.stdout.write(JSON.stringify(final)); else send(final); }, 400);
+    return;
+  }
   if (format === 'text') process.stdout.write(final.result.text);
   else if (format === 'json') process.stdout.write(JSON.stringify(final));
   else {

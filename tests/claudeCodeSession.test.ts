@@ -170,6 +170,19 @@ describe('Claude Code stream-json adapter without provider calls', () => {
     expect(session.lastError).toBeUndefined();
     expect(session.lastCompletedResponse).toBeUndefined();
     expect(await session.stopForFreeze!()).toEqual({ status: 'stopped' });
+  }, 30_000);
+
+  it.each(['submit-then-result', 'submit-then-error'])('records the native result usage that follows a valid completion file (%s)', async prompt => {
+    const file = path.join(workspace, 'completed.json');
+    const validate = vi.fn((value: unknown) => { if ((value as { checked?: boolean }).checked !== true) throw new Error('rejected'); });
+    const session = await open({ ...options, completedOutput: { file, validate } }), started = Date.now();
+    expect(await session.run(prompt, 'turn-submit', workspace, vi.fn())).toBe('submitted');
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(options.onUsage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ inputTokens: 31, outputTokens: 5 }), { turnId: 'turn-submit' });
+    expect(options.onUsageIncomplete).not.toHaveBeenCalled();
+    expect(session.lastError).toBeUndefined(); expect(session.lastFailureDiagnostic).toBeUndefined();
+    expect(session.lastCompletedResponse).toBeUndefined();
+    expect(await session.stopForFreeze!()).toEqual({ status: 'stopped' });
   });
 
   it('stops a background writer in the owned namespace before a freeze is confirmed', async () => {

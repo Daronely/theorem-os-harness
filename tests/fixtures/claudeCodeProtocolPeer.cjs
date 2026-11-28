@@ -46,6 +46,14 @@ process.stdin.on('end', () => {
     return;
   }
   if (prompt === 'wait') { setInterval(() => {}, 1000); return; }
+  if (prompt === 'submit-then-result' || prompt === 'submit-then-error') {
+    // The handoff file lands first; the native result carrying the turn's usage follows, and the writer stays alive.
+    fs.writeFileSync(path.join(process.cwd(), 'completed.json'), '{"turn":"current","checked":true}');
+    setTimeout(() => send({ type: 'result', subtype: 'success', is_error: prompt === 'submit-then-error',
+      result: 'private provider secret', usage }), 400);
+    setInterval(() => {}, 1000);
+    return;
+  }
   if (prompt === 'isolation') {
     const outcome = {};
     try { outcome.hidden = fs.readFileSync(process.env.CLAUDE_PEER_HIDDEN, 'utf8'); } catch { outcome.hidden = 'denied'; }

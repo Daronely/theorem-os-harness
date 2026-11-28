@@ -82,8 +82,8 @@ describe('configured headless CLI sessions with isolated local children', () => 
     for (const name of ['NEVER_CREATED', 'SHOULD_NOT_EXIST', 'ALSO_NOT_CREATED']) expect(fs.existsSync(path.join(workspace, name))).toBe(false);
     if (mode === 'file') {
       expect(call.promptFile.startsWith(path.join(workspace, '.scratch/cli-prompts') + '/')).toBe(true);
-      expect(fs.lstatSync(call.promptFile).mode & 0o777).toBe(0o400);
-      expect(fs.readFileSync(call.promptFile, 'utf8')).toBe(call.prompt);
+      expect(call.promptMode).toBe(0o400);
+      expect(fs.existsSync(call.promptFile)).toBe(false);
     }
   });
 
@@ -276,6 +276,21 @@ describe('configured headless CLI sessions with isolated local children', () => 
     fs.writeFileSync(file, '{"current":true}'); expect(await run).toBe('submitted');
     expect(session.lastCompletedResponse).toBeUndefined(); expect(options.onUsage).not.toHaveBeenCalled();
     expect(options.onUsageIncomplete).toHaveBeenCalledOnce(); expect(await session.stopForFreeze!()).toEqual({ status: 'stopped' });
+  }, 30_000);
+
+  it.each(['jsonl', 'json'])('keeps the final %s usage that a submitting turn prints after its completion file', async format => {
+    scenario('submit-then-final'); const file = path.join(workspace, 'completed.json');
+    configuration.output = structured(format);
+    configuration.args = (configuration.args as string[]).map(value => value === 'jsonl' ? format : value);
+    const validate = vi.fn((value: unknown) => { if ((value as { current?: boolean }).current !== true) throw new Error('stale'); });
+    const session = await open({ ...options, completedOutput: { file, validate } }), started = Date.now();
+    expect(await session.run('Submit fixture.', 'submit-turn', workspace, vi.fn())).toBe('submitted');
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(options.onUsage).toHaveBeenCalledExactlyOnceWith({ inputTokens: 11, outputTokens: 5, totalTokens: 16,
+      cachedInputTokens: 2, reasoningOutputTokens: 1 }, { turnId: 'submit-turn' });
+    expect(options.onUsageIncomplete).not.toHaveBeenCalled();
+    expect(session.lastError).toBeUndefined(); expect(session.lastCompletedResponse).toBeUndefined();
+    expect(await session.stopForFreeze!()).toEqual({ status: 'stopped' });
   });
 
   it('reaps a detached background writer before freezing sources', async () => {
@@ -305,7 +320,7 @@ describe('configured headless CLI sessions with isolated local children', () => 
     fs.writeFileSync(file, '{"current":true}');
     expect(await run).toBe('submitted'); expect(await session.stopForFreeze!()).toEqual({ status: 'stopped' });
     expect(options.onUsageIncomplete).toHaveBeenCalledOnce();
-  });
+  }, 30_000);
 
   it('shares actual filesystem isolation for arbitrary shell-capable CLI children', async () => {
     scenario('isolation'); const hidden = path.join(root, 'hidden'); fs.mkdirSync(hidden);

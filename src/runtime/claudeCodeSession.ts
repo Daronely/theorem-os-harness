@@ -20,6 +20,8 @@ const count = (value: unknown): value is number => typeof value === 'number' && 
 const sessionId = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const tools = ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'WebSearch', 'WebFetch'];
 const maxFrameBytes = 8 * 1024 * 1024;
+// A valid handoff usually ends the native turn within seconds; wait that long for its usage-bearing result.
+const submissionResultGraceMs = 10_000;
 
 /** Context occupancy is the latest actual API request, not the invocation's additive totals. */
 function requestInputTokens(value: unknown): number | undefined {
@@ -154,7 +156,7 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
         let apiFailure: MathAgentFailureDiagnostic | undefined;
         let interrupted = false, timedOut = false, submitted = false, invalid = false, pending = '';
         const decoder = new StringDecoder('utf8');
-        let cancelTimeout: (() => void) | undefined, outputWatcher: NodeJS.Timeout | undefined;
+        let cancelTimeout: (() => void) | undefined, outputWatcher: NodeJS.Timeout | undefined, resultGrace: NodeJS.Timeout | undefined;
         const partial = new Map<number, { id: string; type: string; text?: string }>();
         const incomplete = () => {
           if (usageReported) return;
@@ -175,7 +177,7 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
             const output = options.completedOutput!;
             output.validate(JSON.parse(readMathText(output.file, 2_000_000)));
             submitted = true; cancelTimeout?.(); clearInterval(outputWatcher);
-            void stop();
+            resultGrace = setTimeout(() => { void stop(); }, submissionResultGraceMs);
           } catch { /* Missing, partial, rejected and stale handoffs do not stop the writer. */ }
         };
         const frame = (value: unknown) => {
@@ -240,6 +242,7 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
             } else if (typeof event.result === 'string') completedResponse = { turnId: messageId, text: event.result };
             else if (options.outputSchema && object(event.structured_output))
               completedResponse = { turnId: messageId, text: JSON.stringify(event.structured_output) };
+            if (submitted) void stop();
           }
         };
         const consume = (chunk: Buffer) => {
@@ -259,15 +262,20 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
           if (pending.trim() && !invalid) {
             try { frame(JSON.parse(pending + decoder.end())); } catch { failed('math_claude_protocol_invalid'); }
           }
-          settled = true; active = undefined; cancelTimeout?.(); clearInterval(outputWatcher);
+          settled = true; active = undefined; cancelTimeout?.(); clearInterval(outputWatcher); clearTimeout(resultGrace);
           if (!terminal) incomplete();
+          if (submitted) {
+            // The validated handoff is the turn's outcome; shutdown during the result grace is not a failure.
+            lastError = undefined; diagnostic = undefined; completedResponse = undefined;
+            resolve('submitted'); return;
+          }
           if (timedOut) lastError = 'math_model_request_timeout';
           else if (interrupted) lastError = 'math_model_request_stopped';
-          else if (!terminal && !submitted && !lastError) lastError = 'math_model_request_failed';
-          else if (exitCode !== 0 && !submitted && !lastError) lastError = 'math_model_request_failed';
+          else if (!terminal && !lastError) lastError = 'math_model_request_failed';
+          else if (exitCode !== 0 && !lastError) lastError = 'math_model_request_failed';
           if (lastError && !diagnostic) diagnostic = { code: 'other' };
           if (lastError) completedResponse = undefined;
-          resolve(interrupted ? 'interrupted' : lastError ? 'failed' : submitted ? 'submitted' : 'completed');
+          resolve(interrupted ? 'interrupted' : lastError ? 'failed' : 'completed');
         };
         active = { interrupt: () => { interrupted = true; } };
         owned.stdout!.on('data', consume);

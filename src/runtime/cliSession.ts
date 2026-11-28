@@ -17,6 +17,8 @@ import { prepareSealedHarness, sealedRolePath, sealedRoleText } from './sealedHa
 
 type Json = Record<string, unknown>;
 const maxBytes = 8 * 1024 * 1024;
+// A valid handoff usually ends the native turn within seconds; wait that long for its final usage.
+const submissionResultGraceMs = 10_000;
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const validSessionId = (value: unknown): value is string => typeof value === 'string' && value.length > 0 &&
   Buffer.byteLength(value) <= 1024 && !value.startsWith('-') && !/[\u0000-\u0020\u007f]/u.test(value);
@@ -69,7 +71,7 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
       if (active) throw new Error('math_cli_turn_active');
       if (workspace !== options.workspace) throw new Error('math_cli_workspace_changed');
       if (options.signal?.aborted) throw new Error('math_model_request_stopped');
-      let interrupted = false;
+      let interrupted = false, promptFile = '';
       active = { interrupt: () => { interrupted = true; } };
       try {
         assertMathAgentSkillsCurrent(options.skills ?? []);
@@ -86,7 +88,6 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
           '\n\nResearch request:\n' + message;
         const prompt = sealed ? sealedRoleText(hostPrompt, options) : hostPrompt;
         if (Buffer.byteLength(prompt) > maxBytes) throw new Error('math_cli_prompt_too_large');
-        let promptFile = '';
         if (configuration.prompt === 'file') {
           const directory = path.join(workspace, '.scratch', 'cli-prompts');
           assertMathCanonicalPath(directory); fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -117,7 +118,7 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
           let timedOut = false, submitted = false, invalid = false;
           let pending = '', text = '', usageValue: unknown, usageMatched = false;
           const decoder = new TextDecoder('utf-8', { fatal: true });
-          let cancelTimeout: (() => void) | undefined, outputWatcher: NodeJS.Timeout | undefined;
+          let cancelTimeout: (() => void) | undefined, outputWatcher: NodeJS.Timeout | undefined, resultGrace: NodeJS.Timeout | undefined;
           const begin = () => {
             if (started || !bound) return;
             started = true;
@@ -196,18 +197,22 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
               try {
                 pending += decoder.decode();
                 if (output.format === 'text') text = pending;
-                else if (!submitted && !interrupted && !timedOut && (output.format === 'json' || pending.trim())) frame(JSON.parse(pending));
+                else if (!interrupted && !timedOut && (output.format === 'json' || pending.trim())) frame(JSON.parse(pending));
               } catch { invalid = true; lastError = 'math_cli_protocol_invalid'; diagnostic = { code: 'other' }; }
             }
-            settled = true; cancelTimeout?.(); clearInterval(outputWatcher);
+            settled = true; cancelTimeout?.(); clearInterval(outputWatcher); clearTimeout(resultGrace);
             if (!started && !lastError) { lastError = 'math_cli_session_id_missing'; diagnostic = { code: 'other' }; }
             account();
+            if (submitted) {
+              // The validated handoff is the turn's outcome; shutdown during the usage grace is not a failure.
+              lastError = undefined; diagnostic = undefined; resolve('submitted'); return;
+            }
             if (timedOut) lastError = 'math_model_request_timeout';
             else if (interrupted) lastError = 'math_model_request_stopped';
-            else if (!submitted && exitCode !== 0 && !invalid && !lastError) lastError = 'math_cli_command_failed';
+            else if (exitCode !== 0 && !invalid && !lastError) lastError = 'math_cli_command_failed';
             if (lastError && !diagnostic) diagnostic = { code: 'other' };
-            if (!lastError && !submitted && text.trim()) completedResponse = { turnId: messageId, text };
-            resolve(interrupted ? 'interrupted' : lastError ? 'failed' : submitted ? 'submitted' : 'completed');
+            if (!lastError && text.trim()) completedResponse = { turnId: messageId, text };
+            resolve(interrupted ? 'interrupted' : lastError ? 'failed' : 'completed');
           };
           owned.stdout!.on('data', consume); owned.stderr!.resume();
           owned.stdin!.on('error', () => {});
@@ -221,7 +226,9 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
               try {
                 const output = options.completedOutput!;
                 output.validate(JSON.parse(readMathText(output.file, 2_000_000)));
-                submitted = true; cancelTimeout?.(); clearInterval(outputWatcher); void stop();
+                submitted = true; cancelTimeout?.(); clearInterval(outputWatcher);
+                // Let a native turn that is already ending print its final usage before the writer is stopped.
+                resultGrace = setTimeout(() => { void stop(); }, submissionResultGraceMs);
               } catch { /* Missing, partial, stale or rejected completion files keep the writer running. */ }
             }, 100);
             outputWatcher.unref();
@@ -230,7 +237,11 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
             timedOut = true; void stop();
           }, options.turnTimeoutMs);
         });
-      } finally { active = undefined; }
+      } finally {
+        active = undefined;
+        // The prompt is consumed by the time the writer has exited; never accumulate one copy per turn.
+        if (promptFile) try { fs.rmSync(promptFile, { force: true }); } catch { /* Cleanup never replaces the turn outcome. */ }
+      }
     },
     interrupt,
     async close() { closed = true; options.signal?.removeEventListener('abort', abort);
