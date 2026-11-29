@@ -13,6 +13,7 @@ import { cliFieldMatches, cliFieldValue, expandCliTemplate, readCliConfiguration
 import type { MathAgentFailureDiagnostic } from './failureDiagnostic';
 import { prepareHarnessProcess } from './harnessProcess';
 import { planMathAgentSession } from './agentSessionPlan';
+import { prepareCliResearchRelay } from './researchCredentialRelay';
 import { prepareSealedHarness, sealedRolePath, sealedRoleText } from './sealedHarness';
 
 type Json = Record<string, unknown>;
@@ -49,6 +50,9 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
     workspace: '/workspace', prompt: '', promptFile: '', sessionId: threadId, turnId: '' };
   const sealed = options.readIsolation ? await prepareSealedHarness('cli', options, { environment:
     Object.fromEntries(Object.entries(configuration.environment).map(([name, value]) => [name, expandCliTemplate(value, sealedValues)])) }) : undefined;
+  // Research keeps native network, so inherited provider keys stay in a host relay.
+  const research = sealed ? undefined : await prepareCliResearchRelay({ configuration,
+    environment: options.environment ?? process.env, model: options.model, signal: options.signal });
   let resume = configuration.session.mode !== 'fresh' && Boolean(options.threadId), closed = false;
   let child: ChildProcess | undefined, closing: Promise<void> | undefined;
   let active: { interrupt: () => void } | undefined;
@@ -101,9 +105,10 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
           ? configuration.session.resumeArgs : configuration.session.startArgs;
         const arguments_ = [...configuration.args, ...sessionArgs].map(argument => expandCliTemplate(argument, values));
         const invocation = sealed ? sealed.launch(arguments_) : prepareHarnessProcess({ ...options, environment: {
-          ...(options.environment ?? process.env), HOME: options.profile,
+          ...research!.environment, HOME: options.profile,
           ...Object.fromEntries(Object.entries(configuration.environment).map(([key, value]) => [key, expandCliTemplate(value, values)])),
         } }, options.executable, arguments_);
+        research?.relay?.assertNotProjected([...Object.values(invocation.env ?? {}), ...invocation.args]);
         isolationReceipt = sealed?.receipt ?? ('isolationReceipt' in invocation ? invocation.isolationReceipt as Json : undefined);
         let owned: ChildProcess;
         try { owned = child = spawn(invocation.command, invocation.args, { cwd: workspace, env: invocation.env,
@@ -245,7 +250,7 @@ export async function createCliMathSession(options: MathAgentOptions): Promise<M
     },
     interrupt,
     async close() { closed = true; options.signal?.removeEventListener('abort', abort);
-      try { await interrupt(); } finally { await sealed?.close(); } },
+      try { await interrupt(); } finally { try { await sealed?.close(); } finally { await research?.relay?.close(); } } },
     async stopForFreeze() {
       if (active) return { status: 'unconfirmed', reason: 'turn-not-settled' };
       try { await stop(); } catch { return { status: 'unconfirmed', reason: 'shutdown-failed' }; }

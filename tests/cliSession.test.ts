@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import { once } from 'node:events';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createCliMathSession } from '../src/runtime/cliSession';
@@ -85,6 +87,33 @@ describe('configured headless CLI sessions with isolated local children', () => 
       expect(call.promptMode).toBe(0o400);
       expect(fs.existsSync(call.promptFile)).toBe(false);
     }
+  });
+
+  it('keeps inherited provider keys in a host relay and fails closed for credentials it cannot relay', async () => {
+    const marker = 'sk-cli-host-marker-7731', seen: { url?: string; authorization?: string }[] = [];
+    const upstream = http.createServer((request, response) => {
+      seen.push({ url: request.url, authorization: request.headers.authorization }); request.resume();
+      request.on('end', () => { response.setHeader('content-type', 'application/json'); response.end('{"id":"chat_fixture"}'); });
+    });
+    upstream.listen(0, '127.0.0.1'); await once(upstream, 'listening');
+    try {
+      const base = `http://127.0.0.1:${(upstream.address() as { port: number }).port}/v1`;
+      configuration.inheritEnvironment = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'OTHER_TOKEN'];
+      configuration.researchProvider = { wireApi: 'chat-completions', apiKeyEnvironment: 'OPENAI_API_KEY', baseUrlEnvironment: 'OPENAI_BASE_URL' };
+      scenario('provider-relay');
+      const environment = { ...options.environment, OPENAI_API_KEY: marker, OPENAI_BASE_URL: base, COPIED_KEY: 'copy-' + marker };
+      const session = await open({ ...options, environment });
+      expect(await session.run('Check provider custody.', 'relay-turn', workspace, vi.fn())).toBe('completed');
+      const peer = JSON.parse(fs.readFileSync(path.join(profile, 'cli-peer-provider.json'), 'utf8'));
+      expect(peer.environ).not.toContain(marker); expect(peer.alias).toBeUndefined();
+      expect(peer.key).toMatch(/^[0-9a-f]{64}$/u); expect(peer.base).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
+      expect(peer.result).toEqual({ status: 200, body: '{"id":"chat_fixture"}' });
+      expect(seen).toEqual([{ url: '/v1/chat/completions', authorization: 'Bearer ' + marker }]);
+      await expect(open({ ...options, environment: { ...environment, OTHER_TOKEN: 'other-secret' } }))
+        .rejects.toThrow('math_cli_provider_relay_unsupported');
+      delete configuration.researchProvider;
+      await expect(open({ ...options, environment })).rejects.toThrow('math_cli_provider_relay_unsupported');
+    } finally { await new Promise<void>(resolve => upstream.close(() => resolve())); }
   });
 
   it('reads a configured JSON document after natural exit', async () => {

@@ -40,6 +40,11 @@ describe('declarative headless CLI configuration', () => {
     [{ inheritEnvironment: ['PATH'] }, 'math_cli_runtime_environment_reserved'],
     [{ environment: { THEOREMOS_PRIVATE: 'override' } }, 'math_cli_runtime_environment_reserved'],
     [{ configurationFiles: ['../outside.json'] }, 'math_cli_configuration_path_invalid'],
+    [{ researchProvider: { wireApi: 'responses', apiKeyEnvironment: 'KEY', baseUrlEnvironment: 'BASE' } }, 'math_cli_research_provider_binding_invalid'],
+    [{ inheritEnvironment: ['KEY'], environment: { BASE: 'x' }, researchProvider: { wireApi: 'responses', apiKeyEnvironment: 'KEY',
+      baseUrlEnvironment: 'BASE' } }, 'math_cli_research_provider_binding_invalid'],
+    [{ inheritEnvironment: ['KEY'], researchProvider: { wireApi: 'responses', apiKeyEnvironment: 'KEY', baseUrlEnvironment: 'KEY' } },
+      'math_cli_research_provider_binding_invalid'],
   ])('rejects an unusable launch contract %j', (overrides, reason) => {
     const f = fixture(overrides); expect(() => readCliConfiguration(f.profile)).toThrow(reason);
   });

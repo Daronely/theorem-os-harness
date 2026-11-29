@@ -37,5 +37,6 @@
     "NO_COLOR": "1"
   },
   "inheritEnvironment": ["OPENAI_API_KEY", "OPENAI_BASE_URL"],
+  "researchProvider": {"wireApi": "chat-completions", "apiKeyEnvironment": "OPENAI_API_KEY", "baseUrlEnvironment": "OPENAI_BASE_URL"},
   "configurationFiles": ["qwen-home/settings.json", "system-defaults.json", "system-settings.json"]
 }

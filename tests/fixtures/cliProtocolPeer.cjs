@@ -39,6 +39,20 @@ process.stdin.on('end', () => {
     fs.writeFileSync(path.join(process.cwd(), 'owned.txt'), 'owned');
     fs.writeFileSync(path.join(profile, 'cli-peer-isolation.json'), JSON.stringify(result));
   }
+  if (scenario === 'provider-relay') {
+    // Records what a sandboxed command can see, then calls its configured provider like a native client.
+    const seen = { key: process.env.OPENAI_API_KEY, base: process.env.OPENAI_BASE_URL, alias: process.env.COPIED_KEY,
+      other: process.env.OTHER_TOKEN, environ: fs.readFileSync('/proc/self/environ', 'utf8') };
+    fetch(seen.base + '/chat/completions', { method: 'POST', headers: { authorization: 'Bearer ' + seen.key,
+      'content-type': 'application/json' }, body: JSON.stringify({ model: 'fixture/model', messages: [] }) })
+      .then(async response => ({ status: response.status, body: await response.text() }), error => ({ error: String(error) }))
+      .then(result => {
+        fs.writeFileSync(path.join(profile, 'cli-peer-provider.json'), JSON.stringify({ ...seen, result }));
+        send({ kind: 'final', session: { id: returnedId }, result: { text: 'relay checked' },
+          stats: { input: 11, output: 5, cached: 2, reasoning: 1, context: 9 } });
+      });
+    return;
+  }
   if (scenario.startsWith('failure-')) {
     send({ kind: 'failure', reason: scenario.slice('failure-'.length), message: 'private provider secret' });
     process.exitCode = Number(argument('--failure-exit-code') || '0');

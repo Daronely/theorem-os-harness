@@ -68,6 +68,9 @@ export function prepareWebNativeProfile(profile: string, provider: WebWorkerProv
       if (!actual.inheritEnvironment.includes(key) || !actual.inheritEnvironment.includes(base) ||
           Object.hasOwn(actual.environment, key) || Object.hasOwn(actual.environment, base))
         throw new Error('web_cli_provider_environment_unbound');
+      // The BYOK key reaches the native client only through the host research relay.
+      if (actual.researchProvider?.apiKeyEnvironment !== key || actual.researchProvider.baseUrlEnvironment !== base)
+        throw new Error('web_cli_research_provider_unbound');
       if (!actual.efforts.includes(input.effort)) throw new Error('math_cli_effort_unsupported');
       return;
     }

@@ -7,6 +7,7 @@
   "output": {"format": "text"},
   "efforts": ["none"],
   "environment": {"NO_COLOR": "1"},
-  "inheritEnvironment": ["OPENAI_API_KEY", "OPENAI_API_BASE", "ANTHROPIC_API_KEY"],
+  "inheritEnvironment": ["OPENAI_API_KEY", "OPENAI_API_BASE"],
+  "researchProvider": {"wireApi": "chat-completions", "apiKeyEnvironment": "OPENAI_API_KEY", "baseUrlEnvironment": "OPENAI_API_BASE"},
   "configurationFiles": ["aider.conf.yml", "empty.env"]
 }

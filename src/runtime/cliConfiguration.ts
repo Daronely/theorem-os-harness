@@ -47,6 +47,9 @@ export const cliConfigurationSchema = z.object({
     client: z.object({ baseUrlEnvironment: environmentName, apiKeyEnvironment: environmentName }).strict(),
     profileFiles: z.record(argument).default({}),
     runtime: sealedRuntime.optional() }).strict().optional(),
+  /** Research sessions: the native client's provider variables. The host relay keeps the real key. */
+  researchProvider: z.object({ wireApi: sealedRoleProviderSchema.shape.wireApi,
+    apiKeyEnvironment: environmentName, baseUrlEnvironment: environmentName }).strict().optional(),
 }).strict();
 
 export type CliConfiguration = z.infer<typeof cliConfigurationSchema>;
@@ -94,6 +97,11 @@ export function readCliConfiguration(profile: string): CliConfiguration {
       throw new Error('math_cli_runtime_environment_reserved');
   if (config.inheritEnvironment.some(name => /^(?:HOME|PATH|ELAN_HOME|LAKE_HOME|LEAN_.+)$/u.test(name)))
     throw new Error('math_cli_runtime_environment_reserved');
+  const research = config.researchProvider;
+  if (research && (research.apiKeyEnvironment === research.baseUrlEnvironment ||
+      [research.apiKeyEnvironment, research.baseUrlEnvironment].some(name =>
+        !config.inheritEnvironment.includes(name) || Object.hasOwn(config.environment, name))))
+    throw new Error('math_cli_research_provider_binding_invalid');
   for (const name of config.configurationFiles) {
     const selected = path.resolve(profile, name);
     if (path.isAbsolute(name) || !isMathPathWithin(profile, selected) || selected === profile ||

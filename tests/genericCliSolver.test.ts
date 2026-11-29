@@ -129,11 +129,15 @@ describe('generic CLI through the shared Skill solver', () => {
     expect(state().tokenBudget!.usageComplete).toBe(false); expect(state().check?.passed).not.toBe(true);
   }, 60_000);
 
-  it('passes explicit CLI credentials only to the native process and never saves them in host environments', async () => {
+  it('relays explicit CLI credentials for the native process and never saves them in host environments', async () => {
     vi.stubEnv('RESEARCH_CREDENTIAL', 'fixture-private-value'); vi.stubEnv('RESEARCH_ENDPOINT', 'http://127.0.0.1:1');
-    config.inheritEnvironment = ['RESEARCH_CREDENTIAL', 'RESEARCH_ENDPOINT']; write();
+    config.inheritEnvironment = ['RESEARCH_CREDENTIAL', 'RESEARCH_ENDPOINT'];
+    config.researchProvider = { wireApi: 'chat-completions', apiKeyEnvironment: 'RESEARCH_CREDENTIAL', baseUrlEnvironment: 'RESEARCH_ENDPOINT' };
+    write();
     expect(await runSolver([...args, '--max-turns', '1'], root)).toBe(4);
-    expect(invocations()[0]).toMatchObject({ credential: 'fixture-private-value', endpoint: 'http://127.0.0.1:1' });
+    // The native process holds only the relay capability and endpoint; the host keeps the real value.
+    expect(invocations()[0].credential).toMatch(/^[0-9a-f]{64}$/u);
+    expect(invocations()[0].endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
     const saved = fs.readFileSync(output + '.runtime/environment-solver.json', 'utf8');
     expect(saved).not.toContain('RESEARCH_CREDENTIAL'); expect(saved).not.toContain('fixture-private-value');
     expect(saved).not.toContain('RESEARCH_ENDPOINT');

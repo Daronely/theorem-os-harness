@@ -23,6 +23,10 @@ const providerSchema = z.object({
   if (provider.harness === 'cli' ? !provider.execution?.cli : provider.execution?.cli || provider.execution?.files ||
       provider.execution?.apiKeyEnvironment || provider.execution?.baseUrlEnvironment)
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'CLI launch configuration requires a CLI provider.' });
+  const research = provider.execution?.cli?.researchProvider;
+  if (provider.execution?.cli && (research?.apiKeyEnvironment !== (provider.execution.apiKeyEnvironment ?? 'OPENAI_API_KEY') ||
+      research.baseUrlEnvironment !== (provider.execution.baseUrlEnvironment ?? 'OPENAI_BASE_URL')))
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'CLI providers must declare researchProvider for their key and base URL variables.' });
   for (const name of Object.keys(provider.execution?.files ?? {})) if (path.isAbsolute(name) || name.split(/[\\/]/u).some(part => !part || part === '..' || part === '.') || name === 'cli.json')
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'CLI configuration file paths must be relative ordinary files.' });
   for (const name of [provider.execution?.apiKeyEnvironment, provider.execution?.baseUrlEnvironment].filter(Boolean))

@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { RelayError, responseUsageObserver, startFormalizationRelay,
   type FormalizationRelay, type NativeRelayProtocol } from './formalizationRelay';
+import type { CliConfiguration } from './cliConfiguration';
 import { nativeUsageObserver } from './sealedRoleProtocol';
 
 /* Research sessions keep their native tools and network, but the provider credential stays in
@@ -154,4 +155,43 @@ export async function prepareOpenCodeResearchRelay(input: { providerID: string; 
   const { apiKey: _apiKey, baseURL: _baseURL, headers: _headers, ...remaining } = options;
   return { environment: sandbox, relay: custody(relay, credential, sandbox),
     provider: { ...provider, npm, options: { ...remaining, baseURL: relay.baseUrl, apiKey: relay.apiKey } } };
+}
+
+/** Paths a native client appends to its configured base, per wire API. Anthropic clients differ on
+ * whether that base already ends in `/v1`, so both relative forms are accepted. */
+const cliRelativeRoutes: Record<WireApi, readonly string[]> = {
+  responses: ['/responses'], 'chat-completions': ['/chat/completions'],
+  'anthropic-messages': ['/messages', '/messages/count_tokens', '/v1/messages', '/v1/messages/count_tokens']
+    .flatMap(route => [route, route + '?beta=true']),
+};
+const cliDefaultBase: Record<WireApi, string> = { responses: 'https://api.openai.com/v1',
+  'chat-completions': 'https://api.openai.com/v1', 'anthropic-messages': 'https://api.anthropic.com' };
+
+/** Generic CLI research launch. Inherited credentials never enter the sandbox: the declared
+ * `researchProvider` key is held by a host relay and the client base points at that relay, which
+ * forwards the client's base-relative path unchanged. Any other inherited credential, or one without
+ * a declared wire API, fails closed instead of being projected. */
+export async function prepareCliResearchRelay(input: { configuration: Pick<CliConfiguration,
+  'inheritEnvironment' | 'researchProvider' | 'sealedRole'>; environment: NodeJS.ProcessEnv; model: string;
+  signal?: AbortSignal }): Promise<{ environment: NodeJS.ProcessEnv; relay?: ResearchCredentialRelay }> {
+  const { configuration } = input, env = input.environment, binding = configuration.researchProvider;
+  const inherited = configuration.inheritEnvironment.filter(name => secretName.test(name));
+  const credentialNames = new Set([...inherited, ...(binding ? [binding.apiKeyEnvironment] : []),
+    // The sealed-role host key is loaded for formalization only; research never receives it.
+    ...(configuration.sealedRole ? [configuration.sealedRole.provider.apiKeyEnvironment] : [])]);
+  const sandbox: NodeJS.ProcessEnv = { ...env };
+  for (const name of credentialNames) delete sandbox[name];
+  if ([...credentialNames].some(name => env[name] && name !== binding?.apiKeyEnvironment &&
+      configuration.inheritEnvironment.includes(name))) throw new Error('math_cli_provider_relay_unsupported');
+  const credential = binding && env[binding.apiKeyEnvironment];
+  if (!binding || !credential) return { environment: sandbox };
+  for (const [name, value] of Object.entries(sandbox)) if (value?.includes(credential)) delete sandbox[name];
+  const base = researchUpstreamBase(env[binding.baseUrlEnvironment] || cliDefaultBase[binding.wireApi]);
+  const routes = Object.fromEntries(cliRelativeRoutes[binding.wireApi].map(route => ['/v1' + route, base + route.replace(/\?.*$/u, '')]));
+  const relay = await startRelay(researchRelayProtocol({ wireApi: binding.wireApi, routes,
+    upstreamAuthHeader: binding.wireApi === 'anthropic-messages' ? 'x-api-key' : 'authorization' }), credential, input.model, input.signal);
+  sandbox[binding.apiKeyEnvironment] = relay.apiKey; sandbox[binding.baseUrlEnvironment] = 'http://' + relay.httpHost + '/v1';
+  const selected = custody(relay, credential, sandbox);
+  try { selected.assertNotProjected(Object.values(sandbox)); } catch (error) { await relay.close(); throw error; }
+  return { environment: sandbox, relay: selected };
 }

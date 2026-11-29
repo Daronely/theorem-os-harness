@@ -228,7 +228,8 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
   it('accepts no-effort execution only for an operator CLI that declares it', async () => {
     config.providers.push({ id: 'generic-cli', name: 'Generic CLI', baseUrl: 'https://models.example.test/v1', harness: 'cli',
       execution: { cli: { schema: 'theorem-os.cli-harness.v1', executable: '/opt/operator-cli', args: ['--model', '{model}'],
-        inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], efforts: ['none'], output: { format: 'text' } } } });
+        inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], researchProvider: { wireApi: 'chat-completions',
+          apiKeyEnvironment: 'OPENAI_API_KEY', baseUrlEnvironment: 'OPENAI_BASE_URL' }, efforts: ['none'], output: { format: 'text' } } } });
     const client = await session();
     expect(client.session.providers.find(item => item.id === 'generic-cli')?.efforts).toEqual(['none']);
     const submitted = { ...input(), providerId: 'generic-cli', effort: 'none', requestId: 'generic-no-effort' };

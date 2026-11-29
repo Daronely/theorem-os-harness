@@ -38,7 +38,8 @@ function fixture(harness: 'claude-code' | 'opencode' | 'cli') {
     harness, execution: { executable, ...(harness === 'cli' ? { cli: cliConfigurationSchema.parse({
       schema: 'theorem-os.cli-harness.v1', executable,
       args: ['--model', '{model}', '--effort', '{effort}', '--profile', '{profile}', '--format', 'jsonl'],
-      inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], efforts: ['high'], output: { format: 'jsonl',
+      inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], researchProvider: { wireApi: 'responses',
+        apiKeyEnvironment: 'OPENAI_API_KEY', baseUrlEnvironment: 'OPENAI_BASE_URL' }, efforts: ['high'], output: { format: 'jsonl',
         text: { field: '/result/text', when: { field: '/kind', value: 'final' } },
         usage: { when: { field: '/kind', value: 'final' }, inputTokens: '/stats/input', outputTokens: '/stats/output',
           cachedInputTokens: '/stats/cached', reasoningOutputTokens: '/stats/reasoning', completeness: 'complete' },
@@ -165,7 +166,10 @@ describe('Web server-selected harnesses', () => {
     for (const execution of [{ ...f.provider.execution, files: { '../outside': 'forbidden' } },
       { ...f.provider.execution, apiKeyEnvironment: 'HOME' }, { ...f.provider.execution, cli: undefined }])
       expect(() => configure({ ...f.provider, execution })).toThrow();
-    const bad = { ...f.provider, execution: { ...f.provider.execution, cli: { ...f.provider.execution!.cli!, inheritEnvironment: [] } } };
+    const bad = { ...f.provider, execution: { ...f.provider.execution, cli: { ...f.provider.execution!.cli!, inheritEnvironment: [], researchProvider: undefined } } };
     expect(() => prepareWebNativeProfile(path.join(f.root, 'bad-profile'), bad, input())).toThrow('web_cli_provider_environment_unbound');
+    const unrelayed = { ...f.provider, execution: { ...f.provider.execution, cli: { ...f.provider.execution!.cli!, researchProvider: undefined } } };
+    expect(() => configure(unrelayed)).toThrow();
+    expect(() => prepareWebNativeProfile(path.join(f.root, 'unrelayed-profile'), unrelayed, input())).toThrow('web_cli_research_provider_unbound');
   });
 });

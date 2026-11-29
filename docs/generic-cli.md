@@ -81,6 +81,15 @@ Configured terminal failure classes are `authentication`, `context`, `rate-limit
 
 `environment` maps explicit native environment values, for example `"HOME": "{profile}/home"`. `inheritEnvironment` lists existing process variables needed by that command, for example an API key or endpoint. CLI-only inherited values are excluded from host Lean environment records. Credentials should enter through `inheritEnvironment`, not literal config or argv values. Non-secret inherited values participate in the launch identity; recognized credential names may rotate. Runtime-owned environment names are reserved.
 
+Research sessions keep native network access, so the provider key never enters the sandbox. Declare the native client's provider variables with `researchProvider`:
+
+```json
+"inheritEnvironment": ["OPENAI_API_KEY", "OPENAI_BASE_URL"],
+"researchProvider": { "wireApi": "chat-completions", "apiKeyEnvironment": "OPENAI_API_KEY", "baseUrlEnvironment": "OPENAI_BASE_URL" }
+```
+
+Both names must be listed in `inheritEnvironment` and absent from `environment`. The host keeps the real key in a loopback relay. Inside the sandbox the key variable holds a disposable capability and the base variable holds the relay's `/v1` endpoint. The relay forwards only the wire API's request paths, relative to the base the client was configured with: `/responses`, `/chat/completions`, or Anthropic `/messages` and `/messages/count_tokens` (with or without a leading `/v1`). An unset base variable uses the provider's public endpoint. The upstream base must be HTTPS, or HTTP to a loopback/private host. Inherited variables whose names look like credentials (`API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `PRIVATE_KEY`) are always removed. If one of them has a value and is not the declared `researchProvider` key, the session fails with `math_cli_provider_relay_unsupported` instead of projecting it. A `sealedRole` provider key is never passed to research sessions. Declare a credential with an unusual name through `researchProvider`, since name matching cannot recognize it.
+
 `configurationFiles` lists existing relative files under the profile whose bytes must remain frozen, such as native settings. The host pins these files, `cli.json`, executable path/bytes and non-secret inherited environment before dispatch, source freezing and resume. Session/cache files can grow. Put every native settings file that affects execution in this list and disable undesired native project/global discovery in the native configuration.
 
 Execution requires Linux bubblewrap. The host root is read-only; the proof worktree and dedicated profile are writable. HOME defaults to the dedicated profile, XDG state stays there, temporary files stay in the worktree, protected roots and host socket directories are masked, and research networking remains available. The host waits for confirmed process shutdown before freezing source. A valid completion file may stop the process early; it is a handoff for independent verification, never proof acceptance.

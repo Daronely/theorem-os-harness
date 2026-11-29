@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { once } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { prepareClaudeResearchRelay, prepareOpenCodeResearchRelay, researchUpstreamBase,
+import { prepareClaudeResearchRelay, prepareCliResearchRelay, prepareOpenCodeResearchRelay, researchUpstreamBase,
   type ResearchCredentialRelay } from '../src/runtime/researchCredentialRelay';
 
 const MARKER = 'sk-host-research-marker-5521';
@@ -142,5 +142,36 @@ describe('research credential relay', () => {
     await expect(prepareOpenCodeResearchRelay({ providerID: 'compat', provider: { npm: '@ai-sdk/openai-compatible',
       options: { apiKey: '{env:COMPAT_KEY}' } }, model: 'compat/m', environment: { COMPAT_KEY: MARKER } }))
       .rejects.toThrow('math_opencode_provider_endpoint_unavailable');
+  });
+
+  it('relays a declared CLI provider and forwards the client path relative to its base', async () => {
+    const configuration = { inheritEnvironment: ['FIXTURE_KEY', 'FIXTURE_BASE'], sealedRole: { provider: { wireApi: 'responses' as const,
+      baseUrl: 'https://sealed.example.test/v1', apiKeyEnvironment: 'SEALED_HOST_KEY' }, client: { baseUrlEnvironment: 'A', apiKeyEnvironment: 'B' },
+      profileFiles: {} }, researchProvider: { wireApi: 'anthropic-messages' as const, apiKeyEnvironment: 'FIXTURE_KEY', baseUrlEnvironment: 'FIXTURE_BASE' } };
+    const prepared = await prepareCliResearchRelay({ configuration, model: 'm', environment: { PATH: '/bin', FIXTURE_KEY: MARKER,
+      FIXTURE_BASE: upstream, SEALED_HOST_KEY: 'sealed-only', ALIAS: MARKER } });
+    const relay = keep(prepared.relay)!, env = prepared.environment;
+    expect(env).toEqual({ PATH: '/bin', FIXTURE_KEY: relay.relay.apiKey, FIXTURE_BASE: 'http://' + relay.relay.httpHost + '/v1' });
+    const headers = { 'x-api-key': env.FIXTURE_KEY!, 'anthropic-version': '2023-06-01' };
+    // A root-style Anthropic base appends /v1/messages; a /v1-style base appends /messages.
+    expect((await post(env.FIXTURE_BASE + '/v1/messages?beta=true', headers)).status).toBe(200);
+    expect((await post(env.FIXTURE_BASE + '/messages/count_tokens', headers)).status).toBe(200);
+    expect((await post(env.FIXTURE_BASE + '/chat/completions', headers)).status).toBe(404);
+    expect(seen.map(request => [request.url, request.headers['x-api-key']])).toEqual([['/v1/messages', MARKER], ['/messages/count_tokens', MARKER]]);
+  });
+
+  it('strips CLI credentials it does not relay and refuses inherited ones', async () => {
+    const binding = { wireApi: 'chat-completions' as const, apiKeyEnvironment: 'OPENAI_API_KEY', baseUrlEnvironment: 'OPENAI_BASE_URL' };
+    expect(await prepareCliResearchRelay({ configuration: { inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], researchProvider: binding },
+      model: 'm', environment: { PATH: '/bin', OPENAI_BASE_URL: upstream } })).toEqual({ environment: { PATH: '/bin', OPENAI_BASE_URL: upstream } });
+    expect(await prepareCliResearchRelay({ configuration: { inheritEnvironment: ['RESEARCH_ENDPOINT'] }, model: 'm',
+      environment: { RESEARCH_ENDPOINT: upstream } })).toEqual({ environment: { RESEARCH_ENDPOINT: upstream } });
+    for (const configuration of [{ inheritEnvironment: ['GEMINI_API_KEY'] },
+      { inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'HF_TOKEN'], researchProvider: binding }])
+      await expect(prepareCliResearchRelay({ configuration, model: 'm', environment: { GEMINI_API_KEY: MARKER, OPENAI_API_KEY: MARKER,
+        HF_TOKEN: 'hf' } })).rejects.toThrow('math_cli_provider_relay_unsupported');
+    await expect(prepareCliResearchRelay({ configuration: { inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'], researchProvider: binding },
+      model: 'm', environment: { OPENAI_API_KEY: MARKER, OPENAI_BASE_URL: 'http://example.com/v1' } }))
+      .rejects.toThrow('math_research_provider_endpoint_invalid');
   });
 });
