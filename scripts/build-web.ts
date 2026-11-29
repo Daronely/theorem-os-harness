@@ -38,7 +38,7 @@ const bundle = (entries: string[], directory: string, englishOnDemand = false) =
     } }] : [],
     jsx: 'automatic', jsxImportSource: 'preact' });
 // Bundle each online entry individually so dynamic imports stay lazy without creating dozens of shared chunk requests.
-for (const entry of ['app', 'login', 'share', 'guide', 'legal', 'formalize', 'research', 'practice']) await bundle([entry], output, true);
+for (const entry of ['app', 'login', 'share', 'guide', 'legal', 'formalize', 'research', 'practice', 'community']) await bundle([entry], output, true);
 // Theme runs before CSS. Theme, explain and math are also inlined in standalone reports.
 await bundle(['theme', 'explain', 'math'], output);
 await bundle(['formalization'], reports);
@@ -57,7 +57,7 @@ for (const [source, destination] of [['index.html', 'index.html'], ['login.html'
     + '\n' + fs.readFileSync(path.join(root, 'apps/web/math.css'), 'utf8'));
   else fs.copyFileSync(path.join(root, 'apps/web/client', source), path.join(output, destination));
 fs.mkdirSync(path.join(output, 'assets/fonts'), { recursive: true });
-for (const file of ['people.html', 'theorems.html', 'library.html', 'workspace.html', 'problem.html', 'invite.html', 'practice.html', 'researchPractice.css', 'paper.html', 'paper.css'])
+for (const file of ['people.html', 'theorems.html', 'library.html', 'workspace.html', 'problem.html', 'invite.html', 'practice.html', 'researchPractice.css', 'community.html', 'community.css', 'paper.html', 'paper.css'])
   fs.copyFileSync(path.join(root, 'apps/web/client', file), path.join(output, file));
 fs.writeFileSync(path.join(output, 'research.css'), ['research.css', 'collaborationFlow.css', 'researchCollections.css', 'researchWorkspace.css', 'researchProblem.css', 'researchLibraryTrials.css', 'researchCandidateContinuity.css', 'researchJourney.css', 'researchInlineActions.css', 'researchPersonal.css', 'researchBudget.css']
   .map(file => fs.readFileSync(path.join(root, 'apps/web/client', file), 'utf8')).join('\n'));

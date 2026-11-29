@@ -176,7 +176,7 @@ export function errorKeys() {
   const files = ['apps/web/shared.ts', 'apps/web/conversations.ts', 'apps/web/formalizations.ts', 'apps/web/server.ts', 'apps/web/paperDrafts.ts', 'apps/web/jobs.ts', 'apps/web/storage.ts', 'apps/web/auth.ts', 'apps/web/explain.ts', 'apps/web/quota.ts', 'apps/web/admission.ts', 'apps/web/providerCheck.ts',
     'apps/web/runner.ts', 'apps/web/worker.ts', 'apps/web/moduleRegistry.ts', 'apps/web/knowledgeService.ts', 'apps/web/researchProjects.ts', 'apps/web/researchAssets.ts', 'apps/web/researchApi.ts', 'apps/web/researchMathematics.ts', 'apps/web/researchCandidateScope.ts', 'apps/web/researchAssetPrefill.ts', 'apps/web/researchLibraryTrials.ts', 'apps/web/researchProblems.ts', 'apps/web/researchMathExamples.ts',
     'apps/web/researchBudgets.ts', 'apps/web/researchPersonal.ts', 'apps/web/researchJourney.ts', 'apps/web/researchProjectStart.ts',
-    'apps/web/sharedProofs.ts', 'apps/web/researchCollections.ts', 'apps/web/researchCollaborationApi.ts', 'apps/web/researchMode.ts', 'apps/web/nativeTeamProfiles.ts'];
+    'apps/web/sharedProofs.ts', 'apps/web/researchCollections.ts', 'apps/web/researchCollaborationApi.ts', 'apps/web/researchMode.ts', 'apps/web/nativeTeamProfiles.ts', 'apps/web/community.ts'];
   for (const relative of files) {
     const source = parse(path.join(root, relative));
     const add = (node: ts.Node, text: string) => {
@@ -194,7 +194,7 @@ export function errorKeys() {
       if (relative === 'apps/web/shared.ts' && ts.isVariableDeclaration(node) &&
         /^retired.*Message$/u.test(node.name.getText(source)) && node.initializer) collect(node.initializer);
       else if (ts.isNewExpression(node) && /Error$/u.test(node.expression.getText(source))) node.arguments?.forEach(collect);
-      else if (['apps/web/researchAssets.ts', 'apps/web/researchApi.ts', 'apps/web/researchMathematics.ts', 'apps/web/researchAssetPrefill.ts', 'apps/web/researchLibraryTrials.ts', 'apps/web/researchPersonal.ts', 'apps/web/researchJourney.ts', 'apps/web/sharedProofs.ts'].includes(relative) && ts.isCallExpression(node) && node.expression.getText(source) === 'fail' && node.arguments[1]) collect(node.arguments[1]);
+      else if (['apps/web/researchAssets.ts', 'apps/web/researchApi.ts', 'apps/web/researchMathematics.ts', 'apps/web/researchAssetPrefill.ts', 'apps/web/researchLibraryTrials.ts', 'apps/web/researchPersonal.ts', 'apps/web/researchJourney.ts', 'apps/web/sharedProofs.ts', 'apps/web/community.ts'].includes(relative) && ts.isCallExpression(node) && node.expression.getText(source) === 'fail' && node.arguments[1]) collect(node.arguments[1]);
       else if (relative === 'apps/web/researchLibraryTrials.ts' && ts.isPropertyAssignment(node) && ['incompatibility', 'error'].includes(node.name.getText(source))) collect(node.initializer);
       else if (relative === 'apps/web/researchLibraryTrials.ts' && ts.isVariableDeclaration(node) && node.name.getText(source) === 'reason' && node.initializer) collect(node.initializer);
       else if (['apps/web/researchAssets.ts', 'apps/web/conversations.ts'].includes(relative) &&
@@ -203,6 +203,8 @@ export function errorKeys() {
       else if (relative === 'apps/web/researchApi.ts' && ts.isVariableDeclaration(node) && node.name.getText(source) === 'reason' && node.initializer) collect(node.initializer);
       else if (relative === 'apps/web/researchCandidateScope.ts' && ts.isReturnStatement(node) && node.expression) collect(node.expression);
       else if (relative === 'apps/web/researchMode.ts' && ts.isReturnStatement(node) && node.expression) collect(node.expression);
+      // Every Chinese string in the community service is a message a solver or agent reads: errors, guard reasons, stored check results.
+      else if (relative === 'apps/web/community.ts' && (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node))) collect(node);
       else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && /\.error$/u.test(node.left.getText(source))) collect(node.right);
       else if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'error') collect(node.initializer);
       else if (relative === 'apps/web/providerCheck.ts' && ts.isPropertyAssignment(node) && node.name.getText(source) === 'message') collect(node.initializer);

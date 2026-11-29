@@ -632,7 +632,7 @@ export function workbenchDestination(search: string): string {
   params.delete('returnTo'); return `${target}.html${params.size ? `?${params}` : ''}`;
 }
 
-const appReturnPaths = new Set(['/', '/index.html', '/people.html', '/theorems.html', '/library.html', '/formalize.html', '/formalization.html', '/explain.html', '/workspace.html', '/problem.html', '/practice.html', '/invite.html']);
+const appReturnPaths = new Set(['/', '/index.html', '/people.html', '/theorems.html', '/library.html', '/formalize.html', '/formalization.html', '/explain.html', '/workspace.html', '/problem.html', '/practice.html', '/invite.html', '/community.html']);
 /** Only app page paths may receive a login return; query strings and fragments remain exactly as supplied. */
 export function safeAppReturn(value: string | null | undefined): string | undefined {
   if (!value || /[\p{Cc}\\]/u.test(value)) return;

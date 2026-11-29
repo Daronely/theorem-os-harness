@@ -54,6 +54,7 @@ import { combineWebLibraryPacks } from './formalizationSeed';
 import { selectWebLibraryPack } from './frozenLibrary';
 import type { ResearchConfigurationSelection, ResearchLibraryPack } from './researchAssetTypes';
 import { canonicalMathJson, mathDigest } from '../../src/math/mathRuntimeIo';
+import { handleCommunityRequest, WebCommunity, type CommunityActor } from './community';
 import { researchLibraryProposalOriginSchema } from './researchLibraryProposalOrigin';
 
 const inputSchema = z.object({
@@ -383,6 +384,12 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
     update: (owner, id, digest, confirmation, approved) => jobs.reviewFormalization(owner, id, digest, confirmation, approved),
   });
   const prechecker = runner.check ? new WebPrechecker(runner.check.bind(runner)) : undefined;
+  const community = new WebCommunity(storage, runner.check?.bind(runner));
+  const communityActor = (session?: Session): CommunityActor | undefined => {
+    const owner = session && ownerOf(session);
+    return owner ? { key: mathDigest(owner), admin: Boolean(auth && session.account && auth.isAdmin(accountLogin(session.account))) } : undefined;
+  };
+  const communityWritable = () => !operations.maintenance && operations.writable();
   const explainer = new WebExplainer();
   const conversations = new WebConversations(storage, { run: (owner, id) => jobs.get(owner, id),
     formalization: (owner, id) => {
@@ -527,6 +534,15 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
           json(response, 200, productStatus({ build: productBuild, commit: config.sourceCommit, maintenance: operations.maintenance,
             writable: operations.writable(), runtimeReady: runtime.ready && runtime.nativeTeam === true })); return;
         }
+        // Community reads are public; an agent's bearer token stands in for the session (no cookie, so no CSRF to forge).
+        const bearer = url.pathname.startsWith('/api/community/') && /^Bearer\s+(\S+)$/u.exec(String(request.headers.authorization || ''))?.[1];
+        if (url.pathname.startsWith('/api/community/') && (bearer || request.method === 'GET')) {
+          const actor = bearer ? community.actorForToken(bearer) : communityActor(cookieSession(request));
+          if (bearer && !actor) throw new HttpError(401, 'Agent 令牌无效或已撤销。');
+          const result = await handleCommunityRequest(community, { method: request.method || 'GET', path: url.pathname, actor, viaToken: Boolean(bearer),
+            body: () => readJson(request), writable: communityWritable() });
+          json(response, result.status, result.body); return;
+        }
         let session = cookieSession(request);
         if (request.method === 'GET' && url.pathname === '/api/session') {
           if (!session) {
@@ -578,6 +594,11 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
           requireSession();
           return body;
         };
+        if (url.pathname.startsWith('/api/community/')) {
+          const result = await handleCommunityRequest(community, { method: request.method || 'GET', path: url.pathname, actor: communityActor(session),
+            body: readBody, writable: communityWritable() });
+          json(response, result.status, result.body); return;
+        }
         if (url.pathname.startsWith('/api/auth/')) {
           if (!auth) throw new HttpError(404, '当前服务未启用登录。');
           if (url.pathname === '/api/auth/captcha' && request.method === 'POST') { json(response, 200, auth.captcha(ip)); return; }
@@ -1480,9 +1501,10 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
   const close = async () => {
     clearInterval(maintenance);
     prechecker?.close();
+    const communityClosed = community.close();
     for (const streams of runStreams.values()) for (const stop of streams) stop();
     server.closeIdleConnections();
-    const closed = await Promise.allSettled([jobs.close(), research.close(), explanations.close(), papers.close(), paperPdf.close(), formalizations.close(), conversations.close(), new Promise<void>(resolve => server.close(() => resolve()))]);
+    const closed = await Promise.allSettled([jobs.close(), research.close(), explanations.close(), papers.close(), paperPdf.close(), formalizations.close(), conversations.close(), communityClosed, new Promise<void>(resolve => server.close(() => resolve()))]);
     for (const result of closed) if (result.status === 'rejected') throw result.reason;
   };
   return { server, jobs, research, explanations, formalizations, conversations, storage, knowledge, registry, auth, close };

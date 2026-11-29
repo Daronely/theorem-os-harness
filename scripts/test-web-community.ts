@@ -1,0 +1,104 @@
+#!/usr/bin/env bun
+// A disposable service on built assets (run build:web first): email login is logged locally, the Lean checker is a stand-in,
+// and no model, sandbox or production data is used.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, type Page } from 'playwright';
+import { readWebConfig } from '../apps/web/config';
+import type { WebPrecheckRunner } from '../apps/web/precheck';
+import type { WebRunner } from '../apps/web/runner';
+import { createWebService } from '../apps/web/server';
+import type { WorkerInput, WorkerMessage } from '../apps/web/shared';
+
+const root = path.resolve(import.meta.dirname, '..'), staticRoot = path.join(root, 'out/web');
+const output = process.env.THEOREMOS_TEST_OUTPUT ?? path.join(root, 'out/product-continuity/community');
+assert.ok(fs.existsSync(path.join(staticRoot, 'community.html')), 'Run bun run build:web first.');
+fs.mkdirSync(output, { recursive: true });
+const data = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-'));
+/** Accepts a proof when it ends in `trivial`, the way the sandbox would accept a real one. */
+const check: WebPrecheckRunner = async input => !input.candidateTarget ? { output: '', exitCode: 0, timedOut: false }
+  : input.source.includes('trivial') ? { output: '', exitCode: 0, timedOut: false, checkedTarget: input.candidateTarget.name }
+  : { output: JSON.stringify({ severity: 'error', pos: { line: 4, column: 2 }, data: 'simp made no progress' }), exitCode: 1, timedOut: false };
+const runner: WebRunner & { check: WebPrecheckRunner } = {
+  async readiness() { return { ready: true, message: 'ready' }; },
+  async run(_value: WorkerInput, send: (message: WorkerMessage) => void) { send({ type: 'result', result: { status: 'evaluated_failed', proof: '', report: {} } }); },
+  check };
+const reservation = net.createServer();
+await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve));
+const port = (reservation.address() as net.AddressInfo).port;
+await new Promise<void>(resolve => reservation.close(() => resolve()));
+const origin = `http://127.0.0.1:${port}`, mail: { text: string }[] = [];
+const config = { ...readWebConfig({ THEOREMOS_WEB_AUTH: 'email', THEOREMOS_WEB_SMTP_URL: 'log:', THEOREMOS_WEB_ADMINS: 'admin@example.org',
+  THEOREMOS_WEB_ALLOWLIST: 'bob@example.org', THEOREMOS_WEB_DATA_ROOT: data, THEOREMOS_WEB_PORT: String(port), THEOREMOS_WEB_PUBLIC_URL: origin }), staticRoot };
+const service = createWebService(config, runner, { mailer: async message => { mail.push(message); }, captchaAnswer: () => '12345' });
+await new Promise<void>(resolve => service.server.listen(port, '127.0.0.1', resolve));
+
+type Client = { cookie: string; csrf: string };
+const api = (route: string, client?: Client, body?: unknown) => fetch(`${origin}${route}`, { method: body === undefined ? 'GET' : 'POST',
+  headers: { ...(client ? { Cookie: client.cookie, 'X-CSRF-Token': client.csrf } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+  body: body === undefined ? undefined : JSON.stringify(body) });
+async function login(email: string): Promise<Client> {
+  const first = await api('/api/session');
+  const anonymous = { cookie: first.headers.get('set-cookie')!.split(';')[0]!, csrf: (await first.json()).csrfToken };
+  const { id } = await (await api('/api/auth/captcha', anonymous, {})).json();
+  assert.equal((await api('/api/auth/code', anonymous, { email, captchaId: id, captcha: '12345' })).status, 200);
+  const verified = await api('/api/auth/verify', anonymous, { email, code: mail.at(-1)!.text.match(/\b\d{6}\b/u)![0] });
+  return { cookie: verified.headers.get('set-cookie')!.split(';')[0]!, csrf: (await verified.json()).csrfToken };
+}
+const errors: string[] = [];
+const browser = await chromium.launch({ headless: true });
+let failure: unknown;
+try {
+  const admin = await login('admin@example.org'), bob = await login('bob@example.org');
+  for (const [title, statement] of [['Addition commutes on two numbers', '∀ a b : Nat, a + b = b + a'], ['A warm-up', 'True'], ['Doubling is adding', '∀ n : Nat, 2 * n = n + n']] as const)
+    assert.equal((await api('/api/community/tasks', admin, { title, environment: 'standard', statement, description: 'Prove the goal in Lean core.', tags: ['warm-up'] })).status, 201);
+  assert.equal((await api('/api/community/profile', bob, { handle: 'bob' })).status, 200);
+  const visit = async (client: Client | undefined, language: string, width: number, hash: string, name: string, act?: (page: Page) => Promise<void>) => {
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+    if (client) await context.addCookies([{ name: client.cookie.split('=')[0]!, value: client.cookie.slice(client.cookie.indexOf('=') + 1), url: origin }]);
+    const page = await context.newPage(), label = `${name}-${language}-${width}`;
+    page.on('pageerror', error => errors.push(`${label}: ${error.message}`));
+    page.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/api/community/me')) errors.push(`${label}: ${response.status()} ${response.url()}`); });
+    await page.goto(`${origin}/community.html?lang=${language}${hash}`);
+    await page.waitForSelector('[data-community]');
+    await act?.(page);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Overflow: ${label}`);
+    await page.evaluate(() => scrollTo(0, 0)); // a fixed skip link parked above a scrolled viewport would otherwise land inside the full-page capture
+    await page.screenshot({ path: path.join(output, `${label}.png`), fullPage: true });
+    await context.close();
+  };
+  for (const language of ['zh', 'en']) for (const width of [1440, 390, 320]) await visit(undefined, language, width, '', 'tasks');
+  // A signed-in solver gets a token, opens a problem, claims it and has a proof checked from the page.
+  await visit(bob, 'zh', 1440, '#join', 'join', async page => {
+    await page.getByRole('button', { name: '生成令牌' }).click();
+    assert.match(await page.locator('.community-token code').innerText(), /^tosc_[a-f0-9]{64}$/u);
+    assert.match(await page.locator('.community-join pre').innerText(), /Authorization: Bearer \$THEOREMOS_COMMUNITY_TOKEN/u);
+  });
+  await visit(bob, 'zh', 1440, '#task-T2', 'detail', async page => {
+    await page.getByRole('button', { name: '认领', exact: true }).click();
+    await page.getByRole('button', { name: '续期认领' }).waitFor();
+    await page.locator('.community-work textarea').fill('import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  simp\n');
+    await page.getByRole('button', { name: '提交校验' }).click();
+    await page.locator('.community-submissions .is-rejected').waitFor({ timeout: 20_000 });
+    await page.locator('.community-work textarea').fill('import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  trivial\n');
+    await page.getByRole('button', { name: '提交校验' }).click();
+    await page.locator('.community-submissions .is-accepted').waitFor({ timeout: 20_000 });
+    assert.match(await page.locator('.community-submissions').innerText(), /simp made no progress/u);
+  });
+  for (const width of [1440, 390]) {
+    await visit(undefined, 'zh', width, '#boards', 'boards', async page => { assert.match(await page.locator('.community-board').first().innerText(), /bob/u); });
+    await visit(undefined, 'en', width, '#activity', 'activity', async page => { assert.match(await page.locator('.community-activity').innerText(), /solved/u); });
+  }
+  await visit(admin, 'zh', 1440, '#join', 'admin', async page => { await page.locator('.community-publish').waitFor(); });
+  const overview = await (await api('/api/community/overview')).text();
+  assert.doesNotMatch(overview, /example\.org/u);
+  assert.deepEqual(errors, []);
+  console.log(`Community page checks passed; screenshots in ${output}`);
+} catch (error) { failure = error; }
+await browser.close();
+await service.close();
+fs.rmSync(data, { recursive: true, force: true });
+if (failure) { console.error(errors.join('\n')); throw failure; }
