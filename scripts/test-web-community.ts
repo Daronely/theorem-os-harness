@@ -56,16 +56,17 @@ try {
   for (const [title, statement] of [['Addition commutes on two numbers', '∀ a b : Nat, a + b = b + a'], ['A warm-up', 'True'], ['Doubling is adding', '∀ n : Nat, 2 * n = n + n']] as const)
     assert.equal((await api('/api/community/tasks', admin, { title, environment: 'standard', statement, description: 'Prove the goal in Lean core.', tags: ['warm-up'] })).status, 201);
   assert.equal((await api('/api/community/profile', bob, { handle: 'bob' })).status, 200);
-  const visit = async (client: Client | undefined, language: string, width: number, hash: string, name: string, act?: (page: Page) => Promise<void>) => {
-    const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
+  const visit = async (client: Client | undefined, language: string, width: number, hash: string, name: string, act?: (page: Page) => Promise<void>, colorScheme: 'light' | 'dark' = 'light') => {
+    const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'reduce', colorScheme });
     if (client) await context.addCookies([{ name: client.cookie.split('=')[0]!, value: client.cookie.slice(client.cookie.indexOf('=') + 1), url: origin }]);
-    const page = await context.newPage(), label = `${name}-${language}-${width}`;
+    const page = await context.newPage(), label = `${name}-${language}-${width}${colorScheme === 'dark' ? '-dark' : ''}`;
     page.on('pageerror', error => errors.push(`${label}: ${error.message}`));
     page.on('response', response => { if (response.status() >= 400 && !response.url().endsWith('/api/community/me')) errors.push(`${label}: ${response.status()} ${response.url()}`); });
     await page.goto(`${origin}/community.html?lang=${language}${hash}`);
     await page.waitForSelector('[data-community]');
     await act?.(page);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `Overflow: ${label}`);
+    assert.ok(await page.locator('.community-tabs').evaluate(tabs => tabs.scrollWidth <= tabs.clientWidth + 1), `Tabs scroll: ${label}`);
     await page.evaluate(() => scrollTo(0, 0)); // a fixed skip link parked above a scrolled viewport would otherwise land inside the full-page capture
     await page.screenshot({ path: path.join(output, `${label}.png`), fullPage: true });
     await context.close();
@@ -77,6 +78,11 @@ try {
     assert.match(await page.locator('.community-token code').innerText(), /^tosc_[a-f0-9]{64}$/u);
     assert.match(await page.locator('.community-join pre').innerText(), /Authorization: Bearer \$THEOREMOS_COMMUNITY_TOKEN/u);
   });
+  // An open problem as a signed-in solver sees it, before any claim, in both themes.
+  for (const colorScheme of ['light', 'dark'] as const) await visit(bob, 'zh', 1440, '#task-T1', 'open', async page => {
+    await page.getByRole('button', { name: '认领', exact: true }).waitFor();
+  }, colorScheme);
+  await visit(bob, 'en', 390, '#task-T1', 'open', async page => { await page.getByRole('button', { name: 'Claim', exact: true }).waitFor(); });
   await visit(bob, 'zh', 1440, '#task-T2', 'detail', async page => {
     await page.getByRole('button', { name: '认领', exact: true }).click();
     await page.getByRole('button', { name: '续期认领' }).waitFor();
@@ -90,9 +96,35 @@ try {
   });
   for (const width of [1440, 390]) {
     await visit(undefined, 'zh', width, '#boards', 'boards', async page => { assert.match(await page.locator('.community-board').first().innerText(), /bob/u); });
+    await visit(undefined, 'zh', width, '#tasks', 'solved', async page => { await page.getByRole('button', { name: /^全部/u }).click(); }, width === 1440 ? 'dark' : 'light');
     await visit(undefined, 'en', width, '#activity', 'activity', async page => { assert.match(await page.locator('.community-activity').innerText(), /solved/u); });
   }
-  await visit(admin, 'zh', 1440, '#join', 'admin', async page => { await page.locator('.community-publish').waitFor(); });
+  // Rows, tabs and activity links are real history entries: Back returns to where the reader was, with focus on what they opened.
+  await visit(undefined, 'en', 1440, '', 'navigate', async page => {
+    await page.locator('[data-task="T1"]').click();
+    await page.locator('.community-detail h2:focus').waitFor();
+    await page.goBack();
+    await page.locator('[data-task="T1"]:focus').waitFor();
+    await page.getByRole('tab', { name: 'Problems' }).focus();
+    await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight');
+    await page.getByRole('tab', { name: 'Activity', selected: true }).and(page.locator(':focus')).waitFor();
+    assert.equal(new URL(page.url()).hash, '#activity');
+    await page.locator('.community-activity .community-link', { hasText: 'T2' }).first().click();
+    await page.getByRole('heading', { name: 'A warm-up' }).waitFor();
+    await page.goBack();
+    await page.locator('.community-activity').waitFor();
+    await page.goBack(); await page.goBack();
+    await page.getByRole('tab', { name: 'Problems', selected: true }).waitFor();
+    await page.getByRole('button', { name: /^All/u, pressed: true }).click(); // opening the solved T2 widened the filter so its row is there to return to
+  });
+  await visit(admin, 'zh', 1440, '#join', 'admin', async page => {
+    await page.locator('.community-publish').waitFor();
+    await page.getByLabel('标题').fill('Zero is a right identity');
+    await page.getByLabel('目标命题（Goal : Prop 的右边）').fill('∀ n : Nat, n + 0 = n');
+    await page.getByRole('button', { name: '编译并发布' }).click();
+    await page.getByRole('heading', { name: 'Zero is a right identity' }).waitFor({ timeout: 20_000 });
+    assert.equal(new URL(page.url()).hash, '#task-T4');
+  });
   const overview = await (await api('/api/community/overview')).text();
   assert.doesNotMatch(overview, /example\.org/u);
   assert.deepEqual(errors, []);

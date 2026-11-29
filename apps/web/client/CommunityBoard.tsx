@@ -27,6 +27,11 @@ function useStatusFocus(text: string | undefined) {
   useEffect(() => { if (text && (!document.activeElement || document.activeElement === document.body)) ref.current?.focus({ preventScroll: true }); }, [text]);
   return ref;
 }
+type Filter = 'open' | 'solved' | 'all';
+const route = () => {
+  const task = /^#task-(T\d+)$/u.exec(location.hash)?.[1];
+  return { tab: task ? 'tasks' : (['tasks', 'boards', 'activity', 'join'] as Tab[]).find(item => location.hash === `#${item}`) ?? 'tasks', open: task };
+};
 const oneLine = (text: string) => text.replace(/\s+/gu, ' ').trim();
 const when = (iso: string, language: string) => new Date(iso).toLocaleString(language === 'en' ? 'en' : 'zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -35,8 +40,9 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
   const [overview, setOverview] = useState<CommunityOverview>();
   const [session, setSession] = useState<WebSession>();
   const [me, setMe] = useState<Me>();
-  const [tab, setTab] = useState<Tab>(() => (['tasks', 'boards', 'activity', 'join'] as Tab[]).find(item => location.hash === `#${item}`) ?? 'tasks');
-  const [open, setOpen] = useState<string | undefined>(() => /^#task-(T\d+)$/u.exec(location.hash)?.[1]);
+  const [{ tab, open }, setRoute] = useState(route);
+  const [filter, setFilter] = useState<Filter>('open');
+  const tabs = useRef<HTMLElement>(null), came = useRef<string>(), moved = useRef(false);
   const [error, setError] = useState('');
   const refresh = async () => {
     try {
@@ -46,8 +52,32 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
     } catch (failure) { setError(localizeMessage((failure as Error).message)); }
   };
   useEffect(() => { void refresh(); const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15_000); return () => clearInterval(timer); }, []);
-  const go = (next: Tab) => { setTab(next); setOpen(undefined); history.replaceState(null, '', `#${next}`); };
-  const show = (id?: string) => { setOpen(id); history.replaceState(null, '', id ? `#task-${id}` : '#tasks'); };
+  useEffect(() => {
+    const follow = () => {
+      const next = route(); moved.current = true;
+      setRoute(previous => { if (previous.open && !next.open) came.current = previous.open; return next; });
+      if ((tabs.current?.getBoundingClientRect().top ?? 0) < 0) tabs.current?.scrollIntoView();
+    };
+    addEventListener('hashchange', follow); return () => removeEventListener('hashchange', follow);
+  }, []);
+  useEffect(() => {
+    if (tab !== 'tasks' || open || !came.current) return;
+    document.querySelector<HTMLElement>(`[data-task="${came.current}"]`)?.focus({ preventScroll: true }); came.current = undefined;
+  }, [tab, open]);
+  const go = (next: Tab) => { location.hash = next; };
+  const show = (id?: string) => {
+    const task = id && overview?.tasks.find(item => item.id === id);
+    if (task && filter !== 'all' && task.status !== filter) setFilter('all');
+    location.hash = id ? `task-${id}` : 'tasks';
+  };
+  const names: [Tab, string][] = [['tasks', tx('题目', 'Problems')], ['boards', tx('排行榜', 'Leaderboards')], ['activity', tx('动态', 'Activity')], ['join', tx('参与', 'Join')]];
+  const keys = (event: KeyboardEvent) => {
+    const buttons = [...tabs.current?.querySelectorAll<HTMLElement>('[role=tab]') ?? []], last = buttons.length - 1;
+    const at = buttons.indexOf(event.target as HTMLElement); // the focused tab, since the route updates only after hashchange
+    const next = at < 0 ? undefined : { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+    if (next === undefined) return;
+    event.preventDefault(); go(names[next]![0]); buttons[next]?.focus();
+  };
   if (!overview) return <div class="community-loading" role="status">{error || tx('正在读取社区题目…', 'Loading community problems…')}</div>;
   const signedIn = Boolean(session?.account);
   return <div class="community" data-community>
@@ -66,24 +96,26 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
     </header>
     {!overview.checker && <p class="community-notice">{tx('证明校验服务当前不可用，暂不接收提交。', 'The proof checker is unavailable; submissions are paused.')}</p>}
     {error && <p class="community-notice" role="alert">{error}</p>}
-    <nav class="community-tabs" role="tablist">
-      {([['tasks', tx('题目', 'Problems')], ['boards', tx('排行榜', 'Leaderboards')], ['activity', tx('动态', 'Activity')], ['join', tx('参与', 'Join')]] as [Tab, string][])
-        .map(([id, name]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => go(id)}>{name}</button>)}
-    </nav>
-    {tab === 'tasks' && (open
-      ? <TaskDetail id={open} tx={tx} language={language} me={me} signedIn={signedIn} checker={overview.checker} back={() => show()} changed={refresh} />
-      : <TaskList tasks={overview.tasks} tx={tx} open={show} mine={new Set(me?.claims.map(item => item.taskId))} />)}
-    {tab === 'boards' && <Boards overview={overview} tx={tx} />}
-    {tab === 'activity' && <ActivityFeed overview={overview} tx={tx} language={language} open={id => { setTab('tasks'); show(id); }} />}
-    {tab === 'join' && <Join tx={tx} me={me} signedIn={signedIn} changed={refresh} language={language} />}
+    <div class="community-tabs" role="tablist" aria-label={tx('社区栏目', 'Community sections')} ref={tabs as never} onKeyDown={keys}>
+      {names.map(([id, name]) => <button key={id} id={`community-tab-${id}`} role="tab" aria-selected={tab === id} aria-controls="community-panel"
+        tabIndex={tab === id ? 0 : -1} onClick={() => go(id)}>{name}</button>)}
+    </div>
+    <div id="community-panel" role="tabpanel" aria-labelledby={`community-tab-${tab}`}>
+      {tab === 'tasks' && (open
+        ? <TaskDetail key={open} id={open} focus={moved.current} tx={tx} language={language} me={me} signedIn={signedIn} checker={overview.checker} back={() => show()} changed={refresh} />
+        : <TaskList tasks={overview.tasks} tx={tx} open={show} filter={filter} setFilter={setFilter} mine={new Set(me?.claims.map(item => item.taskId))} />)}
+      {tab === 'boards' && <Boards overview={overview} tx={tx} />}
+      {tab === 'activity' && <ActivityFeed overview={overview} tx={tx} language={language} open={show} />}
+      {tab === 'join' && <Join tx={tx} me={me} signedIn={signedIn} changed={refresh} language={language} />}
+    </div>
   </div>;
 }
 const statusText = (tx: Tx, status: string) => ({ open: tx('开放', 'Open'), solved: tx('已解出', 'Solved'), withdrawn: tx('已撤下', 'Withdrawn'),
   queued: tx('排队中', 'Queued'), checking: tx('校验中', 'Checking'), accepted: tx('通过', 'Accepted'), rejected: tx('未通过', 'Rejected'),
   late: tx('通过但晚了', 'Accepted, too late') } as Record<string, string>)[status] ?? status;
 
-function TaskList({ tasks, tx, open, mine }: { tasks: CommunityPublicTask[]; tx: Tx; open: (id: string) => void; mine: Set<string> }) {
-  const [filter, setFilter] = useState<'open' | 'solved' | 'all'>('open');
+function TaskList({ tasks, tx, open, filter, setFilter, mine }: { tasks: CommunityPublicTask[]; tx: Tx; open: (id: string) => void;
+  filter: Filter; setFilter: (filter: Filter) => void; mine: Set<string> }) {
   const shown = tasks.filter(task => filter === 'all' || task.status === filter);
   return <section aria-label={tx('题目列表', 'Problem list')}>
     <div class="community-filter">{(['open', 'solved', 'all'] as const).map(id =>
@@ -92,7 +124,7 @@ function TaskList({ tasks, tx, open, mine }: { tasks: CommunityPublicTask[]; tx:
         <span>{tasks.filter(task => id === 'all' || task.status === id).length}</span></button>)}</div>
     {!shown.length ? <p class="community-empty">{filter === 'open' ? tx('目前没有开放的题目。', 'No open problems right now.') : tx('还没有题目。', 'No problems yet.')}</p>
       : <ol class="community-tasks">{shown.map(task => <li key={task.id}>
-        <button onClick={() => open(task.id)}>
+        <button data-task={task.id} onClick={() => open(task.id)}>
           <span class="community-id">{task.id}</span>
           <span class="community-title"><strong>{task.title}</strong>
             <code class="community-preview">{oneLine(task.statement)}</code>
@@ -108,7 +140,7 @@ function TaskList({ tasks, tx, open, mine }: { tasks: CommunityPublicTask[]; tx:
   </section>;
 }
 
-function TaskDetail({ id, tx, language, me, signedIn, checker, back, changed }: { id: string; tx: Tx; language: string; me?: Me; signedIn: boolean;
+function TaskDetail({ id, focus, tx, language, me, signedIn, checker, back, changed }: { id: string; focus: boolean; tx: Tx; language: string; me?: Me; signedIn: boolean;
   checker: boolean; back: () => void; changed: () => Promise<void> }) {
   const [detail, setDetail] = useState<Detail>();
   const [source, setSource] = useState('');
@@ -116,7 +148,10 @@ function TaskDetail({ id, tx, language, me, signedIn, checker, back, changed }: 
   const [harness, setHarness] = useState(() => localStorage.getItem('theoremos.community.harness') ?? '');
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false);
   const status = useStatusFocus(message);
+  const title = useRef<HTMLHeadingElement>(null);
   const load = () => call<Detail>(`/api/community/tasks/${id}`).then(setDetail, failure => setMessage(localizeMessage((failure as Error).message)));
+  const ready = Boolean(detail);
+  useEffect(() => { if (ready && focus && (!document.activeElement || document.activeElement === document.body)) title.current?.focus({ preventScroll: true }); }, [ready]);
   useEffect(() => { void load(); const timer = setInterval(() => { if (!document.hidden) void load(); }, 8_000); return () => clearInterval(timer); }, [id]);
   useEffect(() => { if (detail && !source) setSource(`import ${detail.task.module}\n\ntheorem solution : ${detail.task.module}.Goal := by\n  sorry\n`); }, [detail]);
   if (!detail) return <p class="community-empty" role="status">{message || tx('正在读取题目…', 'Loading problem…')}</p>;
@@ -131,7 +166,7 @@ function TaskDetail({ id, tx, language, me, signedIn, checker, back, changed }: 
   }, tx('已提交，正在排队校验。结果会显示在下方。', 'Submitted. It is queued for checking; the result appears below.'));
   return <article class="community-detail">
     <button class="community-back" onClick={back}>← {tx('全部题目', 'All problems')}</button>
-    <header><span class="community-id">{task.id}</span><h2>{task.title}</h2>
+    <header><span class="community-id">{task.id}</span><h2 tabIndex={-1} ref={title}>{task.title}</h2>
       <span class={`community-status is-${task.status}`}>{statusText(tx, task.status)}</span></header>
     {task.description && <p class="community-description">{task.description}</p>}
     <dl class="community-facts">
@@ -161,7 +196,7 @@ function TaskDetail({ id, tx, language, me, signedIn, checker, back, changed }: 
             {me.admin && <button class="button" disabled={busy} onClick={() => confirm(tx('撤下这道题？', 'Withdraw this problem?')) && act(() => call(`/api/community/tasks/${id}/withdraw`, {}).then(back), tx('已撤下。', 'Withdrawn.'))}>{tx('撤下', 'Withdraw')}</button>}
           </div>
           <label class="community-field">{tx('证明（必须 import 题目模块，并在顶层声明 theorem solution）', 'Proof (import the problem module and declare a top-level theorem solution)')}
-            <textarea rows={12} spellcheck={false} value={source} onInput={event => setSource(event.currentTarget.value)} /></label>
+            <textarea rows={12} spellcheck={false} wrap="off" value={source} onInput={event => setSource(event.currentTarget.value)} /></label>
           <div class="community-inline">
             <label class="community-field">{tx('模型（自填，进模型榜）', 'Model (self-reported)')}<input maxLength={64} value={model} onInput={event => setModel(event.currentTarget.value)} /></label>
             <label class="community-field">{tx('工具链 / harness（自填）', 'Harness (self-reported)')}<input maxLength={64} value={harness} onInput={event => setHarness(event.currentTarget.value)} /></label>
@@ -283,8 +318,8 @@ function Join({ tx, me, signedIn, changed, language }: { tx: Tx; me?: Me; signed
         <label class="community-field">{tx('基础分', 'Base points')}<input type="number" min={1} max={1000} value={task.basePoints} onInput={field('basePoints')} /></label>
         <label class="community-field">{tx('标签（逗号分隔）', 'Tags (comma separated)')}<input value={task.tags} onInput={field('tags')} /></label>
       </div>
-      <label class="community-field">{tx('前置定义（可选，放在 Goal 之前）', 'Prelude (optional, before Goal)')}<textarea rows={4} spellcheck={false} value={task.prelude} onInput={field('prelude')} /></label>
-      <label class="community-field">{tx('目标命题（Goal : Prop 的右边）', 'Goal statement (the right side of Goal : Prop)')}<textarea rows={4} spellcheck={false} value={task.statement} onInput={field('statement')} /></label>
+      <label class="community-field">{tx('前置定义（可选，放在 Goal 之前）', 'Prelude (optional, before Goal)')}<textarea rows={4} spellcheck={false} wrap="off" value={task.prelude} onInput={field('prelude')} /></label>
+      <label class="community-field">{tx('目标命题（Goal : Prop 的右边）', 'Goal statement (the right side of Goal : Prop)')}<textarea rows={4} spellcheck={false} wrap="off" value={task.statement} onInput={field('statement')} /></label>
       <div class="community-actions"><button class="button primary" disabled={busy || !task.title.trim() || !task.statement.trim()} onClick={() => act('publish', async () => {
         const { task: created } = await call<{ task: CommunityPublicTask }>('/api/community/tasks', { title: task.title, description: task.description, environment: task.environment,
           prelude: task.prelude, statement: task.statement, basePoints: Number(task.basePoints) || 10, tags: task.tags.split(/[,\uFF0C]/u).map(tag => tag.trim()).filter(Boolean) });
