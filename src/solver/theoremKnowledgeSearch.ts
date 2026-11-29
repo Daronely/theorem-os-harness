@@ -1,5 +1,5 @@
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
-import { maskLeanCommentsAndStrings } from '../math/leanSyntax';
+import { leanLookupReference, maskLeanCommentsAndStrings } from '../math/leanSyntax';
 import { knowledgeGoalSurfaceShape, knowledgeResidualViews, splitIffConclusion, splitStatement } from './theoremKnowledgeGoal';
 import type { TheoremKnowledgeBase, TheoremKnowledgeEntry } from './theoremKnowledge';
 import { createKnowledgeRelationIndex, type KnowledgeRelation } from './theoremKnowledgeRelations';
@@ -383,21 +383,22 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
   focusConclusion = true, allowNamespaceHints = false, textMatches?: ReadonlyMap<string, number>) {
   const limit = options.limit ?? 10, goal = options.goal ?? '', { documents, groupCount, frequencies } = prepared;
   const goalOnly = !query.trim(), focused = goalOnly && focusConclusion && knowledgeRelevanceTerms(conclusion(goalTarget(goal)), true).length > 0;
-  const primaryText = goalOnly ? interfaceText(focused ? conclusion(goalTarget(goal)) : goalTarget(goal)) : query;
+  const reference = leanLookupReference(query);
+  const primaryText = goalOnly ? interfaceText(focused ? conclusion(goalTarget(goal)) : goalTarget(goal)) : reference?.name ?? query;
   const primary = terms(primaryText, goalOnly), primaryGroups = knowledgeRelevanceGroups(primaryText, goalOnly),
     goalTerms = terms(goal, true), normalizedGoal = canonical(goalTarget(goal));
   const genericEquality = goalOnly && !primaryGroups.length && Boolean(equationSides(goalTarget(goal)));
   const targetConclusionKey = goalOnly ? conclusionKey(goalTarget(goal)) : undefined;
   const targetFit = goalOnly ? conclusionFits(goalTarget(goal))[0] : undefined;
-  const identifier = query.trim().replace(/^_root_\./u, '').toLowerCase();
-  const nameQuery = /^[\p{L}_][\p{L}\p{M}\p{N}_'.]*$/u.test(identifier);
+  const identifier = reference?.name.toLowerCase() ?? '';
+  const nameQuery = reference !== undefined;
   const relevant = [...new Set([...primary, ...goalTerms])];
   const idf = new Map(relevant.map(term => [term, 1 + Math.log((groupCount + 1) /
     (1 + (frequencies.get(term) ?? 0)))]));
   const primaryWeight = primary.reduce((sum, term) => sum + idf.get(term)!, 0);
   const assess = (document: PreparedDocument) => {
     const { item, fields } = document, normalizedName = item.name.replace(/^_root_\./u, '').toLowerCase();
-    const nameScore = !goalOnly && nameQuery ? normalizedName === identifier ? 5000 :
+    const nameScore = !goalOnly && nameQuery ? normalizedName === identifier ? 5000 : reference.rooted ? 0 :
       normalizedName.split('.').at(-1) === identifier ? 4500 : normalizedName.endsWith(`.${identifier}`) ? 4700 : 0 : 0;
     const textMatch = textMatches?.get(item.id) ?? 0;
     const matched = primary.filter(term => fields.some(field => field.has(term)));

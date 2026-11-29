@@ -2,6 +2,14 @@
 export const isSimpleLeanName = (value: unknown): value is string => typeof value === 'string' &&
   /^[\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*$/u.test(value);
 
+/** Recognize a single pasted declaration reference, without interpreting Lean expressions. */
+export function leanLookupReference(query: string) {
+  const reference = query.trim().replace(/^#check\s+/u, '').replace(/^@/u, '');
+  if (!isSimpleLeanName(reference)) return undefined;
+  const rooted = reference.startsWith('_root_.');
+  return { name: rooted ? reference.slice(7) : reference, rooted };
+}
+
 /** Ordinary qualified names explicitly written in prose; preserve first mention and normalize root prefixes. */
 export function qualifiedLeanReferences(text: string): string[] {
   return [...new Set([...text.matchAll(/(?<![\p{L}\p{M}\p{N}_'?!\.])[\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)+/gu)]
@@ -32,9 +40,13 @@ export function maskLeanComments(source: string): string {
   return maskLeanText(source, false);
 }
 
+/** Equivalent comparison spelling when the two operands exchange places. */
+export const reversedLeanComparisons = new Map([['>', '<'], ['≥', '≤'], ['>=', '≤'], ['⊇', '⊆'], ['⊃', '⊂']]);
+
 /** Tokens used for ranking printed Lean types. */
 export const leanSurfaceTokens = (value: string): string[] =>
-  value.match(/[\p{L}_][\p{L}\p{M}\p{N}_'.]*|\d+|<->|->|<=|>=|\S/gu) ?? [];
+  // Unicode classifies ᶜ as a letter, but Mathlib uses it as a postfix operator.
+  value.replaceAll('ᶜ', ' ᶜ ').match(/[\p{L}_][\p{L}\p{M}\p{N}_'.]*|\d+|⁻¹'|''|<->|->|<=|>=|\S/gu) ?? [];
 
 export function leanTopLevelTokenIndexes(tokens: readonly string[]): number[] {
   const indexes: number[] = [];

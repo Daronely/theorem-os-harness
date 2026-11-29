@@ -76,6 +76,8 @@ describe('browsing the installed Lean release without publishing research assets
     const result = await get<InstalledLibraryDirectory>(`${route}?q=${name}&area=Algebra&environment=mathlib`);
     expect(result.total).toBe(1);
     const summary = result.items[0];
+    const pasted = await get<InstalledLibraryDirectory>(`${route}?${new URLSearchParams({ q: '#check @_root_.' + name })}`);
+    expect(pasted.items[0]?.matchingInterfaces[0]?.name).toBe(name);
     expect(summary.preview.some(entry => entry.name === name)).toBe(true);
     const detailRoute = moduleRoute(summary.file, result.library.catalogDigest);
     const { item: detail } = await get<{ item: InstalledLibraryDetail }>(detailRoute);

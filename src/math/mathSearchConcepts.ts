@@ -1,4 +1,4 @@
-import { leanConclusionTokens, leanSurfaceTokens, leanTopLevelTokenIndexes } from './leanSyntax';
+import { isSimpleLeanName, leanConclusionTokens, leanSurfaceTokens, leanTopLevelTokenIndexes } from './leanSyntax';
 
 /** Match reusable mathematical terms against Lean names and signatures. */
 const concepts: readonly { prose: RegExp; lean: readonly string[] }[] = [
@@ -38,7 +38,7 @@ const concepts: readonly { prose: RegExp; lean: readonly string[] }[] = [
   { prose: /根号\s*二|平方根\s*二|二的平方根|根号\s*2|平方根\s*2|\bsquare root of (?:two|2)\b/giu, lean: ['two', '2'] },
 ];
 
-const leanWords = /ᵐ|ᵀ|[\p{L}\p{M}\p{N}]+|''|[∘∪∩⊆#∫*+≤‖⟪√-]/gu;
+const leanWords = /ᵐ|ᵀ|[\p{L}\p{M}\p{N}]+|''|[∘∪∩⊆⊇#∫*+≤‖⟪√-]/gu;
 const genericEnglish = /\b(?:a|an|the|of|to|in|on|is|are|at|for|by|or|and|its|their|every|any|under|two|equal|equals|one|sets?|subsets?|maps?|functions?|inequality|if|only|be|show|that|can|written|as|express|which|with|taking|produces|results)\b/gi;
 
 export function mathConceptSurfaces(name: string, header: string, context: string) {
@@ -64,6 +64,32 @@ function relationPreference(query: string) {
   };
 }
 
+/** Does the prose select one particular operand of a binary set operation? */
+function subsetProjection(query: string) {
+  const sides = query.split(/包含于|\b(?:is a subset of|(?:is )?contained in)\b/iu);
+  if (sides.length !== 2 || /不包含|并非|不是|\b(?:not|unless|if)\b/iu.test(query)) return;
+  for (const compound of [0, 1]) {
+    const operand = sides[1 - compound];
+    const ordinal = [...operand.matchAll(/第([一二])个(?:有限)?集|\b(first|second) (?:finite )?set\b/giu)];
+    if (ordinal.length !== 1) continue;
+    const operation = [...sides[compound].matchAll(/并集|交集|\b(?:union|intersection)\b/giu)];
+    if (operation.length !== 1 || /并集|交集|\b(?:union|intersection)\b/iu.test(operand)) continue;
+    const operator = /并集|union/iu.test(operation[0][0]) ? '∪' : '∩';
+    const index = ordinal[0][1] === '一' || ordinal[0][2]?.toLowerCase() === 'first' ? 0 : 2;
+    return (tokens: string[]) => {
+      if (tokens.length !== 5) return false;
+      // Read both spellings of inclusion in subset-to-superset order.
+      const rel = tokens.findIndex(t => t === '⊆' || t === '⊇');
+      if (rel < 0) return false;
+      const sides = [tokens.slice(0, rel), tokens.slice(rel + 1)];
+      if (tokens[rel] === '⊇') sides.reverse();
+      const [a, op, b] = sides[compound];
+      return sides[1 - compound].length === 1 && op === operator && isSimpleLeanName(a) && isSimpleLeanName(b) &&
+        a !== b && sides[compound][index] === sides[1 - compound][0];
+    };
+  }
+}
+
 export function mathSearchConcepts(query: string) {
   const matched = concepts.filter(({ prose }) => [...query.matchAll(prose)].length > 0);
   if (matched.length < 2) return undefined;
@@ -75,8 +101,19 @@ export function mathSearchConcepts(query: string) {
 
   // Two matching concepts must give independent evidence, rather than letting
   // one word fulfill several different parts of the query.
-  const distinct = [...new Map(matched.map(({ lean }) => [lean.join('\0'), lean])).values()];
+  const projection = subsetProjection(query);
+  const distinct = [...new Map(matched.map(({ lean }) => [lean.join('\0'), lean])).values()]
+    .map(group => projection && group.includes('⊆') ? [...group, '⊇'] : group);
   const relation = relationPreference(query);
+  // For an explicitly described sum, keep the order of concepts on the left of "equals".
+  // Shared concepts such as "cardinality" cannot distinguish the two operands.
+  const equals = /等于|相等|\bequals?\b/iu.exec(query);
+  const lhs = equals && query.slice(0, equals.index);
+  const sumMentions = lhs && /相加|之和|\b(?:plus|sum)\b/iu.test(lhs)
+    ? matched.flatMap(({ prose, lean }) => {
+      const positions = [...lhs.matchAll(prose)];
+      return positions.length === 1 ? [{ offset: positions[0].index, lean }] : [];
+    }) : [];
   const integral = distinct.some(group => group.includes('∫'));
   const ae = distinct.some(group => group.includes('ᵐ'));
   const aeEquality = /几乎处处\s*相等|\b(?:equal almost everywhere|almost everywhere equal)\b/iu.test(query);
@@ -110,6 +147,25 @@ export function mathSearchConcepts(query: string) {
           const { tokens: conclusion, start } = leanConclusionTokens(tokens.slice(colon + 1));
           const hypotheses = tokens.slice(0, colon + 1 + start);
           score += relation?.(conclusion) ?? 0;
+          if (projection?.(conclusion)) {
+            score += 24;
+            const family = distinct.some(group => group.includes('finset')) ? 'finset' : 'set';
+            if (parts[0] === family || headerWords.has(family)) score += 6;
+          }
+          if (sumMentions.length >= 2) {
+            const outer = leanTopLevelTokenIndexes(conclusion);
+            const eq = outer.find(i => conclusion[i] === '=');
+            const plus = eq === undefined ? [] : outer.filter(i => i < eq && conclusion[i] === '+');
+            if (plus.length === 1 && !outer.some(i => conclusion[i] === '↔' || conclusion[i] === '<->')) {
+              const words = (tokens: string[]) => new Set(tokens.join(' ').match(leanWords) ?? []);
+              const left = words(conclusion.slice(0, plus[0]));
+              const right = words(conclusion.slice(plus[0] + 1, eq));
+              const offsets = (a: Set<string>, b: Set<string>) => sumMentions
+                .filter(({ lean }) => lean.some(t => a.has(t)) && !lean.some(t => b.has(t))).map(m => m.offset);
+              const first = offsets(left, right), second = offsets(right, left);
+              if (first.length && second.length && Math.max(...first) < Math.min(...second)) score++;
+            }
+          }
           if (integral && conclusion.includes('∫')) score += 9;
           if (ae && hypotheses.includes('ᵐ')) {
             score += 8;

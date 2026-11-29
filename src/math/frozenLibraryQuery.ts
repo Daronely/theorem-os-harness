@@ -1,3 +1,5 @@
+import { leanLookupReference } from './leanSyntax';
+
 const chinese = /\p{Script=Han}/u;
 const words = new Intl.Segmenter('zh', { granularity: 'word' });
 const filler = new Set([
@@ -35,11 +37,12 @@ export function frozenLibraryQuery(query: string) {
     || naturalTerms.length === 1 && chinese.test(query) && !chinese.test(naturalTerms[0]!)
   );
 
-  const identifier = query.trim().toLowerCase().replace(/^_root_\./u, '');
+  const reference = leanLookupReference(query);
+  const identifier = reference?.name.toLowerCase();
 
   return (searchable: string, name: string, prepared?: () => FrozenLibrarySearchWords): number => {
     const qualified = name.toLowerCase(), shortName = qualified.split('.').at(-1);
-    if (identifier === qualified || identifier === shortName
+    if (identifier === qualified || (!reference?.rooted && identifier === shortName)
       || (useNatural && naturalTerms.length === 1 && naturalTerms[0] === shortName)) return 3;
     const lower = searchable.toLowerCase();
     if (literalWords.every(term => lower.includes(term))) return 2;

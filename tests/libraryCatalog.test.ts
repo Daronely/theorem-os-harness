@@ -46,6 +46,8 @@ describe('versioned library catalog consumption', () => {
     metadata.entries.length = 0;
     expect(reopened.moduleMetadata(arithmetic).entries).not.toHaveLength(0);
     expect(reopened.search([{ query: 'Demo.commute' }])[0].hits[0]?.name).toBe('Demo.commute');
+    const pasted = reopened.search([{ query: '#check @_root_.Demo.commute' }])[0];
+    expect(pasted.hits[0]).toMatchObject({ name: 'Demo.commute', exactMatch: 'name' });
     expect(reopened.search([{ query: 'Demo.secret' }])[0].hits.some(hit => hit.name === 'Demo.secret')).toBe(false);
     expect(reopened.identity).toMatchObject({ id: 'example/arithmetic', revision: 'v1', catalogDigest: f.built.digest });
   });

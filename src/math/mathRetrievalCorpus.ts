@@ -11,8 +11,8 @@ import { mathlibAdditiveTheorems, type MathlibAdditiveTheorem } from './mathlibA
 import { goalPremiseKeys, matchedGoalPremises } from './leanGoalPremises';
 import { goalSpecialization } from './leanGoalSpecialization';
 import { mathConceptSurfaces, mathSearchConcepts } from './mathSearchConcepts';
-import { isSimpleLeanName, maskLeanCommentsAndStrings, leanScopeCommands, leanScopeNamespace, updateLeanScopes,
-  leanSurfaceTokens, leanTopLevelTokenIndexes, leanConclusionTokens, type LeanScope } from './leanSyntax';
+import { isSimpleLeanName, leanLookupReference, maskLeanCommentsAndStrings, leanScopeCommands, leanScopeNamespace, updateLeanScopes,
+  leanSurfaceTokens, leanTopLevelTokenIndexes, leanConclusionTokens, reversedLeanComparisons, type LeanScope } from './leanSyntax';
 const MAX_FILE_BYTES = MAX_INSTALLED_SOURCE_FILE_BYTES;
 const digestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const relativeFileSchema = z
@@ -291,6 +291,7 @@ function searchableDeclarations(source: string) {
   }
   const commands = leanScopeCommands(clean);
   const scopes: LeanScope[] = [];
+  const namespacesWithAbs = new Set<string>();
   const context: string[][] = [[]];
   let command = commands.next();
   let sourceLine = 1;
@@ -328,16 +329,22 @@ function searchableDeclarations(source: string) {
       sourceLine++;
       newline = source.indexOf('\n', newline + 1);
     }
+    const namespace = leanScopeNamespace(scopes);
     const qualifiedName = declaration.name.startsWith('_root_.') ? declaration.name.slice('_root_.'.length) :
-      [leanScopeNamespace(scopes), declaration.name].filter(Boolean).join('.');
+      [namespace, declaration.name].filter(Boolean).join('.');
     const sourceContext = context.flat().join('\n');
+    // Use the lexical namespace even for a theorem whose own name starts with _root_.
+    if (qualifiedName.endsWith('.abs')) namespacesWithAbs.add(qualifiedName.slice(0, -4));
+    const shadowedAbs = namespacesWithAbs.size > 0 && declaration.declarationType.includes('abs') &&
+      [...namespacesWithAbs].some(ns => ns === namespace || namespace.startsWith(ns + '.') ||
+        sourceContext.split('\n').some(line => line.startsWith('open ') && line.slice(5).split(/\s+/u).includes(ns)));
     let doc: (typeof docs)[number] | undefined;
     while (docs[nextDoc]?.end <= declaration.startOffset) doc = docs[nextDoc++];
     // A declaration can have attributes or modifiers between its doc comment and keyword.
     // Ignore comments preceding another command or embedded in a proof or a string.
     const docComment = doc && /^\s*(?:@\[[^\]]*\]\s*|(?:private|protected|public|noncomputable|nonrec|partial|unsafe|local|scoped|meta)\s+)*$/u
       .test(clean.slice(doc.end, declaration.startOffset)) ? source.slice(doc.start + 3, Math.min(doc.end - 2, doc.start + 3000)) : undefined;
-    return { ...declaration, qualifiedName, sourceLine, sourceContext: sourceContext.slice(0, 2000),
+    return { ...declaration, ...(shadowedAbs ? { shadowedAbs: true } : {}), qualifiedName, sourceLine, sourceContext: sourceContext.slice(0, 2000),
       contextTruncated: sourceContext.length > 2000, docComment };
   });
 }
@@ -347,7 +354,7 @@ export type MathRetrievalCache = Readonly<{ directory: string; implementation: s
 /** Cache parsed hints only; current frozen source verification always runs first. */
 function indexedDeclarations(source: VerifiedMathRetrievalSource, cache?: MathRetrievalCache) {
   if (!cache) return searchableDeclarations(source.source);
-  const key = mathDigest(`math-retrieval-index.v3\0${cache.implementation}\0${source.sha256}`);
+  const key = mathDigest(`math-retrieval-index.v4\0${cache.implementation}\0${source.sha256}`);
   const file = path.join(cache.directory, `${key}.json`);
   const signature = (payload: string) => crypto.createHmac('sha256', cache.secret).update(key).update('\0').update(payload).digest('hex');
   try {
@@ -433,10 +440,139 @@ function goalNotationBinders(tokens: readonly string[]) {
   return { binders, memberships };
 }
 
+const setImageOperators = new Map([['Set.image', "''"], ['Set.preimage', "⁻¹'"]]);
+const applicationBoundaries = new Set(['=', '≠', '⊆', '⊇', '⊂', '⊃', '∈', '∉', '∪', '∩', '\\', '↔', '<->', '∧', '∨', ',']);
+
+// Exclusive end of one parenthesized argument; return start if it is unclosed.
+function parenthesizedEnd(tokens: string[], start: number) {
+  let depth = 0;
+  for (let i = start; i < tokens.length; i++) {
+    if (tokens[i] === '(') depth++;
+    else if (tokens[i] === ')' && --depth === 0) return i + 1;
+  }
+  return start;
+}
+
+const absoluteValueToken = '|·|';
+const scalarOperators = new Set(['+', '-', '*', '/', '^']);
+
+/** Outer parentheses around a complete term operand do not change a comparison. */
+function normalizeComparisonOperands(tokens: string[]) {
+  if (tokens[0] !== '(' && tokens.at(-1) !== ')') return tokens;
+  const comparisons = leanTopLevelTokenIndexes(tokens).filter(i =>
+    ['=', '≠', '<', '>', '<=', '>=', '≤', '≥', '⊆', '⊇', '⊂', '⊃', '∈', '∉', '∣'].includes(tokens[i]));
+  if (comparisons.length !== 1) return tokens;
+  const unwrap = (side: string[]) => {
+    let start = 0, end = side.length;
+    while (side[start] === '(' && side[end - 1] === ')' && parenthesizedEnd(side, start) === end) {
+      start++;
+      end--;
+    }
+    if (!start) return side;
+    const term = side.slice(start, end);
+    // Tuples, type ascriptions and binders can require these parentheses.
+    const simple = term.length && leanTopLevelTokenIndexes(term).every(i => {
+      const t = term[i];
+      return isSimpleLeanName(t) ? !['fun', 'let', 'if', 'match', 'by', 'do', 'show', 'forall', 'exists', 'λ'].includes(t)
+        : /^\d+$/u.test(t) || scalarOperators.has(t) || ['(', ')', '∩', '∪', '\\', 'ᶜ', '‖', '|', '√', '•'].includes(t);
+    });
+    return simple ? term : side;
+  };
+  const index = comparisons[0];
+  return [...unwrap(tokens.slice(0, index)), tokens[index], ...unwrap(tokens.slice(index + 1))];
+}
+
+const scalarBoundary = (token: string) => scalarOperators.has(token) || applicationBoundaries.has(token) ||
+  ['<', '>', '≤', '≥', '<=', '>='].includes(token);
+
+/** Align ordinary scalar expressions in bars and in a unary application of abs. */
+function normalizeAbsoluteValues(tokens: string[], named: boolean) {
+  if (!tokens.includes('|') && !tokens.includes('_root_.abs') && !(named && tokens.includes('abs'))) return tokens;
+  // These constructs introduce local names or use bars to separate patterns.
+  if (tokens.some(t => ['match', 'fun', 'λ', 'let', '∑', '∏', '∫', '{'].includes(t))) return tokens;
+  const result: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if ((t === '|' || t === '_root_.abs' || named && t === 'abs') &&
+        (i === 0 || tokens[i - 1] === '(' || scalarBoundary(tokens[i - 1]))) {
+      const start = i + 1;
+      let end = start;
+      if (t === '|') {
+        // Stay inside this operand; never pair bars across a relation or unmatched parenthesis.
+        let depth = 0;
+        for (; end < tokens.length; end++) {
+          const part = tokens[end];
+          if (part === '(') depth++;
+          else if (part === ')' && depth > 0) depth--;
+          else if (!isSimpleLeanName(part) && !/^\d+$/u.test(part) && !scalarOperators.has(part)) break;
+        }
+        if (depth || tokens[end] !== '|' || end === start) end = start;
+      } else if (tokens[start] === '(') end = parenthesizedEnd(tokens, start);
+      else if (isSimpleLeanName(tokens[start]) || /^\d+$/u.test(tokens[start] ?? '')) end++;
+      const next = t === '|' ? end + 1 : end;
+      if (end > start && (next === tokens.length || tokens[next] === ')' || scalarBoundary(tokens[next]))) {
+        const wrapped = tokens[start] === '(' && parenthesizedEnd(tokens, start) === end;
+        const operand = wrapped ? tokens.slice(start + 1, end - 1) : tokens.slice(start, end);
+        result.push(absoluteValueToken, '(', ...operand, ')');
+        i = next - 1;
+        continue;
+      }
+    }
+    result.push(t);
+  }
+  return result;
+}
+
+/** Recognize fully applied Set.image / Set.preimage with an atomic function argument. */
+function normalizeSetImageApplications(tokens: string[]) {
+  if (!tokens.some(token => setImageOperators.has(token))) return tokens;
+  const result = [...tokens];
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    const operator = setImageOperators.get(tokens[i]);
+    if (!operator || !isSimpleLeanName(tokens[i + 1]) ||
+        (i > 0 && tokens[i - 1] !== '(' && !applicationBoundaries.has(tokens[i - 1]))) continue;
+    let end = i + 2;
+    if (tokens[end] === '(') {
+      end = parenthesizedEnd(tokens, end);
+      if (end === i + 2) continue;
+    } else if (isSimpleLeanName(tokens[end]) || tokens[end] === '∅') end++;
+    else continue;
+    // Keep partial applications, extra arguments and postfix operators in their original grouping.
+    if (end < tokens.length && tokens[end] !== ')' && !applicationBoundaries.has(tokens[end])) continue;
+    result[i] = tokens[i + 1];
+    result[i + 1] = operator;
+  }
+  return result;
+}
+
+/** Expand an applied composition of named functions, without changing the grouping of a surrounding application. */
+function normalizeAppliedComposition(tokens: string[]) {
+  if (!tokens.includes('∘')) return tokens;
+  const result: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] === '(' && tokens[i + 2] === '∘' && tokens[i + 4] === ')' &&
+        isSimpleLeanName(tokens[i + 1]) && isSimpleLeanName(tokens[i + 3]) &&
+        (i === 0 || tokens[i - 1] === '(' || applicationBoundaries.has(tokens[i - 1]))) {
+      const start = i + 5;
+      let end = start;
+      if (tokens[start] === '(') end = parenthesizedEnd(tokens, start);
+      else if (isSimpleLeanName(tokens[start]) || /^\d+$/u.test(tokens[start] ?? '')) end++;
+      if (end > start && (end === tokens.length || tokens[end] === ')' || applicationBoundaries.has(tokens[end]))) {
+        result.push(tokens[i + 1], '(', tokens[i + 3], ...tokens.slice(start, end), ')');
+        i = end - 1;
+        continue;
+      }
+    }
+    result.push(tokens[i]);
+  }
+  return result;
+}
+
 /** Surface syntax ranks lookup hints; Lean still decides whether a premise applies. */
 function goalRanker(goal: string) {
   const relations: Record<string, string> = { '=': 'Eq', '≠': 'Ne', '<': 'LT.lt', '>': 'GT.gt', '≤': 'LE.le', '≥': 'GE.ge',
-    '<=': 'LE.le', '>=': 'GE.ge', '∈': 'Membership.mem', '⊆': 'Subset', '∣': 'Dvd.dvd',
+    '<=': 'LE.le', '>=': 'GE.ge', '∈': 'Membership.mem', '⊆': 'Subset', '⊇': 'Superset',
+    '⊂': 'SSubset', '⊃': 'SSuperset', '∣': 'Dvd.dvd',
     '∧': 'And', '∨': 'Or', '↔': 'Iff', '<->': 'Iff', '¬': 'Not' };
   const aliases: Record<string, string> = { 'ℕ': 'Nat', 'ℤ': 'Int', 'ℚ': 'Rat', 'ℝ': 'Real', 'ℂ': 'Complex' };
   const notation = new Map([['√', 'sqrt'], ['#', 'card']]);
@@ -444,7 +580,7 @@ function goalRanker(goal: string) {
   const wideScope = new Set(['→', '->', '∃', 'exists', '∀', 'forall', 'if', 'match', 'fun', 'let', 'show', 'by', 'do']);
   const identifiers = /[\p{L}_][\p{L}\p{M}\p{N}_'.]*/gu;
   type LocalType = { kind: 'parameter' | 'compound' } | { kind: 'named'; name: string };
-  const shape = (source: string, context = '', declaration = false, reverse = false) => {
+  const shape = (source: string, context = '', { declaration = false, reverse = false, shadowedAbs = false } = {}) => {
     const clean = maskLeanCommentsAndStrings(source);
     const scope = context ? `${context.replace(/^open\s.*$/gmu, '')}\n${clean}` : clean;
     const bound = new Set<string>();
@@ -479,7 +615,9 @@ function goalRanker(goal: string) {
       }
       tokens = colon === undefined ? [] : tokens.slice(colon + 1);
     }
-    tokens = leanConclusionTokens(tokens).tokens;
+    tokens = normalizeAppliedComposition(normalizeComparisonOperands(leanConclusionTokens(tokens).tokens));
+    if (!bound.has('Set')) tokens = normalizeSetImageApplications(tokens);
+    tokens = normalizeAbsoluteValues(tokens, !bound.has('abs') && !shadowedAbs);
     let { binders, memberships } = goalNotationBinders(tokens);
     let outerIndexes = leanTopLevelTokenIndexes(tokens).filter(index => !memberships.has(index));
     const relationIndexes = outerIndexes.filter(index => Object.hasOwn(relations, tokens[index]));
@@ -501,8 +639,8 @@ function goalRanker(goal: string) {
       if (index > 0 && index < tokens.length - 1) {
         if (operator === '<=') {
           tokens[index] = '≤';
-        } else if (operator === '≥' || operator === '>=' || operator === '>') {
-          tokens = [...tokens.slice(index + 1), operator === '>' ? '<' : '≤', ...tokens.slice(0, index)];
+        } else if (reversedLeanComparisons.has(operator)) {
+          tokens = [...tokens.slice(index + 1), reversedLeanComparisons.get(operator)!, ...tokens.slice(0, index)];
           ({ binders, memberships } = goalNotationBinders(tokens));
           outerIndexes = leanTopLevelTokenIndexes(tokens).filter(index => !memberships.has(index));
         }
@@ -574,40 +712,45 @@ function goalRanker(goal: string) {
   const needed = Math.min(2, targetAnchors.length);
   const headSymbols = Object.keys(relations).filter(symbol => relations[symbol] === target.head);
   if (target.head === 'Exists') headSymbols.push('∃');
-  if (target.head === 'LE.le') headSymbols.push('≥', '>=');
-  if (target.head === 'LT.lt') headSymbols.push('>');
+  for (const [reverse, forward] of reversedLeanComparisons)
+    if (relations[forward] === target.head) headSymbols.push(reverse);
   const anchorsInSource = targetAnchors.map(term => ({ word: term.toLowerCase(), symbol: sourceNotation.get(term) }));
   // A distinctive notation may stand in for a named constant. Require the
   // complete normalized conclusion for this route, since the operators alone
   // are shared by many different lemmas.
   const notationAnchors = [...new Set(target.tokens.flatMap((token, index) => {
+    if (token === absoluteValueToken) return [token];
     if (token === '⁻' && target.tokens[index + 1] === '¹') return ['⁻¹'];
-    return ['∪', '∩', '⊆', '∫', '⟪', '∣', '‖', '•', '∑', '∏'].includes(token) ? [token] : [];
+    if (token === "''" || token === "⁻¹'") return [token];
+    return ['∪', '∩', '⊆', '⊂', '\\', 'ᶜ', '∫', '⟪', '∣', '‖', '•', '∑', '∏'].includes(token) ? [token] : [];
   }))];
-  const notationMatch = (source: string) => notationAnchors.length > 0 &&
-    notationAnchors.every(symbol => source.includes(symbol));
+  const notationMatch = (source: string, raw = false) => notationAnchors.length > 0 &&
+    notationAnchors.every(symbol => source.includes(symbol) ||
+      raw && symbol === absoluteValueToken && (source.includes('|') || source.includes('abs')) ||
+      symbol === "''" && source.includes('set.image') || symbol === "⁻¹'" && source.includes('set.preimage') ||
+      symbol === '⊆' && source.includes('⊇') || symbol === '⊂' && source.includes('⊃'));
   const goalForm = (shape: typeof target, symmetry: boolean) => ({
     ...shape, symmetry, premises: goalPremiseKeys(shape.localContext, shape.locals),
     specialize: goalSpecialization(shape.patternTokens, shape.canReverse && shape.head === 'Eq'),
   });
   const direct = goalForm(target, false);
   const reversed = target.canReverse && (needed > 0 || notationAnchors.length > 0)
-    ? goalForm(shape(goal, '', false, true), true) : undefined;
+    ? goalForm(shape(goal, '', { reverse: true }), true) : undefined;
   return {
     mayMatch(source: string) {
       if (!target.head || (!needed && !notationAnchors.length)) return false;
       if (headSymbols.length && !headSymbols.some(symbol => source.includes(symbol)) &&
           !source.includes(target.head.toLowerCase())) return false;
-      if (notationMatch(source)) return true;
+      if (notationMatch(source, true)) return true;
       let matched = 0;
       for (const { word, symbol } of anchorsInSource) {
         if ((source.includes(word) || symbol?.test(source)) && ++matched === needed) return true;
       }
       return false;
     },
-    assess(header: string, context: string) {
+    assess(header: string, context: string, shadowedAbs = false) {
       const boundedHeader = header.slice(0, 4000);
-      const candidate = shape(boundedHeader, context, true);
+      const candidate = shape(boundedHeader, context, { declaration: true, shadowedAbs });
       const matchingHead = Boolean(target.head && target.head === candidate.head);
       const anchors = targetAnchors.filter(term => candidate.anchors.has(term)).length;
       const anchored = needed > 0 && anchors >= needed;
@@ -673,7 +816,8 @@ export function searchMathRetrievalCorpusBatch(root: string, value: unknown, que
   const compareMatches = (a: Match, b: Match) => b.score - a.score || compare(a.name, b.name) ||
     compare(a.sourceModule, b.sourceModule) || compare(a.sourceFile, b.sourceFile);
   const parsed = queries.map(query => {
-    const normalized = query.toLowerCase();
+    const reference = leanLookupReference(query);
+    const normalized = (reference?.name ?? query).toLowerCase();
     const terms = [...new Set(searchWords(normalized))];
     if ((!terms.length && !(goal && query === '')) || Buffer.byteLength(query) > 256) throw new Error('math_search_invalid_query');
     const aliases = new Map<string, Map<string, number>>();
@@ -684,7 +828,7 @@ export function searchMathRetrievalCorpusBatch(root: string, value: unknown, que
     }
     const docTerms = terms.filter(term => !docStopwords.has(term));
     return { query, terms, docTerms, aliases, concepts: mathSearchConcepts(query),
-      exact: normalized.trim(), totalMatches: 0, matches: [] as Match[] };
+      exact: normalized.trim(), rooted: reference?.rooted, totalMatches: 0, matches: [] as Match[] };
   });
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > INSTALLED_CORPUS_POLICY.maxResultLimit)
     throw new Error('math_search_invalid_limit');
@@ -725,7 +869,7 @@ export function searchMathRetrievalCorpusBatch(root: string, value: unknown, que
       let conceptSurfaces: ReturnType<typeof mathConceptSurfaces> | undefined;
       for (const { query: candidate, lexical, docs, aliasNames, concepts } of candidates) {
         const { terms, exact, matches } = candidate;
-        const exactName = name === exact || localName === exact;
+        const exactName = name === exact || !candidate.rooted && localName === exact;
         const aliasRank = aliasNames?.get(qualifiedName);
         const lexicalMatch = lexical && terms.every(term => name.includes(term) || header.includes(term) || context.includes(term) || module.includes(term));
         const docsMatch = docs && !translation && declaration.docComment &&
@@ -735,7 +879,7 @@ export function searchMathRetrievalCorpusBatch(root: string, value: unknown, que
         const conceptScore = concepts?.mayMatch(conceptText ??= name + ' ' + header + ' ' + context)
           ? concepts.score(conceptSurfaces ??= mathConceptSurfaces(name, header, context)) : 0;
         const useGoal = lexicalMatch || docsMatch || conceptScore || exactName || aliasRank !== undefined || goalHeader;
-        if (rankGoal && useGoal) goalMatch ??= rankGoal.assess(exactGoalHeader, goalContext);
+        if (rankGoal && useGoal) goalMatch ??= rankGoal.assess(exactGoalHeader, goalContext, !translation && declaration.shadowedAbs);
         const goalRecall = goalHeader && goalMatch?.recalls;
         if (!(lexicalMatch || docsMatch || conceptScore || exactName || aliasRank !== undefined || goalRecall)) continue;
         candidate.totalMatches++;

@@ -1,8 +1,10 @@
-import { isSimpleLeanName, leanConclusionTokens, leanSurfaceTokens, leanTopLevelTokenIndexes } from './leanSyntax';
+import { isSimpleLeanName, leanConclusionTokens, leanSurfaceTokens, leanTopLevelTokenIndexes, reversedLeanComparisons } from './leanSyntax';
 
 type ConclusionLocals = ReadonlyMap<string, string>;
 type Substitution = ReadonlyMap<string, readonly string[]>;
-const comparisons = new Set(['=', '≠', '<', '≤', '>', '≥', '∈', '∉', '⊆', '∣']);
+const comparisons = new Set(['=', '≠', '<', '≤', '∈', '∉', '⊆', '⊂', '∣', ...reversedLeanComparisons.keys()]);
+// These tokens can extend the scope of an operand past a following infix operator.
+const scopeTokens = new Set(['→', '->', '↔', '<->', '∨', '∀', 'forall', '∃', 'exists', '∃!', 'fun', 'λ', 'let', 'if', 'match', 'by', 'show', ':', ',']);
 
 function unwrap(tokens: string[]): string[] {
   while (tokens[0] === '(' && tokens.at(-1) === ')' && leanTopLevelTokenIndexes(tokens).length === 2)
@@ -49,10 +51,12 @@ function premiseKey(premise: string[], locals: ConclusionLocals, substitution?: 
   if (binder === -1) {
     const top = leanTopLevelTokenIndexes(pattern);
     const operators = top.filter(index => comparisons.has(pattern[index]));
-    if (operators.length === 1 && !top.some(index => ['→', '↔', '<->', '∧', '∨', '¬', ','].includes(pattern[index]))) {
+    if (operators.length === 1 && !top.some(index => scopeTokens.has(pattern[index]) || ['∧', '¬'].includes(pattern[index]))) {
       const index = operators[0];
       const left = unwrap(pattern.slice(0, index));
       const right = unwrap(pattern.slice(index + 1));
+      const reverse = reversedLeanComparisons.get(pattern[index]);
+      if (reverse) return [...right, reverse, ...left].join(' ');
       return [...left, pattern[index], ...right].join(' ');
     }
   }
@@ -67,8 +71,21 @@ export function goalPremiseKeys(context: string, locals: ConclusionLocals) {
     const names = declaration[1].split(/\s+/u);
     if (names.some(name => locals.has(name))) continue;
     const type = context.slice(declaration.index + declaration[0].length, declarations[index + 1]?.index);
-    const key = premiseKey(leanSurfaceTokens(type), locals);
-    if (key) keys.add(key);
+    // Keep the whole hypothesis as well as facts obtainable by And.left / And.right.
+    const pending = [leanSurfaceTokens(type)];
+    while (pending.length) {
+      const tokens = unwrap(pending.pop()!);
+      const key = premiseKey(tokens, locals);
+      if (key) keys.add(key);
+      const top = leanTopLevelTokenIndexes(tokens);
+      if (top.some(i => scopeTokens.has(tokens[i]))) continue;
+      let start = 0;
+      for (const i of top) if (tokens[i] === '∧') {
+        pending.push(tokens.slice(start, i));
+        start = i + 1;
+      }
+      if (start) pending.push(tokens.slice(start));
+    }
   }
   return keys;
 }

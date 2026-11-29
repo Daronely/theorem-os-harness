@@ -392,6 +392,8 @@ bun run math bootstrap-lean-eval --help
 | `freeze-retrieval` | 冻结允许检索的本地源码语料 |
 | `summarize` | 汇总保存的实验记录 |
 
+`search-lean --query` 和数学库目录支持直接粘贴单个 Lean 名称，例如 `_root_.Matrix.det_mul` 或 `#check @Set.mem_union`。
+
 `search-lean --goal` 会匹配方向相反的等式和等价命题。结果中的 `"application": "symm"`
 表示可尝试用 `exact (定理名 实参).symm`，具体实参和前提由 Lean 检查。
 

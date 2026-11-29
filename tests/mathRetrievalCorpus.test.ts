@@ -8,6 +8,7 @@ import { mathDigest } from '../src/math/mathRuntimeIo';
 import * as verifier from '../src/math/leanSource';
 import * as installedPackageSearch from '../src/math/installedPackageSearch';
 import * as additiveIndex from '../src/math/mathlibAdditiveIndex';
+import { goalPremiseKeys, matchedGoalPremises } from '../src/math/leanGoalPremises';
 
 describe('frozen Lean declaration lookup', () => {
   let root: string;
@@ -173,6 +174,33 @@ describe('frozen Lean declaration lookup', () => {
     ]);
   });
 
+  it('uses the described order of summands even when names and hypotheses give no ordering clue', async () => {
+    fs.writeFileSync(source, [
+      'theorem aa (x : ℝ) (h : √x = ‖x‖) : ‖x‖ + √x = x := by sorry',
+      'theorem zz (x : ℝ) (h : √x = ‖x‖) : √x + ‖x‖ = x := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const queries = ['平方根与范数相加等于原数', 'the norm plus the square root equals the number',
+      '原数等于平方根与范数之和'];
+    const [forward, reverse, rhsOnly] = searchMathRetrievalCorpusBatch(root, corpus, queries, 2).queries;
+    expect(forward.results.map(item => item.name)).toEqual(['zz', 'aa']);
+    expect(reverse.results.map(item => item.name)).toEqual(['aa', 'zz']);
+    expect(rhsOnly.results).toHaveLength(2);
+    expect(rhsOnly.results[0].score).toEqual(rhsOnly.results[1].score);
+  });
+
+  it('selects the requested subset operand from the conclusion independently of names or binder order', async () => {
+    fs.writeFileSync(source, [
+      'theorem aa (t s : Set α) : t ⊇ s ∩ t := by sorry',
+      'theorem zz (t s : Set α) : s ∩ t ⊆ s := by sorry',
+      'theorem hh (t s : Set α) (h : s ∩ t ⊆ s) : t ⊆ t := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const queries = ['两个集合的交集包含于第一个集合', 'the intersection of two sets is contained in the second set'];
+    const result = searchMathRetrievalCorpusBatch(root, corpus, queries, 1);
+    expect(result.queries.map(item => item.results[0]?.name)).toEqual(['zz', 'aa']);
+  });
+
   it('ranks the requested conclusion and almost-everywhere relation above neighboring declarations', async () => {
     fs.writeFileSync(source, [
       'theorem isClosed_closure : IsClosed (closure s) := by sorry',
@@ -209,6 +237,22 @@ describe('frozen Lean declaration lookup', () => {
     expect(searchMathRetrievalCorpus(root, corpus, 'wrong direction', 1, goal).results[0].qualifiedName).toBe('Real.sqrt_nonneg');
     expect(searchMathRetrievalCorpus(root, corpus, 'Real.unrelated', 15, goal).results[0].qualifiedName).toBe('Real.unrelated');
     expect(searchMathRetrievalCorpus(root, corpus, '', 15, 'x y : ℝ\n⊢ x = y').results).toEqual([]);
+  });
+
+  it('ranks a pasted Lean reference as an identifier and keeps the original query', async () => {
+    fs.writeFileSync(source, [
+      "theorem step' : True := trivial",
+      'namespace Other',
+      "theorem step' : True := trivial",
+      'end Other',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const query = "#check @_root_.step'";
+    const result = searchMathRetrievalCorpus(root, corpus, query, 5);
+    expect(result.query).toBe(query);
+    expect(result.results[0]?.qualifiedName).toBe("step'");
+    expect(result.results.find(hit => hit.qualifiedName === "Other.step'")?.score).toBeLessThan(10_000);
+    expect(searchMathRetrievalCorpus(root, corpus, "#check @Other.step' x", 5).results).toEqual([]);
   });
 
   it('recalls both spellings of the same comparison without swapping the inequality itself', async () => {
@@ -263,6 +307,103 @@ describe('frozen Lean declaration lookup', () => {
     expect(results[0]?.qualifiedName).toBe('Real.exp_pos');
   });
 
+  it('preserves the complement operator when set variables are renamed', async () => {
+    fs.writeFileSync(source, [
+      'variable {s : Set α} {x : α}',
+      'theorem once : x ∈ sᶜ ↔ x ∉ s := by sorry',
+      'theorem twice : x ∈ sᶜᶜ ↔ x ∈ s := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const names = (goal: string) => searchMathRetrievalCorpus(root, corpus, '', 5, `A : Set α\ny : α\n⊢ ${goal}`)
+      .results.map(hit => hit.name);
+    expect(names('y ∈ Aᶜ ↔ y ∉ A')).toEqual(['once']);
+    expect(names('y ∈ Aᶜᶜ ↔ y ∈ A')).toEqual(['twice']);
+    expect(names('y ∈ A ↔ y ∉ A')).toEqual([]);
+  });
+
+  it('distinguishes function order and an unapplied composition passed as an argument', async () => {
+    fs.writeFileSync(source, [
+      'namespace Sample',
+      'theorem a_backward (x : ℝ) : second (first x) = x := by sorry',
+      'theorem z_forward (x : ℝ) : first (second x) = x := by sorry',
+      'theorem higher (op : (ℝ → ℝ) → ℝ → ℝ) (x : ℝ) : op (first ∘ second) x = x := by sorry',
+      'end Sample',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const firstHit = (target: string) => searchMathRetrievalCorpus(root, corpus, '', 1,
+      `a b : ℝ\nh : (ℝ → ℝ) → ℝ → ℝ\n⊢ ${target}`).results[0];
+    expect(firstHit('(Sample.first ∘ Sample.second) a = a')?.name).toBe('z_forward');
+    expect(firstHit('(Sample.second ∘ Sample.first) a = a')?.name).toBe('a_backward');
+    expect(firstHit('a + b = (Sample.first ∘ Sample.second) (a + b)')).toMatchObject({ name: 'z_forward', application: 'symm' });
+    expect(firstHit('h (Sample.first ∘ Sample.second) a = a')?.name).toBe('higher');
+  });
+
+  it('recalls absolute values across spellings and keeps their operands grouped', async () => {
+    fs.writeFileSync(source, [
+      'theorem named (x y : ℝ) : abs (x * y) = abs x * abs y := by sorry',
+      'theorem bars (x y : ℝ) : |x * y| = |x| * |y| := by sorry',
+      'theorem normed (x y : ℝ) : ‖x * y‖ = ‖x‖ * ‖y‖ := by sorry',
+      'theorem localFn (abs : ℝ → ℝ) (x y : ℝ) : abs (x * y) = abs x * abs y := by sorry',
+      'theorem grouped (x : ℝ) : |x ^ 2| = x ^ 2 := by sorry',
+      'namespace Other',
+      'def abs (x : ℝ) := x * x',
+      'theorem _root_.otherSquare (x : ℝ) : abs (x ^ 2) = x ^ 2 := by sorry',
+      'theorem explicitRoot (x : ℝ) : _root_.abs (x ^ 2) = x ^ 2 := by sorry',
+      'end Other',
+      'theorem afterNamespace (x : ℝ) : abs (x ^ 2) = x ^ 2 := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const search = (goal: string, extra = '') =>
+      searchMathRetrievalCorpus(root, corpus, '', 8, `a b : ℝ\n${extra}⊢ ${goal}`).results;
+    for (const goal of ['abs (a * b) = |a| * abs b', '|a * b| = |a| * |b|'])
+      expect(search(goal).map(hit => hit.name).sort()).toEqual(['bars', 'named']);
+    expect(search('abs a * |b| = |a * b|').map(hit => hit.application)).toEqual(['symm', 'symm']);
+    expect(search('abs (a ^ 2) = a ^ 2').map(hit => hit.name).sort()).toEqual(['afterNamespace', 'explicitRoot', 'grouped']);
+    for (const goal of ['abs a ^ 2 = a ^ 2', 'f abs a = a ^ 2', 'a ∣ b', '{x | x = a} = {x | x = b}',
+      '(match a with | x => x) = (match b with | y => y)'])
+      expect(search(goal)).toEqual([]);
+    expect(search('abs (a * b) = abs a * abs b', 'abs : ℝ → ℝ\n')).toEqual([]);
+    expect(search('‖a * b‖ = ‖a‖ * ‖b‖').map(hit => hit.name)).toEqual(['normed']);
+  });
+
+  it('aligns set image names and notation without conflating other operations', async () => {
+    fs.writeFileSync(source, [
+      "theorem named (f : α → β) : Set.image f ∅ = ∅ := by sorry",
+      "theorem written (f : α → β) : f '' ∅ = ∅ := by sorry",
+      "theorem inverse (f : α → β) : f ⁻¹' ∅ = ∅ := by sorry",
+      'theorem finite (f : α → β) : Finset.image f ∅ = ∅ := by sorry',
+      "theorem primed (f'' : α → β) : f'' ∅ = ∅ := by sorry",
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const search = (goal: string) => searchMathRetrievalCorpus(root, corpus, '', 5, `g : α → β\n⊢ ${goal}`).results;
+    for (const goal of ["g '' ∅ = ∅", 'Set.image g ∅ = ∅'])
+      expect(search(goal).map(hit => hit.name).sort()).toEqual(['named', 'written']);
+    expect(search('Set.preimage g ∅ = ∅').map(hit => hit.name)).toEqual(['inverse']);
+    for (const goal of ['Set.image g = ∅', 'Set.image g ∅ x = ∅', 'Finset.image g ∅ = ∅'])
+      expect(search(goal).some(hit => hit.name === 'written' && hit.score >= 1500)).toBe(false);
+  });
+
+  it('normalizes inclusion in either spelling without reversing its meaning or changing strictness', async () => {
+    fs.writeFileSync(source, [
+      'variable {s t : Set α}',
+      'theorem forward : s ∩ t ⊆ s := by sorry',
+      'theorem reverse_spelling : s ⊇ s ∩ t := by sorry',
+      'theorem opposite : s ⊆ s ∩ t := by sorry',
+      'theorem strict (h : s ∩ t ≠ s) : s ∩ t ⊂ s := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    for (const goal of ['a ⊇ a ∩ b', 'a ∩ b ⊆ a', 'a ⊃ a ∩ b']) {
+      const { results } = searchMathRetrievalCorpus(root, corpus, '', 5, `a b : Set α\n⊢ ${goal}`);
+      expect(results.map(hit => hit.name).sort()).toEqual(goal.includes('⊃') ? ['strict'] : ['forward', 'reverse_spelling']);
+      expect(results.every(hit => hit.application === undefined)).toBe(true);
+    }
+    const locals = new Map([['a', '$0'], ['b', '$1']]);
+    const available = goalPremiseKeys('h : b ⊃ a', locals);
+    for (const [premise, count] of [['a ⊂ b', 1], ['b ⊂ a', 0], ['a ⊆ b', 0]] as const) {
+      expect(matchedGoalPremises(`candidate (h : ${premise}) : a ≠ b`, locals, available)).toBe(count);
+    }
+  });
+
   it('recalls a theorem for compound arguments and checks repeated occurrences of the same parameter', async () => {
     fs.writeFileSync(source, [
       'variable {E : Type*} (a b : E)',
@@ -290,6 +431,19 @@ describe('frozen Lean declaration lookup', () => {
         .results.map(result => result.name);
     expect(rank('0 ≤ z + t').slice(0, 2)).toEqual(['right', 'left']);
     expect(rank('0 ≤ (x + y)').slice(0, 2)).toEqual(['left', 'right']);
+    expect(rank('z + t >= 0').slice(0, 2)).toEqual(['right', 'left']);
+  });
+
+  it('uses facts projected from a conjunction only when they follow from the hypothesis', () => {
+    const locals = new Map([['x', '$0']]);
+    const matches = (hypothesis: string, premise = '0 < x') => matchedGoalPremises(
+      `lemmaName (h : ${premise}) : x = x`, locals, goalPremiseKeys(`h : ${hypothesis}`, locals));
+    expect(matches('x < 1 ∧ (x > 0 ∧ x ≠ 2)')).toBe(1);
+    expect(matches('0 < x ∧ x < 1', '0 < x ∧ x < 1')).toBe(1);
+    for (const h of ['0 < x ∨ x < 1', 'p → 0 < x ∧ x < 1', 'p ∨ 0 < x ∧ x < 1',
+      '∀ n, 0 < x ∧ n < x', '¬ (0 < x ∧ x < 1)', 'x < 0 ∧ x < 1', 'x >= 0']) {
+      expect(matches(h), h).toBe(0);
+    }
   });
 
   it('finds a notation-only goal using multiline variables and ranks concrete type mismatches lower', async () => {
@@ -307,6 +461,19 @@ describe('frozen Lean declaration lookup', () => {
     const { results } = searchMathRetrievalCorpus(root, corpus, '', 5, goal);
     expect(results.map(item => item.name)).toEqual(['measure_union_le', 'finite_measure_union_le']);
     expect(results[0].sourceContext).toBe('variable {α F : Type*} [OuterMeasureClass F α]\n  {μ : F} {s t : Set α}\nopen scoped ENNReal');
+  });
+
+  it('ignores parentheses around whole comparison operands but keeps nested operators grouped', async () => {
+    fs.writeFileSync(source, [
+      'theorem grouped (s t u : Set α) : ((s ∩ (t ∪ u))) ⊆ (s) := by sorry',
+      'theorem other (s t u : Set α) : s ∩ t ∪ u ⊆ s := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const names = (target: string) => searchMathRetrievalCorpus(root, corpus, '', 5,
+      `a b c : Set α\n⊢ ${target}`).results.map(hit => hit.name);
+    expect(names('a ∩ (b ∪ c) ⊆ a')).toEqual(['grouped']);
+    expect(names('(a) ⊇ ((a ∩ (b ∪ c)))')).toEqual(['grouped']);
+    expect(names('(a ∩ b ∪ c) ⊆ (a)')).toEqual(['other']);
   });
 
   it('matches redundant set intersection parentheses and keeps grouping that changes meaning', async () => {
