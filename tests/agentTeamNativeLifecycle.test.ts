@@ -378,6 +378,43 @@ describe('native AgentControl preserves the mathematical team lifecycle', () => 
     } finally { finishCheck.resolve(); }
   }, 40_000);
 
+  it('answers a followup at once while an idle member integrates checked helpers, then reports readiness to Lead', async () => {
+    let gate: ReturnType<typeof deferred> | undefined;
+    const waiting = deferred();
+    const f = fixture({ beforeVerification: async () => { if (gate) { waiting.resolve(); await gate.promise; } } });
+    try {
+      await f.spawn('analyst');
+      const analyst = f.state.agentTeam!.workers[0]!;
+      await f.sessions[0]!.complete();
+      await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+      await f.spawn('prover');
+      const prover = f.state.agentTeam!.workers[1]!;
+      fs.writeFileSync(f.source(prover.worktree), fs.readFileSync(f.source(prover.worktree), 'utf8').replace('end NativeTeam',
+        'theorem reusable (n : Nat) : n = n := by rfl\nend NativeTeam'));
+      expect(await f.tool({ operation: 'submit', helpersOnly: true, summary: 'A useful helper.',
+        declarations: [{ file: 'Submission.lean', name: 'NativeTeam.reusable', type: '∀ n : Nat, n = n' }] }, prover.id))
+        .toMatchObject({ status: 'pending-writer-stop' });
+      await f.sessions[1]!.complete();
+      await expect.poll(() => f.team.archive.deliveries.some(item => item.kind === 'helpers'), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => f.team.hasActiveWorkers, { timeout: 30_000 }).toBe(false);
+      gate = deferred();
+      const followup = () => f.native('send', { caller: ROOT, target: { kind: 'id', threadId: analyst.native!.threadId },
+        input: { kind: 'message', mode: 'triggerTurn', message: { kind: 'plaintext', text: 'Use the helper for the next step.' } } });
+      // Lead's tool call does not wait for the member's Lean integration.
+      await expect(followup()).rejects.toThrow('math_team_native_member_busy');
+      await waiting.promise;
+      expect(analyst.activity).toBe('integrating');
+      expect(analyst.tasks).toHaveLength(1); expect(f.sessions).toHaveLength(2);
+      await expect(followup()).rejects.toThrow('math_team_native_member_busy');
+      gate.resolve();
+      await expect.poll(() => f.team.archive.events.some(event => event.to === 'lead' && event.kind === 'message' &&
+        event.text.startsWith('analyst finished integrating')), { timeout: 30_000 }).toBe(true);
+      expect(f.team.archive.adoptions).toContainEqual(expect.objectContaining({ targetId: 'analyst', status: 'completed' }));
+      await followup();
+      expect(analyst.tasks).toHaveLength(2); expect(f.sessions).toHaveLength(3);
+    } finally { gate?.resolve(); }
+  }, 60_000);
+
   it('keeps a child accepted by the host when its initiating request is subsequently cancelled', async () => {
     const f = fixture(), caller = new AbortController();
     await f.spawn('analyst', undefined, caller.signal);

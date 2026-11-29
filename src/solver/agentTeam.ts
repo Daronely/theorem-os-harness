@@ -45,7 +45,7 @@ import { portfolioRouteIdSchema, type RetiredRoute, type routeRetirementSchema }
 import { researchToolRoots } from './researchToolGuide';
 
 type LiveWorker = { session?: MathAgentSession; task: Promise<void>; abort: AbortController; routeAbort: AbortController;
-  admittedTurnId?: string; runSettled?: boolean };
+  admittedTurnId?: string; runSettled?: boolean; readyNotice?: boolean };
 const CHECKPOINT_CLOSE_GRACE_MS = 10_000;
 
 /** Native AgentControl carries an attributed message rather than a separate route field. */
@@ -454,6 +454,17 @@ export class AgentResearchTeam {
     if (worker.writerStopUnconfirmed) throw new Error('math_writer_stop_unconfirmed:' + worker.id);
     if ((worker.status as string) === 'stopped') throw new Error('math_team_agent_stopped');
     this.assertRouteAvailable(routeId);
+    // Integrating checked results can take minutes of Lean work. Do it without holding
+    // Lead's tool call, then tell Lead that this member is ready for the followup.
+    if (!worker.tasks.some(task => task.status === 'queued') && this.pendingIntegration(worker)) {
+      this.launch(worker);
+      const entry = this.live.get(worker.id);
+      if (entry) {
+        entry.readyNotice = true;
+        throw new NativeAgentControlInputError('math_team_native_member_busy: ' + worker.id +
+          ' is integrating checked results into its workspace. Continue other work. The host sends a message when this member is ready; then repeat this followup.');
+      }
+    }
     const saved = worker.tasks.findLast(task => ['paused', 'interrupted', 'queued'].includes(task.status) &&
       !task.cancelRequested && !task.deliveryId && (routeId === undefined || routeId === task.routeId));
     // There is one captured input per native writer. Do not replace it while
@@ -478,6 +489,15 @@ export class AgentResearchTeam {
     this.nativeStart(worker);
     this.launch(worker);
     return this.waitNativeStart(worker, signal);
+  }
+
+  /** Host work the next writer launch must finish before the member's turn can start. */
+  private pendingIntegration(worker: AgentTeamWorker) {
+    if (worker.pendingDelivery || worker.tasks.some(task => task.helperSubmission)) return true;
+    if (this.archive.adoptions.some(item => item.targetId === worker.id && ['queued', 'integrating'].includes(item.status))) return true;
+    return this.archive.deliveries.some(delivery => delivery.kind === 'helpers' &&
+      !this.archive.adoptions.some(adoption => adoption.deliveryId === delivery.id && adoption.targetId === worker.id)) &&
+      !solverSourceFeedback(this.input.state.problem, worker.worktree);
   }
 
   /** Native input is the instruction source; retain it for isolated-workspace resume. */
@@ -810,6 +830,9 @@ export class AgentResearchTeam {
       }
       pending?.reject(new Error(worker.error ?? 'math_team_native_start_failed'));
       this.live.delete(worker.id); this.input.save();
+      if (entry.readyNotice && !this.stopping && !this.input.signal.aborted && !['failed', 'stopped'].includes(worker.status) &&
+          !worker.writerStopUnconfirmed && !this.pendingIntegration(worker))
+        this.event(null, 'lead', 'message', worker.id + ' finished integrating checked results and is ready. Repeat the followup to assign its work.');
       // Per-task interruption consumes this controller. Reuse the member only after runTask has
       // confirmed shutdown and saved its draft; a global stop or quarantine must never relaunch it.
       if (entry.routeAbort.signal.aborted &&
