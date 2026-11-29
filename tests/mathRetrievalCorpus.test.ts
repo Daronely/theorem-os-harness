@@ -7,6 +7,7 @@ import { assertMathRetrievalCorpus, createMathRetrievalCorpus, searchMathRetriev
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import * as verifier from '../src/math/leanSource';
 import * as installedPackageSearch from '../src/math/installedPackageSearch';
+import * as additiveIndex from '../src/math/mathlibAdditiveIndex';
 
 describe('frozen Lean declaration lookup', () => {
   let root: string;
@@ -116,6 +117,280 @@ describe('frozen Lean declaration lookup', () => {
     const result = searchMathRetrievalCorpus(root, corpus, 'Real.sqrt_nonneg');
     expect(result.results).toHaveLength(1);
     expect(result.results[0]).toMatchObject({ name: 'sqrt_nonneg', qualifiedName: 'Real.sqrt_nonneg', sourceLine: 2 });
+  });
+
+  it('resolves bilingual theorem aliases by the declared name and module in the pinned library', async () => {
+    const target = path.join(root, '.lake/packages/mathlib/Mathlib/LinearAlgebra/Matrix/Charpoly/Basic.lean');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'namespace NotMatrix\nlemma aeval_self_charpoly : True := by trivial\nend NotMatrix\n' +
+      'namespace Matrix\nlemma aeval_self_charpoly (M : Matrix n n R) : aeval M M.charpoly = 0 := by sorry\nend Matrix');
+    fs.writeFileSync(source, 'namespace Matrix\nlemma aeval_self_charpoly : True := by trivial\nend Matrix');
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const queries = ['Cayley–Hamilton theorem', '凯莱–哈密顿定理', '矩阵满足自己的特征多项式'];
+    for (const result of searchMathRetrievalCorpusBatch(root, corpus, queries).queries)
+      expect(result.results.map(item => [item.qualifiedName, item.sourceModule])).toEqual([
+        ['Matrix.aeval_self_charpoly', 'Mathlib.LinearAlgebra.Matrix.Charpoly.Basic'],
+      ]);
+    fs.appendFileSync(source, '\n-- unrelated source changed');
+    expect(() => searchMathRetrievalCorpus(root, corpus, queries[1])).toThrow('math_corpus_source_changed');
+  });
+
+  it('retrieves from attached declaration docs, excluding detached comments, strings and proof bodies', async () => {
+    fs.writeFileSync(source, [
+      '/-- Circular convolution operator. -/',
+      '@[simp]',
+      'lemma cycle_combine : True := by trivial',
+      'lemma noise : True := by',
+      '  -- Circular convolution operator.',
+      '  trivial',
+      'def message : String := "/-- Circular convolution operator. -/"',
+      '/-- Circular convolution operator. -/',
+      'open Nat',
+      'lemma unrelated : True := by trivial',
+      '/- Circular convolution operator. -/',
+      'lemma another : True := by trivial',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const lookup = searchMathRetrievalCorpus(root, corpus, 'the operator for circular convolution');
+    expect(lookup.results.map(item => item.name)).toEqual(['cycle_combine']);
+    expect(lookup.results[0].sourceHeader).toBe('cycle_combine : True');
+  });
+
+  it('matches bilingual concepts in theorem names and types without requiring a doc comment', async () => {
+    fs.writeFileSync(source, [
+      'theorem isClosed_closure (s : Set X) : IsClosed (closure s) := by sorry',
+      'theorem isClosed_ball (s : Set X) : IsClosed s := by sorry',
+      'theorem closure_eq (s : Set X) : closure s = s := by sorry',
+      'theorem IsCompact.image (hs : IsCompact s) (hf : Continuous f) : IsCompact (f \'\' s) := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const queries = ['一个集合取闭包之后得到的是闭集', 'taking the closure of a set produces a closed set',
+      '连续映射把紧集变成紧集', 'the image of a compact set under a continuous map is compact',
+      '连续函数的复合一定有界', 'isClosed_ball'];
+    const results = searchMathRetrievalCorpusBatch(root, corpus, queries).queries;
+    expect(results.map(result => result.results[0]?.qualifiedName)).toEqual([
+      'isClosed_closure', 'isClosed_closure', 'IsCompact.image', 'IsCompact.image', undefined, 'isClosed_ball',
+    ]);
+  });
+
+  it('ranks the requested conclusion and almost-everywhere relation above neighboring declarations', async () => {
+    fs.writeFileSync(source, [
+      'theorem isClosed_closure : IsClosed (closure s) := by sorry',
+      'theorem closure_subset_iff_isClosed : closure s ⊆ s ↔ IsClosed s := by sorry',
+      'theorem closure_eq_iff_isClosed : closure s = s ↔ IsClosed s := by sorry',
+      'theorem integral_mono_ae (h : f ≤ᵐ[μ] g) : (∫ x, f x ∂μ) ≤ ∫ x, g x ∂μ := by sorry',
+      'theorem integral_interchange (h : ∀ᵐ x ∂μ, Continuous (f x)) : (∫ x, f x ∂μ) = ∫ x, g x ∂μ := by sorry',
+      'theorem integral_congr_ae (h : f =ᵐ[μ] g) : (∫ x, f x ∂μ) = ∫ x, g x ∂μ := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const queries = ['the closure of a set equals the set if and only if the set is closed',
+      '两个函数几乎处处相等时它们的积分相等'];
+    const result = searchMathRetrievalCorpusBatch(root, corpus, queries, 1);
+    expect(result.queries.map(item => item.results[0]?.qualifiedName)).toEqual([
+      'closure_eq_iff_isClosed', 'integral_congr_ae',
+    ]);
+  });
+
+  it('finds anchored goal candidates independently of keywords and keeps exact identifiers first', async () => {
+    fs.writeFileSync(source, [
+      'namespace Real',
+      'theorem unrelated : False := by sorry',
+      'theorem sqrt_nearby (x : ℝ) : 0 ≤ √x + 1 := by sorry',
+      'theorem sqrt_nonneg (x : ℝ) : 0 ≤ √x := by sorry',
+      'theorem wrong_direction (x : ℝ) : 0 = √x := by sorry',
+      'end Real',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'argument : ℝ\n⊢ 0 ≤ Real.sqrt argument';
+    for (const query of ['', 'phrase absent from every source']) {
+      const result = searchMathRetrievalCorpus(root, corpus, query, 15, goal);
+      expect(result.results.map(item => item.qualifiedName)).toEqual(['Real.sqrt_nonneg', 'Real.sqrt_nearby']);
+    }
+    expect(searchMathRetrievalCorpus(root, corpus, 'wrong direction', 1, goal).results[0].qualifiedName).toBe('Real.sqrt_nonneg');
+    expect(searchMathRetrievalCorpus(root, corpus, 'Real.unrelated', 15, goal).results[0].qualifiedName).toBe('Real.unrelated');
+    expect(searchMathRetrievalCorpus(root, corpus, '', 15, 'x y : ℝ\n⊢ x = y').results).toEqual([]);
+  });
+
+  it('recalls both spellings of the same comparison without swapping the inequality itself', async () => {
+    fs.writeFileSync(source, [
+      'variable {E : Type*} (x : E)',
+      'theorem bound_le : 0 ≤ ‖x‖ := by sorry',
+      'theorem bound_ge : ‖x‖ ≥ 0 := by sorry',
+      'theorem opposite : ‖x‖ ≤ 0 := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    for (const goal of ['0 ≤ ‖a‖', '‖a‖ ≥ 0', '0 <= ‖a‖', '‖a‖ >= 0']) {
+      const { results } = searchMathRetrievalCorpus(root, corpus, '', 5, `E : Type\na : E\n⊢ ${goal}`);
+      expect(results.map(result => result.name).sort()).toEqual(['bound_ge', 'bound_le']);
+      expect(results.every(result => result.application === undefined)).toBe(true);
+    }
+  });
+
+  it('marks reversed equalities and equivalences with their Lean application direction', async () => {
+    fs.writeFileSync(source, [
+      'namespace Real',
+      'theorem exp_log {x : ℝ} (h : 0 < x) : exp (log x) = x := by sorry',
+      'theorem log_eq_log {x y : ℝ} (h : 0 < x) (hy : y = x) : log x = log y := by sorry',
+      'end Real',
+      'theorem Set.mem_union (s t : Set α) (x : α) : x ∈ s ∪ t ↔ x ∈ s ∨ x ∈ t := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const top = (goal: string) => searchMathRetrievalCorpus(root, corpus, '', 1, goal).results[0];
+    const realContext = 'a b : ℝ\nh : 0 < a + b\n⊢ ';
+    expect(top(realContext + 'a + b = Real.exp (Real.log (a + b))')).toMatchObject({
+      qualifiedName: 'Real.exp_log', application: 'symm',
+    });
+    const forward = top(realContext + 'Real.exp (Real.log (a + b)) = a + b');
+    expect(forward?.qualifiedName).toBe('Real.exp_log');
+    expect(forward).not.toHaveProperty('application');
+    expect(top('a b : ℝ\nh : 0 < b\nha : a = b\n⊢ Real.log a = Real.log b')).toMatchObject({
+      qualifiedName: 'Real.log_eq_log', application: 'symm',
+    });
+    expect(top('x : α\na b : Set α\n⊢ x ∈ a ∨ x ∈ b ↔ x ∈ a ∪ b')).toMatchObject({
+      qualifiedName: 'Set.mem_union', application: 'symm',
+    });
+  });
+
+  it('retrieves a qualified short constant even when the source uses its unqualified name', async () => {
+    fs.writeFileSync(source, [
+      'namespace Real',
+      'theorem exp_pos (x : ℝ) : 0 < exp x := by sorry',
+      'theorem exp_wrong (x : ℝ) : exp x < 0 := by sorry',
+      'end Real',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const { results } = searchMathRetrievalCorpus(root, corpus, '', 5, 'a : ℝ\n⊢ Real.exp a > 0');
+    expect(results[0]?.qualifiedName).toBe('Real.exp_pos');
+  });
+
+  it('recalls a theorem for compound arguments and checks repeated occurrences of the same parameter', async () => {
+    fs.writeFileSync(source, [
+      'variable {E : Type*} (a b : E)',
+      'theorem triangle : ‖a + b‖ ≤ ‖a‖ + ‖b‖ := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const matches = (conclusion: string) =>
+      searchMathRetrievalCorpus(root, corpus, '', 5, `E : Type\nx y z : E\n⊢ ${conclusion}`)
+        .results.map(result => result.name);
+    expect(matches('‖(x - y) + z‖ ≤ ‖x - y‖ + ‖z‖')).toEqual(['triangle']);
+    expect(matches('‖(x - y) + z‖ ≤ ‖y - x‖ + ‖z‖')).toEqual([]);
+  });
+
+  it('ranks a specialized theorem by which operand satisfies its premise', async () => {
+    fs.writeFileSync(source, [
+      'namespace Real',
+      'theorem left {a : ℝ} (ha : 0 ≤ a) (b : ℝ) : √(a * b) = √a * √b := by sorry',
+      'theorem right (a) {b : ℝ} (hb : 0 ≤ b) : √(a * b) = √a * √b := by sorry',
+      'end Real',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const rank = (hypothesis: string) =>
+      searchMathRetrievalCorpus(root, corpus, '', 5,
+        `x y z t : ℝ\nh : ${hypothesis}\n⊢ √((x + y) * (z + t)) = √(x + y) * √(z + t)`)
+        .results.map(result => result.name);
+    expect(rank('0 ≤ z + t').slice(0, 2)).toEqual(['right', 'left']);
+    expect(rank('0 ≤ (x + y)').slice(0, 2)).toEqual(['left', 'right']);
+  });
+
+  it('finds a notation-only goal using multiline variables and ranks concrete type mismatches lower', async () => {
+    fs.writeFileSync(source, [
+      'namespace MeasureTheory',
+      'variable {α F : Type*} [OuterMeasureClass F α]',
+      '  {μ : F} {s t : Set α}',
+      'open scoped ENNReal',
+      'theorem measure_union_le : μ (s ∪ t) ≤ μ s + μ t := by sorry',
+      'theorem finite_measure_union_le (m : FiniteMeasure α) : m (s ∪ t) ≤ m s + m t := by sorry',
+      'end MeasureTheory',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'α : Type\ninst : MeasurableSpace α\na b : Set α\nν : MeasureTheory.Measure α\n⊢ ν (a ∪ b) ≤ ν a + ν b';
+    const { results } = searchMathRetrievalCorpus(root, corpus, '', 5, goal);
+    expect(results.map(item => item.name)).toEqual(['measure_union_le', 'finite_measure_union_le']);
+    expect(results[0].sourceContext).toBe('variable {α F : Type*} [OuterMeasureClass F α]\n  {μ : F} {s t : Set α}\nopen scoped ENNReal');
+  });
+
+  it('matches redundant set intersection parentheses and keeps grouping that changes meaning', async () => {
+    fs.writeFileSync(source, [
+      'variable {s t u : Set α}',
+      'theorem inter_union : s ∩ (t ∪ u) = s ∩ t ∪ s ∩ u := by sorry',
+      'theorem different : s ∩ (t ∪ u) = s ∩ (t ∪ s) ∩ u := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'a b c : Set α\n⊢ a ∩ (b ∪ c) = (a ∩ b) ∪ (a ∩ c)';
+    expect(searchMathRetrievalCorpus(root, corpus, '', 5, goal).results.map(item => item.name)).toEqual(['inter_union']);
+  });
+
+  it('matches renamed integral indices without treating an outside variable as bound by the integral', async () => {
+    fs.writeFileSync(source, [
+      'variable {μ : Measure α}',
+      'theorem integral_comm (f : α → ℝ) (a : ℝ) : (∫ t, f t ∂μ) + a = a + ∫ t, f t ∂μ := by sorry',
+      'theorem different (f : α → ℝ) (a b : ℝ) : (∫ t, f t ∂μ) + a = b + ∫ t, f t ∂μ := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'ν : Measure α\ng : α → ℝ\nx : ℝ\n⊢ (∫ x, g x ∂ν) + x = x + ∫ z, g z ∂ν';
+    expect(searchMathRetrievalCorpus(root, corpus, '', 5, goal).results.map(item => item.name)).toEqual(['integral_comm']);
+  });
+
+  it('searches the additive statement and reports the original file location for a generated theorem', async () => {
+    const module = 'Mathlib.Algebra.Order.Archimedean';
+    const original = 'lemma norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖ := by sorry';
+    const generatedType = '∀ {E : Type u} [inst : SeminormedAddGroup E] (a b : E), ‖a + b‖ ≤ ‖a‖ + ‖b‖';
+    fs.writeFileSync(source, original);
+    vi.spyOn(additiveIndex, 'mathlibAdditiveTheorems').mockImplementation((_revision, actualModule, hash) =>
+      actualModule === module && hash === mathDigest(original)
+        ? [{ from: 'norm_mul_le', name: 'norm_add_le', type: generatedType }] : undefined);
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const name = searchMathRetrievalCorpus(root, corpus, 'norm_add_le', 1).results[0];
+    const goal = 'E : Type u\ninst : SeminormedAddGroup E\nx y : E\n⊢ ‖x + y‖ ≤ ‖x‖ + ‖y‖';
+    const byGoal = searchMathRetrievalCorpus(root, corpus, '', 1, goal).results[0];
+    expect(name).toMatchObject({ qualifiedName: 'norm_add_le', sourceModule: module,
+      sourceLine: 1, sourceHeader: 'norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖',
+      generation: { from: 'norm_mul_le', type: generatedType, typeTruncated: false } });
+    expect(byGoal?.generation).toEqual(name.generation);
+  });
+
+  it('matches renamed sum indices while preserving the summation set and free variables', async () => {
+    fs.writeFileSync(source, [
+      'variable {s t : Finset ℕ} {f : ℕ → ℕ} {n : ℕ}',
+      'theorem sum_mul : (∑ i ∈ s, f i) * f n = ∑ i ∈ s, f i * f n := by sorry',
+      'theorem other_set : (∑ i ∈ s, f i) * f n = ∑ i ∈ t, f i * f n := by sorry',
+      'theorem captured_index : (∑ i ∈ s, f i) * f n = ∑ i ∈ s, f i * f i := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'u : Finset ℕ\ng : ℕ → ℕ\nx : ℕ\n⊢ (∑ x ∈ u, g x) * g x = ∑ y ∈ u, g y * g x';
+    expect(searchMathRetrievalCorpus(root, corpus, '', 5, goal).results.map(item => item.name)).toEqual(['sum_mul']);
+  });
+
+  it.each([
+    ['(hz : ∀ i ∈ s, f i = 0) : ∑ i ∈ s, f i = ∑ i ∈ t, f i'],
+    [': ∀ (hz : ∀ i ∈ s, f i = 0), ∑ i ∈ s, f i = ∑ i ∈ t, f i'],
+    [': (∀ i ∈ s, f i = 0) → ∑ i ∈ s, f i = ∑ i ∈ t, f i'],
+  ])('ranks the theorem with an available premise ahead of an identical conclusion with a different premise (%s)',
+    async usableHeader => {
+      fs.writeFileSync(source, [
+        'variable {s t : Finset ℕ} {f : ℕ → ℕ}',
+        'variable (unused : ∀ i ∈ s, f i = 0)',
+        'theorem a_other (hz : ∀ i ∈ t, f i = 0) : ∑ i ∈ s, f i = ∑ i ∈ t, f i := by sorry',
+        `theorem z_available ${usableHeader} := by sorry`,
+      ].join('\n'));
+      const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+      const context = 'a b : Finset ℕ\ng : ℕ → ℕ\n';
+      const conclusion = '⊢ ∑ k ∈ a, g k = ∑ k ∈ b, g k';
+      const rank = (premise: string) => searchMathRetrievalCorpus(root, corpus, '', 5, context + premise + conclusion)
+        .results.map(item => item.name);
+      expect(rank('h : ∀ j ∈ a,\n  g j = 0\n')).toEqual(['z_available', 'a_other']);
+      expect(rank('h : ∀ j ∈ b, g j = 0\n')).toEqual(['a_other', 'z_available']);
+    });
+
+  it('prefers a parametric inverse theorem for a goal over an abstract group', async () => {
+    fs.writeFileSync(source, [
+      'variable {G : Type*} [DivisionMonoid G]',
+      'theorem general (a b : G) : (a * b)⁻¹ = b⁻¹ * a⁻¹ := by sorry',
+      'theorem concrete (a b : Matrix n n ℚ) : (a * b)⁻¹ = b⁻¹ * a⁻¹ := by sorry',
+    ].join('\n'));
+    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+    const goal = 'E : Type\ninst : Group E\nx y : E\n⊢ (x * y)⁻¹ = y⁻¹ * x⁻¹';
+    expect(searchMathRetrievalCorpus(root, corpus, '', 5, goal).results.map(item => item.name)).toEqual(['general', 'concrete']);
   });
 
   it('does not invent named declarations from deriving instance or consume the next theorem', async () => {

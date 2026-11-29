@@ -61,8 +61,10 @@ export function buildResearchToolGuide(problem: Pick<SolverProblem, 'receiptDige
     (report ? `Share a useful probe result or blocker through ${report}, with its saved source path and exact diagnostic; private tool output is not a team report.` :
       'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.'), '');
   if (access.corpusFile) help.section('lean-search', `${command} search-lean --workspace ${quote(access.retrievalRoot)} ` +
-    `--corpus ${quote(access.corpusFile)} --query 'SHORT_LIBRARY_KEYWORDS' --goal 'EXACT_LEAN_GOAL_AND_CONTEXT'\n` +
-    'Up to eight --query arguments share one scan. Hits are lexical hints; inspect source and test applicability.', '');
+    `--corpus ${quote(access.corpusFile)} --query 'THEOREM_NAME_OR_DESCRIPTION' --goal 'EXACT_LEAN_GOAL_AND_CONTEXT'\n` +
+    'Up to eight --query arguments share one scan. Try the Lean identifier, a common theorem name, or words from its statement. ' +
+    'A result with application "symm" suggests applying .symm after supplying the theorem arguments. ' +
+    'Inspect each promising candidate and test it against the current Lean goal.', '');
   if (access.knowledgeFile) {
     const catalog = `--catalog ${quote(access.knowledgeFile)} --sha256 ${quote(access.knowledgeDigest!)}`;
     help.section('knowledge', `${command} knowledge search ${catalog} --environment ${quote(environmentDigest)} ` +
@@ -72,7 +74,7 @@ export function buildResearchToolGuide(problem: Pick<SolverProblem, 'receiptDige
       'Historical evidence requires a fresh current check. Installed-frozen declarations are imported by name, never copied or redeclared. ' +
       'Adapt only allowed archived declarations and their required dependencies into owned files. A search miss does not show a theorem is absent.', '');
   }
-  if (access.libraryCatalog) help.section('library', `${command} library search --worktree ${quote(access.worktree)} --query 'KEYWORDS' --goal 'EXACT_LEAN_CONTEXT'\n` +
+  if (access.libraryCatalog) help.section('library', `${command} library search --worktree ${quote(access.worktree)} --query 'NAME_OR_DESCRIPTION' --goal 'EXACT_LEAN_CONTEXT'\n` +
     `${command} library get --worktree ${quote(access.worktree)} --name 'QUALIFIED_NAME' --max-bytes 16000\n` +
     'Follow nextOffset until the source is complete. Import installed-frozen names; do not copy library sources. ' +
     (access.teamRole?.role === 'worker'

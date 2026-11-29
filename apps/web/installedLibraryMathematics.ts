@@ -14,6 +14,9 @@ const text = (zh: string, en: string): Text => ({ zh, en });
 
 // These statements describe the exact named declarations, not whole theorem families.
 const explanations: Record<string, Text> = {
+  'TheoremOS.BooleanCube.parseval': text('布尔立方体上的帕塞瓦尔恒等式：傅里叶系数的平方和等于函数平方的平均值。', 'Parseval’s identity on the Boolean cube: the sum of squares of Fourier coefficients equals the mean square of the function.'),
+  'TheoremOS.BooleanCube.plancherel': text('布尔立方体上的普朗歇尔恒等式：两个函数的乘积的平均值等于对应傅里叶系数的乘积之和。', 'Plancherel’s identity on the Boolean cube: the average of the product of two functions equals the sum of the products of their Fourier coefficients.'),
+  'TheoremOS.Analysis.integral_norm_sq_trigpoly': text('三角多项式的帕塞瓦尔恒等式：模的平方的积分等于系数模的平方之和。', 'Parseval’s identity for finite trigonometric polynomials: the integral of the squared modulus equals the sum of the squared moduli of the coefficients.'),
   'TheoremOS.Algebra.FiniteSums.sum_forward_differences': text('望远镜求和：前 n 个相邻差之和等于第 n 项减去首项。', 'Telescoping: the first n successive differences sum to the nth term minus the initial term.'),
   'TheoremOS.Algebra.FiniteSums.sum_shifted_differences': text('从给定下标开始的相邻差之和，由区间两端的函数值确定。', 'A sum of successive differences starting at a given index is determined by its endpoint values.'),
   'TheoremOS.Algebra.FiniteSums.geometric_sum': text('公比不等于 1 时，给出前 n 项等比和的闭式。', 'For a ratio other than 1, gives a closed formula for the first n powers.'),

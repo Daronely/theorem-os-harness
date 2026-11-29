@@ -9,8 +9,8 @@ export function qualifiedLeanReferences(text: string): string[] {
 }
 
 /** Mask comments and string literals while preserving line boundaries and source offsets. */
-export function maskLeanCommentsAndStrings(source: string): string {
-  return maskLeanText(source, true);
+export function maskLeanCommentsAndStrings(source: string, onDocComment?: (start: number, end: number) => void): string {
+  return maskLeanText(source, true, onDocComment);
 }
 
 /** Ordinary source scopes are lookup hints; Lean remains the authority on elaborated names.
@@ -32,7 +32,55 @@ export function maskLeanComments(source: string): string {
   return maskLeanText(source, false);
 }
 
-function maskLeanText(source: string, maskStrings: boolean): string {
+/** Tokens used for ranking printed Lean types. */
+export const leanSurfaceTokens = (value: string): string[] =>
+  value.match(/[\p{L}_][\p{L}\p{M}\p{N}_'.]*|\d+|<->|->|<=|>=|\S/gu) ?? [];
+
+export function leanTopLevelTokenIndexes(tokens: readonly string[]): number[] {
+  const indexes: number[] = [];
+  let depth = 0;
+  for (const [index, token] of tokens.entries()) {
+    if ('([{⟨⦃'.includes(token)) {
+      if (depth === 0) indexes.push(index);
+      depth++;
+    } else if (')]}⟩⦄'.includes(token)) {
+      depth--;
+      if (depth === 0) indexes.push(index);
+    } else if (depth === 0) indexes.push(index);
+  }
+  return indexes;
+}
+
+/** Return the final proposition and how many leading tokens it consumes. */
+export function leanConclusionTokens(tokens: string[], onPrefix?: (kind: 'forall' | 'arrow', tokens: string[]) => void) {
+  let start = 0;
+  while (tokens.length) {
+    const indexes = leanTopLevelTokenIndexes(tokens);
+    if (tokens[0] === '(' && tokens.at(-1) === ')' && indexes.length === 2) {
+      tokens = tokens.slice(1, -1);
+      start++;
+      continue;
+    }
+    if (tokens[0] === '∀' || tokens[0] === 'forall') {
+      const comma = indexes.find(index => tokens[index] === ',');
+      if (comma === undefined) break;
+      if (onPrefix) onPrefix('forall', tokens.slice(1, comma));
+      tokens = tokens.slice(comma + 1);
+      start += comma + 1;
+      continue;
+    }
+    if (tokens[0] === '∃' || tokens[0] === 'exists' ||
+        indexes.some(index => tokens[index] === '↔' || tokens[index] === '<->')) break;
+    const arrow = indexes.find(index => tokens[index] === '→' || tokens[index] === '->');
+    if (arrow === undefined) break;
+    if (onPrefix) onPrefix('arrow', tokens.slice(0, arrow));
+    tokens = tokens.slice(arrow + 1);
+    start += arrow + 1;
+  }
+  return { tokens, start };
+}
+
+function maskLeanText(source: string, maskStrings: boolean, onDocComment?: (start: number, end: number) => void): string {
   const chunks: string[] = [];
   let visibleStart = 0;
   let hiddenStart = -1;
@@ -57,7 +105,10 @@ function maskLeanText(source: string, maskStrings: boolean): string {
     } else if (blockDepth) {
       if (current === '/' && next === '-') { blockDepth++; index++; }
       else if (current === '-' && next === '/') {
-        if (--blockDepth === 0) endHidden(index + 2);
+        if (--blockDepth === 0) {
+          if (onDocComment && source.startsWith('/--', hiddenStart)) onDocComment(hiddenStart, index + 2);
+          endHidden(index + 2);
+        }
         index++;
       }
     } else if (quote) {

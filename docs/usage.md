@@ -387,10 +387,19 @@ bun run math bootstrap-lean-eval --help
 | `compare` | 读取和检查已保存的对照实验报告 |
 | `check-lean` | 获取局部诊断、预检闭合类型或具体应用表达式 |
 | `continuation` | 按摘要及附件 ID 分页读取冻结的续跑材料 |
-| `search-lean` | 检索已验证的本地 Lean 包声明 |
+| `search-lean` | 用 Lean 声明名、常见定理别名、中英文数学描述或 Lean 目标检索已验证的本地 Lean 包声明 |
 | `knowledge` | [导入、搜索和读取历史已检查定理](theorem-knowledge.md)；显式 enrich 补采类型与引用，consumers 回读历史应用链 |
 | `freeze-retrieval` | 冻结允许检索的本地源码语料 |
 | `summarize` | 汇总保存的实验记录 |
+
+`search-lean --goal` 会匹配方向相反的等式和等价命题。结果中的 `"application": "symm"`
+表示可尝试用 `exact (定理名 实参).symm`，具体实参和前提由 Lean 检查。
+
+`search-lean` 也会检索与当前 Mathlib 提交和源文件哈希相符的 `@[to_additive]` 生成定理。
+这类结果的 `generation.type` 是 Lean 导出的定理类型，`generation.from` 和 `sourceLine` 指向生成它的原声明。
+更新 Mathlib 时，用该版本的 Lean 和已编译依赖运行 [导出程序](../scripts/mathematics/exportMathlibAdditive.lean)，再用
+`bun scripts/mathematics/packMathlibAdditive.ts WORKSPACE mathlib-additive-types.json src/math/mathlibAdditiveData.json`
+重新生成索引。索引数据来自 [Mathlib，Apache 2.0](../third_party/Mathlib-APACHE-2.0.txt)。
 
 例如，检查指定 Lean 文件并设置 90 秒超时：
 

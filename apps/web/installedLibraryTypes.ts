@@ -32,11 +32,6 @@ export type InstalledLibraryModuleSummary = Omit<InstalledLibraryModule, 'entrie
   matchingInterfaces: { name: string; summary: { zh: string; en: string } }[];
   matchingInterfaceCount: number;
 };
-/** Generated from one pinned release; contains searchable display text, never theorem proof bodies. */
-export type InstalledLibrarySearchIndex = {
-  catalogDigest: string;
-  modules: Record<string, { sha256: string; entries: Record<string, { summary: { zh: string; en: string }; text: string }> }>;
-};
 export type InstalledLibraryDirectory = {
   library: InstalledLibraryInfo;
   items: InstalledLibraryModuleSummary[];

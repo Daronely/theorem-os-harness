@@ -50,6 +50,18 @@ describe('versioned library catalog consumption', () => {
     expect(reopened.identity).toMatchObject({ id: 'example/arithmetic', revision: 'v1', catalogDigest: f.built.digest });
   });
 
+  it('keeps natural-language annotations bound to their exact release digest', () => {
+    const bundled = webLibraryCatalog();
+    const file = path.join(process.cwd(), 'resources/theorem-os-library/release/catalog.json');
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'library-catalog-'))); roots.push(root);
+    const changed = path.join(root, 'catalog.json');
+    fs.writeFileSync(changed, JSON.stringify({ ...manifest, revision: 'locally-modified' }));
+    const query = '帕塞瓦尔恒等式';
+    expect(bundled.search([{ query }])[0]!.hits[0]?.name).toBe('TheoremOS.BooleanCube.parseval');
+    expect(readLibraryCatalog(changed).search([{ query }])[0]!.hits).toEqual([]);
+  });
+
   it('materializes only selected source objects and the complete dependency closure', () => {
     const f = fixture();
     fs.unlinkSync(path.join(path.dirname(f.built.file), 'objects', mathDigest(sources[other]) + '.lean'));

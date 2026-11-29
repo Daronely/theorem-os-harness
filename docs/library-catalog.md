@@ -65,6 +65,8 @@ theorem-os library get --worktree WORKTREE --name '完整限定名' --max-bytes 
 theorem-os library request --worktree WORKTREE --name '完整限定名' --reason '具体用途及待关闭前提'
 ```
 
+默认发行版的 Web 库目录和显式 `library search` 共用与目录摘要、模块摘要绑定的双语接口说明。输入数学名称或中英文命题描述时，可通过说明、源码注释和 Lean 类型召回候选。名称精确命中优先，候选是否适用由当前 Lean 环境检查。自定义目录可按自己的声明名和类型检索。
+
 搜索结果以 `installed-frozen` / `not-installed` 标明当前安装状态。`get` 按需读取对应源码对象，返回完整模块的有界分页；用 `source.nextOffset` 继续读取，直到 `source.complete`，以保留 section 参数、实例和假设。每页完整 JSON 的 UTF-8 大小受 `--max-bytes` 限制。只允许定位公开声明，类型或结构也可按完整限定名定位；搜索不需要打开源码对象。
 
 Web 的 Agent 活动把 `search`、`get`、`request` 的工具输出显示为库版本、候选声明、安装状态、源码分页和请求状态，复用现有活动存储。源码正文与宿主路径不进入卡片摘要；排队请求不显示为已安装或已引用。源码页的 `complete` 只说明该页已到模块末尾，不表示此前所有页都已读取。

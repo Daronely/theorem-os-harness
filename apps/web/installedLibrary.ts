@@ -3,9 +3,10 @@ import { WebStorageError } from './storage';
 import { installedLibraryLabels } from './installedLibraryLabels';
 import { matchesInstalledLibraryModuleAlias } from './installedLibrarySearch';
 import { installedLibraryDeclarations } from './installedLibraryDefinitions';
-import { installedLibraryInterfaceSearchText, matchesInstalledLibrarySearchText } from './installedLibraryInterfaceSearch';
+import { installedLibraryInterfaceSearchText } from './installedLibraryInterfaceSearch';
+import { frozenLibraryQuery, matchFrozenLibraryEntry } from '../../src/math/frozenLibraryQuery';
 import { installedLibraryMathematics } from './installedLibraryMathematics';
-import { installedLibrarySearchData } from './installedLibrarySearchData';
+import { installedLibrarySearchData } from '../../src/math/frozenLibrarySearchData';
 import type { InstalledLibraryDetail, InstalledLibraryDirectory, InstalledLibraryInfo, InstalledLibraryModule,
   InstalledLibraryModuleSummary, InstalledLibrarySource } from './installedLibraryTypes';
 
@@ -33,24 +34,33 @@ export function installedLibraryDirectory(options: {
   const catalog = installedCatalog(), all = catalog.moduleFiles.map(file => moduleInfo(catalog, file));
   const tokens = (options.q ?? '').toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
   const matches = (text: string) => tokens.every(token => text.toLocaleLowerCase().includes(token));
+  const matchInterface = frozenLibraryQuery(options.q ?? '');
   const interfaceMatches = new Map<string, InstalledLibraryModuleSummary['matchingInterfaces']>();
+  const rank = new Map<string, { exactInterface: boolean; moduleAlias: boolean }>();
   const filtered = all.filter(module => {
     const labels = installedLibraryLabels(module.name);
     if (options.area && !module.area.toLocaleLowerCase().includes(options.area.toLocaleLowerCase())
       || options.environment && options.environment !== catalog.environment) return false;
     const indexed = installedLibrarySearchData.catalogDigest === catalog.identity.catalogDigest
       && installedLibrarySearchData.modules[module.file]?.sha256 === module.sha256 ? installedLibrarySearchData.modules[module.file].entries : undefined;
-    const matching = tokens.length ? module.entries.flatMap(entry => {
-      const value = indexed?.[entry.name] ?? { text: installedLibraryInterfaceSearchText(entry, module.import),
-        summary: installedLibraryMathematics(entry, module.import).summary };
-      return matchesInstalledLibrarySearchText(value.text, options.q ?? '') ? [{ name: entry.name, summary: value.summary }] : [];
+    const matchesWithScores = tokens.length ? module.entries.flatMap(entry => {
+      const value = indexed?.[entry.name];
+      const score = value ? matchFrozenLibraryEntry(matchInterface, value, entry.name)
+        : matchInterface(installedLibraryInterfaceSearchText(entry, module.import), entry.name);
+      return score ? [{ name: entry.name, score, summary: value?.summary ?? installedLibraryMathematics(entry, module.import).summary }] : [];
     }) : [];
-    interfaceMatches.set(module.file, matching);
-    return matching.length > 0 || matchesInstalledLibraryModuleAlias(module.name, options.q ?? '')
+    const exactInterface = matchesWithScores.some(hit => hit.score === 3);
+    const moduleAlias = matchesInstalledLibraryModuleAlias(module.name, options.q ?? '');
+    rank.set(module.file, { exactInterface, moduleAlias });
+    interfaceMatches.set(module.file, matchesWithScores.sort((a, b) => Number(b.score === 3) - Number(a.score === 3))
+      .map(({ score: _score, ...entry }) => entry));
+    return matchesWithScores.length > 0 || moduleAlias
         || matches([module.name, module.file, labels?.zh.title, labels?.zh.description, labels?.en.title, labels?.en.description,
           ...module.declarations, ...module.entries.map(entry => `${entry.name} ${entry.type} ${entry.description}`)].filter(Boolean).join('\n'));
-  }).sort((left, right) => Number(matchesInstalledLibraryModuleAlias(right.name, options.q ?? ''))
-    - Number(matchesInstalledLibraryModuleAlias(left.name, options.q ?? '')));
+  }).sort((left, right) => {
+    const a = rank.get(left.file)!, b = rank.get(right.file)!;
+    return Number(b.exactInterface) - Number(a.exactInterface) || Number(b.moduleAlias) - Number(a.moduleAlias);
+  });
   const offset = options.offset ?? 0, limit = options.limit ?? 24;
   const items: InstalledLibraryModuleSummary[] = filtered.slice(offset, offset + limit).map(module => {
     const { entries, declarations, ...metadata } = module;

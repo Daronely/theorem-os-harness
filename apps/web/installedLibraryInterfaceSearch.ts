@@ -1,3 +1,4 @@
+import { frozenLibraryQuery } from '../../src/math/frozenLibraryQuery';
 import type { InstalledLibraryDeclarationContext, InstalledLibraryDefinition, InstalledLibraryEntry } from './installedLibraryTypes';
 import { installedLibraryMathematics } from './installedLibraryMathematics';
 
@@ -11,13 +12,9 @@ export function installedLibraryInterfaceSearchText(entry: InstalledLibraryEntry
       condition.meaning.en, condition.expression])].join('\n').toLocaleLowerCase();
 }
 
-export function matchesInstalledLibrarySearchText(searchable: string, query: string): boolean {
-  return query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean).every(token => searchable.includes(token));
-}
-
 /** Search the same frozen interface and mathematical explanation that the reader can see. */
 export function matchesInstalledLibraryInterface(entry: InstalledLibraryEntry, moduleImport: string, query: string,
   definition?: InstalledLibraryDefinition, sourceContext?: InstalledLibraryDeclarationContext): boolean {
   if (!query.trim()) return true;
-  return matchesInstalledLibrarySearchText(installedLibraryInterfaceSearchText(entry, moduleImport, definition, sourceContext), query);
+  return frozenLibraryQuery(query)(installedLibraryInterfaceSearchText(entry, moduleImport, definition, sourceContext), entry.name) > 0;
 }

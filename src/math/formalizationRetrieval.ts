@@ -24,6 +24,7 @@ const hintSchema = z.object({
   sourceSha256: hash, packageName: z.literal('mathlib'), packageRevision: z.string().regex(/^[a-f0-9]{40}$/u),
   sourceHeader: z.string().max(800), headerTruncated: z.boolean(),
   sourceContext: z.string().max(2000), contextTruncated: z.boolean(),
+  generation: z.object({ from: z.string().min(1), type: z.string().max(800), typeTruncated: z.boolean() }).strict().optional(),
   occurrences: z.array(occurrenceSchema).min(1),
 }).strict();
 

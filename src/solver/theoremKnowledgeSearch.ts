@@ -323,11 +323,12 @@ export function createTheoremKnowledgeSearchIndex(base: KnowledgeSearchBase,
   };
   return {
     search(requests: readonly KnowledgeSearchRequest[],
-      options: Pick<KnowledgeSearchOptions, 'limit' | 'environmentDigest' | 'problemReceiptDigest' | 'resultGrouping'> = {}) {
+      options: Pick<KnowledgeSearchOptions, 'limit' | 'environmentDigest' | 'problemReceiptDigest' | 'resultGrouping'> = {},
+      textMatches?: (query: string) => ReadonlyMap<string, number>) {
       const selectedOptions = { ...options, ...fixed };
       return knowledgeRequestBatch(requests, (query, goal) => validateQuery(query, { ...selectedOptions, goal }), () =>
         (query, goal) => searchPrepared(prepared, snapshot.evidence, query, { ...selectedOptions, goal },
-          goal ? goalShape(goal) : undefined, lookup));
+          goal ? goalShape(goal) : undefined, lookup, true, false, query.trim() ? textMatches?.(query) : undefined));
     },
   };
 }
@@ -379,7 +380,7 @@ export function searchTheoremKnowledgeRequests(base: KnowledgeSearchBase, reques
 
 function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: KnowledgeSearchBase['evidence'], query: string,
   options: KnowledgeSearchOptions, goalSurface: string | undefined, lookup?: DocumentLookup,
-  focusConclusion = true, allowNamespaceHints = false) {
+  focusConclusion = true, allowNamespaceHints = false, textMatches?: ReadonlyMap<string, number>) {
   const limit = options.limit ?? 10, goal = options.goal ?? '', { documents, groupCount, frequencies } = prepared;
   const goalOnly = !query.trim(), focused = goalOnly && focusConclusion && knowledgeRelevanceTerms(conclusion(goalTarget(goal)), true).length > 0;
   const primaryText = goalOnly ? interfaceText(focused ? conclusion(goalTarget(goal)) : goalTarget(goal)) : query;
@@ -398,6 +399,7 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
     const { item, fields } = document, normalizedName = item.name.replace(/^_root_\./u, '').toLowerCase();
     const nameScore = !goalOnly && nameQuery ? normalizedName === identifier ? 5000 :
       normalizedName.split('.').at(-1) === identifier ? 4500 : normalizedName.endsWith(`.${identifier}`) ? 4700 : 0 : 0;
+    const textMatch = textMatches?.get(item.id) ?? 0;
     const matched = primary.filter(term => fields.some(field => field.has(term)));
     const typeTerms = goalOnly ? focused ? document.conclusionTerms : document.interfaceTerms : fields[1]!;
     const main = primary.filter(term => fields[0]!.has(term) || typeTerms.has(term));
@@ -407,18 +409,18 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
       surfaceMatch = goalSurface !== undefined && goalSurface === document.surfaceShape,
       conclusionMatch = targetConclusionKey !== undefined && targetConclusionKey === document.conclusionKey;
     const eligible = goalOnly ? Boolean(main.length || primary.some(term => fields[1]!.has(term)) ||
-      exactGoal || trailingGoal || surfaceMatch) : Boolean(nameScore || matched.length);
+      exactGoal || trailingGoal || surfaceMatch) : Boolean(nameScore || textMatch || matched.length);
     const specificTypeTerms = goalOnly ? typeTerms : document.interfaceTerms;
     const specificMatches = primaryGroups.filter(group => group.every(term => document.nameTerms.has(term) || specificTypeTerms.has(term)));
     // Research instructions need two mathematical anchors, regardless of how many
     // delivery instructions surround them. Exact typed predicates need only one.
     const minimumSpecific = Math.min(primaryGroups.length, goalOnly || primaryGroups.length < 4 ? 1 : 2);
     const namespaceHint = allowNamespaceHints && primaryGroups.some(group => group.every(term => fields[0]!.has(term)));
-    const lowInformationMatch = !nameScore && !exactGoal && !trailingGoal && !surfaceMatch && !conclusionMatch &&
+    const lowInformationMatch = !nameScore && !textMatch && !exactGoal && !trailingGoal && !surfaceMatch && !conclusionMatch &&
       !(genericEquality && document.reflexiveEquation) && !namespaceHint &&
       (!primaryGroups.length || specificMatches.length < minimumSpecific);
     const coverage = primaryWeight ? main.reduce((sum, term) => sum + idf.get(term)!, 0) / primaryWeight : 0;
-    let score = nameScore;
+    let score = nameScore + 100 * textMatch;
     for (const term of primary) {
       const significance = idf.get(term)!;
       score += significance * ((fields[0]!.has(term) ? focused ? 1 : 8 : 0) + (typeTerms.has(term) ? 5 : 0)) * (0.1 + coverage * coverage);
@@ -432,18 +434,20 @@ function searchPrepared(prepared: ReturnType<typeof prepareSearch>, evidence: Kn
       if (denominator) goalScore += 80 * (covered / denominator) ** 2;
       score += goalScore * (goalOnly || main.length || nameScore ? 1 : dependencies.length ? 0.1 : 0.01);
     }
-    const tier = goalOnly ? 1 : nameScore ? 4 : main.length ? 3 : dependencies.length ? 2 : matched.length ? 1 : 0;
+    const tier = goalOnly ? 1 : nameScore ? 5 : textMatch ? 4 : main.length ? 3 : dependencies.length ? 2 : matched.length ? 1 : 0;
     const exactMatch: 'name' | 'type' | undefined = nameScore ? 'name' : exactGoal ? 'type' : undefined;
     const conclusionFit = Number(targetFit !== undefined && document.conclusionFits.includes(targetFit));
     return { ...document, score, tier, matched, eligible: eligible && score > 0, exactMatch, lowInformationMatch, conclusionFit };
   };
-  const assessed = (lookup ? lookup({ primary, goalOnly, normalizedGoal, goalSurface, identifier, nameQuery }) : documents).map(assess);
+  const lexicalCandidates = lookup?.({ primary, goalOnly, normalizedGoal, goalSurface, identifier, nameQuery }) ?? documents;
+  const candidates = textMatches?.size ? new Set([...lexicalCandidates, ...Array.from(textMatches.keys(), id => prepared.byId.get(id)!)]) : lexicalCandidates;
+  const assessed = Array.from(candidates, assess);
   if (!assessed.some(hit => hit.eligible && !hit.lowInformationMatch)) {
     // Useful premise/object lemmas need not mention the final predicate. Only after
     // searching the full interface may a mathematical namespace supply topic hints.
-    if (focused) return searchPrepared(prepared, evidence, query, options, goalSurface, lookup, false);
+    if (focused) return searchPrepared(prepared, evidence, query, options, goalSurface, lookup, false, false, textMatches);
     if (goalOnly && !allowNamespaceHints && primaryGroups.length)
-      return searchPrepared(prepared, evidence, query, options, goalSurface, lookup, false, true);
+      return searchPrepared(prepared, evidence, query, options, goalSurface, lookup, false, true, textMatches);
   }
   const compareRelevance = (left: typeof assessed[number], right: typeof assessed[number]) =>
     Number(left.lowInformationMatch) - Number(right.lowInformationMatch) ||

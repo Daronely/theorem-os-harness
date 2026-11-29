@@ -12,7 +12,7 @@ import { installedLibraryQuerySuggestions, matchesInstalledLibraryModuleAlias } 
 import { installedLibraryMathematics } from '../apps/web/installedLibraryMathematics';
 import { installedLibraryDeclarations, installedLibraryDefinitions } from '../apps/web/installedLibraryDefinitions';
 import { installedLibraryInterfaceSearchText, matchesInstalledLibraryInterface } from '../apps/web/installedLibraryInterfaceSearch';
-import { installedLibrarySearchData } from '../apps/web/installedLibrarySearchData';
+import { installedLibrarySearchData } from '../src/math/frozenLibrarySearchData';
 import { WebStorageError } from '../apps/web/storage';
 import type { WebRunner } from '../apps/web/runner';
 import type { InstalledLibraryDetail, InstalledLibraryDirectory, InstalledLibrarySource } from '../apps/web/installedLibraryTypes';
@@ -270,6 +270,27 @@ describe('browsing the installed Lean release without publishing research assets
       expect(installedLibraryDirectory({ q: `${q} DefinitelyMissingToken` }).total, q).toBe(0);
     }
     expect(catalog.identity).toEqual(before);
+  });
+
+  it.each([
+    ['TheoremOS.BooleanCube.parseval', 'TheoremOS.BooleanCube.parseval'],
+    ['帕塞瓦尔恒等式', 'TheoremOS.BooleanCube.parseval'],
+    ['sum of squares of Fourier coefficients equals the mean square', 'TheoremOS.BooleanCube.parseval'],
+    ['平方的平均值等于傅立叶系数平方和', 'TheoremOS.BooleanCube.parseval'],
+    ['凸函数的加权平均', 'TheoremOS.Analysis.FiniteConvexity.normalized_jensen'],
+    ['positive semidefinite matrix with trace 1', 'TheoremOS.LinearAlgebra.IsDensity'],
+    ['相对熵等于联合权重相对于两个边际之积', 'TheoremOS.InformationTheory.mutualInfo'],
+  ])('finds %s through the directory, module filter and solver', (q, name) => {
+    const catalog = webLibraryCatalog(), result = installedLibraryDirectory({ q });
+    const module = result.items[0]!;
+    expect(module?.matchingInterfaces[0]?.name).toBe(name);
+    const detail = installedLibraryDetail(module.file, catalog.identity.catalogDigest);
+    const entry = detail.module.entries.find(entry => entry.name === name)!;
+    expect(matchesInstalledLibraryInterface(entry, detail.module.import, q, detail.definitions[name],
+      detail.contexts[name])).toBe(true);
+    const solver = catalog.search([{ query: q }], { limit: 1 })[0]!;
+    expect(solver.hits[0]).toMatchObject({ name, file: module.file, sourceDigest: module.sha256 });
+    expect(solver.requiresFreshCheck).toBe(true);
   });
 
   it('keeps the generated metadata identical to the current display and search text for every pinned interface', () => {
