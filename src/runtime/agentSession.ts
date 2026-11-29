@@ -56,6 +56,9 @@ export type MathAgentOptions = {
   onItem?: (phase: 'started' | 'completed', item: Json, context?: { turnId?: string }) => void;
   onItemUpdate?: (item: Json, context?: { turnId?: string }) => void;
   hiddenRoots?: readonly string[];
+  /** Host paths the shells run or read besides the workspace and toolchain, such as the application's own tool
+   * entry point. The rest of the invoking user's home is hidden from isolated shells. */
+  readableRoots?: readonly string[];
   /** Hide present and future peer directories, then expose only this workspace below its direct parent. */
   isolatedWorkspaceParent?: string;
   readIsolation?: {

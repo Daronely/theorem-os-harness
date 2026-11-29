@@ -433,17 +433,19 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       .toEqual({ '/': 'read', '/work/run/a': 'write', '/run': 'none', '/tmp': 'none', '/opt/app': 'none' });
   });
 
-  it('denies host credential stores to worker shells by default', () => {
+  it('denies the home outside its PATH and toolchain to worker shells by default', () => {
     const home = fs.realpathSync(fs.mkdtempSync(path.join(root, 'home-')));
-    fs.mkdirSync(path.join(home, '.codex/packages'), { recursive: true });
+    for (const directory of ['.codex/packages', '.ssh', '.local/bin', 'services']) fs.mkdirSync(path.join(home, directory), { recursive: true });
     fs.writeFileSync(path.join(home, '.codex/auth.json'), '{}');
-    fs.mkdirSync(path.join(home, '.ssh'));
-    vi.stubEnv('HOME', home);
+    vi.stubEnv('HOME', home); vi.stubEnv('PATH', `${path.join(home, '.local/bin')}:${process.env.PATH}`);
     try {
       const filesystem = mathWorkerPermissionConfig(path.join(root, 'work'))['permissions.math-worker.filesystem'] as Record<string, string>;
-      expect(filesystem).toMatchObject({ [path.join(home, '.codex/auth.json')]: 'none', [path.join(home, '.ssh')]: 'none' });
-      expect(filesystem).not.toHaveProperty(path.join(home, '.codex'));
-      expect(filesystem).not.toHaveProperty(path.join(home, '.codex/packages'));
+      // Codex does not reopen a read path below a denied one, so the home is denied entry by entry around PATH.
+      expect(filesystem).toMatchObject({ [path.join(home, '.codex')]: 'none', [path.join(home, '.ssh')]: 'none',
+        [path.join(home, 'services')]: 'none' });
+      expect(filesystem).not.toHaveProperty(home);
+      expect(filesystem).not.toHaveProperty(path.join(home, '.local'));
+      expect(filesystem).not.toHaveProperty(path.join(home, '.local/bin'));
     } finally { vi.unstubAllEnvs(); }
   });
 

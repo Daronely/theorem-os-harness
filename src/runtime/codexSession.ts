@@ -18,7 +18,7 @@ import { scheduleMathTimeout } from '../math/mathTimers';
 import { assertMathAgentSkillsCurrent, assertMathAgentSkillsDiscovered } from './codexSkills';
 import { planMathAgentSession } from './agentSessionPlan';
 import { MathAgentToolDispatcher } from './agentTeamTools';
-import { confirmHarnessProcessStopped, hostCredentialRoots, prepareHarnessProcess, readHarnessProcessIdentity,
+import { confirmHarnessProcessStopped, harnessReadRoots, hostPrivateRoots, prepareHarnessProcess, readHarnessProcessIdentity,
   type HarnessProcessIdentity } from './harnessProcess';
 import { runHarnessLeanHealthCheck } from './leanHealthCheck';
 import { NativeAgentControl, NativeAgentControlInputError, NATIVE_AGENT_CONTROL_REQUEST, nativeAgentControlModelCatalog } from './nativeAgentControl';
@@ -85,10 +85,12 @@ export const MATH_WORKER_PERMISSION_PROFILE = 'math-worker';
  * Unix sockets are not path-filtered on Linux, so /run and /tmp, where host services (docker, the
  * session bus, Codex daemons) listen, are hidden. A thread keeps the policy it started with.
  * `hiddenRoots` are further directories the shells must not read, such as an application's own code.
+ * `privateRoots` hide the invoking user's home except the workspace and the toolchain the environment names;
+ * Codex does not reopen a `read` path below a `none` one, so the home is masked around those paths.
  */
 export function mathWorkerPermissionConfig(workspace: string, hiddenRoots: readonly string[] = [],
-  credentialRoots: readonly string[] = hostCredentialRoots([workspace])): Json {
-  const hidden = ['/run', '/tmp', ...hiddenRoots, ...credentialRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
+  privateRoots: readonly string[] = hostPrivateRoots([workspace], harnessReadRoots(process.env, [workspace]))): Json {
+  const hidden = ['/run', '/tmp', ...hiddenRoots, ...privateRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
   return {
     default_permissions: MATH_WORKER_PERMISSION_PROFILE,
     [`permissions.${MATH_WORKER_PERMISSION_PROFILE}.filesystem`]: {
@@ -875,8 +877,9 @@ export async function createCodexMathSession(options: MathAgentOptions): Promise
         model_reasoning_effort: options.effort,
         // The formalization sandbox is the OS boundary for isolated roles; every other shell runs the worker profile.
         ...(!isolated ? { ...mathWorkerPermissionConfig(options.workspace, options.hiddenRoots,
-          // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH.
-          hostCredentialRoots([options.workspace, path.join(nativeProfile, 'tmp')])),
+          // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH; they link to the launcher.
+          hostPrivateRoots([options.workspace, path.join(nativeProfile, 'tmp')],
+            harnessReadRoots(environment, [options.workspace], options.executable, options.readableRoots))),
           ...shellCredentialPolicy, ...shellTemporaryPolicy } : {}),
         ...providerSettings,
       },

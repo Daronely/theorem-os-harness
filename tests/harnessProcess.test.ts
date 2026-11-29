@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { confirmHarnessProcessStopped, hostCredentialRoots, prepareHarnessProcess,
+import { confirmHarnessProcessStopped, HARNESS_READ_ROOTS_ENV, harnessReadRoots, hostCredentialRoots, hostPrivateRoots,
+  prepareHarnessProcess,
   type HarnessProcessIdentity } from '../src/runtime/harnessProcess';
 
 function processIdentity(pid: number): HarnessProcessIdentity {
@@ -67,29 +68,82 @@ describe('shared native harness process isolation', () => {
     expect(hostCredentialRoots([], ['/', '', 'relative'])).toEqual([]);
   });
 
-  it('hides host credential stores from shell children without hiding host toolchains', () => {
-    const home = path.join(root, 'home'), linked = path.join(outside, 'linked-store');
-    for (const directory of ['.config/app', '.codex/packages', '.ssh']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+  it('hides unlisted home files from shell children while its PATH, toolchain and launch roots stay readable', () => {
+    const home = path.join(root, 'home'), linked = path.join(outside, 'linked-store'), app = path.join(home, 'app');
+    for (const directory of ['.config/app', '.codex/packages', '.ssh', '.elan/bin', '.local/bin', 'services/relay', 'app'])
+      fs.mkdirSync(path.join(home, directory), { recursive: true });
     fs.mkdirSync(linked); fs.writeFileSync(path.join(linked, 'token'), 'linked secret');
     fs.symlinkSync(linked, path.join(home, '.config/linked'));
-    fs.writeFileSync(path.join(home, '.config/app/token'), 'config secret');
-    fs.writeFileSync(path.join(home, '.codex/auth.json'), 'codex secret');
-    fs.writeFileSync(path.join(home, '.codex/packages/tool'), 'toolchain');
-    fs.writeFileSync(path.join(home, '.ssh/id'), 'ssh secret');
+    const secrets = { '.config/app/token': 'config secret', '.codex/auth.json': 'codex secret', '.codex/packages/tool': 'unlisted',
+      '.ssh/id': 'ssh secret', 'services/relay/credentials.txt': 'relay secret' };
+    for (const [file, text] of Object.entries(secrets)) fs.writeFileSync(path.join(home, file), text);
+    const visible = { '.elan/bin/lean': 'elan', '.local/bin/tool': 'path tool', 'app/main.js': 'app' };
+    for (const [file, text] of Object.entries(visible)) fs.writeFileSync(path.join(home, file), text);
     vi.stubEnv('HOME', home);
     try {
-      const result = run(`const fs=require('fs'), cp=require('child_process');
-        for (const file of ${JSON.stringify([path.join(home, '.config/app/token'), path.join(linked, 'token'),
-          path.join(home, '.codex/auth.json'), path.join(home, '.ssh/id')])}) {
+      const environment = { ...process.env, PATH: `${path.join(home, '.local/bin')}:${process.env.PATH}`, ELAN_HOME: '' };
+      const launch = prepareHarnessProcess({ workspace, profile, environment, readableRoots: [app] }, process.execPath, ['-e',
+        `const fs=require('fs'), cp=require('child_process');
+        for (const file of ${JSON.stringify([...Object.keys(secrets).map(file => path.join(home, file)), path.join(linked, 'token')])}) {
           let text=''; try { text=fs.readFileSync(file,'utf8'); } catch(e) { if(e.code!=='ENOENT'&&e.code!=='EACCES') throw e; }
           if(text) process.exit(7);
           if(cp.spawnSync('/bin/cat',[file]).stdout.length) process.exit(8);
         }
-        if(fs.readFileSync(${JSON.stringify(path.join(home, '.codex/packages/tool'))},'utf8')!=='toolchain') process.exit(9);`);
+        for (const [file, text] of ${JSON.stringify(Object.entries(visible).map(([file, text]) => [path.join(home, file), text]))})
+          if(fs.readFileSync(file,'utf8')!==text) process.exit(9);`]);
+      const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
       expect(result.status, result.stderr).toBe(0);
-      expect(result.launch.isolationReceipt.hiddenRoots).toEqual(expect.arrayContaining([path.join(home, '.config'), linked]));
+      expect(launch.isolationReceipt.hiddenRoots).toEqual(expect.arrayContaining([path.join(home, '.config'),
+        path.join(home, '.codex'), path.join(home, 'services'), linked]));
+      expect(launch.isolationReceipt.homeReadRoots).toEqual(expect.arrayContaining([app, path.join(home, '.elan'), path.join(home, '.local/bin')]));
     } finally { vi.unstubAllEnvs(); }
     expect(fs.readFileSync(path.join(home, '.codex/auth.json'), 'utf8')).toBe('codex secret');
+  });
+
+  it('derives home read roots from the launch environment, executable and workspace links', () => {
+    const home = path.join(root, 'home'), bin = path.join(home, '.local/bin');
+    const release = path.join(home, '.codex/packages/releases/1/bin'), current = path.join(home, '.codex/packages/current');
+    const npm = path.join(home, '.npm-global/lib/node_modules'), cache = path.join(home, 'mathlib-cache');
+    const gitdir = path.join(home, 'repo/.git/worktrees/work');
+    for (const directory of [bin, release, path.join(npm, '@scope/cli'), path.join(root, 'opt/tool/bin'), cache, gitdir,
+      path.join(workspace, '.lake/packages')]) fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(release, 'codex'), ''); fs.writeFileSync(path.join(npm, '@scope/cli/cli.js'), '');
+    fs.symlinkSync('releases/1', current);
+    fs.symlinkSync(path.join(current, 'bin/codex'), path.join(bin, 'codex'));
+    fs.symlinkSync(path.join(npm, '@scope/cli/cli.js'), path.join(bin, 'cli'));
+    fs.symlinkSync(cache, path.join(workspace, '.lake/packages/mathlib'));
+    fs.writeFileSync(path.join(workspace, '.git'), `gitdir: ${gitdir}\n`); fs.writeFileSync(path.join(gitdir, 'commondir'), '../..\n');
+    const roots = harnessReadRoots({
+      PATH: `${bin}:${path.join(root, 'opt/tool/bin')}:/usr/bin`, LEAN_PATH: path.join(home, 'lean-path'),
+      DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'conf/math.env'), [HARNESS_READ_ROOTS_ENV]: `${path.join(home, 'granted')}:relative`,
+      DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT: JSON.stringify({ rootPath: path.join(home, 'proof'), leaseSocket: path.join(home, 'lease.sock') }),
+      DEEPSCIENTIST_MATH_TOOLS_ROOT: path.join(root, 'tools/runtime'),
+    }, [workspace], path.join(bin, 'codex'), [path.join(home, 'app')], [home]);
+    expect(roots).toEqual(expect.arrayContaining([bin, path.join(bin, 'codex'), path.join(current, 'bin/codex'), release,
+      path.join(home, '.codex/packages/releases/1'), npm, path.join(root, 'opt/tool/bin'), path.join(root, 'opt/tool'),
+      path.join(home, 'lean-path'), path.join(root, 'conf'), path.join(home, 'granted'), path.join(home, 'proof'),
+      path.join(home, 'lease.sock'), path.join(root, 'tools/runtime'), path.join(root, 'tools'), path.join(home, '.elan'),
+      path.join(home, 'app'), cache, gitdir, path.join(home, 'repo/.git')]));
+    // Neither a home nor its `.local` counts as an installation prefix.
+    for (const personal of [home, path.join(home, '.local'), '/', 'relative']) expect(roots).not.toContain(personal);
+    expect(harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [], undefined, [], [home])).toEqual([path.join(root, 'elan')]);
+    // A script launcher brings its interpreter.
+    const node = path.join(home, '.local/node-v1/bin/node'), script = path.join(outside, 'native');
+    fs.mkdirSync(path.dirname(node), { recursive: true }); fs.writeFileSync(node, '');
+    fs.writeFileSync(script, `#!${node}\n`, { mode: 0o700 });
+    expect(harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [], script, [], [home])).toEqual([path.join(root, 'elan'), node, script].sort());
+  });
+
+  it('masks a home around its launch and read roots, following user-owned links only', () => {
+    const home = path.join(root, 'home'), store = path.join(outside, 'store');
+    for (const directory of ['work', 'tools/bin', 'notes', '.ssh', '.config/tool']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+    fs.writeFileSync(path.join(home, 'tools/secret.txt'), 'secret'); fs.mkdirSync(store);
+    fs.symlinkSync(store, path.join(home, 'link')); fs.symlinkSync('/usr/bin', path.join(home, 'system'));
+    expect(hostPrivateRoots([path.join(home, 'work')], [path.join(home, 'tools/bin'), path.join(home, '.config/tool')], [home]))
+      .toEqual([path.join(home, '.config'), path.join(home, '.ssh'), path.join(home, 'notes'), path.join(home, 'tools/secret.txt'), store].sort());
+    expect(hostPrivateRoots([], [], [home])).toEqual([home, store].sort());
+    // A launch that writes the whole home keeps it.
+    expect(hostPrivateRoots([home], [], [home])).toEqual([]);
   });
 
   it('masks credential stores around a workspace that lives inside one', () => {

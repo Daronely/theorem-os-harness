@@ -43,6 +43,7 @@ import { AgentTeamNativeControl, nativeSpawnHistory, nativeTeamAssignmentMessage
 import { IncrementalHelperRejection, landVerifiedHelpers } from './incrementalHelpers';
 import { createSoftSlice, softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { portfolioRouteIdSchema, type RetiredRoute, type routeRetirementSchema } from './routeControl';
+import { researchToolRoots } from './researchToolGuide';
 
 type LiveWorker = { session?: MathAgentSession; task: Promise<void>; abort: AbortController; routeAbort: AbortController;
   admittedTurnId?: string; runSettled?: boolean };
@@ -533,6 +534,7 @@ export class AgentResearchTeam {
       skills: [access.researchSkill!], tools: this.tools(worker.id), nativeAgentControl: this.nativeAgentControlOptions(worker.id),
       hiddenRoots: [prepareTacticBatteryFailureCacheRoot(), this.directory, state.worktree,
         git(state.worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])],
+      readableRoots: researchToolRoots(this.input.root, this.input.modules.M4.tools),
       isolatedWorkspaceParent: path.dirname(worker.worktree), isolateProcess: true,
       instructions: context.instructions, signal: this.input.signal,
       onUsage: () => { throw new Error('math_team_native_idle_usage'); } }).catch(error => {
@@ -931,6 +933,7 @@ export class AgentResearchTeam {
         nativeAgentControl: nativeOptions,
         hiddenRoots: [prepareTacticBatteryFailureCacheRoot(), this.directory, state.worktree,
           git(state.worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])],
+        readableRoots: researchToolRoots(this.input.root, this.input.modules.M4.tools),
         isolatedWorkspaceParent: path.dirname(worker.worktree), isolateProcess: true,
         instructions: context.instructions, signal,
         ...turnTiming,

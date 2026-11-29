@@ -17,7 +17,7 @@ export class LeanEnvironmentHealthCheckError extends Error {
 
 /** A disposable process uses the native writer's exact OS isolation inputs, without starting its RPC or model. */
 export async function runHarnessLeanHealthCheck(options: Pick<MathAgentOptions,
-  'workspace' | 'profile' | 'environment' | 'hiddenRoots' | 'isolatedWorkspaceParent' | 'isolateProcess' | 'proofProjectRoot' | 'leanHealthCheck' | 'signal'>): Promise<LeanEnvironmentHealth | undefined> {
+  'workspace' | 'profile' | 'environment' | 'hiddenRoots' | 'readableRoots' | 'isolatedWorkspaceParent' | 'isolateProcess' | 'proofProjectRoot' | 'leanHealthCheck' | 'signal'>): Promise<LeanEnvironmentHealth | undefined> {
   if (!options.leanHealthCheck) return undefined;
   if (!options.isolateProcess) throw new Error('math_lean_health_check_requires_process_isolation');
   const launch = prepareHarnessProcess(options, options.leanHealthCheck.executable, options.leanHealthCheck.arguments);

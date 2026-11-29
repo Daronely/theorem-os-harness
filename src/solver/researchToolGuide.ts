@@ -7,6 +7,8 @@ import { ResearchToolHelpBuilder } from './researchToolHelp';
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 export const researchToolCommand = (root: string, tools?: string) => `bun ${quote(tools ?? path.join(root, 'bin/math.ts'))}`;
+/** What an isolated shell must read to run {@link researchToolCommand}. */
+export const researchToolRoots = (root: string, tools?: string) => [root, ...(tools ? [path.dirname(path.resolve(root, tools))] : [])];
 
 export const longCommandGuidance =
   'For a long calculation, record the inputs, print progress and save completed batches in .scratch/tmp. Use unbuffered output for Python (python3 -u). ' +

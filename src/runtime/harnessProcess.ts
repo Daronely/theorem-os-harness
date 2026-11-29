@@ -72,12 +72,25 @@ export function confirmHarnessProcessStopped(identity: HarnessProcessIdentity): 
   } catch { return { status: 'unconfirmed', reason: 'process-group-unavailable' }; }
 }
 
-/** Credential stores under the invoking user's home. Harness shells can read `/`, so these are masked;
- * native clients get their own profile through CODEX_HOME, CLAUDE_CONFIG_DIR and the XDG variables. */
+/** Credential stores under the invoking user's home. They stay masked even inside a home path the
+ * launch may read; native clients get their own profile through CODEX_HOME, CLAUDE_CONFIG_DIR and XDG. */
 export const HOST_CREDENTIAL_PATHS = ['.ssh', '.gnupg', '.password-store', '.aws', '.azure', '.kube', '.docker', '.config',
   '.claude', '.claude.json', '.codex/auth.json', '.codex/config.toml', '.gemini', '.grok', '.copilot', '.cloudflared',
-  '.lark-cli', '.kaggle', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.local/state', '.local/share/opencode',
+  '.lark-cli', '.kaggle', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.cargo/credentials', '.cargo/credentials.toml',
+  '.local/state', '.local/share/opencode',
   '.local/share/keyrings', '.cache/huggingface/token', '.bash_history', '.zsh_history', '.python_history'] as const;
+
+/** Extra read-only paths (path-list) a deployment grants harness shells inside a home. */
+export const HARNESS_READ_ROOTS_ENV = 'DEEPSCIENTIST_MATH_SANDBOX_READ_ROOTS';
+// Settings that name a toolchain, a pinned package cache or their data. File-valued settings grant their directory.
+const READ_ROOT_DIRECTORIES = ['ELAN_HOME', 'LAKE_HOME', 'LEAN_SYSROOT', 'DEEPSCIENTIST_LEAN_EVAL_ROOT',
+  'DEEPSCIENTIST_LEAN_EVAL_TOOLS_ROOT', 'DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS'] as const;
+const READ_ROOT_FILES = ['DEEPSCIENTIST_LEAN_EVAL_TOOL_MANIFEST', 'DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST',
+  'DEEPSCIENTIST_MATH_ENV_FILE'] as const;
+const READ_ROOT_LISTS = ['PATH', 'LEAN_PATH', 'DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS', 'DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS',
+  HARNESS_READ_ROOTS_ENV] as const;
+const READ_ROOT_DESCRIPTORS = ['DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT', 'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SANDBOX'] as const;
+const LINK_SCAN_DEPTH = 5, LINK_SCAN_ENTRIES = 20_000;
 
 function hostHomes(): string[] {
   const homes = [os.homedir()];
@@ -85,38 +98,211 @@ function hostHomes(): string[] {
   return homes;
 }
 
-/** Existing canonical credential paths. A store that holds a path the launch needs (its workspace,
- * profile or executable) is masked entry by entry around that path; a store inside one stays visible.
- * Masking a directory hides its symlinks but not their targets, so a store's symlinked entries
- * are masked at their real paths too. Nothing that contains a home is ever masked. */
-export function hostCredentialRoots(keep: readonly string[], homes: readonly string[] = hostHomes()): string[] {
-  const roots = new Set<string>();
-  const valid = homes.filter(home => home && path.isAbsolute(home) && path.resolve(home) !== '/');
-  const seen = new Set<string>();
-  keep = keep.map(target => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } });
+const validHomes = (homes: readonly string[]) =>
+  [...new Set(homes.filter(home => home && path.isAbsolute(home) && path.resolve(home) !== '/').map(home => path.resolve(home)))];
+const realOrResolved = (target: string) => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } };
+
+/** The lexical path, its real path and every partial resolution, so a path stays reachable by each spelling. */
+function pathSpellings(target: string): string[] {
+  const resolved = path.resolve(target), spellings = new Set([resolved]);
+  const parts = resolved.split(path.sep).filter(Boolean);
+  for (let index = 1; index <= parts.length; index++) {
+    try { spellings.add(path.join(fs.realpathSync(path.sep + parts.slice(0, index).join(path.sep)), ...parts.slice(index))); }
+    catch { break; }
+  }
+  return [...spellings];
+}
+
+/** Each path a symlink chain passes through; a masked hop would break the chain even with its target visible. */
+function linkHops(target: string): string[] {
+  const hops = [path.resolve(target)];
+  for (let index = 0; index < 40; index++) {
+    const current = hops.at(-1)!;
+    try {
+      if (!fs.lstatSync(current).isSymbolicLink()) break;
+      hops.push(path.resolve(path.dirname(current), fs.readlinkSync(current)));
+    } catch { break; }
+  }
+  return hops;
+}
+
+/** A node package launcher needs its whole package tree, including sibling platform packages. */
+function packageTree(file: string): string | undefined {
+  const parts = file.split(path.sep), index = parts.lastIndexOf('node_modules');
+  return index > 0 ? parts.slice(0, index + 1).join(path.sep) : undefined;
+}
+
+/** The absolute interpreter a `#!` script names, if any. */
+function scriptInterpreter(file: string): string | undefined {
+  let descriptor: number | undefined;
+  try {
+    descriptor = fs.openSync(file, 'r');
+    const head = Buffer.alloc(256), length = fs.readSync(descriptor, head, 0, head.length, 0);
+    const interpreter = /^#!\s*(\S+)/u.exec(head.subarray(0, length).toString('utf8'))?.[1];
+    return interpreter && path.isAbsolute(interpreter) ? interpreter : undefined;
+  } catch { return undefined; } finally { if (descriptor !== undefined) fs.closeSync(descriptor); }
+}
+
+/** Targets of symlinks in a launch directory, such as `.lake/packages` or a git worktree's metadata. */
+function linkedTargets(directory: string): string[] {
+  const targets: string[] = [];
+  let budget = LINK_SCAN_ENTRIES;
+  const visit = (current: string, depth: number) => {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (--budget < 0) return;
+      const child = path.join(current, entry.name);
+      if (entry.isSymbolicLink()) {
+        try { const real = fs.realpathSync(child); if (!isMathPathWithin(directory, real)) targets.push(real); } catch { /* dangling */ }
+      } else if (entry.isDirectory() && depth < LINK_SCAN_DEPTH && !['.git', '.scratch', 'node_modules'].includes(entry.name)) {
+        visit(child, depth + 1);
+      } else if (entry.isFile() && entry.name === '.git' && depth === 0) {
+        // A git worktree names its metadata directory; that directory names the shared repository.
+        try {
+          const gitdir = path.resolve(current, /^gitdir: (.+)$/mu.exec(fs.readFileSync(child, 'utf8'))![1]!.trim());
+          targets.push(gitdir);
+          const common = fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim();
+          targets.push(path.resolve(gitdir, common));
+        } catch { /* not a worktree link */ }
+      }
+    }
+  };
+  visit(directory, 0);
+  return targets;
+}
+
+/**
+ * Home paths a harness launch may read: its PATH (with the installation prefix of each `bin`), the Lean,
+ * cache and tool roots its environment names, the launcher's package and the targets of symlinks in its
+ * workspace and profile. Everything else in a home is masked.
+ */
+export function harnessReadRoots(environment: NodeJS.ProcessEnv, directories: readonly string[] = [],
+  executable?: string, extra: readonly string[] = [], homes: readonly string[] = hostHomes()): string[] {
+  const valid = validHomes(homes), roots = new Set<string>();
+  const add = (value: string | undefined) => { if (value && path.isAbsolute(value)) roots.add(path.resolve(value)); };
+  for (const root of extra) add(root);
+  for (const key of READ_ROOT_DIRECTORIES) add(environment[key]);
+  // Lean tools fall back to the default elan installation.
+  if (!environment.ELAN_HOME) for (const home of valid) add(path.join(home, '.elan'));
+  for (const key of READ_ROOT_FILES) if (environment[key] && path.isAbsolute(environment[key]!)) add(path.dirname(environment[key]!));
+  // A home and its `.local` are never an installation prefix, by any spelling or storage copy.
+  const personal = new Set(valid.flatMap(home => [home, path.join(home, '.local')].flatMap(pathSpellings)));
+  const homeNames = new Set(valid.map(home => path.basename(home)));
+  const personalPrefix = (prefix: string) => personal.has(prefix) || path.basename(prefix) === '.local' ||
+    homeNames.has(path.basename(prefix));
+  // `prefix/bin` and `prefix/bin/<platform>` come with `prefix/lib` and `prefix/share`.
+  const addProgramDirectory = (directory: string) => {
+    add(directory);
+    for (const [bin, prefix] of [[directory, path.dirname(directory)], [path.dirname(directory), path.dirname(path.dirname(directory))]])
+      if (path.basename(bin) === 'bin' && prefix !== '/' && !personalPrefix(prefix)) { add(prefix); break; }
+  };
+  const uid = process.getuid?.();
+  for (const key of READ_ROOT_LISTS) for (const entry of (environment[key] ?? '').split(path.delimiter)) {
+    if (!entry || !path.isAbsolute(entry)) continue;
+    if (key !== 'PATH') { add(entry); continue; }
+    addProgramDirectory(path.resolve(entry));
+    // A user's own program directory links to installations elsewhere; system directories are already readable.
+    try { if (uid !== undefined && fs.statSync(entry).uid !== uid) continue; } catch { continue; }
+    let names: string[] = [];
+    try { names = fs.readdirSync(entry); } catch { /* absent */ }
+    for (const name of names) {
+      try {
+        const link = path.join(entry, name);
+        if (!fs.lstatSync(link).isSymbolicLink()) continue;
+        const real = fs.realpathSync(link), tree = packageTree(real);
+        for (const hop of linkHops(link)) add(hop);
+        if (tree) add(tree); else addProgramDirectory(path.dirname(real));
+      } catch { /* dangling */ }
+    }
+  }
+  // Math-tool wrappers run programs installed beside their runtime directory.
+  const tools = environment.DEEPSCIENTIST_MATH_TOOLS_ROOT;
+  if (tools && path.isAbsolute(tools)) { add(tools); add(path.dirname(path.resolve(tools))); }
+  for (const key of READ_ROOT_DESCRIPTORS) {
+    try {
+      const descriptor = JSON.parse(environment[key] ?? '') as Record<string, unknown>;
+      for (const field of ['rootPath', 'leaseSocket']) if (typeof descriptor[field] === 'string') add(descriptor[field]);
+    } catch { /* absent or not a descriptor */ }
+  }
+  const addProgram = (program: string) => {
+    const real = realOrResolved(program);
+    for (const hop of linkHops(program)) add(hop);
+    add(real); add(packageTree(real));
+    return real;
+  };
+  if (executable && path.isAbsolute(executable)) {
+    // A script launcher needs its `#!` interpreter; `/usr/bin/env` finds one on PATH, which is already readable.
+    const interpreter = scriptInterpreter(addProgram(executable));
+    if (interpreter) addProgram(interpreter);
+  }
+  for (const directory of directories) for (const target of linkedTargets(directory)) add(target);
+  return [...roots].sort();
+}
+
+/**
+ * Masks everything under `starts` except paths that hold or lie inside `preserve`. A directory that holds
+ * a preserved path is masked entry by entry around it. Masking a directory hides its symlinks but not their
+ * targets, so a masked directory's symlinked entries are masked at their real paths too. `/` is never
+ * masked. The credential layer never masks a path containing a home; the home layer masks a link target
+ * outside the homes only when the invoking user owns it, so a link to a system program stays usable.
+ */
+function maskAround(starts: readonly string[], preserve: readonly string[], homes: readonly string[], homeLayer: boolean): string[] {
+  const roots = new Set<string>(), seen = new Set<string>(), uid = process.getuid?.();
   const entries = (directory: string) => { try { return fs.readdirSync(directory); } catch { return []; } };
-  const cover = (real: string) => {
+  const cover = (real: string, linked: boolean) => {
     if (seen.has(real)) return;
     seen.add(real);
-    if (real === '/' || keep.some(target => isMathPathWithin(target, real)) || valid.some(home => isMathPathWithin(real, home))) return;
-    if (keep.some(target => isMathPathWithin(real, target))) {
-      for (const entry of entries(real)) try { cover(fs.realpathSync(path.join(real, entry))); } catch { /* vanished */ }
+    if (real === '/' || preserve.some(target => isMathPathWithin(target, real))) return;
+    if (!homeLayer && homes.some(home => isMathPathWithin(real, home))) return;
+    if (homeLayer && linked && !homes.some(home => isMathPathWithin(home, real))) {
+      try { if (uid !== undefined && fs.statSync(real).uid !== uid) return; } catch { return; }
+    }
+    if (preserve.some(target => isMathPathWithin(real, target))) {
+      for (const entry of entries(real)) {
+        const child = path.join(real, entry);
+        try { cover(fs.realpathSync(child), linked || fs.lstatSync(child).isSymbolicLink()); } catch { /* vanished */ }
+      }
       return;
     }
     roots.add(real);
     for (const entry of entries(real)) {
       const link = path.join(real, entry);
-      try { if (fs.lstatSync(link).isSymbolicLink()) cover(fs.realpathSync(link)); } catch { /* dangling */ }
+      try { if (fs.lstatSync(link).isSymbolicLink()) cover(fs.realpathSync(link), true); } catch { /* dangling */ }
     }
   };
-  for (const home of valid)
-    for (const name of HOST_CREDENTIAL_PATHS) try { cover(fs.realpathSync(path.join(home, name))); } catch { /* absent */ }
-  return [...roots].sort();
+  for (const start of starts) try { cover(fs.realpathSync(start), false); } catch { /* absent */ }
+  return [...roots];
+}
+
+const outermost = (roots: Iterable<string>) => {
+  const unique = [...new Set(roots)];
+  return unique.filter(root => !unique.some(parent => parent !== root && isMathPathWithin(parent, root))).sort();
+};
+
+/** Existing canonical credential paths. A store that holds a path the launch needs (its workspace,
+ * profile or executable) is masked entry by entry around that path; a store inside one stays visible.
+ * Nothing that contains a home is ever masked. */
+export function hostCredentialRoots(keep: readonly string[], homes: readonly string[] = hostHomes()): string[] {
+  const valid = validHomes(homes);
+  const preserve = keep.flatMap(pathSpellings);
+  return outermost(maskAround(valid.flatMap(home => HOST_CREDENTIAL_PATHS.map(name => path.join(home, name))),
+    preserve, valid, false));
+}
+
+/**
+ * Home allowlist. Every home is masked except paths the launch writes (`keep`) or reads (`read`), so a
+ * secret in an unlisted directory stays unreadable. Credential stores are masked even inside `read`.
+ */
+export function hostPrivateRoots(keep: readonly string[], read: readonly string[], homes: readonly string[] = hostHomes()): string[] {
+  const valid = validHomes(homes);
+  const preserve = [...keep, ...read].flatMap(pathSpellings);
+  return outermost([...maskAround(valid, preserve, valid, true), ...hostCredentialRoots(keep, valid)]);
 }
 
 /** Native tool permissions do not constrain arbitrary shell children. Both CLI harnesses use this OS contract. */
 export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace' | 'profile' | 'environment' |
-  'hiddenRoots' | 'isolatedWorkspaceParent' | 'readOnlyWorkspace'>,
+  'hiddenRoots' | 'readableRoots' | 'isolatedWorkspaceParent' | 'readOnlyWorkspace'>,
   executable: string, arguments_: readonly string[], infoDescriptor?: number) {
   if (process.platform !== 'linux' || !fs.existsSync('/usr/bin/bwrap'))
     throw new Error('math_harness_process_isolation_unavailable');
@@ -160,7 +346,9 @@ export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace
   if (workspaceParent) hidden.push(workspaceParent);
   const lock = env.DEEPSCIENTIST_MATH_LEAN_LOCK;
   const launched = path.isAbsolute(executable) ? [(() => { try { return fs.realpathSync(executable); } catch { return executable; } })()] : [];
-  for (const root of hostCredentialRoots([options.workspace, options.profile, ...launched, ...(lock ? [lock] : [])]))
+  // Home allowlist: only the launch's own directories and the toolchain its environment names stay readable.
+  const readable = harnessReadRoots(env, [options.workspace, options.profile], executable, options.readableRoots);
+  for (const root of hostPrivateRoots([options.workspace, options.profile, ...launched, ...(lock ? [lock] : [])], readable))
     if (!hidden.some(parent => isMathPathWithin(parent, root))) hidden.push(root);
   const masks = hidden.filter(root => !hidden.some(parent => parent !== root && isMathPathWithin(parent, root)));
   const args = ['--die-with-parent', '--unshare-pid', '--unshare-ipc', '--new-session', '--cap-drop', 'ALL',
@@ -190,5 +378,6 @@ export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace
   return { command: '/usr/bin/bwrap', args, env,
     isolationReceipt: { schema: 'theorem-os.harness-process.v1', backend: 'bwrap',
       writableDirectories: [options.readOnlyWorkspace ? scratch : options.workspace, options.profile], hiddenRoots: masks,
+      homeReadRoots: readable,
       pidNamespace: true, network: 'inherited' } as Record<string, unknown> };
 }

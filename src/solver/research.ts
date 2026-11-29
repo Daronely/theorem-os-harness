@@ -45,6 +45,7 @@ import { createSkillProofLifecycle } from './skillProofLifecycle';
 import { createSoftSlice, softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { materializeResearchToolHelp } from './researchToolHelp';
 import { assertActiveResearchState } from './researchRetirement';
+import { researchToolRoots } from './researchToolGuide';
 
 const interruptGraceMs = 10_000;
 const nonToolItems = new Set(['reasoning', 'agentMessage', 'userMessage', 'contextCompaction']);
@@ -430,6 +431,7 @@ export async function runResearchLead(input: {
               ...(team ? { leanHealthCheck: { executable: process.execPath, arguments: [path.join(input.root, 'out/main/check-lean.js'),
                 '--workspace', path.join(worker.worktree, state.problem.projectRelative), '--health', '--timeout-seconds', '0'] } } : {}),
               hiddenRoots: [prepareTacticBatteryFailureCacheRoot(), ...(team?.hiddenRoots ?? [])],
+              readableRoots: researchToolRoots(input.root, modules.M4.tools),
               proofProjectRoot: path.join(worker.worktree, state.problem.projectRelative),
               completedOutput: singleHandoff.output,
               workspace, environment: { ...access.environment, ...access.harnessEnvironment,
