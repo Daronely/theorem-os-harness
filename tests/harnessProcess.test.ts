@@ -70,19 +70,23 @@ describe('shared native harness process isolation', () => {
 
   it('hides unlisted home files from shell children while its PATH, toolchain and launch roots stay readable', () => {
     const home = path.join(root, 'home'), linked = path.join(outside, 'linked-store'), app = path.join(home, 'app');
-    for (const directory of ['.config/app', '.codex/packages', '.ssh', '.elan/bin', '.local/bin', 'services/relay', 'app'])
-      fs.mkdirSync(path.join(home, directory), { recursive: true });
+    // An app worktree outside the home links its dependencies from a checkout inside it.
+    const worktree = path.join(outside, 'worktree');
+    for (const directory of ['.config/app', '.codex/packages', '.ssh', '.elan/bin', '.local/bin', 'services/relay', 'app',
+      'checkout/node_modules/dep']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+    fs.mkdirSync(worktree); fs.symlinkSync(path.join(home, 'checkout/node_modules'), path.join(worktree, 'node_modules'));
     fs.mkdirSync(linked); fs.writeFileSync(path.join(linked, 'token'), 'linked secret');
     fs.symlinkSync(linked, path.join(home, '.config/linked'));
     const secrets = { '.config/app/token': 'config secret', '.codex/auth.json': 'codex secret', '.codex/packages/tool': 'unlisted',
-      '.ssh/id': 'ssh secret', 'services/relay/credentials.txt': 'relay secret' };
+      '.ssh/id': 'ssh secret', 'services/relay/credentials.txt': 'relay secret', 'checkout/.env': 'checkout secret' };
     for (const [file, text] of Object.entries(secrets)) fs.writeFileSync(path.join(home, file), text);
-    const visible = { '.elan/bin/lean': 'elan', '.local/bin/tool': 'path tool', 'app/main.js': 'app' };
+    const visible = { '.elan/bin/lean': 'elan', '.local/bin/tool': 'path tool', 'app/main.js': 'app',
+      'checkout/node_modules/dep/index.js': 'dependency' };
     for (const [file, text] of Object.entries(visible)) fs.writeFileSync(path.join(home, file), text);
     vi.stubEnv('HOME', home);
     try {
       const environment = { ...process.env, PATH: `${path.join(home, '.local/bin')}:${process.env.PATH}`, ELAN_HOME: '' };
-      const launch = prepareHarnessProcess({ workspace, profile, environment, readableRoots: [app] }, process.execPath, ['-e',
+      const launch = prepareHarnessProcess({ workspace, profile, environment, readableRoots: [app, worktree] }, process.execPath, ['-e',
         `const fs=require('fs'), cp=require('child_process');
         for (const file of ${JSON.stringify([...Object.keys(secrets).map(file => path.join(home, file)), path.join(linked, 'token')])}) {
           let text=''; try { text=fs.readFileSync(file,'utf8'); } catch(e) { if(e.code!=='ENOENT'&&e.code!=='EACCES') throw e; }
@@ -90,12 +94,14 @@ describe('shared native harness process isolation', () => {
           if(cp.spawnSync('/bin/cat',[file]).stdout.length) process.exit(8);
         }
         for (const [file, text] of ${JSON.stringify(Object.entries(visible).map(([file, text]) => [path.join(home, file), text]))})
-          if(fs.readFileSync(file,'utf8')!==text) process.exit(9);`]);
+          if(fs.readFileSync(file,'utf8')!==text) process.exit(9);
+        if(fs.readFileSync(${JSON.stringify(path.join(worktree, 'node_modules/dep/index.js'))},'utf8')!=='dependency') process.exit(10);`]);
       const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
       expect(result.status, result.stderr).toBe(0);
       expect(launch.isolationReceipt.hiddenRoots).toEqual(expect.arrayContaining([path.join(home, '.config'),
         path.join(home, '.codex'), path.join(home, 'services'), linked]));
-      expect(launch.isolationReceipt.homeReadRoots).toEqual(expect.arrayContaining([app, path.join(home, '.elan'), path.join(home, '.local/bin')]));
+      expect(launch.isolationReceipt.homeReadRoots).toEqual(expect.arrayContaining([app, worktree,
+        path.join(home, 'checkout/node_modules'), path.join(home, '.elan'), path.join(home, '.local/bin')]));
     } finally { vi.unstubAllEnvs(); }
     expect(fs.readFileSync(path.join(home, '.codex/auth.json'), 'utf8')).toBe('codex secret');
   });
@@ -126,6 +132,13 @@ describe('shared native harness process isolation', () => {
       path.join(home, 'app'), cache, gitdir, path.join(home, 'repo/.git')]));
     // Neither a home nor its `.local` counts as an installation prefix.
     for (const personal of [home, path.join(home, '.local'), '/', 'relative']) expect(roots).not.toContain(personal);
+    // A read root's top-level links are followed; deeper links are not scanned.
+    const deps = path.join(home, 'deps'), deep = path.join(home, 'deep'), app = path.join(home, 'app');
+    for (const directory of [deps, deep, path.join(app, 'sub')]) fs.mkdirSync(directory, { recursive: true });
+    fs.symlinkSync(deps, path.join(app, 'node_modules')); fs.symlinkSync(deep, path.join(app, 'sub/deep'));
+    fs.symlinkSync('sub', path.join(app, 'inner')); fs.symlinkSync(path.join(home, 'missing'), path.join(app, 'dangling'));
+    expect(harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [], undefined, [app], [home]))
+      .toEqual([path.join(root, 'elan'), app, deps].sort());
     expect(harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [], undefined, [], [home])).toEqual([path.join(root, 'elan')]);
     // A script launcher brings its interpreter.
     const node = path.join(home, '.local/node-v1/bin/node'), script = path.join(outside, 'native');

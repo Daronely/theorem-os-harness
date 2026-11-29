@@ -172,16 +172,27 @@ function linkedTargets(directory: string): string[] {
   return targets;
 }
 
+// A granted read root such as an app worktree links its dependencies (`node_modules`) from its top level.
+// Only that level is followed: a full scan of a large root would exhaust the link budget.
+function rootLinks(root: string): string[] {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
+  return entries.filter(entry => entry.isSymbolicLink()).flatMap(entry => {
+    try { const real = fs.realpathSync(path.join(root, entry.name)); return isMathPathWithin(root, real) ? [] : [real]; }
+    catch { return []; /* dangling */ }
+  });
+}
+
 /**
  * Home paths a harness launch may read: its PATH (with the installation prefix of each `bin`), the Lean,
- * cache and tool roots its environment names, the launcher's package and the targets of symlinks in its
- * workspace and profile. Everything else in a home is masked.
+ * cache and tool roots its environment names, the launcher's package, the targets of symlinks in its
+ * workspace and profile and of top-level symlinks in its extra read roots. Everything else in a home is masked.
  */
 export function harnessReadRoots(environment: NodeJS.ProcessEnv, directories: readonly string[] = [],
   executable?: string, extra: readonly string[] = [], homes: readonly string[] = hostHomes()): string[] {
   const valid = validHomes(homes), roots = new Set<string>();
   const add = (value: string | undefined) => { if (value && path.isAbsolute(value)) roots.add(path.resolve(value)); };
-  for (const root of extra) add(root);
+  for (const root of extra) if (path.isAbsolute(root)) { add(root); for (const target of rootLinks(root)) add(target); }
   for (const key of READ_ROOT_DIRECTORIES) add(environment[key]);
   // Lean tools fall back to the default elan installation.
   if (!environment.ELAN_HOME) for (const home of valid) add(path.join(home, '.elan'));
