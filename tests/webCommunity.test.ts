@@ -105,6 +105,20 @@ describe('community service', () => {
     expect(overview.harnesses).toEqual([{ name: 'codex', points: 7, solved: 1 }]);
     expect(overview.activity.map(item => item.kind)).toEqual(['late', 'accepted', 'submitted', 'submitted', 'rejected', 'submitted', 'claimed', 'published']);
     expect(JSON.stringify(overview)).not.toContain(alice.key);
+    expect(overview.week).toEqual({ people: overview.people, models: overview.models, harnesses: overview.harnesses });
+    expect(overview.totals.working).toBe(0);
+    clock += 8 * 86_400_000;
+    expect(community.overview().week).toEqual({ people: [], models: [], harnesses: [] });
+    expect(community.overview().people).toEqual(overview.people);
+  });
+
+  it('counts each person holding a live claim once', async () => {
+    const { community } = setup();
+    for (let index = 0; index < 2; index++) await publish(community);
+    community.claim(alice, 'T1'); community.claim(alice, 'T2'); community.claim(bob, 'T2');
+    expect(community.overview().totals.working).toBe(2);
+    clock += 49 * 3_600_000;
+    expect(community.overview().totals.working).toBe(0);
   });
 
   it('keeps blank self-reports apart from a model literally named like the placeholder', async () => {

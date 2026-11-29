@@ -21,7 +21,7 @@ type Profile = { handle: string; createdAt: string; tokenDigest?: string; tokenC
 type Claim = { owner: string; claimedAt: string; expiresAt: string };
 
 export const communityLimits = { claimsPerPerson: 3, claimHours: 48, pendingPerPerson: 2, submissionsPerHour: 20,
-  sourceBytes: 64 * 1024, statementBytes: 16 * 1024, activityKept: 500, pointsIntervalSeconds: 3_600 };
+  sourceBytes: 64 * 1024, statementBytes: 16 * 1024, activityKept: 500, activityShown: 200, pointsIntervalSeconds: 3_600 };
 export const communityTokenPattern = /^tosc_[a-f0-9]{64}$/u;
 const fail = (status: number, text: string): never => { throw new WebStorageError(status, text); };
 const parse = <T extends z.ZodTypeAny>(schema: T, value: unknown, text = '社区请求格式无效。'): z.output<T> => {
@@ -145,23 +145,26 @@ export class WebCommunity {
   }
   overview(): CommunityOverview {
     const tasks = this.tasks(), solved = tasks.filter(task => task.status === 'solved');
-    const board = (pick: (task: CommunityTask) => string | undefined) => {
+    const weekStart = this.now() - 7 * 86_400_000, week = solved.filter(task => task.solvedAt && Date.parse(task.solvedAt) > weekStart);
+    const board = (pick: (task: CommunityTask) => string | undefined, from = solved) => {
       const rows = new Map<string, CommunityBoardRow>();
-      for (const task of solved) {
+      for (const task of from) {
         const picked = pick(task) ?? '';  // the blank key keeps a self-reported name that reads like the placeholder in its own row
         const row = rows.get(picked) ?? (picked ? { name: picked, points: 0, solved: 0 } : { name: '未填写', points: 0, solved: 0, unnamed: true as const });
         row.points += task.points ?? 0; row.solved++; rows.set(picked, row);
       }
       return [...rows.values()].sort((a, b) => b.points - a.points || b.solved - a.solved || a.name.localeCompare(b.name)).slice(0, 50);
     };
-    const activity = this.storage.listRecords(['community', 'activity']).slice(-60).reverse()
+    const working = new Set(tasks.filter(task => task.status === 'open').flatMap(task => this.claims(task.id).map(claim => claim.owner))).size;
+    const activity = this.storage.listRecords(['community', 'activity']).slice(-communityLimits.activityShown).reverse()
       .map(file => this.storage.getRecord<Activity>(['community', 'activity', file])).filter((item): item is Activity => Boolean(item))
       .map(({ owner, ...item }) => ({ ...item, ...(owner ? { who: this.who(owner) } : {}) }));
     return { tasks: tasks.filter(task => task.status !== 'withdrawn').map(task => this.publicTask(task)),
       people: board(task => this.who(task.solvedBy)), models: board(task => task.model), harnesses: board(task => task.harness), activity,
+      week: { people: board(task => this.who(task.solvedBy), week), models: board(task => task.model, week), harnesses: board(task => task.harness, week) },
       totals: { tasks: tasks.filter(task => task.status !== 'withdrawn').length, open: tasks.filter(task => task.status === 'open').length,
         solved: solved.length, submissions: tasks.reduce((sum, task) => sum + task.submissions, 0),
-        people: new Set(solved.map(task => task.solvedBy)).size }, checker: Boolean(this.runner) };
+        people: new Set(solved.map(task => task.solvedBy)).size, working }, checker: Boolean(this.runner) };
   }
   task(id: string) {
     const task = this.readTask(id);

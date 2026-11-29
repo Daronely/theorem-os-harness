@@ -14,6 +14,7 @@ export type CommunityPublicTask = Omit<CommunityTask, 'solvedBy' | 'solution'> &
   solver?: string; solutionId?: string; claims: number };
 /** `unnamed` marks the row that collects solves whose model or harness was left blank. */
 export type CommunityBoardRow = { name: string; points: number; solved: number; unnamed?: true };
-export type CommunityOverview = { tasks: CommunityPublicTask[]; people: CommunityBoardRow[]; models: CommunityBoardRow[];
-  harnesses: CommunityBoardRow[]; activity: (Omit<CommunityActivity, 'owner'> & { who?: string })[];
-  totals: { tasks: number; open: number; solved: number; submissions: number; people: number }; checker: boolean };
+export type CommunityBoards = { people: CommunityBoardRow[]; models: CommunityBoardRow[]; harnesses: CommunityBoardRow[] };
+/** Top-level boards count every solve; `week` counts solves from the last seven days. `working` is distinct people holding a live claim. */
+export type CommunityOverview = CommunityBoards & { week: CommunityBoards; activity: (Omit<CommunityActivity, 'owner'> & { who?: string })[];
+  tasks: CommunityPublicTask[]; totals: { tasks: number; open: number; solved: number; submissions: number; people: number; working: number }; checker: boolean };

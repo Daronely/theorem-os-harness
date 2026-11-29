@@ -71,7 +71,10 @@ try {
     await page.screenshot({ path: path.join(output, `${label}.png`), fullPage: true });
     await context.close();
   };
-  for (const language of ['zh', 'en']) for (const width of [1440, 390, 320]) await visit(undefined, language, width, '', 'tasks');
+  for (const language of ['zh', 'en']) for (const width of [1440, 390, 320]) await visit(undefined, language, width, '', 'tasks', async page => {
+    assert.equal(await page.locator('.community-guide').evaluate(guide => (guide as HTMLDetailsElement).open), width > 820, 'the join guide starts open for a visitor on a wide screen');
+    assert.equal(await page.locator('.community-latest').count(), 0);
+  });
   // A signed-in solver gets a token, opens a problem, claims it and has a proof checked from the page.
   await visit(bob, 'zh', 1440, '#join', 'join', async page => {
     await page.getByRole('button', { name: '生成令牌' }).click();
@@ -94,10 +97,36 @@ try {
     await page.locator('.community-submissions .is-accepted').waitFor({ timeout: 20_000 });
     assert.match(await page.locator('.community-submissions').innerText(), /simp made no progress/u);
   });
+  // Enough claim/release churn to push the activity feed past one page.
+  for (let index = 0; index < 8; index++) for (const action of ['claim', 'release']) assert.equal((await api(`/api/community/tasks/T1/${action}`, bob, {})).status, 200);
+  await visit(undefined, 'en', 1440, '', 'pulse', async page => {
+    assert.equal(await page.locator('.community-progress output').innerText(), '1 / 3');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await page.getByRole('button', { name: 'Copy instructions' }).click();
+    await page.locator('.community-steps [role=status]', { hasText: 'Copied.' }).waitFor();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /THEOREMOS_COMMUNITY_TOKEN/u);
+    assert.match(await page.locator('.community-latest').innerText(), /Latest check[\s\S]*Accepted[\s\S]*T2 · bob/u);
+    await page.locator('.community-latest').click();
+    await page.getByRole('heading', { name: 'A warm-up' }).waitFor();
+  });
   for (const width of [1440, 390]) {
-    await visit(undefined, 'zh', width, '#boards', 'boards', async page => { assert.match(await page.locator('.community-board').first().innerText(), /bob/u); });
+    await visit(undefined, 'zh', width, '#boards', 'boards', async page => {
+      assert.match(await page.locator('.community-board').first().innerText(), /bob/u);
+      await page.getByRole('button', { name: '最近 7 天' }).click();
+      assert.match(await page.locator('.community-board').first().innerText(), /bob/u);
+      assert.equal(await page.locator('.community-rank').innerText(), '#2');
+    });
     await visit(undefined, 'zh', width, '#tasks', 'solved', async page => { await page.getByRole('button', { name: /^全部/u }).click(); }, width === 1440 ? 'dark' : 'light');
-    await visit(undefined, 'en', width, '#activity', 'activity', async page => { assert.match(await page.locator('.community-activity').innerText(), /solved/u); });
+    await visit(undefined, 'en', width, '#activity', 'activity', async page => {
+      assert.match(await page.locator('.community-activity').innerText(), /released/u);
+      assert.equal(await page.locator('.community-pager span').innerText(), '1 / 2');
+      await page.getByRole('button', { name: 'Next page' }).click();
+      assert.equal(await page.locator('.community-pager span').innerText(), '2 / 2');
+      assert.match(await page.locator('.community-activity').innerText(), /published/u);
+      await page.getByRole('button', { name: /^Check results/u }).click();
+      assert.equal(await page.locator('.community-pager').count(), 0);
+      assert.deepEqual(await page.locator('.community-activity li').evaluateAll(items => items.map(item => item.className)), ['is-accepted', 'is-rejected']);
+    });
   }
   // Rows, tabs and activity links are real history entries: Back returns to where the reader was, with focus on what they opened.
   await visit(undefined, 'en', 1440, '', 'navigate', async page => {
