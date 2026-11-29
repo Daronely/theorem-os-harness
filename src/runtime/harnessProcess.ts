@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import type { MathAgentOptions } from './agentSession';
@@ -71,6 +72,48 @@ export function confirmHarnessProcessStopped(identity: HarnessProcessIdentity): 
   } catch { return { status: 'unconfirmed', reason: 'process-group-unavailable' }; }
 }
 
+/** Credential stores under the invoking user's home. Harness shells can read `/`, so these are masked;
+ * native clients get their own profile through CODEX_HOME, CLAUDE_CONFIG_DIR and the XDG variables. */
+export const HOST_CREDENTIAL_PATHS = ['.ssh', '.gnupg', '.password-store', '.aws', '.azure', '.kube', '.docker', '.config',
+  '.claude', '.claude.json', '.codex/auth.json', '.codex/config.toml', '.gemini', '.grok', '.copilot', '.cloudflared',
+  '.lark-cli', '.kaggle', '.netrc', '.git-credentials', '.npmrc', '.pypirc', '.local/state', '.local/share/opencode',
+  '.local/share/keyrings', '.cache/huggingface/token', '.bash_history', '.zsh_history', '.python_history'] as const;
+
+function hostHomes(): string[] {
+  const homes = [os.homedir()];
+  try { homes.push(os.userInfo().homedir); } catch { /* no passwd entry */ }
+  return homes;
+}
+
+/** Existing canonical credential paths. A store that holds a path the launch needs (its workspace,
+ * profile or executable) is masked entry by entry around that path; a store inside one stays visible.
+ * Masking a directory hides its symlinks but not their targets, so a store's symlinked entries
+ * are masked at their real paths too. Nothing that contains a home is ever masked. */
+export function hostCredentialRoots(keep: readonly string[], homes: readonly string[] = hostHomes()): string[] {
+  const roots = new Set<string>();
+  const valid = homes.filter(home => home && path.isAbsolute(home) && path.resolve(home) !== '/');
+  const seen = new Set<string>();
+  keep = keep.map(target => { try { return fs.realpathSync(target); } catch { return path.resolve(target); } });
+  const entries = (directory: string) => { try { return fs.readdirSync(directory); } catch { return []; } };
+  const cover = (real: string) => {
+    if (seen.has(real)) return;
+    seen.add(real);
+    if (real === '/' || keep.some(target => isMathPathWithin(target, real)) || valid.some(home => isMathPathWithin(real, home))) return;
+    if (keep.some(target => isMathPathWithin(real, target))) {
+      for (const entry of entries(real)) try { cover(fs.realpathSync(path.join(real, entry))); } catch { /* vanished */ }
+      return;
+    }
+    roots.add(real);
+    for (const entry of entries(real)) {
+      const link = path.join(real, entry);
+      try { if (fs.lstatSync(link).isSymbolicLink()) cover(fs.realpathSync(link)); } catch { /* dangling */ }
+    }
+  };
+  for (const home of valid)
+    for (const name of HOST_CREDENTIAL_PATHS) try { cover(fs.realpathSync(path.join(home, name))); } catch { /* absent */ }
+  return [...roots].sort();
+}
+
 /** Native tool permissions do not constrain arbitrary shell children. Both CLI harnesses use this OS contract. */
 export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace' | 'profile' | 'environment' |
   'hiddenRoots' | 'isolatedWorkspaceParent' | 'readOnlyWorkspace'>,
@@ -115,6 +158,10 @@ export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace
     if (!hidden.some(parent => isMathPathWithin(parent, mask))) hidden.push(mask);
   }
   if (workspaceParent) hidden.push(workspaceParent);
+  const lock = env.DEEPSCIENTIST_MATH_LEAN_LOCK;
+  const launched = path.isAbsolute(executable) ? [(() => { try { return fs.realpathSync(executable); } catch { return executable; } })()] : [];
+  for (const root of hostCredentialRoots([options.workspace, options.profile, ...launched, ...(lock ? [lock] : [])]))
+    if (!hidden.some(parent => isMathPathWithin(parent, root))) hidden.push(root);
   const masks = hidden.filter(root => !hidden.some(parent => parent !== root && isMathPathWithin(parent, root)));
   const args = ['--die-with-parent', '--unshare-pid', '--unshare-ipc', '--new-session', '--cap-drop', 'ALL',
     '--ro-bind', '/', '/', '--proc', '/proc', '--dev', '/dev'];
@@ -133,7 +180,6 @@ export function prepareHarnessProcess(options: Pick<MathAgentOptions, 'workspace
   args.push(options.readOnlyWorkspace ? '--ro-bind' : '--bind', options.workspace, options.workspace,
     '--bind', options.profile, options.profile);
   if (options.readOnlyWorkspace) args.push('--bind', scratch, scratch);
-  const lock = env.DEEPSCIENTIST_MATH_LEAN_LOCK;
   if (lock) {
     assertMathCanonicalPath(lock);
     if (!fs.statSync(lock).isFile() || masks.some(root => isMathPathWithin(root, lock)))

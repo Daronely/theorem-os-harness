@@ -18,7 +18,8 @@ import { scheduleMathTimeout } from '../math/mathTimers';
 import { assertMathAgentSkillsCurrent, assertMathAgentSkillsDiscovered } from './codexSkills';
 import { planMathAgentSession } from './agentSessionPlan';
 import { MathAgentToolDispatcher } from './agentTeamTools';
-import { confirmHarnessProcessStopped, prepareHarnessProcess, readHarnessProcessIdentity, type HarnessProcessIdentity } from './harnessProcess';
+import { confirmHarnessProcessStopped, hostCredentialRoots, prepareHarnessProcess, readHarnessProcessIdentity,
+  type HarnessProcessIdentity } from './harnessProcess';
 import { runHarnessLeanHealthCheck } from './leanHealthCheck';
 import { NativeAgentControl, NativeAgentControlInputError, NATIVE_AGENT_CONTROL_REQUEST, nativeAgentControlModelCatalog } from './nativeAgentControl';
 import { CODEX_FAILURE_CODES, HTTP_FAILURE_CODES, safeFailureReason, safeHttpStatusCode,
@@ -85,8 +86,9 @@ export const MATH_WORKER_PERMISSION_PROFILE = 'math-worker';
  * session bus, Codex daemons) listen, are hidden. A thread keeps the policy it started with.
  * `hiddenRoots` are further directories the shells must not read, such as an application's own code.
  */
-export function mathWorkerPermissionConfig(workspace: string, hiddenRoots: readonly string[] = []): Json {
-  const hidden = ['/run', '/tmp', ...hiddenRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
+export function mathWorkerPermissionConfig(workspace: string, hiddenRoots: readonly string[] = [],
+  credentialRoots: readonly string[] = hostCredentialRoots([workspace])): Json {
+  const hidden = ['/run', '/tmp', ...hiddenRoots, ...credentialRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
   return {
     default_permissions: MATH_WORKER_PERMISSION_PROFILE,
     [`permissions.${MATH_WORKER_PERMISSION_PROFILE}.filesystem`]: {
@@ -872,7 +874,9 @@ export async function createCodexMathSession(options: MathAgentOptions): Promise
         } : {}),
         model_reasoning_effort: options.effort,
         // The formalization sandbox is the OS boundary for isolated roles; every other shell runs the worker profile.
-        ...(!isolated ? { ...mathWorkerPermissionConfig(options.workspace, options.hiddenRoots),
+        ...(!isolated ? { ...mathWorkerPermissionConfig(options.workspace, options.hiddenRoots,
+          // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH.
+          hostCredentialRoots([options.workspace, path.join(nativeProfile, 'tmp')])),
           ...shellCredentialPolicy, ...shellTemporaryPolicy } : {}),
         ...providerSettings,
       },

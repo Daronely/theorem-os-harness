@@ -423,14 +423,28 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('hides host socket roots unless they hold the workspace', () => {
-    expect(mathWorkerPermissionConfig('/home/user/work')['permissions.math-worker.filesystem'])
+    expect(mathWorkerPermissionConfig('/home/user/work', [], [])['permissions.math-worker.filesystem'])
       .toEqual({ '/': 'read', '/home/user/work': 'write', '/run': 'none', '/tmp': 'none' });
-    expect(mathWorkerPermissionConfig('/tmp/work')['permissions.math-worker.filesystem'])
+    expect(mathWorkerPermissionConfig('/tmp/work', [], [])['permissions.math-worker.filesystem'])
       .toEqual({ '/': 'read', '/tmp/work': 'write', '/run': 'none' });
-    expect(mathWorkerPermissionConfig('/tmpfs/work')['permissions.math-worker.filesystem'])
+    expect(mathWorkerPermissionConfig('/tmpfs/work', [], [])['permissions.math-worker.filesystem'])
       .toMatchObject({ '/tmp': 'none' });
-    expect(mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'])['permissions.math-worker.filesystem'])
+    expect(mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'], [])['permissions.math-worker.filesystem'])
       .toEqual({ '/': 'read', '/work/run/a': 'write', '/run': 'none', '/tmp': 'none', '/opt/app': 'none' });
+  });
+
+  it('denies host credential stores to worker shells by default', () => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(root, 'home-')));
+    fs.mkdirSync(path.join(home, '.codex/packages'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.codex/auth.json'), '{}');
+    fs.mkdirSync(path.join(home, '.ssh'));
+    vi.stubEnv('HOME', home);
+    try {
+      const filesystem = mathWorkerPermissionConfig(path.join(root, 'work'))['permissions.math-worker.filesystem'] as Record<string, string>;
+      expect(filesystem).toMatchObject({ [path.join(home, '.codex/auth.json')]: 'none', [path.join(home, '.ssh')]: 'none' });
+      expect(filesystem).not.toHaveProperty(path.join(home, '.codex'));
+      expect(filesystem).not.toHaveProperty(path.join(home, '.codex/packages'));
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('refuses a new thread whose app-server did not adopt the worker profile', async () => {

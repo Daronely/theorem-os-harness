@@ -3,7 +3,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { confirmHarnessProcessStopped, prepareHarnessProcess, type HarnessProcessIdentity } from '../src/runtime/harnessProcess';
+import { confirmHarnessProcessStopped, hostCredentialRoots, prepareHarnessProcess,
+  type HarnessProcessIdentity } from '../src/runtime/harnessProcess';
 
 function processIdentity(pid: number): HarnessProcessIdentity {
   const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
@@ -50,6 +51,60 @@ describe('shared native harness process isolation', () => {
       if(child.status===0) process.exit(9);`, [secret, directory]);
     expect(result.status, result.stderr).toBe(0);
     expect(fs.readFileSync(secret, 'utf8')).toBe('hidden file');
+  });
+
+  it('lists credential stores at their real paths and keeps launch paths and toolchains visible', () => {
+    const home = path.join(root, 'home'), linked = path.join(outside, 'linked-store');
+    for (const directory of ['.config/app', '.config/work', '.codex/packages', '.ssh', '.elan']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+    fs.mkdirSync(linked); fs.symlinkSync(linked, path.join(home, '.config/linked'));
+    fs.writeFileSync(path.join(home, '.codex/auth.json'), '{}');
+    expect(hostCredentialRoots([workspace], [home])).toEqual([path.join(home, '.codex/auth.json'), path.join(home, '.config'),
+      path.join(home, '.ssh'), linked].sort());
+    // A store holding the workspace is masked around it; one inside the workspace is not masked.
+    expect(hostCredentialRoots([path.join(home, '.config/work')], [home])).toEqual([path.join(home, '.codex/auth.json'),
+      path.join(home, '.config/app'), path.join(home, '.ssh'), linked].sort());
+    expect(hostCredentialRoots([home], [home])).toEqual([]);
+    expect(hostCredentialRoots([], ['/', '', 'relative'])).toEqual([]);
+  });
+
+  it('hides host credential stores from shell children without hiding host toolchains', () => {
+    const home = path.join(root, 'home'), linked = path.join(outside, 'linked-store');
+    for (const directory of ['.config/app', '.codex/packages', '.ssh']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+    fs.mkdirSync(linked); fs.writeFileSync(path.join(linked, 'token'), 'linked secret');
+    fs.symlinkSync(linked, path.join(home, '.config/linked'));
+    fs.writeFileSync(path.join(home, '.config/app/token'), 'config secret');
+    fs.writeFileSync(path.join(home, '.codex/auth.json'), 'codex secret');
+    fs.writeFileSync(path.join(home, '.codex/packages/tool'), 'toolchain');
+    fs.writeFileSync(path.join(home, '.ssh/id'), 'ssh secret');
+    vi.stubEnv('HOME', home);
+    try {
+      const result = run(`const fs=require('fs'), cp=require('child_process');
+        for (const file of ${JSON.stringify([path.join(home, '.config/app/token'), path.join(linked, 'token'),
+          path.join(home, '.codex/auth.json'), path.join(home, '.ssh/id')])}) {
+          let text=''; try { text=fs.readFileSync(file,'utf8'); } catch(e) { if(e.code!=='ENOENT'&&e.code!=='EACCES') throw e; }
+          if(text) process.exit(7);
+          if(cp.spawnSync('/bin/cat',[file]).stdout.length) process.exit(8);
+        }
+        if(fs.readFileSync(${JSON.stringify(path.join(home, '.codex/packages/tool'))},'utf8')!=='toolchain') process.exit(9);`);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.launch.isolationReceipt.hiddenRoots).toEqual(expect.arrayContaining([path.join(home, '.config'), linked]));
+    } finally { vi.unstubAllEnvs(); }
+    expect(fs.readFileSync(path.join(home, '.codex/auth.json'), 'utf8')).toBe('codex secret');
+  });
+
+  it('masks credential stores around a workspace that lives inside one', () => {
+    const home = path.join(root, 'home');
+    workspace = path.join(home, '.config/work');
+    fs.mkdirSync(workspace, { recursive: true }); fs.mkdirSync(path.join(home, '.config/app'));
+    fs.writeFileSync(path.join(home, '.config/app/token'), 'config secret');
+    vi.stubEnv('HOME', home);
+    try {
+      const result = run(`const fs=require('fs');
+        fs.writeFileSync(${JSON.stringify(path.join(workspace, 'proof.lean'))}, 'draft');
+        if(fs.readdirSync(${JSON.stringify(path.join(home, '.config/app'))}).length) process.exit(7);`);
+      expect(result.status, result.stderr).toBe(0);
+    } finally { vi.unstubAllEnvs(); }
+    expect(fs.readFileSync(path.join(workspace, 'proof.lean'), 'utf8')).toBe('draft');
   });
 
   it('allows planning notes while the proof workspace and repository metadata are read-only', () => {
