@@ -70,7 +70,7 @@ const chatRequest = z.object({
 }).strict();
 
 /** Observe native inline Messages/Chat streams. Missing provider fields stay missing. */
-function nativeUsageObserver(wire: 'anthropic-messages' | 'chat-completions', streaming: boolean): ReturnType<typeof responseUsageObserver> {
+export function nativeUsageObserver(wire: 'anthropic-messages' | 'chat-completions', streaming: boolean): ReturnType<typeof responseUsageObserver> {
   let terminal = false, invalid = false, limited = false, size = 0;
   let fields: Record<string, unknown> = {}, providerRequestId: string | undefined;
   const chunks: Buffer[] = [], decoder = new TextDecoder('utf-8', { fatal: true });

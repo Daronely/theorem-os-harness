@@ -9,6 +9,7 @@ import { scheduleMathTimeout } from '../math/mathTimers';
 import { assertMathAgentSkillsCurrent } from './agentSkills';
 import type { MathAgentOptions, MathAgentSession } from './agentSession';
 import { prepareHarnessProcess } from './harnessProcess';
+import { prepareOpenCodeResearchRelay } from './researchCredentialRelay';
 import { planMathAgentSession } from './agentSessionPlan';
 import { safeHttpStatusCode, type MathAgentFailureDiagnostic } from './failureDiagnostic';
 import { prepareSealedHarness, sealedControlFetch, sealedOpenCodeProvider, sealedRoleText } from './sealedHarness';
@@ -47,7 +48,11 @@ export async function createOpenCodeMathSession(options: MathAgentOptions): Prom
     question: 'deny', skill: 'deny', doom_loop: 'deny' };
   const sealedProvider = options.readIsolation ? sealedOpenCodeProvider(options) : undefined;
   const instructions = options.readIsolation ? sealedRoleText(options.instructions, options) : options.instructions;
-  const config = { provider: { [providerID]: sealedProvider?.provider ?? provider[providerID] }, enabled_providers: [providerID],
+  // Research providers reach the model through a host relay; the sandbox gets neither the key nor its variable.
+  const research = options.readIsolation ? undefined : await prepareOpenCodeResearchRelay({ providerID,
+    provider: object(provider[providerID]), model: options.model, environment: options.environment ?? {}, signal: options.signal });
+  const credentialRelay = research?.relay;
+  const config = { provider: { [providerID]: sealedProvider?.provider ?? research?.provider ?? provider[providerID] }, enabled_providers: [providerID],
     model: options.model, small_model: options.model, default_agent: agent, plugin: [], mcp: {},
     lsp: false, formatter: false, snapshot: false, autoupdate: false, share: 'disabled', instructions: [],
     compaction: { auto: false, prune: false }, permission,
@@ -57,7 +62,7 @@ export async function createOpenCodeMathSession(options: MathAgentOptions): Prom
     const server = net.createServer(); server.once('error', reject);
     server.listen(0, '127.0.0.1', () => { const address = server.address();
       server.close(error => error ? reject(error) : resolve((address as net.AddressInfo).port)); });
-  });
+  }).catch(async error => { await credentialRelay?.close(); throw error; });
   const password = randomUUID();
   const nativeProfile = options.readIsolation ? '/profile' : profile;
   const nativeWorkspace = options.readIsolation ? '/workspace' : workspace;
@@ -73,10 +78,16 @@ export async function createOpenCodeMathSession(options: MathAgentOptions): Prom
   const sealed = options.readIsolation ? await prepareSealedHarness('opencode', options,
     { environment: nativeEnvironment, controlPort: port, openCode: sealedProvider }) : undefined;
   const arguments_ = ['serve', '--pure', '--hostname=127.0.0.1', `--port=${port}`];
-  const launch = sealed ? sealed.launch(arguments_) : prepareHarnessProcess({ ...options, profile, workspace,
-    environment: { ...options.environment, ...nativeEnvironment } }, options.executable, arguments_);
-  const child = spawn(launch.command, launch.args, { cwd: workspace, env: launch.env, detached: true,
-    stdio: ['ignore', 'pipe', 'pipe', ...('inheritedFds' in launch ? launch.inheritedFds ?? [] : [])] });
+  let started;
+  try {
+    const environment = { ...(research?.environment ?? options.environment), ...nativeEnvironment };
+    credentialRelay?.assertNotProjected(Object.values(environment));
+    const launch = sealed ? sealed.launch(arguments_) : prepareHarnessProcess({ ...options, profile, workspace, environment },
+      options.executable, arguments_);
+    started = { launch, child: spawn(launch.command, launch.args, { cwd: workspace, env: launch.env, detached: true,
+      stdio: ['ignore', 'pipe', 'pipe', ...('inheritedFds' in launch ? launch.inheritedFds ?? [] : [])] }) };
+  } catch (error) { await credentialRelay?.close(); throw error; }
+  const { launch, child } = started;
   trackMathProcessSession(child);
   const lifetime = new AbortController();
   let closing: Promise<void> | undefined, running = false, settled = true, threadId = '';
@@ -86,7 +97,10 @@ export async function createOpenCodeMathSession(options: MathAgentOptions): Prom
   let active: { abort: () => void } | undefined;
   const close = () => closing ??= (async () => {
     lifetime.abort(); active?.abort();
-    try { await closeMathProcess(child); } finally { options.signal?.removeEventListener('abort', aborted); await sealed?.close(); }
+    try { await closeMathProcess(child); } finally {
+      options.signal?.removeEventListener('abort', aborted);
+      try { await sealed?.close(); } finally { await credentialRelay?.close(); }
+    }
   })();
   const aborted = () => { void close(); };
   options.signal?.addEventListener('abort', aborted, { once: true });

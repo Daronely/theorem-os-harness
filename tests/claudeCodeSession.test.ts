@@ -404,4 +404,54 @@ describe('Claude Code stream-json adapter without provider calls', () => {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   }, 30_000);
+  it('keeps the provider key out of the installed Claude Code sandbox, its Bash tool and /proc parent environ', async () => {
+    const marker = 'sk-ant-host-custody-marker-6043', probe = path.join(workspace, 'probe.txt');
+    const command = `{ [ "$ANTHROPIC_API_KEY" = '${marker}' ] && echo key=host || echo key=capability; ` +
+      `env | grep -cF 'host-custody-marker' | sed 's/^/env_hits=/'; ` +
+      `tr '\\0' '\\n' < /proc/$PPID/environ | grep -cF 'host-custody-marker' | sed 's/^/parent_hits=/'; ` +
+      `tr '\\0' ' ' < /proc/$PPID/cmdline | grep -c 'claude' | sed 's/^/parent_is_claude=/'; } > '${probe}'`;
+    let calls = 0; const keys: unknown[] = [];
+    const server = http.createServer((request, response) => {
+      let body = ''; request.setEncoding('utf8'); request.on('data', chunk => { body += chunk; });
+      request.on('end', () => {
+        keys.push(request.headers['x-api-key']);
+        if (request.url?.includes('/count_tokens')) { response.setHeader('content-type', 'application/json'); response.end('{"input_tokens":12}'); return; }
+        calls++;
+        const input = JSON.parse(body), tool = calls === 1;
+        const message = { id: `msg_custody_${calls}`, type: 'message', role: 'assistant', model: input.model, content: [],
+          stop_reason: null, stop_sequence: null, usage: { input_tokens: 12, output_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } };
+        response.setHeader('content-type', 'text/event-stream');
+        for (const event of [
+          { type: 'message_start', message },
+          { type: 'content_block_start', index: 0, content_block: tool ? { type: 'tool_use', name: 'Bash', id: 'probe', input: {} } : { type: 'text', text: '' } },
+          { type: 'content_block_delta', index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify({ command, description: 'Probe.' }) }
+            : { type: 'text_delta', text: 'Custody fixture done.' } },
+          { type: 'content_block_stop', index: 0 },
+          { type: 'message_delta', delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 3 } },
+          { type: 'message_stop' },
+        ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+        response.end();
+      });
+    });
+    server.listen(0, '127.0.0.1'); await once(server, 'listening');
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('fixture address unavailable');
+    try {
+      const session = await open({ ...options, executable: '/home/lzh/.local/bin/claude', model: 'claude-sonnet-4-6', turnTimeoutMs: 20_000,
+        environment: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: marker,
+          ANTHROPIC_BASE_URL: `http://127.0.0.1:${address.port}`, CLAUDE_CODE_MAX_RETRIES: '0', API_TIMEOUT_MS: '5000' } });
+      expect(await session.run('Run the fixed probe, then return.', 'native-custody', workspace, vi.fn())).toBe('completed');
+      expect(fs.readFileSync(probe, 'utf8')).toBe('key=capability\nenv_hits=0\nparent_hits=0\nparent_is_claude=1\n');
+      expect(calls).toBe(2);
+      expect(new Set(keys)).toEqual(new Set([marker]));
+      await session.close();
+    } finally {
+      await Promise.all(sessions.map(session => session.close()));
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  }, 30_000);
+
+  it('refuses to project a Claude subscription OAuth token into the research sandbox', async () => {
+    await expect(createClaudeCodeMathSession({ ...options, environment: { PATH: process.env.PATH, CLAUDE_CODE_OAUTH_TOKEN: 'oauth-fixture' } }))
+      .rejects.toThrow('math_claude_oauth_credential_relay_unsupported');
+  });
 });

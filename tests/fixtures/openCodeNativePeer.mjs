@@ -9,6 +9,8 @@ const data = process.env.XDG_DATA_HOME, file = path.join(data, 'opencode-peer-st
 const mode = process.env.THEOREMOS_OPENCODE_FIXTURE_MODE;
 const read = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { sessions: {}, requests: [] };
 const write = value => fs.writeFileSync(file, JSON.stringify(value));
+if (mode === 'credential-probe') fs.writeFileSync(path.join(data, 'credential-probe.json'),
+  JSON.stringify({ environment: process.env, provider: selectedProvider }));
 const events = new Set();
 const broadcast = event => { for (const response of events) response.write('data: ' + JSON.stringify(event) + '\n\n'); };
 let pending;

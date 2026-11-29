@@ -238,6 +238,14 @@ export type NativeRelayProtocol = Readonly<{
   route: string; routes?: readonly string[]; authHeader?: 'x-api-key';
   upstreamAuthHeader?: 'authorization' | 'x-api-key';
   headers?: Readonly<Record<string, string>>;
+  /** Upstream endpoint per admitted route; unlisted routes use `endpoint`. */
+  routeEndpoints?: Readonly<Record<string, string>>;
+  /** Lower-case request headers copied upstream after validation; never credentials or transport headers. */
+  forwardHeaders?: readonly string[];
+  /** Return bounded, redacted JSON provider errors so the native client keeps its own diagnostics. */
+  forwardUpstreamErrors?: boolean;
+  /** Request body cap; long native research conversations exceed the 8 MiB host-role default. */
+  maxRequestBytes?: number;
   admit: (body: Record<string, unknown>, route: string) => Record<string, unknown>;
   observe: (streaming: boolean) => ReturnType<typeof responseUsageObserver>;
 }>;
@@ -297,17 +305,17 @@ function errorResponse(response: ServerResponse, status: number, code: string): 
   response.end(JSON.stringify({ error: { type: 'formalization_relay_error', code, message: code } }));
 }
 
-async function readRequest(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readRequest(request: IncomingMessage, limit = MAX_REQUEST_BYTES): Promise<Record<string, unknown>> {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
     throw new RelayError(415, 'expected_json_request');
   if (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')
     throw new RelayError(415, 'unsupported_content_encoding');
   const length = request.headers['content-length'];
-  if (length && (!/^\d+$/u.test(length) || Number(length) > MAX_REQUEST_BYTES)) throw new RelayError(413, 'request_too_large');
+  if (length && (!/^\d+$/u.test(length) || Number(length) > limit)) throw new RelayError(413, 'request_too_large');
   const chunks: Buffer[] = []; let bytes = 0;
   for await (const chunk of request) {
     const buffer = Buffer.from(chunk); bytes += buffer.length;
-    if (bytes > MAX_REQUEST_BYTES) throw new RelayError(413, 'request_too_large');
+    if (bytes > limit) throw new RelayError(413, 'request_too_large');
     chunks.push(buffer);
   }
   try {
@@ -334,6 +342,51 @@ function redactor(secret: string) {
     if (safe) { output.push(pending.subarray(0, safe)); pending = Buffer.from(pending.subarray(safe)); }
     return output;
   };
+}
+
+const FORWARDABLE_HEADER = /^(?:anthropic-(?:version|beta)|openai-beta)$/u;
+const MAX_FORWARDED_ERROR_BYTES = 64 * 1024;
+
+function forwardedHeaders(request: IncomingMessage, names: readonly string[] = []): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of names) {
+    if (!FORWARDABLE_HEADER.test(name)) throw new RelayError(500, 'relay_header_policy_invalid');
+    const value = request.headers[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || value.length > 4096 || !/^[\x20-\x7e]*$/u.test(value))
+      throw new RelayError(400, 'invalid_forwarded_header');
+    headers[name] = value;
+  }
+  return headers;
+}
+
+/** Forward one bounded JSON error body; anything else falls back to the relay's own error. */
+async function forwardUpstreamError(upstream: Response, response: ServerResponse, status: number, key: string,
+  signal: AbortSignal): Promise<boolean> {
+  const contentType = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json' || !upstream.body) return false;
+  const reader = upstream.body.getReader(), chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      signal.throwIfAborted();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > MAX_FORWARDED_ERROR_BYTES) return false;
+      chunks.push(chunk.value);
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+  const filter = redactor(key), body = Buffer.concat([...filter(Buffer.concat(chunks)), ...filter(undefined)]);
+  try { JSON.parse(body.toString('utf8')); } catch { return false; }
+  if (response.destroyed || response.headersSent) return true;
+  const retry = ['retry-after', 'retry-after-ms', 'x-should-retry'].flatMap(name => {
+    const value = upstream.headers.get(name);
+    return value && value.length <= 64 && /^[\x20-\x7e]*$/u.test(value) ? [[name, value]] : [];
+  });
+  response.writeHead(status, { ...Object.fromEntries(retry), 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
+  response.end(body);
+  return true;
 }
 
 /**
@@ -442,7 +495,7 @@ export async function startFormalizationRelay(input: {
       idleTimer.unref();
     };
     try {
-      let body = await readRequest(request);
+      let body = await readRequest(request, input.native?.maxRequestBytes);
       if (input.native) body = input.native.admit(body, request.url!);
       else admitResponsesRequest(body, input.model, input.effort, input.outputSchema);
       controller.signal.throwIfAborted();
@@ -453,21 +506,24 @@ export async function startFormalizationRelay(input: {
       admission = input.requestGate?.({ requestId: randomUUID(), source: input.native ? 'native-model-relay' : 'responses-relay',
         ...(nativeThread ? { threadId: nativeThread } : {}) });
       if (admission?.allowed === false) throw new RelayError(403, admission.reason);
-      // Never copy caller headers, URL components, cookies or proxy settings upstream.
+      // Copy no caller URL components, cookies, proxy settings or headers beyond the protocol's validated list.
       // Bun's implicit fetch socket timeout must not impose a model deadline.
       const upstreamInit: RequestInit & { timeout: false } = {
         method: 'POST', redirect: 'error', signal: controller.signal, timeout: false,
-        headers: { ...((input.native?.upstreamAuthHeader ?? input.native?.authHeader) === 'x-api-key' ? { 'x-api-key': key } : { Authorization: 'Bearer ' + key }),
+        headers: { ...forwardedHeaders(request, input.native?.forwardHeaders),
+          ...((input.native?.upstreamAuthHeader ?? input.native?.authHeader) === 'x-api-key' ? { 'x-api-key': key } : { Authorization: 'Bearer ' + key }),
           ...input.native?.headers, 'Content-Type': 'application/json',
           Accept: body.stream === true ? 'text/event-stream' : 'application/json' }, body: JSON.stringify(body) };
       upstreamAttempted = true;
       renewIdleTimeout();
-      const upstream = await globalThis.fetch(profile.endpoint, upstreamInit);
+      const upstream = await globalThis.fetch(input.native?.routeEndpoints?.[request.url!] ?? profile.endpoint, upstreamInit);
       controller.signal.throwIfAborted();
       if (!upstream.ok) {
         failure = 'upstream-http-error';
+        const status = upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
+        if (input.native?.forwardUpstreamErrors && await forwardUpstreamError(upstream, response, status, key, controller.signal)) return;
         void upstream.body?.cancel().catch(() => {});
-        throw new RelayError(upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502, 'upstream_request_failed');
+        throw new RelayError(status, 'upstream_request_failed');
       }
       const contentType = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
       if (!upstream.body || !['application/json', 'text/event-stream'].includes(contentType ?? '') ||

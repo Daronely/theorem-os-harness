@@ -37,6 +37,25 @@ const fixture = (mode = '') => {
 };
 
 describe('OpenCode native session adapter', () => {
+  it('gives the native process only a relay capability for a keyed provider', async () => {
+    const marker = 'sk-opencode-custody-marker-3317', f = fixture('credential-probe');
+    fs.writeFileSync(path.join(f.profile, 'opencode.json'), JSON.stringify({ provider: { fixture: {
+      npm: '@ai-sdk/openai-compatible', models: { model: { name: 'Fixture', variants: { high: {} } } },
+      options: { baseURL: 'http://127.0.0.1:9/v1', apiKey: '{env:FIXTURE_PROVIDER_KEY}' } } } }));
+    const session = await f.open({ environment: { ...f.options.environment, FIXTURE_PROVIDER_KEY: marker, OPENAI_API_KEY: marker } });
+    const probe = JSON.parse(fs.readFileSync(path.join(f.profile, 'xdg/data/credential-probe.json'), 'utf8'));
+    expect(JSON.stringify(probe)).not.toContain('custody-marker');
+    expect(probe.environment.FIXTURE_PROVIDER_KEY).toBeUndefined(); expect(probe.environment.OPENAI_API_KEY).toBeUndefined();
+    expect(probe.provider.options.baseURL).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
+    expect(probe.provider.options.baseURL).not.toBe('http://127.0.0.1:9/v1');
+    expect(probe.provider.options.apiKey).toMatch(/^[a-f0-9]{32,}$/u);
+    const relayed = () => fetch(probe.provider.options.baseURL + '/chat/completions', { method: 'POST',
+      headers: { authorization: 'Bearer ' + probe.provider.options.apiKey, 'content-type': 'application/json' }, body: '{"model":"m"}' });
+    expect((await relayed()).status).toBe(502); // Relay is live; the fixture upstream port is closed.
+    await session.close();
+    await expect(relayed()).rejects.toThrow();
+  });
+
   it('binds native IDs, streams tools and final text, accounts every assistant request once and resumes the same session', async () => {
     const f = fixture(), first = await f.open(), started = vi.fn();
     expect(first.threadId).toMatch(/^ses_fixture_/u); expect(first.usageSource).toBe('native-turn-totals');

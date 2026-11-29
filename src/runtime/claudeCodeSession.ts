@@ -11,6 +11,7 @@ import type { MathAgentOptions, MathAgentSession } from './agentSession';
 import { safeHttpStatusCode, type MathAgentFailureDiagnostic } from './failureDiagnostic';
 import { prepareHarnessProcess } from './harnessProcess';
 import { planMathAgentSession } from './agentSessionPlan';
+import { prepareClaudeResearchRelay } from './researchCredentialRelay';
 import { prepareSealedHarness, sealedRoleText } from './sealedHarness';
 
 type Json = Record<string, unknown>;
@@ -96,6 +97,9 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
   const threadId = options.threadId ?? crypto.randomUUID();
   const temporary = path.join(options.profile, 'runtime-tmp');
   if (!sealed) fs.mkdirSync(temporary, { recursive: true, mode: 0o700 });
+  // The Bash tool and /proc/$PPID/environ see only a loopback capability; the provider key stays on the host.
+  const credentialRelay = sealed ? undefined : await prepareClaudeResearchRelay(options.environment ?? process.env,
+    options.model, options.signal);
   const instructions = (sealed ? sealedRoleText(options.instructions, options) : options.instructions) + (options.skills?.length ? '\n\nPinned research skills (read each file before researching):\n' +
     options.skills.map(skill => `${skill.name}: ${JSON.stringify(skill.path)}; directory SHA256 ${skill.digest}`).join('\n') : '');
   const args = ['--print', '--input-format', 'text', '--output-format', 'stream-json', '--verbose',
@@ -119,7 +123,10 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
     if (owned) await (closing ??= closeMathProcess(owned));
   };
   const interrupt = async () => { active?.interrupt(); await stop(); };
-  const close = async () => { closed = true; try { await interrupt(); } finally { await sealed?.close(); } };
+  const close = async () => {
+    closed = true;
+    try { await interrupt(); } finally { try { await sealed?.close(); } finally { await credentialRelay?.close(); } }
+  };
   const abort = () => { void interrupt(); };
   options.signal?.addEventListener('abort', abort);
 
@@ -140,7 +147,7 @@ export async function createClaudeCodeMathSession(options: MathAgentOptions): Pr
       if (child) { await stop(); const receipt = await confirmMathProcessStopped(child);
         if (receipt.status !== 'stopped') throw new Error('math_claude_writer_stop_unconfirmed'); }
       lastError = undefined; diagnostic = undefined; lastInputTokens = undefined; completedResponse = undefined; closing = undefined;
-      const invocation = sealed ? sealed.launch([...args, resume ? '--resume' : '--session-id', threadId]) : prepareHarnessProcess({ ...options, environment: { ...(options.environment ?? process.env),
+      const invocation = sealed ? sealed.launch([...args, resume ? '--resume' : '--session-id', threadId]) : prepareHarnessProcess({ ...options, environment: { ...(credentialRelay?.environment ?? options.environment ?? process.env),
         CLAUDE_CONFIG_DIR: options.profile, TMPDIR: temporary, TMP: temporary, TEMP: temporary,
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',
         CLAUDE_CODE_SIMPLE: '1', CLAUDE_CODE_SAFE_MODE: '1' } }, options.executable,
