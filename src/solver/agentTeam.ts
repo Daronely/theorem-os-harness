@@ -15,8 +15,7 @@ import { git, commitSolverSources, solverSourceConstraints, SolverSourceError, w
 import { solverSourceFeedback } from './feedback';
 import { prepareResearchSkill } from './researchSkill';
 import { buildSkillResearchContext, teamTurnTiming } from './skillResearchContext';
-import { DeclarationArtifactCheckError, DeclarationSubmissionError } from './declarationArtifacts';
-import { hasDeterministicLeanFailure } from './proofReuse';
+import { correctableDeclarationCheck, DeclarationArtifactCheckError, DeclarationSubmissionError } from './declarationArtifacts';
 import { solverSourceDigest } from './modules/evidence';
 import { writeOwnedDeclarationIndex } from './declarationIndex';
 import { recordUnconfirmedWriterStartup, stopProofWriter } from './proofWriter';
@@ -81,7 +80,7 @@ function correctableSourceFailure(error: unknown) {
 function correctableProofFailure(error: unknown) {
   if (correctableSourceFailure(error)) return true;
   if (error instanceof DeclarationSubmissionError) return true;
-  if (error instanceof DeclarationArtifactCheckError) return hasDeterministicLeanFailure(error.verification);
+  if (error instanceof DeclarationArtifactCheckError) return correctableDeclarationCheck(error);
   return error instanceof Error && /^math_agent_team_proof_(?:undeclared_source_change|declaration_missing|declaration_outside_ownership|import_removed)$/u.test(error.message);
 }
 

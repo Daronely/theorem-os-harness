@@ -5,11 +5,10 @@ import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mat
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
 import type { SolverRunState } from './archive';
 import { checkDeclarationArtifacts, readDeclarationSubmission, writeDeclarationArtifacts,
-  DECLARATION_SUBMISSION_FILE, DeclarationArtifactCheckError, DeclarationSubmissionError } from './declarationArtifacts';
+  DECLARATION_SUBMISSION_FILE, DeclarationArtifactCheckError, DeclarationSubmissionError, correctableDeclarationCheck } from './declarationArtifacts';
 import type { ResearchCandidate } from './modules/execution';
 import { solverSourceDigest } from './modules/evidence';
 import { commitSolverSources, git } from './problem';
-import { hasDeterministicLeanFailure } from './proofReuse';
 import { VerificationCheckpointError } from './verificationCheckpoint';
 import { VerifierFailureError } from './verifierFailure';
 
@@ -90,7 +89,7 @@ export function createSkillProofLifecycle(input: {
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof VerificationCheckpointError) throw error;
-          if (error instanceof DeclarationArtifactCheckError && !hasDeterministicLeanFailure(error.verification))
+          if (error instanceof DeclarationArtifactCheckError && !correctableDeclarationCheck(error))
             throw new VerifierFailureError({ stage: 'declaration-check', sourceCommit: commit, verification: error.verification }, error);
           if (!(error instanceof DeclarationSubmissionError) && !(error instanceof DeclarationArtifactCheckError)) throw error;
           const reason = error instanceof Error ? error.message : String(error);

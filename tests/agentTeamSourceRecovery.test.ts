@@ -11,6 +11,8 @@ import type { NativeAgentControlConnection } from '../src/runtime/nativeAgentCon
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from '../src/solver/archive';
 import { AgentResearchTeam } from '../src/solver/agentTeam';
 import { readAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
+import { LEAN_MEMORY_LIMIT_ERROR } from '../src/math/verifier';
+import { DeclarationArtifactCheckError } from '../src/solver/declarationArtifacts';
 import { directSolverModules } from '../src/solver/modules';
 import { agentLibrary, LIBRARY_ACCESS_FILE, LIBRARY_REQUEST_FILE, type LibraryAccess, writeLibraryAccess } from '../src/solver/libraryAccess';
 import { writeLibraryCatalog } from '../src/solver/libraryCatalog';
@@ -25,6 +27,27 @@ import { solverState } from './helpers/solver';
 vi.mock('../src/math/mathBuildManifest', async importOriginal => ({
   ...await importOriginal<typeof import('../src/math/mathBuildManifest')>(), readMathBuildManifest: vi.fn(),
 }));
+// The sandbox memory cap cannot be reached cheaply; tests replace one host check with Lean's recorded outcome.
+const proofChecks = vi.hoisted(() => ({ check: undefined as unknown, integrate: undefined as unknown }));
+vi.mock('../src/solver/agentTeamProof', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/solver/agentTeamProof')>();
+  return { ...actual,
+    checkAgentTeamProofDelivery: async (input: Parameters<typeof actual.checkAgentTeamProofDelivery>[0]) => {
+      if (proofChecks.check) throw (proofChecks.check as (value: typeof input) => Error)(input);
+      return actual.checkAgentTeamProofDelivery(input);
+    },
+    integrateAgentTeamProofDelivery: async (input: Parameters<typeof actual.integrateAgentTeamProofDelivery>[0]) => {
+      if (proofChecks.integrate) throw (proofChecks.integrate as (value: typeof input) => Error)(input);
+      return actual.integrateAgentTeamProofDelivery(input);
+    } };
+});
+function memoryLimit(declaration: typeof declarations[number], commit: string) {
+  return new DeclarationArtifactCheckError(declaration, {
+    schema: 'deepscientist.mathematics.verification-batch/v1', status: 'failed', targetCommit: commit,
+    sessionId: 'memory-limit-verifier', events: [], startedAt: 1, checkedAt: 2, durationMs: 1,
+    results: [{ status: 'failed', targetCommit: commit, proofPath: declaration.file, theoremName: declaration.name,
+      receiptId: 'memory-limit', error: LEAN_MEMORY_LIMIT_ERROR, stdoutPreview: 'INTERNAL PANIC: out of memory' }] });
+}
 
 const original = 'namespace Recovery\ntheorem goal : True := by sorry\nend Recovery\n';
 const helper = 'theorem helper : True := by trivial\n';
@@ -144,6 +167,7 @@ function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySour
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  proofChecks.check = proofChecks.integrate = undefined;
   for (const f of fixtures.splice(0)) {
     f.controller.abort(); for (const session of f.sessions) session.complete();
     await Promise.allSettled(f.teams.map(team => team.close()));
@@ -481,6 +505,40 @@ describe('native team source handling', () => {
     expect(worker.status).toBe('failed'); expect(worker.error).toBe('fixture-source-EIO');
     expect(worker.pendingDelivery).toBeDefined(); expect(f.team.archive.deliveries).toHaveLength(0);
   });
+
+  it('returns a member nomination that exhausts the Lean memory limit to Lead as correctable feedback', async () => {
+    const f = fixture(); await f.spawn('member', 'Prove the helper.');
+    const first = await f.session(0), worker = f.team.archive.workers[0]!;
+    fs.writeFileSync(f.source(worker.worktree), original.replace('end Recovery', helper + 'end Recovery'));
+    expect(await f.call({ operation: 'submit', summary: 'Helper ready.', declarations }, 'member')).toMatchObject({ ok: true });
+    proofChecks.check = (input: { declarations: typeof declarations; worktree: string }) =>
+      memoryLimit(input.declarations[0]!, git(input.worktree, ['rev-parse', 'HEAD']));
+    first.complete(); await idle(f.team);
+    const task = worker.tasks[0]!;
+    expect(worker).toMatchObject({ status: 'idle', activity: 'idle', phase: 'prepared' });
+    expect(task.status).toBe('failed'); expect(task.error).toContain(LEAN_MEMORY_LIMIT_ERROR);
+    expect(task.failedCheck).toMatchObject({ declaration: declarations[0], results: [expect.objectContaining({ error: LEAN_MEMORY_LIMIT_ERROR })] });
+    expect(f.team.archive.events.some(event => event.kind === 'failed' && event.to === 'lead' &&
+      event.text.includes(LEAN_MEMORY_LIMIT_ERROR))).toBe(true);
+    expect(worker.pendingDelivery).toBeUndefined(); expect(f.team.archive.deliveries).toHaveLength(0);
+  }, 60_000);
+
+  it('fails a Lead adoption that exhausts the Lean memory limit without stopping the team', async () => {
+    const f = fixture(); await f.spawn('member', 'Prove the helper.');
+    const first = await f.session(0), worker = f.team.archive.workers[0]!;
+    fs.writeFileSync(f.source(worker.worktree), original.replace('end Recovery', helper + 'end Recovery'));
+    expect(await f.call({ operation: 'submit', summary: 'Helper ready.', declarations }, 'member')).toMatchObject({ ok: true });
+    first.complete(); await idle(f.team);
+    const delivery = f.team.archive.deliveries[0]!;
+    expect(await f.call({ operation: 'adopt', deliveryId: delivery.id })).toMatchObject({ ok: true });
+    proofChecks.integrate = (input: { expectedCommit: string }) => memoryLimit(declarations[0]!, input.expectedCommit);
+    await expect(f.team.flushAdoptions()).resolves.toBeUndefined();
+    expect(f.team.archive.adoptions).toEqual([expect.objectContaining({ deliveryId: delivery.id, targetId: 'lead',
+      status: 'failed', error: expect.stringContaining(LEAN_MEMORY_LIMIT_ERROR) })]);
+    expect(f.team.archive.events.some(event => event.kind === 'failed' && event.to === 'lead' &&
+      event.text.includes(LEAN_MEMORY_LIMIT_ERROR))).toBe(true);
+    expect(git(f.state.worktree, ['rev-parse', 'HEAD'])).toBe(f.problem.baseCommit);
+  }, 60_000);
 
   it('resumes the exact acknowledged nomination after writer loss but honors an explicit cancellation', async () => {
     const f = fixture(); await f.spawn('member', 'Route: test-route\nInvestigate.');

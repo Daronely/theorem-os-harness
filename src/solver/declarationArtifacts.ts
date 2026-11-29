@@ -53,6 +53,11 @@ export class DeclarationArtifactCheckError extends Error {
     this.name = 'DeclarationArtifactCheckError';
   }
 }
+/** Lean source diagnostics, or a fixed sandbox limit exhausted by one isolated declaration, are researcher feedback. */
+export function correctableDeclarationCheck(error: unknown): boolean {
+  return error instanceof DeclarationArtifactCheckError && (hasDeterministicLeanFailure(error.verification) ||
+    error.verification.results.length === 1 && hasLeanResourceLimitFailure(error.verification));
+}
 type DeclarationArtifactManifest = { schema: 'theorem-os.declaration-artifacts.v1'; runId: string;
   problemReceiptDigest: string; environmentDigest: string; artifacts: DeclarationArtifact[] };
 const manifestBytes = 32 * 1024 * 1024, manifestRecords = 4096;

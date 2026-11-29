@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_EXAMPLE_PROOF, LOCAL_EXAMPLE_STATEMENT } from '../src/math/localExample';
+import { LEAN_MEMORY_LIMIT_ERROR } from '../src/math/verifier';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { readMathAgentSkill } from '../src/runtime/codexSkills';
 import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
@@ -504,22 +505,26 @@ describe('skill research runtime', () => {
     expect(current.stops).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['mathematical', 'invocation', 'cleanup'] as const)('classifies a failed helper receipt with %s diagnostics before consuming it', async failure => {
+  it.each(['mathematical', 'memory-limit', 'invocation', 'cleanup', 'shared-memory-limit'] as const)('classifies a failed helper receipt with %s diagnostics before consuming it', async failure => {
     host.declarations.mockImplementationOnce(async input => {
+      const memory = failure === 'memory-limit' || failure === 'shared-memory-limit';
+      const result = { status: 'failed' as const, targetCommit: input.commit, proofPath: 'Submission.lean', theoremName: 'Tutorial.helper',
+        receiptId: 'failed-helper', error: failure === 'invocation' ? 'Process exited without Lean diagnostics'
+          : memory ? LEAN_MEMORY_LIMIT_ERROR : 'Lean exited with status 1.',
+        ...(failure === 'invocation' ? {} : { stdoutPreview: memory ? 'INTERNAL PANIC: out of memory' : 'Submission.lean:1:1: error: unsolved goals' }),
+        ...(failure === 'cleanup' ? { cleanupError: 'fixture checkout cleanup failed' } : {}) };
       throw new DeclarationArtifactCheckError(input.declarations[0], {
         schema: 'deepscientist.mathematics.verification-batch/v1', status: 'failed', targetCommit: input.commit,
         sessionId: 'failed-helper-verifier', events: [], startedAt: 1, checkedAt: 2, durationMs: 1,
-        results: [{ status: 'failed', targetCommit: input.commit, proofPath: 'Submission.lean', theoremName: 'Tutorial.helper',
-          receiptId: 'failed-helper', error: failure === 'invocation' ? 'Process exited without Lean diagnostics' : 'Lean exited with status 1.',
-          ...(failure === 'invocation' ? {} : { stdoutPreview: 'Submission.lean:1:1: error: unsolved goals' }),
-          ...(failure === 'cleanup' ? { cleanupError: 'fixture checkout cleanup failed' } : {}) }],
+        // A shared invocation does not bind its resource limit to one declaration.
+        results: failure === 'shared-memory-limit' ? [result, { ...result, theoremName: 'Tutorial.other', receiptId: 'other-helper' }] : [result],
       });
     });
     const current = fixture([f => { requestHelper(f); }, (f, _options, message) => {
       expect(message).toContain('Declaration check feedback');
       expect(fs.existsSync(f.requestFile)).toBe(false);
     }]);
-    if (failure === 'mathematical') {
+    if (failure === 'mathematical' || failure === 'memory-limit') {
       expect(await current.completion).toBeUndefined();
       expect(current.state.pendingDeclarationCheck).toBeUndefined();
       expect(JSON.parse(fs.readFileSync(path.join(current.workspace, '.scratch/declaration-feedback.json'), 'utf8')))
