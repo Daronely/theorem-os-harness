@@ -1,4 +1,5 @@
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
+import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { TheoremKnowledgeBase, TheoremKnowledgeEntry } from './theoremKnowledge';
 
 export type KnowledgeConsumersOptions = { offset?: number; limit?: number; maxBytes?: number };
@@ -36,8 +37,9 @@ export function getKnowledgeConsumers(base: TheoremKnowledgeBase, id: string, op
   const unknownEnvironments = contextEntries.filter(item => !item.environmentDigest?.trim()).length;
   const scope = knownEnvironment ? contextEntries.filter(item =>
     item.environmentDigest === root.environmentDigest) : [];
+  const rootName = leanNameWithoutRoot(root.name);
   const uses = (entry: TheoremKnowledgeEntry) => (['statement', 'proof'] as const).filter(kind =>
-    entry.dependencies[kind].some(reference => reference.file === root.file && reference.name === root.name))
+    entry.dependencies[kind].some(reference => reference.file === root.file && leanNameWithoutRoot(reference.name) === rootName))
     .map(kind => kind === 'statement' ? 'statement-use' as const : 'proof-use' as const);
   const matches = scope.map(entry => ({ entry, uses: uses(entry) })).filter(item => item.uses.length)
     .sort((left, right) => left.entry.name.localeCompare(right.entry.name) || left.entry.file.localeCompare(right.entry.file) ||

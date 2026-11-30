@@ -157,6 +157,7 @@ export async function runResearchLead(input: {
   const errors: unknown[] = [];
   const cleanupErrors: unknown[] = [];
   state.error = undefined;
+  let deferredLeadAdoptions = team?.leadSourceRecoveryPending;
   try {
     await team?.restore();
     let session: MathAgentSession | undefined;
@@ -644,6 +645,15 @@ export async function runResearchLead(input: {
       environment: access.environment, skill: access.researchSkill!, signal, proofTimeoutMs: input.proofTimeoutMs,
       writerStopped: () => !session && !research.writerStopUnconfirmed, sourceFeedback,
       exclusiveCheck, checkWhole, save, emit }) : undefined;
+    const resumeSkillProofWork = async () => {
+      if (team && !team.mayStartProofWork) return;
+      await skillProofLifecycle?.resumePending();
+      if (!winner && !signal.aborted && deferredLeadAdoptions && team) {
+        deferredLeadAdoptions = false;
+        await team.flushAdoptions();
+        await skillProofLifecycle!.resumePending();
+      }
+    };
     const awaitNativePlanApproval = async () => {
       if (planApprovalStatus(state) !== 'pending') return true;
       if (!dispatchAllowed() || state.turns >= input.maxTurns || budget().remainingMs <= 0) {
@@ -672,7 +682,7 @@ export async function runResearchLead(input: {
     let deliveredApprovedPlan = false;
     try {
       await waitForRecovery(true);
-      if (!team || team.mayStartProofWork) await skillProofLifecycle?.resumePending();
+      await resumeSkillProofWork();
       if (winner) return winner;
       access.assertKnowledgeCurrent?.();
       if ((!skillMode || fullSkillWorkflow) && !team && !access.commonResearchSkill && !research.turns && access.installedLibrary && modules.M2.applyLibrary && budget().remainingMs > 0) {
@@ -696,7 +706,7 @@ export async function runResearchLead(input: {
       }
       while (!signal.aborted) {
         if (team?.reviewPlan && !await awaitNativePlanApproval()) break;
-        if (!team || team.mayStartProofWork) await skillProofLifecycle?.resumePending();
+        await resumeSkillProofWork();
         if (winner) break;
         if (research.phase === 'checking') { research.phase = 'running'; save(); }
         if (!dispatchAllowed() || state.turns >= input.maxTurns || budget().remainingMs <= 0) break;

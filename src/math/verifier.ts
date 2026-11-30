@@ -30,7 +30,8 @@ import { createMathOperationLimiter, forEachWithConcurrency } from "./concurrenc
 import { canonicalMathJson, mathDigest, mathFileIdentity, readMathFile, readMathText } from './mathRuntimeIo';
 import { repositoryRelativePath } from './paths';
 import { leanReferenceCommands, parseLeanReferences, type LeanDeclarationReferences } from './leanReferences';
-import { leanDeclarationContextCommands } from './leanSource';
+import { findLeanTypeQueryDeclaration, leanDeclarationContextCommands } from './leanSource';
+import { leanNameWithoutRoot, MAX_LEAN_EXPECTED_TYPE_BYTES, parseLeanDeclarationType } from './leanSyntax';
 import { withVerifierCheckout, type VerifierCheckoutCleanupFailure } from './verifierCheckout';
 
 export type MathematicsVerifierBatchItem = {
@@ -237,6 +238,8 @@ type ResultBase = Omit<
 >;
 
 const MAX_OUTPUT = MATH_PROCESS_OUTPUT_LIMIT;
+// A declaration export can carry two bounded reference reports along with its signature.
+const LEAN_DECLARATION_QUERY_OUTPUT_LIMIT = MAX_LEAN_EXPECTED_TYPE_BYTES + 2 * MATH_PROCESS_OUTPUT_LIMIT;
 const MAX_PROOF_BYTES = 16 * 1024 * 1024;
 // Construction-time JSON adapters use stdin for one bounded request. Keep the
 // public sandbox entry point bounded too, so a future protocol adapter cannot
@@ -1908,13 +1911,16 @@ const prepareLeanDeclarationQuery = async (
   const queries = theoremQueries
     .map(
       ({ name, declarationBegin, declarationEnd, axiomBegin, axiomEnd }) =>
-        `#eval IO.println ${JSON.stringify(declarationBegin)}\n#check ${name}\n#eval IO.println ${JSON.stringify(declarationEnd)}\n#eval IO.println ${JSON.stringify(axiomBegin)}\n#print axioms ${name}\n#eval IO.println ${JSON.stringify(axiomEnd)}`
+        `#eval IO.println ${JSON.stringify(declarationBegin)}\nset_option pp.deepTerms true in\n#check ${name}\n#eval IO.println ${JSON.stringify(declarationEnd)}\n#eval IO.println ${JSON.stringify(axiomBegin)}\n#print axioms ${name}\n#eval IO.println ${JSON.stringify(axiomEnd)}`
     )
     .join('\n');
   const expectedType = options?.expectedDeclarationType;
   const expectedTypes = theoremNames.flatMap(name => {
     const type = options?.expectedDeclarationTypes?.[name] ?? expectedType;
-    return type === undefined ? [] : [{ name, type, context: leanDeclarationContextCommands(file.source, name) }];
+    if (type === undefined) return [];
+    const declaration = findLeanTypeQueryDeclaration(file.source, name);
+    return [{ name, rawType: type, context: leanDeclarationContextCommands(file.source, name),
+      ...parseLeanDeclarationType(type, [name, ...(declaration ? [declaration.name, declaration.qualifiedName] : [])]) }];
   });
   const dependencyCandidates = options?.dependencyCandidates;
   if (
@@ -1928,7 +1934,8 @@ const prepareLeanDeclarationQuery = async (
     theoremNames.map((name) => [name, `DS_PROOF_DEPENDENCIES_${crypto.randomBytes(16).toString('hex')}:`])
   );
   const referenceMarkers = new Map(theoremNames.map(name => [name, `DS_DECL_REFERENCES_${crypto.randomBytes(16).toString('hex')}:`]));
-  if ((expectedType && theoremNames.length !== 1) || expectedTypes.some(item => !item.type || item.type.length > 12_000))
+  if ((expectedType && theoremNames.length !== 1) || expectedTypes.some(item => !item.rawType ||
+      Buffer.byteLength(item.rawType) > MAX_LEAN_EXPECTED_TYPE_BYTES))
     throw new Error('Helper expected type requires one bounded declaration.');
   const externalChecks = options
     ? [
@@ -1942,17 +1949,26 @@ const prepareLeanDeclarationQuery = async (
               '    if forbidden.contains moduleName.toString then throwError "Forbidden helper dependency: {moduleName}"',
             ]
           : []),
-        ...expectedTypes.flatMap(({ name, type, context }) => [
+        ...expectedTypes.flatMap(({ name, type, context, universes }) => [
               ...context.before,
               'run_cmd Lean.Elab.Command.liftTermElabM do',
               `  let parsedType <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(type)} with`,
               '    | .ok stx => pure stx',
-              '    | .error message => throwError "{message}"',
+              '    | .error message => throwError "Invalid expected declaration type. Supply a closed Lean type, for example (∀ (n : Nat), n = n). Parser: {message}"',
+              `  let name := (${JSON.stringify(leanNameWithoutRoot(name))} : String).toName`,
+              ...(universes ? [
+                '  let info <- Lean.getConstInfo name',
+                `  let levels : List Lean.Name := (${JSON.stringify(universes)} : List String).map String.toName`,
+                '  unless levels.length == info.levelParams.length && levels.eraseDups.length == levels.length do',
+                '    throwError "Helper declaration has different universe parameters"',
+                '  Lean.Elab.Term.setLevelNames levels',
+              ] : []),
               '  let expected <- Lean.Elab.Term.elabType parsedType',
               '  Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing',
               '  let expected <- Lean.instantiateMVars expected',
               '  if expected.hasMVar || expected.hasFVar then throwError "Helper expected type must be closed without metavariables"',
-              `  let declaration <- Lean.Meta.mkConstWithFreshMVarLevels (${JSON.stringify(name)}.toName)`,
+              universes ? '  let declaration := Lean.mkConst name (levels.map Lean.Level.param)' :
+                '  let declaration <- Lean.Meta.mkConstWithFreshMVarLevels name',
               '  let actual <- Lean.Meta.inferType declaration',
               '  unless (<- Lean.Meta.isDefEq actual expected) do throwError "Helper declaration has a different type or additional assumptions"',
               ...context.after,
@@ -1961,7 +1977,7 @@ const prepareLeanDeclarationQuery = async (
           ? theoremNames.flatMap((theoremName) => [
               'run_cmd do',
               '  let env <- Lean.getEnv',
-              `  let root <- Lean.getConstInfo (${JSON.stringify(theoremName)}.toName)`,
+              `  let root <- Lean.getConstInfo (${JSON.stringify(leanNameWithoutRoot(theoremName))}.toName)`,
               '  let some proof := root.value? (allowOpaque := true) | throwError "Declaration has no proof value"',
               '  let mut todo := Lean.Expr.getUsedConstants proof |>.toList',
               '  let mut visited : Lean.NameSet := {}',
@@ -1981,11 +1997,11 @@ const prepareLeanDeclarationQuery = async (
             ])
           : []),
         ...(options.referenceModules ? theoremNames.flatMap(name =>
-          leanReferenceCommands(name, options.referenceModules!, referenceMarkers.get(name)!)) : []),
+          leanReferenceCommands(leanNameWithoutRoot(name), options.referenceModules!, referenceMarkers.get(name)!)) : []),
         ...(options.directProof && options.referenceModules ? theoremNames.flatMap(name => [
           'run_cmd do', '  let env <- Lean.getEnv',
           `  let modules : List (String × String) := [${options.referenceModules!.map(item => `(${JSON.stringify(item.module)}, ${JSON.stringify(item.file)})`).join(', ')}]`,
-          `  let root <- Lean.getConstInfo (${JSON.stringify(name)}.toName)`,
+          `  let root <- Lean.getConstInfo (${JSON.stringify(leanNameWithoutRoot(name))}.toName)`,
           '  let some proof := root.value? (allowOpaque := true) | return',
           '  let refs := (Lean.Expr.getUsedConstants proof).toList.filterMap fun n => Id.run do',
           '    let m := match env.getModuleIdxFor? n with | some i => env.header.moduleNames[i.toNat]!.toString | none => ""',
@@ -2042,8 +2058,7 @@ const prepareLeanDeclarationQuery = async (
         }
         const elaboratedType = stdout
           .slice(start + query.declarationBegin.length, finish)
-          .trim()
-          .replace(/\s+/gu, ' ');
+          .trim();
         if (!elaboratedType) return { error: `Lean exported an empty theorem declaration: ${query.name}` };
         const hash = mathDigest(elaboratedType);
         types.set(query.name, elaboratedType);
@@ -2294,7 +2309,7 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     const regions = new Map(inspectLeanDeclarationRegions(file.source).map(region => [region.startOffset, region]));
     const inspections = file.declarationInspections = new Map();
     verifiableItems = verifiableItems.filter(item => {
-      const start = item.theoremName ? positions.get(item.theoremName) : undefined;
+      const start = item.theoremName ? positions.get(leanNameWithoutRoot(item.theoremName)) : undefined;
       const region = start === undefined ? undefined : regions.get(start);
       if (!item.theoremName || !item.expectedSourceDeclarationHash || !region) {
         reject('A helper check in a draft requires one exact source-bound declaration name.', [item]);
@@ -2364,7 +2379,8 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
       sandboxCapability: context.sandboxCapability,
       signal: options.signal,
       timeoutMs: Math.min(requestedTimeoutMs, availableMs),
-      outputLimit: MATH_PROCESS_OUTPUT_LIMIT * Math.min(64, verifiableItems.length),
+      outputLimit: (declarationQuery ? LEAN_DECLARATION_QUERY_OUTPUT_LIMIT : MATH_PROCESS_OUTPUT_LIMIT) *
+        Math.min(64, verifiableItems.length),
       captureSourceDiagnostics: true,
       lakePackagesPath,
     });
@@ -3021,7 +3037,7 @@ async function buildFormalVerificationCacheKey(
   const environment = Object.fromEntries(environmentEntries);
   const cacheKey = mathDigest(
     JSON.stringify({
-      schema: 'deepscientist.formal-verification-cache.v1',
+      schema: 'deepscientist.formal-verification-cache.v3',
       projectRootHash: mathDigest(projectRoot),
       targetCommit: resolvedTarget,
       verifierCommandPath: options.verifierCommandPath || null,

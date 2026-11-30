@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkLeanType, leanTypeDiagnosticCommands, leanTypeDiagnosticProjection } from '../src/math/leanTypeDiagnostics';
+import { MAX_LEAN_EXPECTED_TYPE_BYTES } from '../src/math/leanSyntax';
 import { mathLocalModuleBuildOrder } from '../src/math/mathConstructionSources';
 import { runLeanProcess } from '../src/math/mathProcess';
 import { mathDigest } from '../src/math/mathRuntimeIo';
@@ -74,6 +75,21 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
   const check = (type: string) => checkLeanType({ projectRoot: root, file: 'Submission.lean', context: 'Geometry.original', type, timeoutMs: 30_000 });
+
+  it('preflights a type at the declaration byte limit and rejects one byte more before Lean', async () => {
+    const type = 'True /-' + 'é'.repeat((MAX_LEAN_EXPECTED_TYPE_BYTES - Buffer.byteLength('True /- -/')) / 2) + ' -/';
+    expect(Buffer.byteLength(type)).toBe(MAX_LEAN_EXPECTED_TYPE_BYTES);
+    const task: CooperativeTask = { id: 'helper', kind: 'lemma', objective: 'Prove helper', dependsOn: [], revision: 0,
+      theoremName: 'Geometry.helper', proofPath: 'Submission.lean', type };
+    const problem = { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem;
+    const { result } = await new TaskTypePreflightCache().check({ task, problem, dependencies: [], projectRoot: root,
+      environmentDigest: 'test-environment', env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') }, timeoutMs: 30_000 });
+    expect(result.status, result.reason).toBe('elaborated');
+    expect(result.type).toBe('True');
+    const commands = run.mock.calls.length;
+    await expect(check(type.replace(' -/', 'x -/'))).rejects.toThrow('math_type_diagnostics_input_invalid');
+    expect(run).toHaveBeenCalledTimes(commands);
+  });
 
   it('prepares missing local dependencies, restores open scopes, and preserves active source and proof artifacts', async () => {
     const before = fs.readFileSync(path.join(root, 'Submission.lean'));

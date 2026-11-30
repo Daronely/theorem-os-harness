@@ -56,6 +56,11 @@ export function projectedGoalInputs(project: ReturnType<typeof createTaskSourceP
 
 /** `afterName` moves an existing declaration after that sibling, or inserts a new one after it. */
 export type DeclarationChange = { file: string; name: string; before?: string; after: string; beforeName?: string; afterName?: string; tail?: string };
+export class TaskIntegrationMissingDeclarationError extends Error {
+  constructor(readonly declaration: Pick<DeclarationChange, 'name' | 'file'>, readonly role: 'edited' | 'anchor' = 'edited') {
+    super(role === 'anchor' ? 'math_task_integration_missing_context' : 'math_task_integration_missing_declaration');
+  }
+}
 export type TaskProjectionReuse = Readonly<{ schema: 'theorem-os.task-projection-reuse.v1'; projectionCommit: string;
   checkedProjectionCommit: string; projectionTree: string; inputDigest: string }>;
 export type TaskProof = ProofCheck & { taskDigest: string; seedCommit: string; changes: DeclarationChange[];
@@ -383,7 +388,9 @@ export function createTaskSourceProjector(problem: SolverProblem, worktree: stri
       throw new Error((isDefinitionTask(task) ? 'math_task_requires_definition' : 'math_task_requires_theorem') + location +
         (isDefinitionTask(task) ? 'This task introduces a definition. Save one def with the requested name and type and a complete body, without sorry.' :
           'Helper targets must be theorems or lemmas. A goal may fill its exact frozen original def or abbrev, preserving its declaration kind, name, parameters and type.'));
-    if (task.kind === 'lemma' && Object.values(problem.declarations).some(items => items.some(item => local(item.name) === local(task.theoremName!))))
+    const matched = matches[0];
+    if (task.kind === 'lemma' && (problem.declarations[task.proofPath!] ?? []).some(item =>
+      item.name === matched.name && (item.qualifiedName === undefined || item.qualifiedName === matched.qualifiedName)))
       throw new Error('math_task_helper_is_original_declaration');
     const sources = new Map(sourceSnapshot);
     const targetKey = (file: string, name: string) => key(file, declarations.find(item => item.file === file &&
@@ -1128,7 +1135,8 @@ export function applyTaskChanges(problem: SolverProblem, worktree: string, chang
       if (actual !== change.after && (!change.before || actual !== change.before)) throw new Error('math_task_integration_conflict');
       if (change.afterName && change.before) {
         const anchor = named(regions, change.afterName);
-        if (!anchor || canonicalMathJson(leanDeclarationContextCommands(source, change.name)) !==
+        if (!anchor) throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: change.afterName }, 'anchor');
+        if (canonicalMathJson(leanDeclarationContextCommands(source, change.name)) !==
             canonicalMathJson(leanDeclarationContextCommands(source, change.afterName)))
           throw new Error('math_task_integration_missing_context');
         const moveStart = declarationStartWithDoc(source, existing.startOffset);
@@ -1142,12 +1150,16 @@ export function applyTaskChanges(problem: SolverProblem, worktree: string, chang
         source = source.slice(0, start) + change.after + source.slice(existing.endOffset);
       }
     } else {
-      if (change.before) throw new Error('math_task_integration_missing_declaration');
+      if (change.before) throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: change.name });
       const anchor = change.beforeName && named(regions, change.beforeName);
       const sibling = change.afterName && named(regions, change.afterName);
       const offset = anchor ? declarationStartWithDoc(source, anchor.startOffset) : sibling ? sibling.endOffset :
         change.tail !== undefined && source.endsWith(change.tail) ? source.length - change.tail.length : -1;
-      if (offset < 0) throw new Error('math_task_integration_missing_context');
+      if (offset < 0) {
+        const missing = change.beforeName ?? change.afterName;
+        if (missing) throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: missing }, 'anchor');
+        throw new Error('math_task_integration_missing_context');
+      }
       const separator = sibling && offset > 0 && source[offset - 1] !== '\n' ? '\n' : '';
       source = source.slice(0, offset) + separator + change.after + source.slice(offset);
     }

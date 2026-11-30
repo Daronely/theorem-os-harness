@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertMathConstructionSources, LAKE_CONFIGURATION_FILES as configs, mathLocalModuleBuildOrder } from './mathConstructionSources';
 import { inspectLeanDeclarationRegions, leanDeclarationContextCommands } from './leanSource';
+import { MAX_LEAN_EXPECTED_TYPE_BYTES } from './leanSyntax';
 import { bindLeanPackages, prepareLeanDiagnosticOverrides, runLeanDiagnostics } from './leanDiagnostics';
 import { resolveMathematicsRuntimeEnvironment } from './mathRuntimeEnvironment';
 import { resolveMathProofEnvironment } from './mathProofEnvironment';
@@ -22,7 +23,7 @@ export function leanTypeDiagnosticCommands(type: string, output: string, applica
     '  if expression.hasMVar || expression.hasFVar || expression.hasLooseBVars then',
     '    throwError "Requested type must be closed without free variables or metavariables"',
     '  let rendered := (<- Lean.Meta.ppExpr expression).pretty',
-    '  if rendered.utf8ByteSize > 24000 then throwError "Elaborated type exceeds its export bound"',
+    `  if rendered.utf8ByteSize > ${MAX_LEAN_EXPECTED_TYPE_BYTES} then throwError "Elaborated type exceeds its export bound"`,
     ...(application === undefined ? ['  let report := Lean.Json.mkObj [("type", Lean.toJson rendered)]'] : [
       `  let term <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(application)} with`,
       '    | .ok stx => pure stx', '    | .error message => throwError "{message}"',
@@ -71,7 +72,7 @@ export type LeanTypeDiagnosticInput = { projectRoot: string; file: string; conte
 
 /** The host's advisory consumers and the executed clone must describe the same complete input. */
 export function prepareLeanTypeDiagnostic(input: LeanTypeDiagnosticInput) {
-  if (!input.type.trim() || Buffer.byteLength(input.type) > 12000 || !input.context.trim() || input.context.length > 1000 ||
+  if (!input.type.trim() || Buffer.byteLength(input.type) > MAX_LEAN_EXPECTED_TYPE_BYTES || !input.context.trim() || input.context.length > 1000 ||
       input.expression !== undefined && (!input.expression.trim() || Buffer.byteLength(input.expression) > 12000))
     throw new Error('math_type_diagnostics_input_invalid');
   const project = fs.realpathSync(input.projectRoot);
@@ -138,7 +139,7 @@ export async function checkLeanType(input: LeanTypeDiagnosticInput) {
   let elaboratedType: string | undefined, constants: string[] | undefined;
   if (diagnostics.exitCode === 0 && !diagnostics.timedOut && !diagnostics.aborted) {
     const value = readMathJson(path.join(clone, projection.output)) as Record<string, unknown>;
-    if (typeof value.type !== 'string' || !value.type.trim() || Buffer.byteLength(value.type) > 24000)
+    if (typeof value.type !== 'string' || !value.type.trim() || Buffer.byteLength(value.type) > MAX_LEAN_EXPECTED_TYPE_BYTES)
       throw new Error('math_type_diagnostics_export_invalid');
     elaboratedType = value.type;
     if (input.expression !== undefined) {

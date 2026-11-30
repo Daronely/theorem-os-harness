@@ -5,14 +5,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { projectWebDeclarationArtifacts } from '../apps/web/declarationArtifacts';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
+import { MAX_LEAN_EXPECTED_TYPE_BYTES } from '../src/math/leanSyntax';
 import type { MathematicsVerifierBatchRequest } from '../src/math/verifier';
+import { checkAgentTeamProofDelivery, integrateAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
 import { writeSolverRunState } from '../src/solver/archive';
 import { checkDeclarationArtifacts, DECLARATION_SUBMISSION_FILE, declarationSubmissionSchema, DeclarationSubmissionError,
   readDeclarationArtifacts, readDeclarationSubmission, validateDeclarationArtifact, writeDeclarationArtifacts,
   type DeclarationArtifact } from '../src/solver/declarationArtifacts';
-import { buildTheoremKnowledge } from '../src/solver/theoremKnowledge';
-import { importKnowledgeRuns } from '../src/solver/theoremKnowledgeRuns';
-import { commitSolverSources, git, readSolverProblem } from '../src/solver/problem';
+import { landVerifiedHelpers } from '../src/solver/incrementalHelpers';
+import { buildTheoremKnowledge, getKnowledgeConsumers } from '../src/solver/theoremKnowledge';
+import { createKnowledgeRelationIndex } from '../src/solver/theoremKnowledgeRelations';
+import { importKnowledgeRuns, importTeamKnowledgeDeliveries } from '../src/solver/theoremKnowledgeRuns';
+import { knowledgeTypeExpression } from '../src/solver/theoremKnowledgeSearch';
+import { commitSolverSources, git, readSolverProblem, withSolverWorktree } from '../src/solver/problem';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';
 import { solverState } from './helpers/solver';
 import { temporaryDirectory } from './helpers/files';
@@ -98,6 +103,15 @@ describe('declarations independent of a task graph', () => {
     if (kind === 'duplicate') f.options.declarations.push({ ...f.declaration });
     if (kind === 'type') f.options.declarations[0]!.type = 'theorem reusable (n : Nat) : n = n';
     await expect(checkDeclarationArtifacts(f.options)).rejects.toBeInstanceOf(DeclarationSubmissionError);
+    expect(host.verify).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversized UTF-8 type as submission feedback before starting the verifier', async () => {
+    const f = fixture();
+    const type = '∀ n : Nat, /-' + 'é'.repeat(MAX_LEAN_EXPECTED_TYPE_BYTES / 2) + '-/ n = n';
+    f.options.declarations[0]!.type = type;
+    expect(type.length).toBeLessThan(MAX_LEAN_EXPECTED_TYPE_BYTES);
+    await expect(checkDeclarationArtifacts(f.options)).rejects.toThrow(DeclarationSubmissionError);
     expect(host.verify).not.toHaveBeenCalled();
   });
 
@@ -331,26 +345,159 @@ describe('durable declaration archive growth', () => {
 });
 
 describe('independent declaration checks with the real verifier and Lean', () => {
-  it.each([
-    ['independent', 'theorem reusable (n : Nat) : n = n := by rfl\n', '∀ n : Nat, n = n', true, ''],
-    ['wrong type', 'theorem reusable (n : Nat) : n = n := by rfl\n', 'False', false, ''],
-    ['unproved original', 'theorem reusable : True := original\n', 'True', false, ''],
-    ['non-foundational axiom', 'theorem reusable : False := unjustified\n', 'False', false, 'axiom unjustified : False\n'],
-  ] as const)('accepts only a complete %s declaration with the requested full type', async (_kind, helper, type, passes, context) => {
+  async function realFixture(helper: string, context = '') {
     const f = fixture(helper, context);
     const toolchain = path.join(os.homedir(), '.elan/toolchains/leanprover--lean4---v4.33.0');
     if (!fs.existsSync(path.join(toolchain, 'bin/lean'))) throw new Error('Lean 4.33.0 is required for declaration artifact regressions.');
     const actual = await vi.importActual<typeof import('../src/math/verifier')>('../src/math/verifier');
     host.verify.mockImplementation(actual.checkManyFormalVerifications);
     f.options.env = { ...f.options.env, PATH: `${toolchain}/bin:/usr/bin:/bin`,
-      ELAN_HOME: path.join(os.homedir(), '.elan'), DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap' };
+      ELAN_HOME: toolchain, DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap' };
+    return f;
+  }
+
+  async function archiveStandaloneHelper(f: Awaited<ReturnType<typeof realFixture>>, type: string) {
+    const { file, name } = f.declaration;
+    const { worktree, env, signal } = f.options, seedCommit = f.state.problem.baseCommit;
+    const landed = await landVerifiedHelpers({ state: f.state, worktree, sourceWorktree: worktree,
+      sourceCommit: f.commit, seedCommit, expectedCommit: seedCommit, declarations: [{ file, name, type }], env, signal });
+    const runtime = path.join(f.directory, 'runtime'), evidenceDirectory = path.join(runtime, 'agent-team', 'proofs');
+    const delivery = await withSolverWorktree(worktree, landed.commit, checkout =>
+      checkAgentTeamProofDelivery({ state: f.state, worktree: checkout, agentId: 'producer', seedCommit, env, signal,
+        declarations: landed.declarations, inferredHelperTypes: ['Submission.lean\0Artifact.reusable'],
+        evidenceDirectory, assertWriterStopped: () => {} }));
+    f.state.agentTeam = { schema: 'theorem-os.agent-team.v1', transport: 'native-agent-control', workers: [], events: [],
+      operations: [], adoptions: [], deliveries: [{ id: delivery.id, taskId: 'helper', agentId: 'producer', kind: 'helpers',
+        path: path.join(evidenceDirectory, 'deliveries', delivery.id + '.json') }] };
+    const stateFile = path.join(runtime, 'state.json'); writeSolverRunState(stateFile, f.state);
+    return importTeamKnowledgeDeliveries(stateFile, [delivery.id]).candidates[0];
+  }
+
+  it('captures and archives a kernel declaration near the submission byte limit', async () => {
+    const literal = JSON.stringify('é'.repeat(Math.floor((MAX_LEAN_EXPECTED_TYPE_BYTES - 7) / 4)));
+    const type = `${literal} = ${literal}`;
+    const f = await realFixture(`theorem reusable : ${type} := by rfl\n`);
+    f.declaration.type = type;
+    const [record] = await checkDeclarationArtifacts(f.options);
+    const result = record!.proof.verification.results[0]!;
+    expect(result.status).toBe('kernel_verified');
+    expect(result.elaboratedDeclarationType?.match(/"[^"]*"/gu)).toEqual([literal, literal]);
+    expect(await archiveStandaloneHelper(f, type)).toMatchObject({ type, typeKind: 'closed-task-type' });
+  }, 60_000);
+
+  it('preserves whitespace inside string literals through standalone helper delivery and knowledge import', async () => {
+    const type = '"a  b" = "a  b"';
+    const f = await realFixture(`theorem reusable : ${type} := by rfl\n`);
+    expect(await archiveStandaloneHelper(f, type)).toMatchObject({ type, typeKind: 'closed-task-type' });
+  }, 60_000);
+
+  it('exports deep declaration types without pretty-printer omissions', async () => {
+    const application = 'f ('.repeat(67) + 'x' + ')'.repeat(67);
+    const type = `∀ (f : Nat → Nat) (x : Nat), ${application} = ${application}`;
+    const f = await realFixture(`theorem reusable (f : Nat → Nat) (x : Nat) : ${application} = ${application} := by rfl\n`);
+    const entry = await archiveStandaloneHelper(f, type);
+    expect(entry.type).not.toContain('⋯');
+    expect(entry.typeKind).toBe('closed-task-type');
+    await expect(checkDeclarationArtifacts({ ...f.options,
+      declarations: [{ ...f.declaration, type: entry.type }] })).resolves.toHaveLength(1);
+  }, 60_000);
+
+  it('checks and adopts root-qualified declaration names while preserving their receipt identity', async () => {
+    const f = await realFixture('theorem reusable (n : Nat) : n = n := by rfl\n');
+    fs.writeFileSync(f.file, f.source.replace('by sorry', 'by trivial'));
+    const { state, worktree, env, signal } = f.options, seedCommit = state.problem.baseCommit;
+    const commit = commitSolverSources(state.problem, worktree);
+    const declarations = [
+      { file: 'Submission.lean', name: '_root_.Artifact.original', type: 'True' },
+      { file: 'Submission.lean', name: '_root_.Artifact.reusable', type: '_root_.Artifact.reusable (n : Nat) : n = n' },
+    ];
+    const common = { state, env, signal, evidenceDirectory: path.join(f.directory, 'proofs'), assertWriterStopped: () => {} };
+    const delivery = await withSolverWorktree(worktree, commit, checkout => checkAgentTeamProofDelivery({
+      ...common, worktree: checkout, agentId: 'producer', seedCommit, declarations,
+    }));
+    const adoption = await withSolverWorktree(worktree, seedCommit, checkout => integrateAgentTeamProofDelivery({
+      ...common, worktree: checkout, expectedCommit: seedCommit, delivery,
+    }));
+    for (const artifacts of [delivery.artifacts, adoption.artifacts]) {
+      expect(artifacts.map(artifact => artifact.proof.verification.results[0])).toEqual(declarations.map(({ name }) =>
+        expect.objectContaining({ theoremName: name, status: 'kernel_verified' })));
+      expect(artifacts.map(artifact => artifact.references?.root.name)).toEqual(declarations.map(({ name }) => name));
+    }
+  }, 60_000);
+
+  it('joins archived proof references to a root-qualified entry in both directions', async () => {
+    const f = await realFixture('theorem reusable : True := by trivial\ntheorem downstream : True := reusable\n');
+    const [helper, consumer] = [
+      { file: 'Submission.lean', name: '_root_.Artifact.reusable', type: 'True' },
+      { file: 'Submission.lean', name: 'Artifact.downstream', type: 'True' },
+    ];
+    const artifacts = await checkDeclarationArtifacts({ ...f.options, declarations: [helper, consumer] });
+    expect(artifacts[1]!.references?.proof).toContainEqual({ file: helper.file, name: 'Artifact.reusable' });
+    const output = path.join(f.directory, 'runtime');
+    fs.mkdirSync(output, { mode: 0o700 });
+    writeDeclarationArtifacts(output, f.state, artifacts);
+    const stateFile = path.join(output, 'state.json'); writeSolverRunState(stateFile, f.state);
+    const imported = importKnowledgeRuns([stateFile]);
+    expect(imported.skipped).toEqual([]);
+    const base = buildTheoremKnowledge(imported.candidates);
+    const root = base.entries.find(entry => entry.name === helper.name)!;
+    const downstream = base.entries.find(entry => entry.name === consumer.name)!;
+    const index = createKnowledgeRelationIndex(base);
+    expect(index.expand([downstream.id], 4)).toMatchObject({ unresolved: [],
+      relations: [{ entryId: root.id, direction: 'dependency', kind: 'proof' }] });
+    expect(index.expand([root.id], 4)).toMatchObject({ unresolved: [],
+      relations: [{ entryId: downstream.id, direction: 'consumer', kind: 'proof' }] });
+    expect(getKnowledgeConsumers(base, root.id)).toMatchObject({ total: 1,
+      consumers: [{ id: downstream.id, uses: ['proof-use'] }] });
+  }, 60_000);
+
+  it.each([
+    ['independent', 'theorem reusable (n : Nat) : n = n := by rfl\n', '∀ n : Nat, n = n', true, ''],
+    ['pasted signature', 'theorem reusable {α : Type} [DecidableEq α] (x : α) : x = x := by rfl\n',
+      '{α : Type} [DecidableEq α]\n    (x : α) : x = x', true, ''],
+    ['qualified check output', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      'Artifact.reusable (n : Nat) : n = n', true, ''],
+    ['root-qualified check output', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      '_root_.Artifact.reusable (n : Nat) : n = n', true, ''],
+    ['universe-annotated check output', 'theorem reusable.{u} {α : Type u} (x : α) : x = x := by rfl\n',
+      'Artifact.reusable.{v} {α : Type v} (x : α) : Eq.{v + 1} x x', true, ''],
+    ['incorrect universe arity', 'theorem reusable.{u} {α : Type u} (x : α) : x = x := by rfl\n',
+      'Artifact.reusable.{u, v} {α : Type u} (x : α) : x = x', false, '', /different universe parameters/u],
+    ['specialized universe', 'theorem reusable.{u} {α : Type u} (x : α) : x = x := by rfl\n',
+      'Artifact.reusable.{u} {α : Type} (x : α) : x = x', false, '', /different type or additional assumptions/u],
+    ['declaration header with a line comment', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      '(n : Nat) -- parameter\n  : n = n', true, ''],
+    ['long closed type', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      '∀ n : Nat, /-' + 'a'.repeat(12_500) + '-/ n = n', true, ''],
+    ['wrong pasted signature', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      '(n : Nat) : n = 0', false, '', /different type or additional assumptions/u],
+    ['different declaration name', 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      'Artifact.other (n : Nat) : n = n', false, '', /Invalid expected declaration type/u],
+    ['wrong type', 'theorem reusable (n : Nat) : n = n := by rfl\n', 'False', false, ''],
+    ['unproved original', 'theorem reusable : True := original\n', 'True', false, ''],
+    ['non-foundational axiom', 'theorem reusable : False := unjustified\n', 'False', false, 'axiom unjustified : False\n'],
+  ] as const)('accepts only a complete %s declaration with the requested full type', async (_kind, helper, type, passes, context, failure?) => {
+    const f = await realFixture(helper, context);
     f.options.declarations[0]!.type = type;
     const result = checkDeclarationArtifacts(f.options);
     if (passes) {
       const records = await result;
       expect(records[0]!.proof.verification.results[0]).toMatchObject({ status: 'kernel_verified',
         sorryCount: 0, admitCount: 0, elaboratedDeclarationType: expect.any(String) });
-    } else await expect(result).rejects.toThrow();
+      if (_kind === 'qualified check output' || _kind === 'universe-annotated check output') {
+        const output = path.join(f.directory, 'runtime');
+        fs.mkdirSync(output, { mode: 0o700 });
+        writeDeclarationArtifacts(output, f.state, records);
+        const stateFile = path.join(output, 'state.json'); writeSolverRunState(stateFile, f.state);
+        const entry = importKnowledgeRuns([stateFile]).candidates[0]!;
+        if (_kind === 'qualified check output') {
+          expect(entry).toMatchObject({ type: '∀ (n : Nat), n = n', typeKind: 'closed-task-type' });
+        } else {
+          expect(entry).toMatchObject({ type, typeKind: 'source-header' });
+          expect(knowledgeTypeExpression(entry)).toBe('∀ {α : Type v} (x : α), Eq.{v + 1} x x');
+        }
+      }
+    } else await expect(result).rejects.toThrow(failure);
     expect(fs.readFileSync(f.file, 'utf8')).toBe(f.source);
   }, 60_000);
 });

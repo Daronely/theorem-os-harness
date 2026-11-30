@@ -415,6 +415,91 @@ describe('native AgentControl preserves the mathematical team lifecycle', () => 
     } finally { gate?.resolve(); }
   }, 60_000);
 
+  it.each([['standalone helper', true], ['proof delivery', false]] as const)(
+    'installs a standalone prerequisite before an explicitly queued dependent %s on the first flush', async (_kind, helpersOnly) => {
+    const f = fixture(), leadSource = f.source(f.state.worktree);
+    const initialSource = fs.readFileSync(leadSource, 'utf8');
+    const prerequisite = 'theorem prerequisite : True := by trivial\n';
+    const downstream = 'theorem downstream : True := by exact prerequisite\n';
+    const submit = async (agentId: string, name: string, source: string, standalone: boolean) => {
+      await f.spawn(agentId, 'Prove and share NativeTeam.' + name + '.');
+      const worker = f.team.archive.workers.find(item => item.id === agentId)!;
+      const file = f.source(worker.worktree);
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('theorem original', source + 'theorem original'));
+      expect(await f.tool({ operation: 'submit', helpersOnly: standalone, summary: 'Checked declaration ' + name,
+        declarations: [{ file: 'Submission.lean', name: 'NativeTeam.' + name, type: 'True' }] }, agentId))
+        .toMatchObject({ status: 'pending-writer-stop' });
+      await f.sessions.at(-1)!.complete();
+      await expect.poll(() => f.team.hasActiveWorkers, { timeout: 30_000 }).toBe(false);
+      const reference = f.team.archive.deliveries.find(item => item.agentId === agentId);
+      expect(reference).toBeDefined();
+      expect(reference!.kind).toBe(standalone ? 'helpers' : undefined);
+      return { reference: reference!, evidence: readAgentTeamProofDelivery(reference!.path, f.state) };
+    };
+
+    const first = await submit('producer', 'prerequisite', prerequisite, true);
+    const second = await submit('consumer', 'downstream', downstream, helpersOnly);
+    expect(second.evidence.declarations.map(item => item.name)).toEqual(['NativeTeam.downstream']);
+    expect(second.evidence.artifacts[0]!.references?.proof).toContainEqual({ file: 'Submission.lean', name: 'NativeTeam.prerequisite' });
+    expect(fs.readFileSync(leadSource, 'utf8')).toBe(initialSource);
+    expect(await f.tool({ operation: 'adopt', deliveryId: second.reference.id }))
+      .toMatchObject({ ok: true, adoption: { targetId: 'lead', status: 'queued' } });
+
+    const priorEvents = f.team.archive.events.length;
+    await f.team.flushAdoptions();
+    const leadEvents = f.team.archive.events.slice(priorEvents).filter(event => event.to === 'lead');
+    expect(leadEvents.map(({ kind, deliveryId }) => [kind, deliveryId])).toEqual([
+      ['adopted', first.reference.id], ['adopted', second.reference.id],
+    ]);
+    expect(fs.readFileSync(leadSource, 'utf8')).toBe(
+      initialSource.replace('theorem original', prerequisite + downstream + 'theorem original'));
+  }, 60_000);
+
+  it('installs an ordinary prerequisite in an older member before retrying its dependent helper', async () => {
+    const f = fixture();
+    await f.spawn('consumer');
+    await f.sessions[0]!.complete();
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    const consumerSource = f.source(f.team.archive.workers[0]!.worktree);
+    const initialSource = fs.readFileSync(consumerSource, 'utf8');
+
+    await f.spawn('producer');
+    const producer = f.team.archive.workers[1]!;
+    const producerSource = f.source(producer.worktree);
+    const prerequisite = 'theorem prerequisite : True := by trivial\n';
+    const downstream = 'theorem downstream : True := by exact prerequisite\n';
+    const submit = async (name: string, source: string, helpersOnly: boolean) => {
+      fs.writeFileSync(producerSource, fs.readFileSync(producerSource, 'utf8').replace('theorem original', source + 'theorem original'));
+      expect(await f.tool({ operation: 'submit', helpersOnly, summary: 'Publish ' + name,
+        declarations: [{ file: 'Submission.lean', name: 'NativeTeam.' + name, type: 'True' }] }, producer.id))
+        .toMatchObject({ status: 'pending-writer-stop' });
+      await f.sessions.at(-1)!.complete();
+      await expect.poll(() => f.team.hasActiveWorkers, { timeout: 30_000 }).toBe(false);
+      return f.team.archive.deliveries.at(-1)!;
+    };
+    const first = await submit('prerequisite', prerequisite, false);
+    expect(first.kind).toBeUndefined();
+    await f.tool({ operation: 'adopt', deliveryId: first.id });
+    await f.team.flushAdoptions();
+    expect(fs.readFileSync(f.source(f.state.worktree), 'utf8')).toContain(prerequisite);
+    await f.native('send', { caller: ROOT, target: { kind: 'id', threadId: producer.native!.threadId },
+      input: { kind: 'message', mode: 'triggerTurn', message: { kind: 'plaintext', text: 'Share the consequence as a standalone helper.' } } });
+    const second = await submit('downstream', downstream, true);
+    expect(second.kind).toBe('helpers');
+    expect(fs.readFileSync(consumerSource, 'utf8')).toBe(initialSource);
+
+    const priorEvents = f.team.archive.events.length;
+    expect(await f.tool({ operation: 'adopt', deliveryId: first.id, targetId: 'consumer' }))
+      .toMatchObject({ ok: true });
+    await expect.poll(() => f.team.hasActiveWorkers, { timeout: 30_000 }).toBe(false);
+    const events = f.team.archive.events.slice(priorEvents).filter(event => event.deliveryId);
+    expect(events.map(({ to, kind, deliveryId }) => [to, kind, deliveryId])).toEqual([
+      ['consumer', 'adopted', first.id], ['consumer', 'adopted', second.id],
+    ]);
+    expect(fs.readFileSync(consumerSource, 'utf8')).toBe(
+      initialSource.replace('theorem original', prerequisite + downstream + 'theorem original'));
+  }, 60_000);
+
   it('keeps a child accepted by the host when its initiating request is subsequently cancelled', async () => {
     const f = fixture(), caller = new AbortController();
     await f.spawn('analyst', undefined, caller.signal);

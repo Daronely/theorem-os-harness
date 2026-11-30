@@ -1,5 +1,5 @@
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
-import { leanLookupReference, maskLeanCommentsAndStrings } from '../math/leanSyntax';
+import { leanLookupReference, maskLeanCommentsAndStrings, parseLeanDeclarationType } from '../math/leanSyntax';
 import { knowledgeGoalSurfaceShape, knowledgeResidualViews, splitIffConclusion, splitStatement } from './theoremKnowledgeGoal';
 import type { TheoremKnowledgeBase, TheoremKnowledgeEntry } from './theoremKnowledge';
 import { createKnowledgeRelationIndex, type KnowledgeRelation } from './theoremKnowledgeRelations';
@@ -104,7 +104,11 @@ function textTerms(text: string, binders: boolean): string[] {
 
 export function knowledgeTypeExpression(item: Pick<TheoremKnowledgeEntry, 'type' | 'typeKind'>): string {
   if (item.typeKind !== 'source-header') return item.type;
-  const header = item.type.replace(/^(?:(?:theorem|lemma|def|abbrev|opaque)\s+)?[\p{L}_][\p{L}\p{M}\p{N}_'.]*\s*/u, '');
+  const source = item.type.replace(/^(?:theorem|lemma|def|abbrev|opaque)\s+/u, '');
+  const prefix = /^[\p{L}_][\p{L}\p{M}\p{N}_'.?!]*/u.exec(source)?.[0];
+  if (prefix?.endsWith('.') && source[prefix.length] === '{')
+    return parseLeanDeclarationType(source, [prefix.slice(0, -1)]).type;
+  const header = source.replace(/^[\p{L}_][\p{L}\p{M}\p{N}_'.]*\s*/u, '');
   let depth = 0;
   for (let index = 0; index < header.length; index++) {
     const character = header[index]!;

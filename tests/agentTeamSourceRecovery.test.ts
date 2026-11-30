@@ -10,16 +10,18 @@ import type { MathAgentOptions, MathAgentSession } from '../src/runtime/agentSes
 import type { NativeAgentControlConnection } from '../src/runtime/nativeAgentControl';
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from '../src/solver/archive';
 import { AgentResearchTeam } from '../src/solver/agentTeam';
-import { readAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
+import { checkAgentTeamProofDelivery, readAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
 import { LEAN_MEMORY_LIMIT_ERROR } from '../src/math/verifier';
-import { DeclarationArtifactCheckError } from '../src/solver/declarationArtifacts';
+import { DECLARATION_SUBMISSION_FILE, DeclarationArtifactCheckError } from '../src/solver/declarationArtifacts';
 import { directSolverModules } from '../src/solver/modules';
 import * as evidence from '../src/solver/modules/evidence';
 import { agentLibrary, LIBRARY_ACCESS_FILE, LIBRARY_REQUEST_FILE, type LibraryAccess, writeLibraryAccess } from '../src/solver/libraryAccess';
 import { writeLibraryCatalog } from '../src/solver/libraryCatalog';
-import { git, pinSolverResearchSkill, readSolverProblem } from '../src/solver/problem';
+import { commitSolverSources, git, pinSolverResearchSkill, readSolverProblem, withSolverWorktree } from '../src/solver/problem';
 import { RESEARCH_TOOL_HELP_FILE } from '../src/solver/researchToolHelp';
+import { runResearchLead } from '../src/solver/research';
 import { prepareResearchSkill, researchSkillIdentity } from '../src/solver/researchSkill';
+import { createSkillProofLifecycle } from '../src/solver/skillProofLifecycle';
 import type { SoftSliceSettings } from '../src/solver/softSlice';
 import { deferred } from './helpers/async';
 import { temporaryDirectory } from './helpers/files';
@@ -53,6 +55,10 @@ function memoryLimit(declaration: typeof declarations[number], commit: string) {
 const original = 'namespace Recovery\ntheorem goal : True := by sorry\nend Recovery\n';
 const helper = 'theorem helper : True := by trivial\n';
 const declarations = [{ file: 'Submission.lean', name: 'Recovery.helper', type: 'True' }];
+const shadowFile = 'Submission/Library/Shadow.lean';
+const shadowPack = { schema: LIBRARY_PACK_SCHEMA, modules: [{ file: shadowFile,
+  source: 'namespace Shadow\ntheorem helper : True := by trivial\nend Shadow\n',
+  origin: { kind: 'upstream' as const, repository: 'offline-native-fixture', commit: 'a'.repeat(40), file: shadowFile } }] };
 const fixtures: ReturnType<typeof fixture>[] = [];
 const rootThreadId = '00000000-0000-4000-8000-000000000001';
 
@@ -68,11 +74,13 @@ function nativeConnection(threadId: string, agentPath: string, cwd: string, noti
   };
 }
 
-function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySource, maxTotalTokens = 0 }: {
+function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySource, maxTotalTokens = 0,
+  problemSource = original, libraryPack }: {
   maxAgents?: number; softSlice?: SoftSliceSettings; stallInterrupt?: boolean; librarySource?: string; maxTotalTokens?: number;
+  problemSource?: string; libraryPack?: Parameters<typeof bootstrapLeanTask>[1]['libraryPack'];
 } = {}) {
   const directory = temporaryDirectory('agent-team-source-recovery-');
-  const receipt = bootstrapLeanTask(path.join(directory, 'primary'), { source: original, task: 'Prove True.' });
+  const receipt = bootstrapLeanTask(path.join(directory, 'primary'), { source: problemSource, task: 'Prove True.', libraryPack });
   const problem = readSolverProblem(receipt.workspaceRoot, receipt.activeProblemPath), root = path.resolve('.');
   const identity = researchSkillIdentity(readMathAgentSkill(path.join(root, 'skills/theoremos-research/SKILL.md')));
   const state = solverState(problem, receipt.workspaceRoot, { runId: 'agent-team-source-recovery', phase: 'running',
@@ -100,7 +108,7 @@ function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySour
   const sessions: { options: MathAgentOptions; message: string; notices: string[]; complete: () => void }[] = [];
   const events: { event: string; details?: Record<string, unknown> }[] = [];
   const stateFile = path.join(directory, 'run-state.json');
-  const makeTeam = (current: SolverRunState) => {
+  const makeTeam = (current: SolverRunState, afterSave?: (state: SolverRunState) => void) => {
     const team = new AgentResearchTeam({ state: current, root, taskText: 'Prove True.',
       leadAccess: { environment, retrievalRoot: path.join(current.worktree, problem.projectRelative), researchSkill: skill, libraryCatalog },
       modules: { ...directSolverModules, M1: { ...directSolverModules.M1, open: async options => {
@@ -130,7 +138,8 @@ function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySour
       executable: 'offline-no-model', profile: 'offline-no-credentials', signal: controller.signal,
       maxAgents, maxTurns: Infinity, maxTurnMs: Infinity, maxTotalTokens, remainingMs: () => Infinity,
       softSlice,
-      save: () => writeSolverRunState(stateFile, current), emit: (event, details) => { events.push({ event, details }); },
+      save: () => { writeSolverRunState(stateFile, current); afterSave?.(current); },
+      emit: (event, details) => { events.push({ event, details }); },
       exclusiveCheck: operation => operation(),
     });
     teams.push(team); return team;
@@ -157,7 +166,7 @@ function fixture({ maxAgents = 2, softSlice, stallInterrupt = false, librarySour
   const followup = (agentId: string, message: string, target = team) => native('send', {
     target: { kind: 'path', reference: '/root/' + agentId }, input: input(message),
   }, target);
-  const current = { directory, state, stateFile, controller, sessions, teams, team, makeTeam, call, spawn, followup, events, problem,
+  const current = { directory, state, stateFile, controller, sessions, teams, team, makeTeam, call, spawn, followup, events, problem, environment, skill,
     source: (worktree: string) => path.join(worktree, problem.projectRelative, 'Submission.lean'),
     session: async (index: number) => {
       await expect.poll(() => sessions[index]?.message, { timeout: 10_000 }).toBeTruthy(); return sessions[index]!;
@@ -177,6 +186,25 @@ afterEach(async () => {
 });
 async function idle(team: AgentResearchTeam) {
   await expect.poll(() => team.hasActiveWorkers, { timeout: 30_000 }).toBe(false);
+}
+
+const downstream = 'theorem downstream : True := by exact helper\n';
+
+async function registerDependentHelper(f: ReturnType<typeof fixture>) {
+  const { worktree } = f.state;
+  const evidenceDirectory = path.join(f.team.directory, 'proofs');
+  const delivery = await withSolverWorktree(worktree, f.problem.baseCommit, async producer => {
+    const file = f.source(producer);
+    fs.writeFileSync(file, original.replace('theorem goal', helper + 'theorem goal'));
+    const seedCommit = commitSolverSources(f.problem, producer);
+    fs.writeFileSync(file, original.replace('theorem goal', helper + downstream + 'theorem goal'));
+    return checkAgentTeamProofDelivery({ state: f.state, worktree: producer, agentId: 'producer', seedCommit,
+      declarations: [{ file: 'Submission.lean', name: 'Recovery.downstream', type: 'True' }],
+      env: f.environment, signal: f.controller.signal, evidenceDirectory, assertWriterStopped: () => {} });
+  });
+  f.team.archive.deliveries.push({ id: delivery.id, agentId: 'producer', taskId: 'fixture', kind: 'helpers',
+    path: path.join(evidenceDirectory, 'deliveries', delivery.id + '.json') });
+  return delivery.id;
 }
 
 describe('native team source handling', () => {
@@ -307,7 +335,7 @@ describe('native team source handling', () => {
   });
 
   it('lands standalone helpers with the producer task open and installs them in a peer with unpublished work', async () => {
-    const f = fixture({ maxAgents: 3 });
+    const f = fixture({ maxAgents: 3, libraryPack: shadowPack });
     await f.spawn('retired', 'Route: discarded\nExplore this route.');
     const retired = f.team.archive.workers[0]!;
     expect(await f.call({ operation: 'retire_route', routeId: 'discarded', reason: 'Close this independent route.',
@@ -341,11 +369,15 @@ describe('native team source handling', () => {
     expect(consumer.tasks[0]!.status).toBe('running');
     expect(fs.readFileSync(f.source(consumer.worktree), 'utf8')).not.toContain('theorem second');
     b.complete(); await idle(f.team);
+    expect(f.team.archive.adoptions.some(item => item.targetId === consumer.id)).toBe(false);
 
     await f.team.close();
     const saved = readSolverRunState(f.stateFile), restored = f.makeTeam(saved);
     await restored.restore();
     expect(restored.archive.adoptions.some(item => item.targetId === retired.id)).toBe(false);
+    expect(restored.archive.adoptions.filter(item => item.targetId === consumer.id)).toEqual([
+      expect.objectContaining({ status: 'completed', receiptId: expect.any(String) }),
+    ]);
     expect(git(retired.worktree, ['rev-parse', 'HEAD'])).toBe(retiredHead);
     expect(fs.readFileSync(f.source(f.state.worktree), 'utf8')).toContain('theorem goal : True := by sorry');
     const seeded = fs.readFileSync(f.source(consumer.worktree), 'utf8');
@@ -356,14 +388,266 @@ describe('native team source handling', () => {
     expect(next.message).toContain('landedHelpers');
     expect(next.message).toContain('Recovery.second');
     fs.writeFileSync(f.source(consumer.worktree), seeded.replaceAll('by sorry', 'by exact second'));
-    await f.call({ operation: 'submit', summary: 'Reused the verified helpers.', declarations: [
+    expect(await f.call({ operation: 'submit', summary: 'Reused the verified helpers.', declarations: [
       { ...declarations[0]!, name: 'Recovery.goal' }, { ...declarations[0]!, name: 'Recovery.draft' },
-    ] }, 'peer', restored);
+      { ...declarations[0]!, name: '_root_.Recovery.helper' },
+    ] }, 'peer', restored)).toMatchObject({ ok: true });
     next.complete(); await idle(restored);
-    const delivery = restored.archive.deliveries.find(item => item.agentId === 'peer')!;
-    expect(readAgentTeamProofDelivery(delivery.path, saved).artifacts.map(item => item.declaration.name))
-      .toEqual(['Recovery.helper', 'Recovery.second', 'Recovery.goal', 'Recovery.draft']);
+    const peer = restored.archive.workers.find(item => item.id === 'peer')!;
+    expect(peer.error).toBeUndefined();
+    const delivery = restored.archive.deliveries.find(item => item.agentId === 'peer');
+    expect(delivery, peer.tasks.at(-1)?.error).toBeDefined();
+    const checked = readAgentTeamProofDelivery(delivery!.path, saved);
+    expect(checked.artifacts.map(item => item.declaration.name))
+      .toEqual(['_root_.Recovery.helper', 'Recovery.second', 'Recovery.goal', 'Recovery.draft']);
+    expect(checked.inferredHelperTypes).toEqual(['Submission.lean\0Recovery.second']);
     expect(saved.check).toBeUndefined();
+  }, 60_000);
+
+  it.each([
+    { reason: 'unqualified name', prerequisiteName: 'helper', problemSource: original, insertion: 'theorem goal',
+      diagnostic: 'Unknown identifier `helper`' },
+    { reason: 'a tactic argument absent from the elaborated proof', prerequisiteName: 'helper',
+      problemSource: 'import Submission.Library.Shadow\n' + original,
+      insertion: 'theorem goal', diagnostic: 'Unknown identifier `helper`', tacticOnly: true },
+    { reason: 'partially qualified name', prerequisiteName: 'Nested.helper', problemSource: original, insertion: 'theorem goal',
+      diagnostic: 'Unknown identifier `Nested.helper`' },
+    { reason: 'missing patch anchor', prerequisiteName: 'helper', insertion: 'end Recovery',
+      problemSource: original + 'namespace Neighbor\ntheorem other : True := by sorry\nend Neighbor\n',
+      diagnostic: 'math_task_integration_missing_context' },
+  ])('retries a blocked helper with $reason after its delayed prerequisite is adopted across a restored checkpoint', async ({
+    prerequisiteName, problemSource, insertion, diagnostic, tacticOnly = false,
+  }) => {
+    const f = fixture({ maxAgents: 3, problemSource, libraryPack: tacticOnly ? shadowPack : undefined });
+    await f.spawn('consumer', 'Keep this earlier workspace for later use.');
+    const consumer = await f.session(0);
+    consumer.complete(); await idle(f.team);
+    const consumerFile = f.source(consumer.options.workspace);
+
+    await f.spawn('producer', 'Prove the prerequisite.');
+    const first = await f.session(1), producerFile = f.source(first.options.workspace);
+    const prerequisiteSource = `theorem ${prerequisiteName} : True := by trivial\n`;
+    const unrelated = 'theorem unrelated : True := by trivial\n';
+    const proof = tacticOnly ? `\n  have h : True := by simp [${prerequisiteName}]\n  exact Shadow.helper` : 'exact ' + prerequisiteName;
+    const downstream = `theorem downstream : True := by ${proof}\n`;
+    const submit = async (session: typeof first, name: string, source: string, helpersOnly = false) => {
+      const anchor = name === 'unrelated' ? 'theorem goal' : insertion;
+      fs.writeFileSync(producerFile, fs.readFileSync(producerFile, 'utf8').replace(anchor, source + anchor));
+      expect(await f.call({ operation: 'submit', helpersOnly, summary: 'Share ' + name,
+        declarations: [{ file: 'Submission.lean', name: 'Recovery.' + name, type: 'True' }] }, 'producer'))
+        .toMatchObject({ ok: true });
+      session.complete(); await idle(f.team);
+      return f.team.archive.deliveries.at(-1)!;
+    };
+    const prerequisite = await submit(first, prerequisiteName, prerequisiteSource);
+    await f.call({ operation: 'adopt', deliveryId: prerequisite.id });
+    await f.team.flushAdoptions();
+    expect(fs.readFileSync(f.source(f.state.worktree), 'utf8')).toContain(prerequisiteSource);
+    await f.followup('producer', 'Prove an independent fact.');
+    const irrelevant = await submit(await f.session(2), 'unrelated', unrelated);
+    await f.followup('producer', 'Share the consequence of the prerequisite.');
+    const dependent = await submit(await f.session(3), 'downstream', downstream, true);
+    expect(dependent.kind).toBe('helpers');
+    if (tacticOnly) {
+      const references = readAgentTeamProofDelivery(dependent.path, f.state).artifacts[0]!.references!;
+      expect([...references.statement, ...references.proof].some(({ name }) => name === 'Recovery.' + prerequisiteName)).toBe(false);
+      expect(references.proof).toContainEqual({ file: shadowFile, name: 'Shadow.helper' });
+    }
+
+    const attempts = (team: AgentResearchTeam) => team.archive.adoptions.filter(
+      item => item.targetId === 'consumer' && item.deliveryId === dependent.id);
+    await f.team.flushAdoptions('consumer');
+    const [failed] = attempts(f.team);
+    expect(failed).toMatchObject({ status: 'failed', expectedCommit: f.problem.baseCommit,
+      error: expect.stringContaining(diagnostic),
+      missingDependencies: [{ file: 'Submission.lean', name: 'Recovery.' + prerequisiteName }] });
+    expect(fs.readFileSync(consumerFile, 'utf8')).toBe(problemSource);
+
+    await f.team.close();
+    const saved = readSolverRunState(f.stateFile);
+    pinSolverResearchSkill(saved.problem, saved.worktree, f.skill);
+    let prerequisiteCheckpoint: SolverRunState | undefined;
+    const restored = f.makeTeam(saved, current => {
+      if (prerequisiteCheckpoint || !current.agentTeam!.adoptions.some(item =>
+        item.targetId === 'consumer' && item.deliveryId === prerequisite.id && item.status === 'completed')) return;
+      prerequisiteCheckpoint = readSolverRunState(f.stateFile);
+      throw new Error('fixture interruption after the prerequisite was saved');
+    });
+    await restored.restore();
+    expect(attempts(restored)).toEqual([failed]);
+
+    const adopt = async (deliveryId: string) => {
+      expect(await f.call({ operation: 'adopt', deliveryId, targetId: 'consumer' }, 'lead', restored))
+        .toMatchObject({ ok: true });
+      await idle(restored);
+    };
+    await adopt(irrelevant.id);
+    expect(fs.readFileSync(consumerFile, 'utf8')).toContain(unrelated);
+    expect(attempts(restored)).toEqual([failed]);
+    const priorEvents = restored.archive.events.length;
+    await adopt(prerequisite.id);
+    expect(fs.readFileSync(consumerFile, 'utf8')).not.toContain(downstream);
+    expect(prerequisiteCheckpoint).toBeDefined();
+    const interrupted = prerequisiteCheckpoint!;
+    expect(interrupted.agentTeam!.adoptions.filter(item => item.targetId === 'consumer' && item.deliveryId === dependent.id))
+      .toEqual([failed, expect.objectContaining({ status: 'queued' })]);
+    await restored.close();
+    pinSolverResearchSkill(interrupted.problem, interrupted.worktree, f.skill);
+    const resumed = f.makeTeam(interrupted);
+    await resumed.restore();
+    expect(attempts(resumed)).toEqual([failed, expect.objectContaining({ status: 'completed' })]);
+    expect(resumed.archive.events.slice(priorEvents).filter(event => event.to === 'consumer' && event.kind === 'adopted')
+      .map(event => event.deliveryId)).toEqual([prerequisite.id, dependent.id]);
+    const source = fs.readFileSync(consumerFile, 'utf8');
+    expect(source).toContain(unrelated);
+    expect(source).toContain(prerequisiteSource);
+    expect(source).toContain(downstream);
+    expect(source).toContain('theorem goal : True := by sorry');
+  }, 60_000);
+
+  it.each(['committed', 'saved draft'] as const)('retries a blocked helper when Lead supplies its prerequisite in a %s', async sourceState => {
+    const f = fixture(), { worktree } = f.state, { baseCommit } = f.problem;
+    const leadFile = f.source(worktree);
+    const deliveryId = await registerDependentHelper(f);
+    await f.team.flushAdoptions();
+    const [failed] = f.team.archive.adoptions;
+    expect(failed).toMatchObject({ status: 'failed', expectedCommit: baseCommit,
+      missingDependencies: [{ file: 'Submission.lean', name: 'Recovery.helper' }] });
+    await f.team.close();
+
+    const saved = readSolverRunState(f.stateFile);
+    pinSolverResearchSkill(saved.problem, saved.worktree, f.skill);
+    const restored = f.makeTeam(saved);
+    const unrelated = original.replace('theorem goal', 'theorem unrelated : True := by trivial\ntheorem goal');
+    fs.writeFileSync(leadFile, unrelated);
+    commitSolverSources(saved.problem, worktree);
+    await restored.restore();
+    expect(restored.archive.adoptions).toEqual([failed]);
+
+    fs.writeFileSync(leadFile, unrelated.replace('theorem goal', helper + 'theorem goal'));
+    if (sourceState === 'committed') commitSolverSources(saved.problem, worktree);
+    await restored.flushAdoptions();
+    expect(readSolverRunState(f.stateFile).agentTeam!.adoptions).toEqual([failed, expect.objectContaining({
+      deliveryId, targetId: 'lead', status: 'completed', receiptId: expect.any(String),
+    })]);
+    expect(fs.readFileSync(leadFile, 'utf8')).toBe(unrelated.replace('theorem goal', helper + downstream + 'theorem goal'));
+  }, 60_000);
+
+  it.each(['followup', 'restore'] as const)('retries a blocked helper after the member supplies its prerequisite and yields, via %s', async entry => {
+    const f = fixture();
+    await f.spawn('consumer', 'Work in the original workspace.');
+    const first = await f.session(0), file = f.source(first.options.workspace);
+    const deliveryId = await registerDependentHelper(f);
+    first.complete(); await idle(f.team);
+    const repair = 'Supply the prerequisite in your own draft.';
+    await expect(f.followup('consumer', repair)).rejects.toThrow('math_team_native_member_busy');
+    await idle(f.team);
+    const attempts = (team: AgentResearchTeam) => team.archive.adoptions.filter(
+      item => item.targetId === 'consumer' && item.deliveryId === deliveryId);
+    const [failed] = attempts(f.team);
+    expect(failed).toMatchObject({ status: 'failed', expectedCommit: f.problem.baseCommit,
+      missingDependencies: [{ file: 'Submission.lean', name: 'Recovery.helper' }] });
+
+    await f.followup('consumer', repair);
+    const second = await f.session(1);
+    const localDraft = 'theorem localDraft : True := by exact helper\n';
+    const draft = original.replace('theorem goal', helper + localDraft + 'theorem goal');
+    fs.writeFileSync(file, draft);
+    expect(await f.call({ operation: 'yield', reason: 'The prerequisite is available.' }, 'consumer'))
+      .toMatchObject({ status: 'pending-writer-stop' });
+    second.complete(); await idle(f.team);
+    const draftCommit = git(second.options.workspace, ['rev-parse', 'HEAD']);
+    expect(f.team.archive.workers[0]!.tasks.at(-1)).toMatchObject({ status: 'paused', sourceCommit: draftCommit });
+    expect(draftCommit).not.toBe(f.problem.baseCommit);
+    expect(attempts(f.team)).toEqual([failed]);
+
+    const continueProof = 'Use the adopted downstream fact.';
+    let team = f.team;
+    if (entry === 'restore') {
+      await team.close();
+      const saved = readSolverRunState(f.stateFile);
+      pinSolverResearchSkill(saved.problem, saved.worktree, f.skill);
+      team = f.makeTeam(saved);
+      await team.restore();
+    } else {
+      await expect(f.followup('consumer', continueProof)).rejects.toThrow('math_team_native_member_busy');
+      await idle(team);
+    }
+    expect(f.sessions).toHaveLength(2);
+    expect(attempts(team)).toEqual([failed, expect.objectContaining({
+      status: 'completed', expectedCommit: draftCommit, receiptId: expect.any(String),
+    })]);
+    expect(fs.readFileSync(file, 'utf8')).toContain(localDraft);
+    expect(fs.readFileSync(file, 'utf8')).toContain(downstream);
+
+    await f.followup('consumer', continueProof, team);
+    await f.session(2);
+    expect(fs.readFileSync(file, 'utf8')).toContain('theorem goal : True := by sorry');
+  }, 60_000);
+
+  it.each(['proof', 'declaration'] as const)('recovers the frozen Lead %s check before installing a later child helper', async pending => {
+    const f = fixture(), { state, environment, skill } = f;
+    await f.spawn('member', 'Prove the standalone helper.');
+    const child = await f.session(0), worker = f.team.archive.workers[0]!;
+    const leadSource = f.source(state.worktree);
+    const leadFact = 'theorem leadFact : True := by trivial\n';
+    const requestFile = path.join(state.worktree, '.scratch', DECLARATION_SUBMISSION_FILE);
+    const save = () => writeSolverRunState(f.stateFile, state);
+    const stopBeforeCheck = new Error('fixture interruption before declaration checking');
+    const lifecycle = createSkillProofLifecycle({ state, worktree: state.worktree, environment, skill,
+      signal: f.controller.signal, writerStopped: () => true, sourceFeedback: () => undefined,
+      exclusiveCheck: async () => { throw stopBeforeCheck; },
+      checkWhole: async () => { throw new Error('Whole-proof check belongs to the recovery.'); }, save, emit: () => {},
+    });
+    if (pending === 'proof') {
+      fs.writeFileSync(leadSource, original.replace('by sorry', 'by trivial'));
+      expect((await lifecycle.freezeSources()).wholeProofReady).toBe(true);
+    } else {
+      fs.writeFileSync(leadSource, original.replace('theorem goal', leadFact + 'theorem goal'));
+      fs.mkdirSync(path.dirname(requestFile), { recursive: true });
+      fs.writeFileSync(requestFile, JSON.stringify({
+        declarations: [{ file: 'Submission.lean', name: 'Recovery.leadFact', type: 'True' }],
+      }));
+      await expect(lifecycle.freezeSources()).rejects.toBe(stopBeforeCheck);
+    }
+    const frozenCommit = git(state.worktree, ['rev-parse', 'HEAD']);
+    expect(state.pendingProofCheck?.commit ?? state.pendingDeclarationCheck?.commit).toBe(frozenCommit);
+
+    fs.writeFileSync(f.source(worker.worktree), original.replace('theorem goal', helper + 'theorem goal'));
+    expect(await f.call({ operation: 'submit', helpersOnly: true, declarations, summary: 'Reusable fact.' }, worker.id))
+      .toMatchObject({ ok: true });
+    child.complete(); await idle(f.team); await f.team.close();
+    const restored = readSolverRunState(f.stateFile), delivery = restored.agentTeam!.deliveries[0]!;
+    expect(delivery.kind).toBe('helpers');
+    expect(restored.agentTeam!.adoptions.some(item => item.targetId === 'lead')).toBe(false);
+
+    const open = vi.fn(async () => { throw new Error('Recovery must not use a model.'); });
+    const winner = await runResearchLead({
+      state: restored, access: { environment, retrievalRoot: state.worktree, researchSkill: skill },
+      modules: { ...directSolverModules, M1: { ...directSolverModules.M1, open } },
+      root: process.cwd(), buildFile: path.join(f.directory, 'unused-build.json'), taskText: 'Prove True.',
+      executable: 'unused', profile: 'unused', signal: f.controller.signal, deadline: Infinity,
+      maxTurns: 0, maxTurnMs: Infinity, maxTotalTokens: 0, proofTimeoutMs: 30_000,
+      save: () => writeSolverRunState(f.stateFile, restored), emit: (event, details) => { f.events.push({ event, details }); },
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(restored.pendingProofCheck).toBeUndefined();
+    expect(restored.pendingDeclarationCheck).toBeUndefined();
+    if (pending === 'proof') {
+      expect(winner?.check).toMatchObject({ passed: true, commit: frozenCommit });
+      expect(git(restored.worktree, ['rev-parse', 'HEAD'])).toBe(frozenCommit);
+      expect(fs.readFileSync(leadSource, 'utf8')).not.toContain(helper);
+    } else {
+      expect(winner).toBeUndefined();
+      const checked = f.events.findIndex(event => event.event === 'declarations_checked' &&
+        event.details?.passed === true && event.details.commit === frozenCommit);
+      const adopted = f.events.findIndex(event => event.event === 'team_event' && event.details?.kind === 'adopted' &&
+        event.details.to === 'lead' && event.details.deliveryId === delivery.id);
+      expect(checked).toBeGreaterThanOrEqual(0);
+      expect(adopted).toBeGreaterThan(checked);
+      expect(fs.readFileSync(leadSource, 'utf8')).toContain(helper);
+      expect(fs.readFileSync(leadSource, 'utf8')).toContain(leadFact);
+    }
   }, 60_000);
 
   it('rechecks the frozen standalone helper on restore after the verifier was unavailable', async () => {

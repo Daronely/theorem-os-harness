@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { canonicalMathJson, mathDigest, readMathJson, readMathText, writeMathJsonDurable,
   writeMathTextDurable } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
-import { isSimpleLeanName } from '../math/leanSyntax';
+import { isSimpleLeanName, leanNameWithoutRoot, MAX_LEAN_EXPECTED_TYPE_BYTES } from '../math/leanSyntax';
 import { isMathFoundationalLeanAxiom } from '../math/contracts';
 import type { SolverRunState } from './archive';
 import { createTaskSourceProjector, ownedSourceDigest } from './cooperativeProof';
@@ -25,7 +25,8 @@ export const teamDeclarationListSchema = z.array(z.object({
   file: z.string().refine(value => allowedKnowledgeFile(value) && value.endsWith('.lean')),
   name: z.string().min(1).max(1000).refine(isSimpleLeanName),
   kind: z.literal('definition').optional(),
-  type: z.string().trim().min(1).refine(value => Buffer.byteLength(value) <= 24000),
+  type: z.string().trim().min(1).refine(value => Buffer.byteLength(value) <= MAX_LEAN_EXPECTED_TYPE_BYTES,
+    { message: `Expected declaration type must be at most ${MAX_LEAN_EXPECTED_TYPE_BYTES} UTF-8 bytes.` }),
   description: z.string().max(8000).optional(), premises: z.array(z.string().max(8000)).max(128).optional(),
 }).strict()).min(1);
 export const declarationSubmissionSchema = z.object({ declarations: teamDeclarationListSchema.max(32) }).strict();
@@ -306,7 +307,8 @@ async function checkArtifacts(input: TeamDeclarationCheckInput, schema: typeof d
   const { state, worktree, commit, signal, assertFrozenSource } = input, { problem } = state;
   commitHash.parse(commit);
   assertFrozenSource();
-  if (new Set(declarations.map(item => `${item.file}\0${item.name}`)).size !== declarations.length) return submissionFail('duplicate_declaration');
+  if (new Set(declarations.map(item => `${item.file}\0${leanNameWithoutRoot(item.name)}`)).size !== declarations.length)
+    return submissionFail('duplicate_declaration');
   const environment = proofReuseEnvironment(path.join(worktree, problem.projectRelative), input.env);
   const check = async (group: DeclarationSubmission['declarations']) => {
     const first = group[0]!, batched = group.length > 1;
@@ -326,14 +328,15 @@ async function checkArtifacts(input: TeamDeclarationCheckInput, schema: typeof d
         } else if (location.kind !== 'theorem') return submissionFail('requires_theorem');
         const declarationHash = mathDigest(location.declarationType);
         const declarationDigest = declarationIdentity(declaration, declarationHash);
-        const original = problem.targets.some(target => target.proofPath === declaration.file && target.theoremName === declaration.name);
+        const name = leanNameWithoutRoot(declaration.name);
+        const original = problem.targets.find(target => target.proofPath === declaration.file && leanNameWithoutRoot(target.theoremName) === name);
         if (definition && original) return submissionFail('definition_must_be_auxiliary');
         // A transient projection request reuses source isolation, not cooperation state or scheduling.
         const checkHelperInDraft = input.inferredExpectedTypes?.has(declaration.file + '\0' + declaration.name) === true;
         const type = checkHelperInDraft ? undefined : declaration.type;
         const task: CooperativeTask = { id: `declaration-${declarationDigest}`, kind: original ? 'goal' : 'lemma',
           ...(definition && { declaration: 'definition' }), objective: declaration.description || `Check ${declaration.name}`, proofPath: declaration.file,
-          theoremName: declaration.name, type, dependsOn: [], revision: 0 };
+          theoremName: original?.theoremName ?? name, type, dependsOn: [], revision: 0 };
         return { declaration, declarationHash, declarationDigest, task, checkHelperInDraft };
       });
       const { checkHelperInDraft, task } = prepared[0]!;
@@ -357,7 +360,7 @@ async function checkArtifacts(input: TeamDeclarationCheckInput, schema: typeof d
         prepared.map(({ declaration, declarationDigest }) => ({ proofPath: declaration.file, theoremName: declaration.name,
           digest: declarationDigest, missingError: 'math_declaration_artifact_declaration_missing' })),
         { env: environment.env, signal, timeoutMs: input.timeoutMs ?? Infinity,
-          ...(batched ? { expectedDeclarationTypes: Object.fromEntries(prepared.map(({ task }) => [task.theoremName!, task.type!])) }
+          ...(batched ? { expectedDeclarationTypes: Object.fromEntries(prepared.map(({ declaration, task }) => [declaration.name, task.type!])) }
             : { expectedDeclarationType: task.type }),
           prepareLocalDependencies: checkHelperInDraft || problem.kind === 'lean-eval',
           ...(checkHelperInDraft ? { checkDeclarationsInDraft: true } : {}),

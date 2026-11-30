@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { inspectScopedLeanDeclarations } from '../math/leanSource';
-import { isSimpleLeanName, maskLeanComments } from '../math/leanSyntax';
+import { isSimpleLeanName, maskLeanComments, MAX_LEAN_EXPECTED_TYPE_BYTES } from '../math/leanSyntax';
 import { mathDigest } from '../math/mathRuntimeIo';
 import { importAgentTeamCommit } from './agentTeamWorkspace';
 import { applyTaskChanges, createTaskSourceProjector, taskChanges, type DeclarationChange } from './cooperativeProof';
@@ -19,7 +19,8 @@ const leanName = z.string().min(1).max(1000).refine(isSimpleLeanName);
 const leanFile = z.string().refine(value => value.endsWith('.lean') && allowedKnowledgeFile(value));
 const commitHash = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
 export const helperNominationsSchema = z.array(z.object({
-  file: leanFile, name: leanName, type: z.string().trim().min(1).max(12_000).optional(),
+  file: leanFile, name: leanName, type: z.string().trim().min(1)
+    .refine(value => Buffer.byteLength(value) <= MAX_LEAN_EXPECTED_TYPE_BYTES).optional(),
   kind: z.literal('definition').optional(),
 }).strict()).min(1).max(32);
 export type HelperNomination = z.infer<typeof helperNominationsSchema>[number];
@@ -230,11 +231,15 @@ export async function landVerifiedHelpers(input: VerifiedHelpersInput): Promise<
       if (!verification.passed) return reject('kernel_rejected', verification.verification.status);
     }
     current();
-    const declarations = selection.added.map(declaration => ({
-      ...declaration, type: checked.get(id(declaration.file, declaration.name))!,
-    }));
+    const declarations = selection.added.map(declaration => {
+      const type = checked.get(id(declaration.file, declaration.name))!;
+      if (Buffer.byteLength(type) <= MAX_LEAN_EXPECTED_TYPE_BYTES) return { ...declaration, type };
+      // The printed signature adds the declaration name and layout to the checked type.
+      if (declaration.type !== undefined) return { ...declaration, type: declaration.type };
+      return reject('type_export_too_large', `${declaration.name}: nominate an equivalent type of at most ${MAX_LEAN_EXPECTED_TYPE_BYTES} UTF-8 bytes.`);
+    });
     const helpers = declarations.map(({ file, name, type, kind }) => landedHelperSchema.parse({
-      file, qualifiedName: name, type: type.replace(/\s+/gu, ' ').slice(0, 1000), commit, ...(kind ? { kind } : {}),
+      file, qualifiedName: name, type: type.slice(0, 1000), commit, ...(kind ? { kind } : {}),
     }));
     return { commit, helpers, declarations, changes: selection.changes, imports: selection.imports };
   });

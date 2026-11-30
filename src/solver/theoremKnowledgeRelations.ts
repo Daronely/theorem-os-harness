@@ -1,3 +1,4 @@
+import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { TheoremKnowledgeBase, TheoremKnowledgeEntry } from './theoremKnowledge';
 
 export type KnowledgeRelation = Readonly<{
@@ -16,7 +17,7 @@ export function createKnowledgeRelationIndex(base: RelationBase) {
   const endpoints = new Map<string, TheoremKnowledgeEntry[]>();
   const incoming = new Map<string, { entry: TheoremKnowledgeEntry; kind: 'statement' | 'proof' }[]>();
   const key = (item: TheoremKnowledgeEntry, file = item.file, name = item.name) =>
-    JSON.stringify([item.contextDigest, item.environmentDigest, file, name]);
+    JSON.stringify([item.contextDigest, item.environmentDigest, file, leanNameWithoutRoot(name)]);
   const knownEnvironment = (item: TheoremKnowledgeEntry) => Boolean(item.environmentDigest?.trim());
   let indexTruncated = false;
   for (const entry of base.entries) {

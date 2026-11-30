@@ -9,6 +9,7 @@ export const writerProcessSchema = z.object({ schema: z.literal('theorem-os.harn
   pid: z.number().int().positive(), startTime: z.string(), bootId: z.string(), pidNamespace: z.string() }).strict();
 const declaration = z.object({ file: z.string(), name: z.string(), type: z.string(), kind: z.literal('definition').optional(),
   description: z.string().optional(), premises: z.array(z.string()).optional() }).strict();
+const adoptionDependency = z.object({ file: z.string().min(1), name: z.string().min(1) }).strict();
 const nativeRuntimeConfiguration = z.object({ source: z.literal('thread-start-overrides'),
   overrides: z.object({ includeSkillInstructions: z.literal(false), deferMailboxPreemption: z.literal(true).optional(),
     rootAgentUsageHintText: z.literal('').optional(), subagentUsageHintText: z.literal('').optional(),
@@ -132,6 +133,7 @@ export const agentTeamStateSchema = z.object({ schema: z.literal('theorem-os.age
     summary: z.string().max(200).optional() }).strict()),
   adoptions: z.array(z.object({ id: z.string(), deliveryId: z.string(), targetId: z.string(),
     status: z.enum(['queued', 'integrating', 'completed', 'failed']), expectedCommit: z.string().optional(),
+    missingDependencies: z.array(adoptionDependency).min(1).optional(),
     commit: z.string().optional(), receiptId: z.string().regex(/^[a-f0-9]{64}$/u).optional(), error: z.string().optional() }).strict()),
   operations: z.array(z.object({ key: z.string(), digest: z.string(), result: z.unknown() }).strict()),
 }).strict();
@@ -142,3 +144,4 @@ export type AgentTeamWorker = Stored['workers'][number] & SolverWorkerState & {
 };
 export type AgentTeamState = Omit<Stored, 'workers'> & { workers: AgentTeamWorker[] };
 export type AgentTeamTask = Stored['workers'][number]['tasks'][number];
+export type AgentTeamAdoptionDependency = z.infer<typeof adoptionDependency>;

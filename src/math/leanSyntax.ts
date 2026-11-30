@@ -2,12 +2,15 @@
 export const isSimpleLeanName = (value: unknown): value is string => typeof value === 'string' &&
   /^[\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*$/u.test(value);
 
+/** `_root_.` qualifies a Lean reference; it is not part of the constant's name. */
+export const leanNameWithoutRoot = (name: string): string => name.replace(/^_root_\./u, '');
+
 /** Recognize a single pasted declaration reference, without interpreting Lean expressions. */
 export function leanLookupReference(query: string) {
   const reference = query.trim().replace(/^#check\s+/u, '').replace(/^@/u, '');
   if (!isSimpleLeanName(reference)) return undefined;
   const rooted = reference.startsWith('_root_.');
-  return { name: rooted ? reference.slice(7) : reference, rooted };
+  return { name: leanNameWithoutRoot(reference), rooted };
 }
 
 /** Ordinary qualified names explicitly written in prose; preserve first mention and normalize root prefixes. */
@@ -19,6 +22,46 @@ export function qualifiedLeanReferences(text: string): string[] {
 /** Mask comments and string literals while preserving line boundaries and source offsets. */
 export function maskLeanCommentsAndStrings(source: string, onDocComment?: (start: number, end: number) => void): string {
   return maskLeanText(source, true, onDocComment);
+}
+
+export const MAX_LEAN_EXPECTED_TYPE_BYTES = 24_000;
+
+/** Convert a pasted declaration signature to a type term. Lean still checks the type and universe parameters. */
+export function parseLeanDeclarationType(type: string, declarationNames: readonly string[]): { type: string; universes?: string[] } {
+  const masked = maskLeanCommentsAndStrings(type);
+  const first = masked.search(/\S/u);
+  if (first < 0) return { type };
+  const nameStart = masked.startsWith('_root_.', first) ? first + '_root_.'.length : first;
+  const name = declarationNames.map(leanNameWithoutRoot).find(candidate => {
+    const end = nameStart + candidate.length;
+    return masked.startsWith(candidate, nameStart) &&
+      (masked.startsWith('.{', end) || /[\s:([{⦃]/u.test(masked[end] ?? ''));
+  });
+  let start = name ? nameStart + name.length : first;
+  let universes: string[] | undefined;
+  if (name && masked.startsWith('.{', start)) {
+    const end = masked.indexOf('}', start + 2);
+    if (end < 0) return { type };
+    universes = masked.slice(start + 2, end).trim().split(/\s*,\s*/u);
+    if (!universes.every(universe => isSimpleLeanName(universe) && !universe.includes('.'))) return { type };
+    start = end + 1;
+  }
+  const pairs: Readonly<Record<string, string>> = { '(': ')', '[': ']', '{': '}', '⦃': '⦄', '⟨': '⟩' };
+  const closing: string[] = [];
+  for (let position = start; position < masked.length; position++) {
+    const character = masked[position]!;
+    if (!closing.length && character === ':' && masked[position + 1] !== '=') {
+      // Removing binder comments prevents a trailing line comment from swallowing the inserted comma.
+      const binders = maskLeanComments(type.slice(start, position)).trim();
+      const conclusion = type.slice(position + 1).trim();
+      if (!conclusion) return { type };
+      return { type: binders ? `∀ ${binders}, ${conclusion}` : conclusion, ...(universes && { universes }) };
+    }
+    if (character === closing.at(-1)) closing.pop();
+    else if (Object.hasOwn(pairs, character) && (closing.length || character !== '⟨')) closing.push(pairs[character]!);
+    else if (!closing.length && !/\s/u.test(character)) return { type };
+  }
+  return { type };
 }
 
 /** Ordinary source scopes are lookup hints; Lean remains the authority on elaborated names.

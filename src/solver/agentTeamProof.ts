@@ -3,18 +3,19 @@ import path from 'node:path';
 import { z } from 'zod';
 import { canonicalMathJson, mathDigest, readMathText, writeMathTextDurable } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
-import { leanDeclarationKeys } from '../math/leanSource';
+import { inspectScopedLeanDeclarations, leanDeclarationKeys } from '../math/leanSource';
+import { leanNameWithoutRoot, maskLeanCommentsAndStrings } from '../math/leanSyntax';
 import { bindLeanPackages } from '../math/leanDiagnostics';
 import { formalVerificationToolIdentity } from '../math/verifier';
 import { hasDeterministicLeanFailure, proofReuseEnvironment } from './proofReuse';
-import { applyTaskChanges, ownedSourceDigest, taskChanges, type DeclarationChange } from './cooperativeProof';
+import { applyTaskChanges, ownedSourceDigest, taskChanges, TaskIntegrationMissingDeclarationError, type DeclarationChange } from './cooperativeProof';
 import { checkTeamDeclarationArtifacts, DeclarationArtifactCheckError, DeclarationSubmissionError, teamDeclarationListSchema, validateDeclarationArtifact,
   type DeclarationArtifact, type DeclarationArtifactIdentity, type DeclarationSubmission } from './declarationArtifacts';
 import { assertSolverSources, committedSource, commitSolverSources, git, solverProofImports, withSolverWorktree } from './problem';
 import { locateKnowledgeDeclaration } from './theoremKnowledge';
 import { solverSourceDigest } from './modules/evidence';
 import { archiveAgentTeamCommits, importAgentTeamCommit } from './agentTeamWorkspace';
-import { teamExposureKind, teamSpawnHistory } from './agentTeamState';
+import { teamExposureKind, teamSpawnHistory, type AgentTeamAdoptionDependency } from './agentTeamState';
 
 type Identity = { runId: string; problemReceiptDigest: string; environmentDigest: string };
 export type AgentTeamProofProvenance = z.infer<typeof provenanceSchema>;
@@ -40,6 +41,11 @@ export type TeamFailureCache = Map<string, { commit: string; agentId: string; er
 export class ReusedTeamCheckFailure extends DeclarationArtifactCheckError {
   constructor(readonly previous: { commit: string; agentId: string }, error: DeclarationArtifactCheckError) {
     super(error.declaration, error.verification);
+  }
+}
+export class MissingAdoptionDependencyError extends DeclarationSubmissionError {
+  constructor(message: string, readonly missing: AgentTeamAdoptionDependency[], cause: Error) {
+    super(message, { cause });
   }
 }
 type IntegrationInput = CheckInput & { delivery: AgentTeamProofDelivery; worktree: string; expectedCommit: string };
@@ -197,6 +203,65 @@ function readDeliverySources(worktree: string, projectRelative: string) {
     }
     return source;
   };
+}
+
+function missingAdoptionDependency(error: unknown, delivery: AgentTeamProofDelivery,
+  problem: DeclarationArtifactIdentity['problem'], readProducer: ReturnType<typeof readDeliverySources>,
+  readRecipient: ReturnType<typeof readDeliverySources>, commit: string): MissingAdoptionDependencyError | undefined {
+  if (!(error instanceof DeclarationArtifactCheckError) || !hasDeterministicLeanFailure(error.verification)) return;
+  const unknown = [...error.message.matchAll(/Unknown (?:identifier|constant) `([^`\n]+)`|The identifier `([^`\n]+)` is unknown/giu)]
+    .map(match => match[1] ?? match[2]!);
+  if (!unknown.length) return;
+  const references = delivery.artifacts.find(item => item.declaration.name === error.declaration.name &&
+    item.declaration.file === error.declaration.file)?.references;
+  const owned = problem.ownedFiles.filter(file => file.endsWith('.lean'));
+  const namesAt = (readSource: ReturnType<typeof readDeliverySources>, revision: string) => {
+    const namesByFile = new Map<string, Set<string>>();
+    return (file: string) => {
+      let names = namesByFile.get(file);
+      if (!names) {
+        names = new Set(inspectScopedLeanDeclarations(readSource(revision, file)).map(item => item.qualifiedName));
+        namesByFile.set(file, names);
+      }
+      return names;
+    };
+  };
+  const producerNamesIn = namesAt(readProducer, delivery.commit), recipientNamesIn = namesAt(readRecipient, commit);
+  // Lean may report a name relative to the current namespace, including a qualified suffix.
+  const matchesName = (reported: string, name: string) => reported.startsWith('_root_.')
+    ? leanNameWithoutRoot(reported) === name : reported === name || name.endsWith('.' + reported);
+  const candidates = new Map<string, AgentTeamAdoptionDependency>();
+  const unmatched: string[] = [];
+  const inputs = references ? [...references.statement, ...references.proof].filter(({ file }) => owned.includes(file)) : [];
+  for (const reported of new Set(unknown)) {
+    // Lean references include generated constants. Only declarations spelled out in
+    // the producer can be supplied by a checked delivery.
+    const named = inputs.filter(({ file, name }) => matchesName(reported, name) && producerNamesIn(file).has(name) &&
+      !recipientNamesIn(file).has(name));
+    if (!named.length) unmatched.push(reported);
+    for (const entry of named) candidates.set(entry.file + '\0' + entry.name, entry);
+  }
+  if (unmatched.length) {
+    // Tactics can use names that disappear from the elaborated proof, such as an unused
+    // simp argument. Require the reported token in the checked source and a unique missing match.
+    const source = readProducer(delivery.commit, error.declaration.file);
+    const { bodyOffset, endOffset } = locateKnowledgeDeclaration(source, error.declaration.name);
+    const words = new Set(maskLeanCommentsAndStrings(source.slice(bodyOffset, endOffset))
+      .match(/[\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*/gu) ?? []);
+    for (const reported of unmatched) {
+      if (!words.has(reported)) continue;
+      const named = owned.flatMap(file => [...producerNamesIn(file)]
+        .filter(name => matchesName(reported, name) && !recipientNamesIn(file).has(name)).map(name => ({ file, name })));
+      const [entry] = named;
+      if (entry && named.length === 1) candidates.set(entry.file + '\0' + entry.name, entry);
+    }
+  }
+  const missing = [...candidates.values()];
+  if (missing.length) {
+    return new MissingAdoptionDependencyError(
+      `The recipient is missing ${missing.map(({ file, name }) => `${name} (${file})`).join(', ')}. ` +
+      'Adopt the checked delivery for the missing declarations into this workspace, then retry.\n' + error.message, missing, error);
+  }
 }
 
 /** Every changed declaration must be named and independently checked; metadata never widens source ownership. */
@@ -388,11 +453,25 @@ export async function integrateAgentTeamProofDelivery(input: IntegrationInput): 
     return withSolverWorktree(input.worktree, input.expectedCommit, async checkout => {
       const packages = path.join(input.worktree, problem.projectRelative, '.lake', 'packages');
       if (fs.existsSync(packages)) bindLeanPackages(path.join(checkout, problem.projectRelative), packages);
-      applyTaskChanges(problem, checkout, patch.changes, patch.imports);
+      try { applyTaskChanges(problem, checkout, patch.changes, patch.imports); }
+      catch (error) {
+        if (!(error instanceof TaskIntegrationMissingDeclarationError)) throw error;
+        const { name, file } = error.declaration;
+        const seed = readSource(delivery.seedCommit, file), keys = leanDeclarationKeys(seed);
+        const declaration = inspectScopedLeanDeclarations(seed).find(item => keys.get(item.startOffset) === name);
+        if (error.role === 'anchor' && !declaration) throw error;
+        const required = error.role === 'anchor' ? `the declaration anchor ${name}` : name;
+        throw new MissingAdoptionDependencyError(`${error.message}\nThis patch requires ${required} (${file}) at the delivery's seed revision ${delivery.seedCommit}. ` +
+          'Adopt a checked delivery containing that previous declaration, then retry.',
+          declaration ? [{ file, name: declaration.qualifiedName }] : [], error);
+      }
       const commit = commitSolverSources(problem, checkout), checkoutStable = frozenSource(input, checkout, commit);
       const assertAdoptionSources = () => { stable(); checkoutStable(); };
       const artifacts = await checkTeamDeclarationArtifacts({ ...input, worktree: checkout, commit,
-        declarations: delivery.declarations, inferredExpectedTypes: new Set(delivery.inferredHelperTypes), assertFrozenSource: assertAdoptionSources });
+        declarations: delivery.declarations, inferredExpectedTypes: new Set(delivery.inferredHelperTypes), assertFrozenSource: assertAdoptionSources })
+        .catch(error => {
+          throw missingAdoptionDependency(error, delivery, problem, readSource, readDeliverySources(checkout, problem.projectRelative), commit) ?? error;
+        });
       assertAdoptionSources();
       const record: AgentTeamProofAdoption = { schema: 'theorem-os.agent-team-proof-adoption.v1', id: '',
         ...identityOf(input.state), deliveryId: delivery.id, beforeCommit: input.expectedCommit, commit,

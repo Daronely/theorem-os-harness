@@ -8,10 +8,12 @@ import { NativeAgentControlInputError } from '../runtime/nativeAgentControl';
 import { planApprovalStatus, publishNativeApprovalPlan } from './planApproval';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
 import { bindLeanPackages } from '../math/leanDiagnostics';
+import { inspectScopedLeanDeclarations } from '../math/leanSource';
+import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { SolverRunState } from './archive';
 import type { WorkerAccess } from './research';
 import type { SolverModules } from './modules';
-import { git, commitSolverSources, solverSourceConstraints, SolverSourceError, withSolverWorktree } from './problem';
+import { git, committedSource, commitSolverSources, solverSourceConstraints, SolverSourceError, withSolverWorktree } from './problem';
 import { solverSourceFeedback } from './feedback';
 import { prepareResearchSkill } from './researchSkill';
 import { buildSkillResearchContext, teamTurnTiming } from './skillResearchContext';
@@ -23,10 +25,10 @@ import { prepareTacticBatteryFailureCacheRoot } from './tacticBatteryFailureCach
 import { ResearchUsage } from './researchUsage';
 import { aggregateUsage, buildTokenBudget, initializeUsageAccounting, modelDispatchAllowed } from './usageBudget';
 import { agentTeamStateSchema,
-  type AgentTeamState, type AgentTeamWorker, type AgentTeamTask } from './agentTeamState';
+  type AgentTeamAdoptionDependency, type AgentTeamState, type AgentTeamWorker, type AgentTeamTask } from './agentTeamState';
 import { AgentTeamOperations } from './agentTeamOperations';
 import { checkAgentTeamProofDelivery, integrateAgentTeamProofDelivery, readAgentTeamProofDelivery,
-  ReusedTeamCheckFailure, type TeamFailureCache } from './agentTeamProof';
+  MissingAdoptionDependencyError, ReusedTeamCheckFailure, type TeamFailureCache } from './agentTeamProof';
 import { ownedSourceDigest } from './cooperativeProof';
 import { saveAgentTeamResearchArtifact, inspectAgentTeamResearchArtifact } from './agentTeamResearch';
 import { agentTeamRouteSummary, agentTeamTaskHistory } from './agentTeamViews';
@@ -155,6 +157,10 @@ export class AgentResearchTeam {
   nativeAgentControlOptions(actor = 'lead') { return this.nativeControl.options(actor); }
   get reviewPlan() { return Boolean(this.input.state.planApproval); }
   get mayStartProofWork() { return !this.reviewPlan || planApprovalStatus(this.input.state) === 'approved'; }
+  get leadSourceRecoveryPending() {
+    const { pendingResearchFreeze, pendingDeclarationCheck, pendingProofCheck } = this.input.state;
+    return Boolean(pendingResearchFreeze || pendingDeclarationCheck || pendingProofCheck);
+  }
 
   private assertNativePlanApproved() {
     if (!this.mayStartProofWork)
@@ -499,9 +505,8 @@ export class AgentResearchTeam {
   private pendingIntegration(worker: AgentTeamWorker) {
     if (worker.pendingDelivery || worker.tasks.some(task => task.helperSubmission)) return true;
     if (this.archive.adoptions.some(item => item.targetId === worker.id && ['queued', 'integrating'].includes(item.status))) return true;
-    return this.archive.deliveries.some(delivery => delivery.kind === 'helpers' &&
-      !this.archive.adoptions.some(adoption => adoption.deliveryId === delivery.id && adoption.targetId === worker.id)) &&
-      !solverSourceFeedback(this.input.state.problem, worker.worktree);
+    const helpers = this.helperAdoptions(worker.id, worker.worktree);
+    return helpers.canReadDraft() && (helpers.untried.length > 0 || helpers.readyInDraft().length > 0);
   }
 
   /** Native input is the instruction source; retain it for isolated-workspace resume. */
@@ -711,7 +716,6 @@ export class AgentResearchTeam {
     if (!exposures.some(item => item.deliveryId === reference.id && item.kind === kind)) {
       exposures.push({ deliveryId: reference.id, agentId: reference.agentId, taskId: reference.taskId,
         commit, kind, at: new Date().toISOString() });
-      this.input.save();
     }
   }
 
@@ -1085,13 +1089,16 @@ export class AgentResearchTeam {
 
   private deliveryDeclarations(worker: AgentTeamWorker, task: AgentTeamTask) {
     const declarations = new Map<string, NonNullable<AgentTeamTask['declarations']>[number]>();
+    const record = (declaration: NonNullable<AgentTeamTask['declarations']>[number]) => {
+      declarations.set(declaration.file + '\0' + leanNameWithoutRoot(declaration.name), declaration);
+    };
     for (const id of worker.pendingPeerDeliveries ?? []) {
       const reference = this.archive.deliveries.find(delivery => delivery.id === id);
       if (!reference) throw new Error('math_team_delivery_unknown');
       const peer = readAgentTeamProofDelivery(reference.path, this.input.state);
-      for (const declaration of peer.declarations) declarations.set(declaration.file + '\0' + declaration.name, declaration);
+      for (const declaration of peer.declarations) record(declaration);
     }
-    for (const declaration of task.declarations ?? []) declarations.set(declaration.file + '\0' + declaration.name, declaration);
+    for (const declaration of task.declarations ?? []) record(declaration);
     return [...declarations.values()];
   }
 
@@ -1185,11 +1192,14 @@ export class AgentResearchTeam {
     const signal = local ? AbortSignal.any([this.input.signal, local]) : this.input.signal;
     worker.activity = 'checking'; worker.phase = 'checking'; this.input.save();
     try {
-      const explicit = new Set(task.declarations?.map(({ file, name }) => file + '\0' + name));
-      const inferredHelperTypes = (worker.pendingPeerDeliveries ?? []).flatMap(id => {
+      const evidenceKey = ({ file, name }: { file: string; name: string }) => file + '\0' + name;
+      const explicit = new Set(task.declarations?.map(evidenceKey));
+      const inheritedTypes = new Set((worker.pendingPeerDeliveries ?? []).flatMap(id => {
         const reference = this.archive.deliveries.find(delivery => delivery.id === id);
         return reference?.kind === 'helpers' ? readAgentTeamProofDelivery(reference.path, this.input.state).inferredHelperTypes ?? [] : [];
-      }).filter(key => !explicit.has(key));
+      }));
+      // A submission can replace the inherited spelling (for example, with `_root_.`).
+      const inferredHelperTypes = pending.declarations.map(evidenceKey).filter(key => inheritedTypes.has(key) && !explicit.has(key));
       const commit = commitSolverSources(this.input.state.problem, worker.worktree);
       const digest = solverSourceDigest(this.input.state.problem, worker.worktree);
       if (pending.commit && (pending.commit !== commit || pending.sourceDigest !== digest)) throw new Error('math_team_delivery_source_changed');
@@ -1238,6 +1248,38 @@ export class AgentResearchTeam {
     worker.phase = 'prepared'; this.input.save();
   }
 
+  private helperAdoptions(targetId: string, worktree: string) {
+    const { problem } = this.input.state;
+    const deliveries = this.archive.deliveries.filter(delivery => delivery.kind === 'helpers');
+    const helperOrder = new Map(deliveries.map((delivery, index) => [delivery.id, index]));
+    const latest = new Map(this.archive.adoptions.filter(item => item.targetId === targetId)
+      .map(item => [item.deliveryId, item]));
+    const untried = deliveries.filter(delivery => !latest.has(delivery.id));
+    const failedHelper = (item: AgentTeamState['adoptions'][number]) =>
+      item.status === 'failed' && helperOrder.has(item.deliveryId) && Boolean(item.missingDependencies?.length);
+    const blocked = [...latest.values()].filter(failedHelper);
+    const sourceNames = new Map<string, Set<string>>();
+    const namesAt = (file: string, commit?: string) => {
+      const key = (commit ?? '') + '\0' + file;
+      let names = sourceNames.get(key);
+      if (!names) {
+        const relative = path.join(problem.projectRelative, file);
+        const source = commit ? committedSource(worktree, commit, relative) : fs.readFileSync(path.join(worktree, relative), 'utf8');
+        names = new Set(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName));
+        sourceNames.set(key, names);
+      }
+      return names;
+    };
+    const newlyAvailable = (before: string, after?: string) => ({ file, name }: AgentTeamAdoptionDependency) =>
+      problem.ownedFiles.includes(file) && file.endsWith('.lean') &&
+      namesAt(file, after).has(name) && !namesAt(file, before).has(name);
+    const hasDraftCandidates = untried.length > 0 || blocked.length > 0;
+    const canReadDraft = () => hasDraftCandidates && !solverSourceFeedback(problem, worktree);
+    const readyInDraft = () => blocked.filter(item =>
+      item.expectedCommit && item.missingDependencies?.some(newlyAvailable(item.expectedCommit)));
+    return { helperOrder, latest, untried, failedHelper, newlyAvailable, hasDraftCandidates, canReadDraft, readyInDraft };
+  }
+
   /** Called only after the receiving writer has stopped; no running writer is overwritten. */
   async flushAdoptions(targetId = 'lead') {
     const { state } = this.input;
@@ -1246,26 +1288,56 @@ export class AgentResearchTeam {
     if (this.live.get(targetId)?.session || target?.writerStopUnconfirmed || targetId === 'lead' && (this.leadSession || state.writerStopUnconfirmed))
       throw new Error('math_team_target_writing');
     const worktree = target?.worktree ?? state.worktree;
-    const helpers = target?.status === 'stopped' ? [] : this.archive.deliveries.filter(delivery => delivery.kind === 'helpers' &&
-      !this.archive.adoptions.some(adoption => adoption.deliveryId === delivery.id && adoption.targetId === targetId));
-    const queued = this.archive.adoptions.filter(item => item.targetId === targetId && ['queued', 'integrating'].includes(item.status));
-    if (!helpers.length && !queued.length) return;
+    // A check already bound to Lead's source must finish before an adoption can advance it.
+    if (!target && (state.pendingProofCheck || state.pendingDeclarationCheck)) return;
+    // Multiple adoptions in one flush can leave a previous freeze and an in-flight intent.
+    // Recover that intent before freezing the source again.
+    const recoveringLead = !target && this.leadSourceRecoveryPending;
+    const helpers = this.helperAdoptions(targetId, worktree);
+    const { helperOrder, latest, untried, failedHelper, newlyAvailable, readyInDraft } = helpers;
+    const queued = this.archive.adoptions.filter(item => item.targetId === targetId &&
+      (item.status === 'integrating' || !recoveringLead && item.status === 'queued'));
+    const inspectDraft = !recoveringLead && target?.status !== 'stopped' && helpers.hasDraftCandidates;
+    if (!queued.length && !inspectDraft) return;
+    // A restored idle member needs its pinned project metadata before source validation.
     const access = target ? this.workspaces.get(targetId)?.access ?? await this.prepare(target) : this.input.leadAccess;
-    if (helpers.length && !solverSourceFeedback(state.problem, worktree)) {
-      for (const delivery of helpers) {
-        const adoption = { id: crypto.randomUUID(), deliveryId: delivery.id, targetId, status: 'queued' as const };
-        this.archive.adoptions.push(adoption);
-        queued.push(adoption);
-      }
-      this.input.save();
+    const queueHelper = (deliveryId: string) => {
+      const retry = { id: crypto.randomUUID(), deliveryId, targetId, status: 'queued' as const };
+      this.archive.adoptions.push(retry); latest.set(deliveryId, retry);
+      return retry;
+    };
+    // A stopped writer can supply a prerequisite in its own saved draft.
+    if (inspectDraft && helpers.canReadDraft()) {
+      const queuedBefore = queued.length;
+      for (const failed of readyInDraft()) queued.push(queueHelper(failed.deliveryId));
+      for (const delivery of untried) queued.push(queueHelper(delivery.id));
+      if (queued.length > queuedBefore) this.input.save();
     }
-    for (const adoption of queued) {
+    if (!queued.length) return;
+    // Resume a saved transition before moving HEAD. Install shared helpers in
+    // publication order before processing deliveries that may depend on them.
+    const pending = queued.filter(item => item.status === 'queued');
+    const ordered = [
+      ...queued.filter(item => item.status === 'integrating'),
+      ...pending.filter(item => helperOrder.has(item.deliveryId))
+        .sort((a, b) => helperOrder.get(a.deliveryId)! - helperOrder.get(b.deliveryId)!),
+      ...pending.filter(item => !helperOrder.has(item.deliveryId)),
+    ];
+    const deferred = new Map<typeof ordered[number], string>();
+    const readyAfterTransfer = (before: string, after: string) => {
+      if (before === after || target?.status === 'stopped') return [];
+      return [...latest.values()].filter(failed =>
+        (deferred.has(failed) || failedHelper(failed)) &&
+        failed.missingDependencies?.some(newlyAvailable(before, after)));
+    };
+    for (const [index, adoption] of ordered.entries()) {
       const reference = this.archive.deliveries.find(item => item.id === adoption.deliveryId)!;
       const delivery = readAgentTeamProofDelivery(reference.path, state);
       adoption.expectedCommit ??= commitSolverSources(state.problem, worktree);
       adoption.status = 'integrating';
       if (target) target.activity = 'integrating';
       this.input.save();
+      let event: { to: string; kind: 'adopted' | 'failed'; text: string } | undefined;
       try {
         const result = await this.input.exclusiveCheck(() => integrateAgentTeamProofDelivery({ state, delivery, worktree,
           expectedCommit: adoption.expectedCommit!, env: access.environment,
@@ -1274,24 +1346,35 @@ export class AgentResearchTeam {
             if (this.live.get(targetId)?.session || target?.writerStopUnconfirmed || targetId === 'lead' && (this.leadSession || state.writerStopUnconfirmed))
               throw new Error('math_team_target_writing');
           } }));
-        adoption.status = 'completed'; adoption.commit = result.commit; adoption.receiptId = result.id; adoption.error = undefined;
-        this.recordExposure(targetId, reference, delivery.commit, 'adopted');
-        if (targetId === 'lead') {
+        const ready = readyAfterTransfer(result.beforeCommit, result.commit);
+        if (!target) {
           state.check = undefined;
           // Save the next acceptance step with adoption completion, so restart needs no extra model turn.
-          if (reference.kind !== 'helpers' || state.pendingResearchFreeze)
+          if (reference.kind !== 'helpers' || result.commit !== adoption.expectedCommit || state.pendingResearchFreeze)
             state.pendingResearchFreeze = { commit: result.commit, sourceDigest: result.sourceDigest,
               problemReceiptDigest: state.problem.receiptDigest, environmentDigest: state.environmentDigest };
         } else {
           // An adopted peer is part of the next transfer until the member's own draft
           // has been delivered. Retain the old ancestor instead of losing that draft.
-          if (target!.pendingSourceBase && ownedSourceDigest(state.problem, worktree, target!.pendingSourceBase) !==
+          if (target.pendingSourceBase && ownedSourceDigest(state.problem, worktree, target.pendingSourceBase) !==
               ownedSourceDigest(state.problem, worktree, adoption.expectedCommit!)) {
-            const peers = target!.pendingPeerDeliveries ??= [];
+            const peers = target.pendingPeerDeliveries ??= [];
             if (!peers.includes(delivery.id)) peers.push(delivery.id);
-          } else { target!.pendingSourceBase = undefined; target!.pendingPeerDeliveries = undefined; }
+          } else { target.pendingSourceBase = undefined; target.pendingPeerDeliveries = undefined; }
         }
-        this.event(null, targetId, 'adopted', 'Checked declarations integrated at ' + result.commit, { deliveryId: adoption.deliveryId });
+        adoption.status = 'completed'; adoption.commit = result.commit; adoption.receiptId = result.id; adoption.error = undefined;
+        adoption.missingDependencies = undefined;
+        this.recordExposure(targetId, reference, delivery.commit, 'adopted');
+        // Queue newly enabled retries in the same save as the prerequisite's completion.
+        for (const failed of ready) {
+          if (deferred.delete(failed)) {
+            ordered.push(failed);
+          } else {
+            const retry = queueHelper(failed.deliveryId);
+            if (!recoveringLead) ordered.push(retry);
+          }
+        }
+        event = { to: targetId, kind: 'adopted', text: 'Checked declarations integrated at ' + result.commit };
       } catch (error) {
         adoption.error = error instanceof Error ? error.message : 'math_team_adoption_failed';
         if (!correctableProofFailure(error) && !/^math_task_integration_(?:conflict|missing_context|missing_declaration)$/u.test(adoption.error) &&
@@ -1299,11 +1382,24 @@ export class AgentResearchTeam {
           // Leave the same expectedCommit queued for crash-safe retry; infrastructure failures are not proof feedback.
           this.input.save(); throw error;
         }
-        adoption.status = 'failed';
-        this.event(null, 'lead', 'failed', adoption.error, { deliveryId: adoption.deliveryId });
+        adoption.missingDependencies = error instanceof MissingAdoptionDependencyError && error.missing.length ? error.missing : undefined;
+        if (adoption.missingDependencies && index + 1 < ordered.length) {
+          // This rejection precedes the durable intent. The next successful source change
+          // can supply the dependency, so release the old revision and keep the adoption queued.
+          deferred.set(adoption, adoption.expectedCommit!);
+          adoption.status = 'queued'; adoption.expectedCommit = undefined;
+        } else {
+          adoption.status = 'failed';
+          event = { to: 'lead', kind: 'failed', text: adoption.error };
+        }
       }
       if (target) target.activity = target.tasks.some(task => task.status === 'paused') ? 'paused' : 'idle';
-      this.input.save();
+      if (event) this.event(null, event.to, event.kind, event.text, { deliveryId: adoption.deliveryId });
+      else this.input.save();
+    }
+    for (const [adoption, expectedCommit] of deferred) {
+      adoption.status = 'failed'; adoption.expectedCommit = expectedCommit;
+      this.event(null, 'lead', 'failed', adoption.error!, { deliveryId: adoption.deliveryId });
     }
   }
 

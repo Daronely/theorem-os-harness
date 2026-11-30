@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { mathGitBytes } from '../math/mathGit';
+import { leanNameWithoutRoot, parseLeanDeclarationType } from '../math/leanSyntax';
 import { canonicalMathJson, mathDigest, readMathText } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath } from '../math/paths';
 import { readSolverRunState, type SolverRunState } from './archive';
@@ -65,8 +66,13 @@ function declarationCandidate(state: SolverRunState, artifact: DeclarationArtifa
   const references = artifact.references;
   if (references && [...references.statement, ...references.proof].some(reference => !Object.hasOwn(files, reference.file)))
     return error('reference_mismatch');
-  return { name: declaration.name, file: declaration.file, type: declaration.type, typeKind: 'closed-task-type',
-    kind: definition ? 'definition' : problem.targets.some(target => target.proofPath === declaration.file && target.theoremName === declaration.name) ? 'goal' : 'lemma',
+  const signature = parseLeanDeclarationType(declaration.type, [declaration.name, location.name, location.qualifiedName]);
+  const original = problem.targets.some(target => target.proofPath === declaration.file &&
+    leanNameWithoutRoot(target.theoremName) === leanNameWithoutRoot(declaration.name));
+  return { name: declaration.name, file: declaration.file,
+    type: signature.universes ? declaration.type : signature.type,
+    typeKind: signature.universes ? 'source-header' : 'closed-task-type',
+    kind: definition ? 'definition' : original ? 'goal' : 'lemma',
     description: declaration.description ?? `Independently checked declaration ${declaration.name}`,
     premises: [...(declaration.premises ?? [])],
     dependencies: { statement: references?.statement ?? [], proof: references?.proof ?? [], tasks: [],

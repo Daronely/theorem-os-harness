@@ -11,6 +11,8 @@ import { commitSolverSources, git, readSolverProblem } from '../src/solver/probl
 import { solverState } from './helpers/solver';
 import { temporaryDirectory } from './helpers/files';
 import { declarationSubmissionSchema } from '../src/solver/declarationArtifacts';
+import { AgentResearchTeam } from '../src/solver/agentTeam';
+import { directSolverModules } from '../src/solver/modules';
 import { prepareAgentTeamWorkspace } from '../src/solver/agentTeamWorkspace';
 import { buildAgentTeamContributions } from '../src/solver/agentTeamContributions';
 import { teamDeclarationForwarding } from '../src/solver/agentTeamForwarding';
@@ -320,6 +322,84 @@ describe('agent-owned declaration deliveries with real Lean', () => {
     expect(adoption.artifacts).toHaveLength(1);
     expect(adoption.artifacts[0]!.declaration.name).toBe('Team.original');
     expect(f.state.check).toBeUndefined();
+  }, 90_000);
+
+  it.each(['lead', 'member'] as const)('persists recipient bookkeeping together with completed %s adoption', async targetId => {
+    const f = fixture(), member = targetId === 'member' ? consumerWithDraft(f, 'theorem ownDraft : True := by trivial\n') : undefined;
+    const evidenceDirectory = path.join(f.directory, 'agent-team/proofs');
+    const delivery = await checkAgentTeamProofDelivery({ ...f.check, evidenceDirectory });
+    f.state.agentTeam = { schema: 'theorem-os.agent-team.v1', transport: 'native-agent-control', events: [], operations: [],
+      workers: member ? [{ id: targetId, role: 'researcher', worktree: member.worktree, seedCommit: f.problem.baseCommit,
+        pendingSourceBase: f.problem.baseCommit, status: 'idle', activity: 'idle', phase: 'prepared', cursor: 0, turns: 0, tasks: [] }] : [],
+      deliveries: [{ id: delivery.id, agentId: delivery.agentId, taskId: 'task', path: path.join(evidenceDirectory, 'deliveries', delivery.id + '.json') }],
+      adoptions: [{ id: 'adoption', deliveryId: delivery.id, targetId, status: 'queued' }] };
+    const snapshots: (typeof f.state)[] = [];
+    const access = { environment: f.common.env, retrievalRoot: f.state.worktree };
+    const team = new AgentResearchTeam({ state: f.state, root: process.cwd(), taskText: 'Check a local handoff.',
+      leadAccess: access, prepareWorker: async () => access, modules: directSolverModules,
+      executable: 'unused', profile: 'unused', signal: f.common.signal, maxAgents: 3, maxTurns: Infinity,
+      maxTurnMs: Infinity, maxTotalTokens: 0, proofTimeoutMs: f.common.timeoutMs, remainingMs: () => Infinity,
+      save: () => { snapshots.push(JSON.parse(JSON.stringify(f.state))); },
+      emit: () => {}, exclusiveCheck: fn => fn() });
+    try {
+      await team.flushAdoptions(targetId);
+      const completed = snapshots.find(s => s.agentTeam?.adoptions[0]?.status === 'completed')!;
+      const commit = completed.agentTeam!.adoptions[0]!.commit;
+      expect(commit).toBe(git(member?.worktree ?? f.state.worktree, ['rev-parse', 'HEAD']));
+      expect(completed.agentTeam!.events.at(-1)).toMatchObject({ kind: 'adopted', to: targetId, deliveryId: delivery.id });
+      if (member) expect(completed.agentTeam!.workers[0]).toMatchObject({
+        activity: 'idle', pendingSourceBase: f.problem.baseCommit, pendingPeerDeliveries: [delivery.id] });
+      else expect(completed.pendingResearchFreeze).toMatchObject({ commit, problemReceiptDigest: f.problem.receiptDigest });
+    } finally { await team.close(); }
+  }, 90_000);
+
+  it('names the missing previous declaration revision before running Lean on a patch', async () => {
+    const f = fixture(), prior = await checkAgentTeamProofDelivery(f.check);
+    const revised = peerHelper.replace('by rfl', 'by exact Eq.refl n');
+    fs.writeFileSync(f.source(f.worktree), original.replace('end Team', revised + 'end Team'));
+    const delivery = await checkAgentTeamProofDelivery({ ...f.check, seedCommit: prior.commit });
+    const target = { ...f.common, worktree: f.receipt.workspaceRoot, expectedCommit: f.problem.baseCommit };
+    const verify = vi.spyOn(evidence, 'checkProjectedDeclarations');
+    await expect(integrateAgentTeamProofDelivery({ ...target, delivery })).rejects.toMatchObject({
+      name: 'DeclarationSubmissionError', message: expect.stringContaining(
+        `reusable (Submission.lean) at the delivery's seed revision ${prior.commit}`) });
+    expect(verify).not.toHaveBeenCalled();
+    expect(git(target.worktree, ['rev-parse', 'HEAD'])).toBe(target.expectedCommit);
+    const adopted = await integrateAgentTeamProofDelivery({ ...target, delivery: prior });
+    const result = await integrateAgentTeamProofDelivery({ ...target, delivery, expectedCommit: adopted.commit });
+    expect(result.artifacts[0]!.proof.verification.status).toBe('kernel_verified');
+    expect(fs.readFileSync(f.source(target.worktree), 'utf8')).toContain(revised);
+  }, 90_000);
+
+  it.each([
+    {
+      prerequisite: 'theorem reusable (n : Nat) : n = n := by rfl\n',
+      declaration: { name: 'Team.reusable', type: '∀ n : Nat, n = n' },
+      dependent: 'theorem downstream (n : Nat) : n = n := by exact reusable n\n',
+      dependentType: '∀ n : Nat, n = n',
+    },
+    {
+      prerequisite: 'def shift (n : Nat) : Nat := n + 1\n',
+      declaration: { name: 'Team.shift', type: 'Nat → Nat', kind: 'definition' as const },
+      dependent: 'theorem downstream (n : Nat) : shift n = n + 1 := by rfl\n',
+      dependentType: '∀ n : Nat, Team.shift n = n + 1',
+    },
+  ])('identifies missing $declaration.name and checks the delivery again after it is adopted', async (example) => {
+    const f = fixture(example.prerequisite);
+    const prerequisite = await checkAgentTeamProofDelivery({ ...f.check,
+      declarations: [{ file: 'Submission.lean', ...example.declaration }] });
+    fs.writeFileSync(f.source(f.worktree), original.replace('end Team', example.prerequisite + example.dependent + 'end Team'));
+    const delivery = await checkAgentTeamProofDelivery({ ...f.check, seedCommit: prerequisite.commit,
+      declarations: [{ file: 'Submission.lean', name: 'Team.downstream', type: example.dependentType }] });
+    const target = { ...f.common, worktree: f.receipt.workspaceRoot, expectedCommit: f.problem.baseCommit };
+    await expect(integrateAgentTeamProofDelivery({ ...target, delivery })).rejects.toThrow(
+      `The recipient is missing ${example.declaration.name} (Submission.lean).`);
+    expect(git(target.worktree, ['rev-parse', 'HEAD'])).toBe(target.expectedCommit);
+    expect(fs.readFileSync(f.source(target.worktree), 'utf8')).toBe(original);
+    const adopted = await integrateAgentTeamProofDelivery({ ...target, delivery: prerequisite });
+    const result = await integrateAgentTeamProofDelivery({ ...target, delivery, expectedCommit: adopted.commit });
+    expect(result.artifacts[0]!.proof.verification.results[0]).toMatchObject({ status: 'kernel_verified', theoremName: 'Team.downstream' });
+    expect(fs.readFileSync(f.source(target.worktree), 'utf8')).toContain(example.dependent);
   }, 90_000);
 
   it('preserves a fixed unfinished consumer draft while adopting its missing peer dependency and recovering the same transition', async () => {

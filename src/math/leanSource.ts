@@ -1,4 +1,4 @@
-import { maskLeanCommentsAndStrings, leanScopeCommands, leanScopeNamespace, updateLeanScopes, type LeanScope } from './leanSyntax';
+import { leanNameWithoutRoot, maskLeanCommentsAndStrings, leanScopeCommands, leanScopeNamespace, updateLeanScopes, type LeanScope } from './leanSyntax';
 import { mathDigest } from './mathRuntimeIo';
 
 export const inspectLeanSource = (
@@ -97,8 +97,9 @@ export function repeatedLeanLocalNames(names: readonly string[]): string {
 /** The declaration a closed type query reopens; a same-named declaration in another namespace is not it. */
 export function findLeanTypeQueryDeclaration(source: string, theoremName: string) {
   const declarations = inspectScopedLeanDeclarations(source);
-  return declarations.find(declaration => declaration.qualifiedName === theoremName) ??
-    declarations.find(declaration => declaration.name === theoremName);
+  const requested = leanNameWithoutRoot(theoremName);
+  return declarations.find(declaration => declaration.qualifiedName === requested) ??
+    (requested === theoremName ? declarations.find(declaration => declaration.name === theoremName) : undefined);
 }
 
 /** Reopen a declaration's namespaces and active lookup scopes for a closed type query. */
