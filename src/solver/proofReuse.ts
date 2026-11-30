@@ -50,7 +50,8 @@ export function hasDeterministicLeanFailure(verification: MathematicsVerifierBat
   return verification.status === 'failed' && verification.results.some(result => result.status === 'failed') &&
     verification.results.every(result => {
       const output = `${result.error || ''}\n${result.stdoutPreview || ''}\n${result.stderrPreview || ''}`;
-      const sourceRejection = result.error === 'Proof source contains sorry or admit.' &&
+      const sourceRejection = (result.error === 'Proof source contains sorry or admit.' ||
+          result.error === 'Helper source contains sorry or admit.') &&
           ((Number.isSafeInteger(result.sorryCount) && result.sorryCount > 0) ||
             (Number.isSafeInteger(result.admitCount) && result.admitCount > 0)) ||
         Boolean(result.axioms?.length && result.error === `Proof source declares explicit axioms: ${result.axioms.join(', ')}.`) ||

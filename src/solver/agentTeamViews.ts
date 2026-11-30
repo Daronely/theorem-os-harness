@@ -335,11 +335,12 @@ function eventPreview(event: AgentTeamState['events'][number]) {
 }
 
 /** A truncated preview never acknowledges the unreturned message body. */
-export function agentTeamInboxPreview(team: Readonly<AgentTeamState>, actor: string, after: number) {
+export function agentTeamInboxPreview(team: Readonly<AgentTeamState>, actor: string, after: number, previewAfter = after) {
   const events: ReturnType<typeof eventPreview>[] = [];
   let through = after, truncated = false, more = false;
+  const start = Math.max(after, previewAfter);
   for (const item of team.events) {
-    if (item.to !== actor || item.sequence <= after) continue;
+    if (item.to !== actor || item.sequence <= start) continue;
     if (events.length === EVENTS) {
       more = true;
       break;
@@ -347,9 +348,9 @@ export function agentTeamInboxPreview(team: Readonly<AgentTeamState>, actor: str
     const event = eventPreview(item);
     events.push(event);
     truncated ||= Boolean(event.textTruncated);
-    if (!truncated) through = event.sequence;
+    if (start === after && !truncated) through = event.sequence;
   }
-  return { after, through, previewThrough: events.at(-1)?.sequence ?? after, events,
+  return { after, through, previewAfter: start, previewThrough: events.at(-1)?.sequence ?? start, events,
     more: more || truncated,
     continuation: 'Read addressed native messages for complete updates; use history and inspect-research for saved task results. Previews do not acknowledge their bodies.' };
 }

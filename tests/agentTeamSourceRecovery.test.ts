@@ -14,9 +14,10 @@ import { readAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
 import { LEAN_MEMORY_LIMIT_ERROR } from '../src/math/verifier';
 import { DeclarationArtifactCheckError } from '../src/solver/declarationArtifacts';
 import { directSolverModules } from '../src/solver/modules';
+import * as evidence from '../src/solver/modules/evidence';
 import { agentLibrary, LIBRARY_ACCESS_FILE, LIBRARY_REQUEST_FILE, type LibraryAccess, writeLibraryAccess } from '../src/solver/libraryAccess';
 import { writeLibraryCatalog } from '../src/solver/libraryCatalog';
-import { git, readSolverProblem } from '../src/solver/problem';
+import { git, pinSolverResearchSkill, readSolverProblem } from '../src/solver/problem';
 import { RESEARCH_TOOL_HELP_FILE } from '../src/solver/researchToolHelp';
 import { prepareResearchSkill, researchSkillIdentity } from '../src/solver/researchSkill';
 import type { SoftSliceSettings } from '../src/solver/softSlice';
@@ -307,10 +308,16 @@ describe('native team source handling', () => {
 
   it('lands standalone helpers with the producer task open and installs them in a peer with unpublished work', async () => {
     const f = fixture({ maxAgents: 3 });
+    await f.spawn('retired', 'Route: discarded\nExplore this route.');
+    const retired = f.team.archive.workers[0]!;
+    expect(await f.call({ operation: 'retire_route', routeId: 'discarded', reason: 'Close this independent route.',
+      evidenceRefs: ['RESEARCH.md'] })).toMatchObject({ releasedAgentIds: ['retired'] });
+    await idle(f.team);
+    const retiredHead = git(retired.worktree, ['rev-parse', 'HEAD']);
     await f.spawn('member', 'Prove the goal and its helper lemmas.');
-    const a = await f.session(0), producer = f.team.archive.workers[0]!;
+    const a = await f.session(1), producer = f.team.archive.workers[1]!;
     await f.spawn('peer', 'Draft another proof step.');
-    const b = await f.session(1), consumer = f.team.archive.workers[1]!;
+    const b = await f.session(2), consumer = f.team.archive.workers[2]!;
     const helperProofs = helper + 'theorem second : True := helper\n';
     const draft = 'theorem draft : True := by sorry\n';
     fs.writeFileSync(f.source(producer.worktree), original.replace('theorem goal', helperProofs + 'theorem goal'));
@@ -338,12 +345,14 @@ describe('native team source handling', () => {
     await f.team.close();
     const saved = readSolverRunState(f.stateFile), restored = f.makeTeam(saved);
     await restored.restore();
+    expect(restored.archive.adoptions.some(item => item.targetId === retired.id)).toBe(false);
+    expect(git(retired.worktree, ['rev-parse', 'HEAD'])).toBe(retiredHead);
     expect(fs.readFileSync(f.source(f.state.worktree), 'utf8')).toContain('theorem goal : True := by sorry');
     const seeded = fs.readFileSync(f.source(consumer.worktree), 'utf8');
     expect(seeded).toContain(helperProofs);
     expect(seeded).toContain(draft);
     await f.followup('peer', 'Use the landed helpers to finish both proofs.', restored);
-    const next = await f.session(2);
+    const next = await f.session(3);
     expect(next.message).toContain('landedHelpers');
     expect(next.message).toContain('Recovery.second');
     fs.writeFileSync(f.source(consumer.worktree), seeded.replaceAll('by sorry', 'by exact second'));
@@ -355,6 +364,49 @@ describe('native team source handling', () => {
     expect(readAgentTeamProofDelivery(delivery.path, saved).artifacts.map(item => item.declaration.name))
       .toEqual(['Recovery.helper', 'Recovery.second', 'Recovery.goal', 'Recovery.draft']);
     expect(saved.check).toBeUndefined();
+  }, 60_000);
+
+  it('rechecks the frozen standalone helper on restore after the verifier was unavailable', async () => {
+    const f = fixture();
+    await f.spawn('member', 'Prove the helper.');
+    const first = await f.session(0), worker = f.team.archive.workers[0]!;
+    fs.writeFileSync(f.source(worker.worktree), original.replace('theorem goal', helper + 'theorem goal'));
+    const check = evidence.checkProjectedDeclarations;
+    vi.spyOn(evidence, 'checkProjectedDeclarations').mockImplementationOnce((problem, checkout, worktree, commit, targets, options) =>
+      check(problem, checkout, worktree, commit, targets, { ...options, verifierCommandPath: path.join(f.directory, 'missing-lean') }));
+    expect(await f.call({ operation: 'submit', helpersOnly: true, declarations, summary: 'Reusable fact.' }, worker.id))
+      .toMatchObject({ ok: true });
+    first.complete(); await idle(f.team); await f.team.close();
+
+    const saved = readSolverRunState(f.stateFile), task = saved.agentTeam!.workers[0]!.tasks[0]!;
+    expect(saved.agentTeam!.deliveries).toHaveLength(0);
+    expect(saved.agentTeam!.workers[0]!.error).toBe('math_verifier_unavailable');
+    expect(task.helperSubmission).toEqual(declarations);
+    expect(task.sourceCommit).toBe(git(worker.worktree, ['rev-parse', 'HEAD']));
+    // The research entry point binds the pinned Lead skill to the reloaded problem before team recovery.
+    pinSolverResearchSkill(saved.problem, saved.worktree, readMathAgentSkill(path.join(saved.worktree, '.agents/skills/theoremos-research/SKILL.md')));
+    const restored = f.makeTeam(saved);
+    await restored.restore();
+    expect(restored.archive.deliveries).toEqual([expect.objectContaining({ kind: 'helpers', taskId: task.id })]);
+    expect(task.helperSubmission).toBeUndefined();
+    expect(restored.archive.adoptions.filter(item => item.targetId === 'lead')).toEqual([
+      expect.objectContaining({ status: 'completed' }),
+    ]);
+    expect(fs.readFileSync(f.source(saved.worktree), 'utf8')).toContain(helper);
+    expect(f.sessions).toHaveLength(1);
+  }, 60_000);
+
+  it('returns a standalone helper containing sorry to its author for correction', async () => {
+    const f = fixture();
+    await f.spawn('member', 'Prove the helper.');
+    const first = await f.session(0), worker = f.team.archive.workers[0]!;
+    fs.writeFileSync(f.source(worker.worktree), original.replace('theorem goal', helper.replace('trivial', 'sorry') + 'theorem goal'));
+    expect(await f.call({ operation: 'submit', helpersOnly: true, declarations, summary: 'Check this draft.' }, worker.id))
+      .toMatchObject({ ok: true });
+    first.complete(); await idle(f.team);
+    expect(worker.tasks[0]!.error).toContain('Helper source contains sorry or admit.');
+    expect(worker.tasks[0]!.helperSubmission).toBeUndefined();
+    expect(f.team.archive.deliveries).toHaveLength(0);
   }, 60_000);
 
   it('replays a recorded submit_helpers call from an older member thread', async () => {

@@ -561,6 +561,74 @@ describe('native AgentControl preserves the mathematical team lifecycle', () => 
     expect(f.sessions[2].message).toContain('Continue the original approach');
   });
 
+  it('releases an interrupted route for a replacement, retaining the stopped draft', async () => {
+    const f = fixture();
+    await f.spawn('analyst', 'Route: obsolete\nInvestigate the initial route.');
+    const worker = f.team.archive.workers[0], task = worker.tasks[0];
+    fs.writeFileSync(path.join(worker.worktree, 'RESEARCH.md'), 'Partial result.\n');
+    await f.native('interrupt', { caller: ROOT, target: { kind: 'id', threadId: worker.native!.threadId }, version: 'v2' });
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    expect(task.status).toBe('interrupted');
+    const commit = task.sourceCommit;
+    await f.spawn('peer');
+    await expect(f.tool({ operation: 'retire_route', routeId: 'obsolete', reason: 'Refuted by the saved probe.' }))
+      .resolves.toMatchObject({ cancelledTaskIds: [task.id], releasedAgentIds: [worker.id] });
+    await f.spawn('replacement');
+    expect(task).toMatchObject({ status: 'cancelled', sourceCommit: commit });
+    expect(fs.readFileSync(path.join(worker.worktree, 'RESEARCH.md'), 'utf8')).toBe('Partial result.\n');
+  });
+
+  it('keeps another interrupted route resumable when retiring a paused route', async () => {
+    const f = fixture();
+    await f.spawn('analyst', 'Route: keep\nInvestigate this route.');
+    const worker = f.team.archive.workers[0], target = { kind: 'id', threadId: worker.native!.threadId };
+    await f.native('interrupt', { caller: ROOT, target, version: 'v2' });
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    const followup = (text: string) => f.native('send', { caller: ROOT, target, input: {
+      kind: 'message', mode: 'triggerTurn', message: { kind: 'plaintext', text } } });
+    await followup('Route: obsolete\nExplore another approach.');
+    await f.tool({ operation: 'yield', reason: 'Awaiting evidence.' }, worker.id);
+    await f.sessions[1].complete();
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    expect(await f.tool({ operation: 'retire_route', routeId: 'obsolete', reason: 'No longer needed.' }))
+      .toMatchObject({ releasedAgentIds: [] });
+    await followup('Continue the remaining approach.');
+    expect(worker.tasks.map(task => [task.routeId, task.status])).toEqual([['keep', 'running'], ['obsolete', 'cancelled']]);
+  });
+
+  it('releases a slot left on a retired interrupted assignment by an older checkpoint', async () => {
+    const f = fixture(); await f.spawn('analyst', 'Route: obsolete\nInvestigate this route.');
+    const worker = f.team.archive.workers[0];
+    await f.native('interrupt', { caller: ROOT, target: { kind: 'id', threadId: worker.native!.threadId }, version: 'v2' });
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    f.team.archive.retiredRoutes = [{ routeId: 'obsolete', retiredAt: Date.now(), reason: 'Refuted.', source: 'lead' }];
+    await f.team.restore();
+    expect(worker.status).toBe('stopped');
+    expect(worker.tasks[0]).toMatchObject({ status: 'cancelled', cancelRequested: { reason: 'Refuted.' } });
+    await f.spawn('peer'); await f.spawn('replacement');
+  });
+
+  it('dispatches the next preview page without acknowledging a truncated body', async () => {
+    const f = fixture(); await f.spawn('analyst');
+    await f.sessions[0].complete();
+    await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    const team = f.team.archive, worker = team.workers[0], seq = team.events.at(-1)?.sequence ?? 0;
+    for (let i = 1; i <= 9; i++) team.events.push({ sequence: seq + i, at: Date.now(), from: 'lead', to: worker.id,
+      kind: 'message', text: i === 1 ? 'A'.repeat(801) : 'fixed-notice-' + i });
+    for (let turn = 1; turn <= 2; turn++) {
+      await f.native('send', { caller: ROOT, target: { kind: 'id', threadId: worker.native!.threadId }, input: {
+        kind: 'message', mode: 'triggerTurn', message: { kind: 'plaintext', text: 'Check step ' + turn } } });
+      const message = f.sessions[turn].message;
+      expect(message).toContain(turn === 1 ? 'fixed-notice-8' : 'fixed-notice-9');
+      expect(message).not.toContain(turn === 1 ? 'fixed-notice-9' : 'fixed-notice-8');
+      const saved = readSolverRunState(path.join(f.directory, 'state.json')).agentTeam!.workers[0];
+      expect(saved.previewCursor).toBeGreaterThanOrEqual(seq + (turn === 1 ? 8 : 9));
+      expect(saved.cursor).toBeLessThan(seq + 1);
+      await f.sessions[turn].complete();
+      await expect.poll(() => f.team.hasActiveWorkers).toBe(false);
+    }
+  });
+
   it('holds legacy queued routes for reassignment when the checkpoint has only one native input', async () => {
     const f = fixture(); await f.spawn('analyst', 'Route: initial\nInvestigate the first approach.');
     const worker = f.state.agentTeam!.workers[0];

@@ -9,10 +9,11 @@ import type { DeclarationArtifactIdentity } from './declarationArtifacts';
 import { checkProjectedDeclarations } from './modules/evidence';
 import { assertSolverSources, committedSource, commitSolverSources, git, solverProofImports,
   SolverSourceError, withSolverWorktree } from './problem';
-import { proofReuseEnvironment } from './proofReuse';
+import { hasDeterministicLeanFailure, hasLeanResourceLimitFailure, proofReuseEnvironment } from './proofReuse';
 import { solverSourceContext } from './sourceContext';
 import { allowedKnowledgeFile, locateKnowledgeDeclaration } from './theoremKnowledge';
 import type { CooperativeTask } from './tasks';
+import { VerifierFailureError } from './verifierFailure';
 
 const leanName = z.string().min(1).max(1000).refine(isSimpleLeanName);
 const leanFile = z.string().refine(value => value.endsWith('.lean') && allowedKnowledgeFile(value));
@@ -213,6 +214,12 @@ export async function landVerifiedHelpers(input: VerifiedHelpersInput): Promise<
           return reject('source_rejected', error.message);
         throw error;
       });
+      const receipt = verification.verification;
+      // An interrupted or unbound check must leave the frozen nomination available for recovery.
+      if (receipt.results.some(result => result.cleanupError) ||
+          !verification.passed && !hasDeterministicLeanFailure(receipt) &&
+          !(batch.length === 1 && hasLeanResourceLimitFailure(receipt)))
+        throw new VerifierFailureError({ stage: 'incremental-helper-check', sourceCommit, verification: receipt });
       for (const [index, declaration] of batch.entries()) {
         const result = verification.verification.results[index];
         if (result?.status !== 'kernel_verified' || result.verifier !== 'lean-kernel' || result.cleanupError || result.sorryCount !== 0 ||

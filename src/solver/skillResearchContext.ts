@@ -56,7 +56,7 @@ export function agentTeamContextSection(state: Readonly<SolverRunState>): Contex
 
 /** Stable host contracts and current facts; research methods live in the pinned skill. */
 export function buildSkillResearchContext(problem: SolverProblem, state: Readonly<SolverRunState>,
-  access: ContextAccess & { researchSkill: MathAgentSkill }): ContextBundle & { inboxThrough?: number } {
+  access: ContextAccess & { researchSkill: MathAgentSkill }): ContextBundle & { inboxThrough?: number; inboxPreviewThrough?: number } {
   const skill = access.researchSkill;
   assertMathAgentSkillsCurrent([skill]);
   if (!state.researchSkill || state.researchSkill.digest !== skill.digest || state.researchSkill.name !== skill.name ||
@@ -158,6 +158,6 @@ export function buildSkillResearchContext(problem: SolverProblem, state: Readonl
     maxOptionalContextBytes: access.maxOptionalContextBytes, inlineManifest: false });
   const continued = compile({ continuation: true });
   return { instructions, ...compile(), continuationMessage: continued.message, continuationManifest: continued.manifest,
-    compileDispatch: compile, inboxThrough: workerContext?.inboxThrough,
+    compileDispatch: compile, inboxThrough: workerContext?.inboxThrough, inboxPreviewThrough: workerContext?.inboxPreviewThrough,
     scope: 'original-problem-and-allowed-library', sources: { problemReceiptDigest: problem.receiptDigest } };
 }

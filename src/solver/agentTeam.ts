@@ -73,6 +73,10 @@ function followupObjective(task: AgentTeamTask, message: string): string {
   return !inherited.length || agentTeamProfileSelection(message).length ? message : 'Profiles: ' + inherited.join(', ') + '\n' + message;
 }
 
+function openRouteTask(task: AgentTeamTask) {
+  return !task.cancelRequested && !task.deliveryId && ['queued', 'running', 'paused', 'interrupted'].includes(task.status);
+}
+
 function correctableSourceFailure(error: unknown) {
   return error instanceof SolverSourceError || error instanceof Error && error.message === 'math_source_outside_ownership';
 }
@@ -297,7 +301,7 @@ export class AgentResearchTeam {
     for (const worker of this.archive.workers) {
       const pending = worker.pendingDelivery?.taskId;
       const affected = worker.tasks.filter(task => task.routeId === input.routeId &&
-        (['queued', 'running', 'paused'].includes(task.status) || pending === task.id || task.helperSubmission));
+        (openRouteTask(task) || pending === task.id || task.helperSubmission));
       if (!affected.length) continue;
       const executing = affected.find(task => task.status === 'running' || pending === task.id || task.helperSubmission);
       for (const task of affected) {
@@ -310,7 +314,7 @@ export class AgentResearchTeam {
         }
       }
       const live = this.live.get(worker.id);
-      if (!worker.tasks.some(task => !task.cancelRequested && ['queued', 'running', 'paused'].includes(task.status))) {
+      if (!worker.tasks.some(openRouteTask)) {
         worker.status = 'stopped';
         worker.activity = live ? 'stopping' : 'idle';
         releasedAgentIds.push(worker.id);
@@ -977,6 +981,7 @@ export class AgentResearchTeam {
         turnId = activeTurnId; milestone.start();
         worker.threadId = entry.session!.threadId;
         worker.cursor = context.inboxThrough ?? worker.cursor;
+        worker.previewCursor = context.inboxPreviewThrough ?? worker.previewCursor;
         usage.turnStarted(turnId); this.input.save();
         if (worker.threadId !== worker.native!.threadId) throw new Error('math_team_native_start_identity_changed');
         const accepted = this.nativeControl.accepted(worker, entry.session!, turnId);
@@ -1241,7 +1246,7 @@ export class AgentResearchTeam {
     if (this.live.get(targetId)?.session || target?.writerStopUnconfirmed || targetId === 'lead' && (this.leadSession || state.writerStopUnconfirmed))
       throw new Error('math_team_target_writing');
     const worktree = target?.worktree ?? state.worktree;
-    const helpers = this.archive.deliveries.filter(delivery => delivery.kind === 'helpers' &&
+    const helpers = target?.status === 'stopped' ? [] : this.archive.deliveries.filter(delivery => delivery.kind === 'helpers' &&
       !this.archive.adoptions.some(adoption => adoption.deliveryId === delivery.id && adoption.targetId === targetId));
     const queued = this.archive.adoptions.filter(item => item.targetId === targetId && ['queued', 'integrating'].includes(item.status));
     if (!helpers.length && !queued.length) return;
@@ -1361,6 +1366,17 @@ export class AgentResearchTeam {
       }
       await this.flushHelperSubmissions(worker);
       if (worker.pendingDelivery) await this.finishDelivery(worker);
+      // Older hosts left interrupted assignments open even after Lead retired their route.
+      let closedRetiredTask = false;
+      for (const task of worker.tasks) {
+        if (task.status !== 'interrupted' || !openRouteTask(task)) continue;
+        const retirement = this.archive.retiredRoutes?.find(route => route.routeId === task.routeId);
+        if (!retirement) continue;
+        task.cancelRequested = { at: retirement.retiredAt, reason: retirement.reason };
+        task.status = 'cancelled'; task.finishedAt = retirement.retiredAt;
+        closedRetiredTask = true;
+      }
+      if (closedRetiredTask && !worker.tasks.some(openRouteTask)) worker.status = 'stopped';
     }
     await this.flushAdoptions();
     for (const worker of this.archive.workers) {

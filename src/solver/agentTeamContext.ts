@@ -53,7 +53,7 @@ export function agentTeamWorkerDeliveryHelp(): string {
 
 /** Refresh current work without promoting a prior task, peer message or Lead check into this member's result. */
 export function agentTeamWorkerSection(state: Readonly<SolverRunState>, role: AgentTeamRole,
-  assignment: AgentTeamAssignment): { section: ContextSection; inboxThrough: number } {
+  assignment: AgentTeamAssignment): { section: ContextSection; inboxThrough: number; inboxPreviewThrough: number } {
   const worker = state.agentTeam?.workers.find(item => item.id === role.id);
   if (!worker) throw new Error('math_team_agent_unknown:' + role.id);
   const current = worker.tasks.find(item => item.id === assignment.taskId);
@@ -61,9 +61,8 @@ export function agentTeamWorkerSection(state: Readonly<SolverRunState>, role: Ag
   const overview = agentTeamOverview(state, { focusAgentId: role.id, assignmentTaskId: current.id });
   const own = overview.workers.find(item => item.id === role.id)!;
   const prior = own.tasks.filter(item => item.id !== current.id && ['completed', 'failed', 'interrupted', 'cancelled', 'paused'].includes(item.status)).at(-1);
-  const inbox = agentTeamInboxPreview(state.agentTeam!, role.id, worker.cursor);
-  const inboxThrough = inbox.through;
-  return { inboxThrough, section: { id: 'agent-team-assignment', kind: 'assignment',
+  const inbox = agentTeamInboxPreview(state.agentTeam!, role.id, worker.cursor, worker.previewCursor);
+  return { inboxThrough: inbox.through, inboxPreviewThrough: inbox.previewThrough, section: { id: 'agent-team-assignment', kind: 'assignment',
     text: 'Current native task instructions (latest accepted followup; earlier instructions remain in native history; frozen problem and source constraints still apply):\n' + JSON.stringify({
       agentId: role.id, coordinator: 'lead', taskId: current.id, objective: assignment.message,
       objectiveRevision: current.objectiveRevision ?? 1, workKind: current.workKind,
