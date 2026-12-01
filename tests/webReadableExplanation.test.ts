@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { renderToString } from 'katex';
 import type { WebExplanationStep } from '../apps/web/shared';
 import { normalizeExplanationNotation, readableExplanationSteps } from '../apps/web/client/readableExplanation';
+import { normalizeFormulaCommands } from '../apps/web/client/ui/MathFormula';
 
 describe('reading saved proof explanations', () => {
   it('keeps ordinary English near a named condition', () => {
@@ -21,6 +23,14 @@ describe('reading saved proof explanations', () => {
       .toBe('$2(AB)^2+3(A+B)$');
     expect(normalizeExplanationNotation('`(2:ℂ) • (A)` 与 $(2:ℕ)•(A)$'))
       .toBe('`(2:ℂ) • (A)` 与 $(2:ℕ)•(A)$');
+  });
+
+  it('renders the saved odd-number sum with its sum and membership symbols', () => {
+    const formula = normalizeFormulaCommands('¥sum_{k¡in￥operatorname{range}0}(2k+1)=0^2');
+    expect(formula).toBe(String.raw`\sum_{k\in\operatorname{range}0}(2k+1)=0^2`);
+    expect(renderToString(formula, { output: 'mathml' })).toMatch(/<mo[^>]*>∑<\/mo>.*<mo[^>]*>∈<\/mo>/u);
+    expect(normalizeFormulaCommands(String.raw`\sum_{k<n}(2k+1)=n^2`)).toBe(String.raw`\sum_{k<n}(2k+1)=n^2`);
+    expect(normalizeFormulaCommands(String.raw`\text{¥120; ¡intacto!}`)).toBe(String.raw`\text{¥120; ¡intacto!}`);
   });
 
   it('reuses a stated mathematical condition for a source alias and keeps a mathematical variable', () => {
