@@ -10,6 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { z } from 'zod';
 import { parse as parseToml } from 'smol-toml';
 import type { MathAgentFailureDiagnostic, MathAgentOptions, MathAgentSession } from '../runtime/agentSession';
+import { HTTP_FAILURE_CODES } from '../runtime/failureDiagnostic';
 import { warmFormalizationPackages } from '../runtime/formalizationSandbox';
 import { DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT } from '../math/mathProofEnvironmentCache';
 import { readMathBuildManifest } from '../math/mathBuildManifest';
@@ -126,12 +127,22 @@ const infrastructureFailure = (message: string) =>
 class FormalizationRoleFailure extends Error {
   constructor(status: string, readonly diagnostic?: MathAgentFailureDiagnostic) {
     super('formalization_role_incomplete:' + status + (diagnostic ? ':' + diagnostic.code +
-      (diagnostic.reason ? ':' + diagnostic.reason : '') : ''));
+      (diagnostic.reason ? ':' + diagnostic.reason : '') +
+      (diagnostic.httpStatusCode && HTTP_FAILURE_CODES.has(diagnostic.code) ? ':http-' + diagnostic.httpStatusCode : '') : ''));
   }
 }
+const recoverableSubmissionFailure = (diagnostic: MathAgentFailureDiagnostic | undefined) => {
+  if (!diagnostic) return false;
+  const { code, httpStatusCode, reason } = diagnostic;
+  return ['httpConnectionFailed', 'responseStreamConnectionFailed', 'responseStreamDisconnected'].includes(code) &&
+    (reason === undefined || reason === 'upstream_request_failed') &&
+    (httpStatusCode === undefined || (httpStatusCode >= 200 && httpStatusCode < 300) || httpStatusCode === 408 || httpStatusCode >= 500);
+};
 const retryableRoleFailure = (cause: unknown) => {
   if (!(cause instanceof FormalizationRoleFailure) || !cause.diagnostic) return false;
-  const { code, httpStatusCode, reason } = cause.diagnostic;
+  const diagnostic = cause.diagnostic;
+  if (recoverableSubmissionFailure(diagnostic)) return true;
+  const { code, httpStatusCode, reason } = diagnostic;
   if (httpStatusCode !== undefined && httpStatusCode < 500 && httpStatusCode !== 408 && httpStatusCode !== 429) return false;
   return code === 'other' && Boolean(reason) || ['rateLimitExceeded', 'flexUnavailable', 'serverOverloaded', 'httpConnectionFailed',
     'responseStreamConnectionFailed', 'internalServerError', 'responseStreamDisconnected', 'responseTooManyFailedAttempts'].includes(code);
@@ -256,6 +267,23 @@ const directGenerationInstructions = [
   'Keep exact original quotations in coverage.originalText and map them to every generated theorem name. Briefly state the actual assumptions and definitions. Do not weaken the task, assume its conclusion, replace missing definitions with True or add unsupported axioms or syntax.',
   'Prepare source and its coverage/definition notes together. Check that one complete encoding against the original, then submit it for host compilation; do not postpone coverage until after exploring more encodings. Compilation checks Lean types, not mathematical meaning.',
   'If a complete local candidate already compiled, reuse its exact file bytes in source and submit after checking source coverage. Revise it only for a concrete missing requirement or diagnostic; an erased-proof, unused-parameter or deprecated-alias warning alone does not require another encoding. Write OUTPUT.json atomically and stop.',
+].join('\n');
+const directFileSubmissionInstructions = [
+  'When using Candidate.lean and Candidate.metadata.json, use apply_patch to write literal file contents without shell quoting. Metadata must be strict JSON. Do not splice shell-quoted fragments into JSON.',
+  'For coverage of the complete original, omit originalText in Candidate.metadata.json only. The following packaging command copies the exact original from INPUT.json. For a narrower quotation, include its exact originalText in the metadata.',
+  'Once the candidate states every obligation, submit it for the host Lean check instead of compiling a scratch copy. Run this command by itself, exactly as written:',
+  "/usr/bin/python3 -I - <<'THEOREMOS_PACKAGE'",
+  'import json',
+  'from pathlib import Path',
+  'output = json.loads(Path("Candidate.metadata.json").read_text(encoding="utf-8"))',
+  'original = json.loads(Path("INPUT.json").read_text(encoding="utf-8"))["statement"]',
+  'for entry in output["coverage"]:',
+  '    entry.setdefault("originalText", original)',
+  'output["source"] = Path("Candidate.lean").read_bytes().decode("utf-8")',
+  'temporary = Path("OUTPUT.json.tmp")',
+  'temporary.write_text(json.dumps(output, ensure_ascii=False), encoding="utf-8")',
+  'temporary.replace("OUTPUT.json")',
+  'THEOREMOS_PACKAGE',
 ].join('\n');
 // Omit legacy benchmark shape prescriptions from this inventory prompt so the
 // planner can submit a small, source-bound result. Admission checks still apply.
@@ -658,8 +686,12 @@ export async function runFormalization(directory: string, root: string, options:
             `The complete formalization pipeline has ${Math.max(0, Math.ceil(remaining() / 1000))} seconds remaining, shared with ${sharedStages}. ` +
             (direct ? 'Submit the smallest complete faithful candidate early enough to leave time for host compilation and repairs. Do not drop definitions, quantifiers or conclusions to meet the budget.\n' :
               'Submit the smallest complete result for your role.\n') + message;
+          if (directGenerator && !nativeOutput) message += '\n\n' + directFileSubmissionInstructions;
+          let submissionFailure: FormalizationRoleFailure | undefined;
+          let submissionRepairAttempted = false;
           while (true) {
             lease.signal.throwIfAborted();
+            if (remaining() <= 0) throw new Error('formalization_time_limit');
             const budget = buildTokenBudget(request.maxTotalTokens, state.sessions);
             if (!modelDispatchAllowed(budget)) throw new Error(budget.reason ?? 'formalization_token_limit');
             receivedTurnUsage = false;
@@ -676,9 +708,22 @@ export async function runFormalization(directory: string, root: string, options:
             save(); lease.signal.throwIfAborted();
             if (record.status === 'submitted') record.completionReason = 'validated-output';
             if (!['completed', 'submitted'].includes(record.status) || !record.turnId) {
-              if (session.lastFailureDiagnostic) record.failureDiagnostic = { ...session.lastFailureDiagnostic };
+              const diagnostic = session.lastFailureDiagnostic;
+              if (diagnostic) record.failureDiagnostic = { ...diagnostic };
               if (stopped) throw new Error('math_total_token_limit');
-              throw new FormalizationRoleFailure(record.status, session.lastFailureDiagnostic);
+              const failure = new FormalizationRoleFailure(record.status, diagnostic);
+              if (record.status !== 'failed' || nativeOutput || !record.turnId || !recoverableSubmissionFailure(diagnostic)) throw failure;
+              if (directGenerator && !submissionRepairAttempted && fs.existsSync(path.join(workspace, 'Candidate.lean'))) {
+                try { validateOutput(JSON.parse(readMathText(outputFile, 2_000_000))); }
+                catch {
+                  submissionRepairAttempted = true;
+                  message = 'The model connection ended before the host received a valid final submission. Keep the existing Candidate.lean and check it against INPUT.json. Repair or finish the metadata and submit OUTPUT.json. Do not repeat a completed Lean check.\n\n' + directFileSubmissionInstructions;
+                  event('formalization_generation_output_repairing', role, failure.message);
+                  continue;
+                }
+              }
+              submissionFailure = failure;
+              break;
             }
             // A normal turn may finish before the output watcher can send feedback.
             // Keep source/coverage repairs and malformed reviews in their own
@@ -708,16 +753,28 @@ export async function runFormalization(directory: string, root: string, options:
           }
           // Stop the writer before parsing or binding a submitted output.
           await session.close();
+          if (submissionFailure) {
+            lease.signal.throwIfAborted();
+            if (remaining() <= 0) throw new Error('formalization_time_limit');
+            if (stopped || spent()) throw new Error('math_total_token_limit');
+          }
           if (currentProfileDigest() !== profileDigest) throw new Error('formalization_profile_changed_during_run');
           if (readMathText(inputFile, 8_000_000) !== inputText) throw new Error('formalization_role_input_changed');
           if (readMathText(instructionsFile, 1_000_000) !== instructionsText || readMathText(schemaFile, 1_000_000) !== schemaText)
             throw new Error('formalization_role_contract_changed');
-          assertMathCanonicalPath(outputFile);
-          const outputText = nativeOutput ? completedWorkflowOutput(session, record.turnId!, 2_000_000) : readMathText(outputFile, 2_000_000);
-          const output = JSON.parse(outputText) as unknown;
-          validateOutput(output);
+          let outputText: string, output: unknown;
+          try {
+            assertMathCanonicalPath(outputFile);
+            outputText = nativeOutput ? completedWorkflowOutput(session, record.turnId!, 2_000_000) : readMathText(outputFile, 2_000_000);
+            output = JSON.parse(outputText);
+            validateOutput(output);
+          } catch (cause) { throw submissionFailure ?? cause; }
           if (nativeOutput) writeMathFrozen(outputFile, outputText);
           record.outputDigest = formalizationDigest(output);
+          if (submissionFailure) {
+            record.status = 'submitted';
+            record.completionReason = 'validated-output';
+          }
           return { output, record };
         } finally {
           await session?.close();

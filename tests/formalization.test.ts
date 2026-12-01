@@ -368,6 +368,67 @@ describe('formalization generation and independent statement review', () => {
     expect(() => assertFormalizationEvidence(evidence)).not.toThrow();
   });
 
+  it.each([
+    { submission: 'complete', httpStatusCode: 200, attempts: 1, turns: 1, finalStatus: 'submitted' },
+    { submission: 'draft', httpStatusCode: 200, attempts: 1, turns: 2, finalStatus: 'completed' },
+    { submission: 'partial', httpStatusCode: 200, attempts: 2, turns: 2, finalStatus: 'completed' },
+    { submission: 'invalid', httpStatusCode: 200, attempts: 2, turns: 2, finalStatus: 'completed' },
+    { submission: 'complete', httpStatusCode: 403, attempts: 1, turns: 1, finalStatus: 'failed' },
+  ])('handles a $submission file when formalization transport fails with HTTP $httpStatusCode', async ({
+    submission, httpStatusCode, attempts, turns, finalStatus,
+  }) => {
+    const f = fixture({ reviewMode: 'direct', outputDelivery: 'file', maxRounds: 1 });
+    const candidate = candidateFixture(f.request.statement);
+    let opened = 0, started = 0, closed = 0, compiled = 0, retries = 0;
+    const result = await runFormalization(f.directory, f.root, {
+      openSession: async config => {
+        const sessionNumber = ++opened;
+        return { threadId: 'submission-recovery-thread-' + sessionNumber, interrupt: async () => {},
+          close: async () => { if (closed < sessionNumber) closed++; },
+          lastFailureDiagnostic: { code: 'httpConnectionFailed', httpStatusCode },
+          run: async (message, _id, workspace, onStarted) => {
+            onStarted('submission-recovery-turn-' + ++started);
+            config.onUsage({ totalTokens: 1 });
+            const output = path.join(workspace, 'OUTPUT.json');
+            if (started === 1) {
+              if (submission === 'draft') {
+                fs.writeFileSync(path.join(workspace, 'Candidate.lean'), candidate.source);
+                fs.writeFileSync(path.join(workspace, 'Candidate.metadata.json'), '{ invalid metadata');
+              } else if (submission === 'partial') fs.writeFileSync(output + '.tmp', JSON.stringify(candidate));
+              else fs.writeFileSync(output, JSON.stringify(submission === 'invalid' ? { ...candidate, coverage: [] } : candidate));
+              return 'failed';
+            }
+            if (submission === 'draft') {
+              expect(message).toContain('Keep the existing Candidate.lean');
+              expect(readMathText(path.join(workspace, 'Candidate.lean'))).toBe(candidate.source);
+            }
+            fs.writeFileSync(output, JSON.stringify(candidate));
+            return 'completed';
+          } };
+      },
+      waitForRetry: async () => { retries++; },
+      elaborate: async (directory, source, environment, options) => {
+        expect(closed).toBe(opened);
+        compiled++;
+        return elaborate(directory, source, environment, options);
+      },
+    });
+    const sessions = readFormalizationState(f.directory)!.sessions;
+    expect([opened, started, closed, retries]).toEqual([attempts, turns, attempts, attempts - 1]);
+    expect(sessions[0].failureDiagnostic).toEqual({ code: 'httpConnectionFailed', httpStatusCode });
+    expect(sessions.at(-1)?.status).toBe(finalStatus);
+    if (finalStatus === 'failed') {
+      expect(result).toMatchObject({ status: 'stopped', error: 'formalization_role_incomplete:failed:httpConnectionFailed:http-403' });
+      expect(compiled).toBe(0);
+    } else {
+      expect(result).toMatchObject({ status: 'approved', rounds: 1, candidatesTried: 1 });
+      expect(compiled).toBe(1);
+      const evidence = readFormalizationArtifact(path.join(f.directory, 'artifact'));
+      expect(evidence.proofVerified).toBe(false);
+      if (finalStatus === 'submitted') expect(evidence.sessions[0].completionReason).toBe('validated-output');
+    }
+  });
+
   it('prepares the entire original offline and creates no solver targets before review', () => {
     const f = fixture({ statement: fixtureStatement + '\n' + 'x'.repeat(10_000) });
     expect(readFormalizationRequest(f.directory).statement).toHaveLength(fixtureStatement.length + 10_001);
