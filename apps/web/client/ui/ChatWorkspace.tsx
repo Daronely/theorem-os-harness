@@ -357,6 +357,7 @@ function ChatThread(props: ChatThreadProps & { readingArea: HTMLElement }) {
         <span class="chat-start-rule" />
       </div>
       <h1>{t("今天想证明什么？")}</h1>
+      <p class="chat-start-flow" data-chat-start-flow>{t("TheoremOS 先把命题写成 Lean 陈述并核对题意，再由 Agent 团队尝试证明，最后由 Lean 独立检查结果。研究级问题可能需要数小时，可以关闭页面，稍后回来查看。")}</p>
     </>}
     {errorNotice}
   </div>;

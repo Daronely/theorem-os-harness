@@ -101,6 +101,7 @@ body[data-chat-empty=true] #research-conversation-panel #natural-research{margin
 .chat-start-tag{font-size:12px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;white-space:nowrap}
 .chat-start h1{margin:0;font-family:"TheoremOS Workbench Heading",var(--serif);font-size:clamp(34px,4.2vw,52px);font-weight:400;line-height:1.18;letter-spacing:-.03em;color:var(--ink);animation:atelier-rise .46s var(--ease-out) .04s both}
 .chat-start>p{max-width:560px;margin:0 auto;color:var(--muted);font-size:14px;line-height:1.9}
+.chat-start>p.chat-start-flow{margin-top:12px;text-wrap:pretty}
 @media(prefers-reduced-motion:reduce){.chat-start-emblem,.chat-start h1{animation:none}}
 .chat-start-sample svg{width:15px;height:15px;flex-shrink:0}
 .chat-start-sample{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:7px 10px;margin:16px auto 0;font-size:13px}

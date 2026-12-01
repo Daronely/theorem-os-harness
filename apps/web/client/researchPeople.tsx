@@ -52,11 +52,11 @@ export function PeoplePage({ context }: { context: ResearchContext }) {
   };
   const editProfileHref = ownId ? `${peoplePageHref(query, field, offset, ownId)}#profile-management`
     : loginHref(`${directoryHref}${directoryHref.includes('?') ? '&' : '?'}editProfile=1#profile-management`);
-  return <><div class="research-heading"><div><span class="research-eyebrow">TheoremOS / People</span><h1>{selected ? profile.data?.item.displayName.trim() || (own ? tx('我的主页', 'My profile') : tx('数学家主页', 'Researcher profile')) : tx('发现同行', 'Discover mathematicians')}</h1>
+  return <><div class="research-heading"><div><span class="research-eyebrow">TheoremOS / People</span><h1>{selected ? profile.data?.item.displayName.trim() || (own ? tx('我的主页', 'My profile') : tx('数学家主页', 'Researcher profile')) : tx('发现数学家', 'Discover mathematicians')}</h1>
     <p>{selected ? tx('了解研究方向、参与的定理与贡献来源。', 'Explore research interests, theorem projects and contributions.')
       : emptyDirectory ? tx('公开个人资料后，同行可在此按姓名、简介或研究领域找到你。', 'Publish your profile so peers can find you here by name, biography or field.')
         : tx('按姓名、简介或研究领域寻找数学家，再从主页了解他们的研究。', 'Find mathematicians by name, biography or field, then explore their research.')}</p></div>
-    <div class="research-heading-actions">{selected && <a class="button" href={directoryHref}>{tx('发现同行', 'Discover mathematicians')}</a>}
+    <div class="research-heading-actions">{selected && <a class="button" href={directoryHref}>{tx('发现数学家', 'Discover mathematicians')}</a>}
       <a class="button" href={context.session.authenticated && ownId ? peoplePageHref(query, field, offset, ownId) : loginHref(location.pathname + location.search + location.hash)} aria-current={own ? 'page' : undefined}>{context.session.authenticated && ownId ? tx('我的主页', 'My profile') : tx('登录参与研究', 'Sign in to collaborate')}</a>
       {own && <a class="button" href="#profile-management" onClick={revealProfileEditor}>{tx('完善我的资料', 'Complete my profile')}</a>}
       {context.session.authenticated && <a class="button" href={researchContextHref('library.html?mine=1&type=agent', location.search)}>{tx('我的 Agent 与 Skill', 'My agents and skills')}</a>}</div></div>
