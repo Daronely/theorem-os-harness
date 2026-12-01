@@ -9,7 +9,7 @@ export type TopbarLive = { label: string; detail: string; tone: string; count: n
 export type TopbarProps = {
   model: string;
   /** Desktop docks the history beside the run; narrow screens open it as a dialog. */ history: { docked: boolean; expanded: boolean };
-  connection: { tone: 'ready' | 'offline'; label: string }; settingsDisabled: boolean;
+  connection: { tone: 'ready' | 'offline'; label: string; /** The notice under the top bar already says it. */ inNotice?: boolean }; settingsDisabled: boolean;
   live?: TopbarLive; mac: boolean; account?: string;
   libraryHref?: string;
   onHistory(): void; onHome(): void; onDraft(): void; onSettings(): void; onPalette(): void; onLive(): void; onAccount(): void; onGlossary(): void; onLocale(): void;
@@ -17,7 +17,7 @@ export type TopbarProps = {
 const tx = (zh: string, en: string) => locale === 'en' ? en : zh;
 
 function Topbar(props: TopbarProps) {
-  const { live } = props;
+  const { live } = props, connectionShown = props.connection.tone !== 'ready' && !props.connection.inNotice;
   const menu = useRef<HTMLDetailsElement>(null), [open, setOpen] = useState(false);
   const close = (focus = false) => {
     setOpen(false);
@@ -53,12 +53,12 @@ function Topbar(props: TopbarProps) {
           aria-label={props.history.expanded ? t('收起研究记录') : t('展开研究记录')} title={t('研究记录')} onClick={props.onHistory}><Icon name="panel-left" /><span>{tx('历史', 'History')}</span></button>
         : <button type="button" id="open-history" class="topbar-control" aria-haspopup="dialog" aria-label={t('打开研究记录')} title={t('研究记录')} onClick={props.onHistory}><Icon name="panel-left" /><span>{tx('历史', 'History')}</span></button>}
     </nav>
-    <div class="topbar-statuses" hidden={!live && props.connection.tone === 'ready'}>
+    <div class="topbar-statuses" hidden={!live && !connectionShown}>
       {live && <button type="button" class="live-pill" data-tone={live.tone} onClick={props.onLive} title={[live.label, live.detail].filter(Boolean).join(' · ')} aria-label={t('查看进行中的研究：{0}', live.label)}>
         <span class="live-pill-dot" aria-hidden="true" /><span class="live-pill-label">{live.label}</span>
         <span class="live-pill-detail mono">{live.detail}</span>
       </button>}
-      <span id="connection-status" class={`connection-status ${props.connection.tone}`} hidden={props.connection.tone === 'ready'} role="status" title={props.connection.label}><span class="status-dot" />{props.connection.label}</span>
+      <span id="connection-status" class={`connection-status ${props.connection.tone}`} hidden={!connectionShown} role="status" title={props.connection.label}><span class="status-dot" />{props.connection.label}</span>
     </div>
     <button type="button" class="topbar-control topbar-command" onClick={props.onPalette} title={`${t('打开命令面板')} (${props.mac ? '⌘K' : 'Ctrl K'})`}
       aria-haspopup="dialog" aria-keyshortcuts={props.mac ? 'Meta+K' : 'Control+K'}><Icon name="search" /><span>{tx('搜索', 'Search')}</span><kbd aria-hidden="true">{props.mac ? '⌘K' : 'Ctrl K'}</kbd></button>

@@ -867,7 +867,10 @@ function toast(text: string) {
 }
 function setGlobalNotice(text: string) {
   element('#global-notice-text').textContent = text;
-  element('#global-notice').hidden = !text;
+  const notice = element('#global-notice'), changed = notice.hidden !== !text;
+  notice.hidden = !text;
+  // The top bar's status steps aside while the notice says the same thing.
+  if (changed) renderShell();
 }
 function setMobileView(view: 'compose' | 'runs', focus = false) {
   const changed = document.body.dataset.mobileView !== view;
@@ -3220,7 +3223,7 @@ function renderShell() {
     libraryHref: chatWorkspace?.id ? `library.html?${new URLSearchParams({ workbenchChat: chatWorkspace.id })}`
       : chatWorkspace?.editingProblem ? `library.html?${new URLSearchParams({ workbenchEdit: chatWorkspace.editingProblem })}` : 'library.html',
     history: { docked: historyDocked(), expanded: !historyCollapsed() },
-    connection: { tone: ready ? 'ready' : 'offline', label: !state.connected ? connectionRequest ? t('连接中') : t('连接中断') : ready ? t('环境就绪') : t('环境未就绪') },
+    connection: { tone: ready ? 'ready' : 'offline', inNotice: !element('#global-notice').hidden, label: !state.connected ? connectionRequest ? t('连接中') : t('连接中断') : ready ? t('环境就绪') : t('环境未就绪') },
     settingsDisabled: !session || state.submitting, account: session?.account && accountLogin(session.account), onAccount: openAccount,
     onHistory: toggleHistory, onHome: () => { void openNaturalResearch(); }, onDraft: openDraft, onSettings: () => openSettings(), onPalette: () => palette.open(), onGlossary: () => openGlossary(), onLocale: changeLocale,
     onLive: () => {

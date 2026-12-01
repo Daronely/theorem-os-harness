@@ -781,7 +781,6 @@ export const app: Record<string, string> = {
   "正在连接…": "Connecting…",
   "当前服务暂不支持自然语言解题，可切换到 Lean 输入。": "This service does not currently support solving natural-language problems. You can switch to Lean input.",
   "当前服务未配置自然语言解题的模型，请联系管理员；也可切换到 Lean 输入。": "No model service is configured for natural-language problems. Contact the administrator, or switch to Lean input.",
-  "运行环境暂未就绪，原题会保留；恢复后可继续发送。": "The runtime is not ready. Your problem is kept; you can send it when the runtime recovers.",
   "等待开始": "Waiting to start",
   "准备证明环境": "Preparing the proof environment",
   "理解题目与定义": "Understanding the problem",

@@ -1433,7 +1433,8 @@ export class ChatSession {
             ? t('当前运行镜像未安装原生团队后端。')
             : this.options.session()?.runtime.ready
             ? t('当前服务暂不支持自然语言解题，可切换到 Lean 输入。')
-            : t('运行环境暂未就绪，原题会保留；恢复后可继续发送。')
+            // The notice at the top already names the runtime problem and offers a retry.
+            : undefined
         : newProblem && !this.capabilities ? t("正在连接…")
         // A running proof that takes no guidance says so, so a message here is not mistaken for an instruction to the Agent.
         : this.conversation && this.run?.status === 'running' && !showGuidance && !canDecide && !this.options.isSample(this.run)
