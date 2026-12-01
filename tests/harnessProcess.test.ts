@@ -106,32 +106,34 @@ describe('shared native harness process isolation', () => {
     expect(fs.readFileSync(path.join(home, '.codex/auth.json'), 'utf8')).toBe('codex secret');
   });
 
-  it('derives home read roots from the launch environment, executable and workspace links', () => {
+  it('derives home read roots from the launch environment, executable and a verified workspace worktree', () => {
     const home = path.join(root, 'home'), bin = path.join(home, '.local/bin');
     const release = path.join(home, '.codex/packages/releases/1/bin'), current = path.join(home, '.codex/packages/current');
     const npm = path.join(home, '.npm-global/lib/node_modules'), cache = path.join(home, 'mathlib-cache');
-    const gitdir = path.join(home, 'repo/.git/worktrees/work');
-    for (const directory of [bin, release, path.join(npm, '@scope/cli'), path.join(root, 'opt/tool/bin'), cache, gitdir,
+    const gitdir = path.join(home, 'repo/.git/worktrees/work'), unlisted = path.join(home, 'unlisted');
+    for (const directory of [bin, release, path.join(npm, '@scope/cli'), path.join(root, 'opt/tool/bin'), cache, gitdir, unlisted,
       path.join(workspace, '.lake/packages')]) fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(release, 'codex'), ''); fs.writeFileSync(path.join(npm, '@scope/cli/cli.js'), '');
     fs.symlinkSync('releases/1', current);
     fs.symlinkSync(path.join(current, 'bin/codex'), path.join(bin, 'codex'));
     fs.symlinkSync(path.join(npm, '@scope/cli/cli.js'), path.join(bin, 'cli'));
     fs.symlinkSync(cache, path.join(workspace, '.lake/packages/mathlib'));
+    fs.symlinkSync(unlisted, path.join(workspace, '.lake/packages/other'));
     fs.writeFileSync(path.join(workspace, '.git'), `gitdir: ${gitdir}\n`); fs.writeFileSync(path.join(gitdir, 'commondir'), '../..\n');
+    fs.writeFileSync(path.join(gitdir, 'gitdir'), path.join(workspace, '.git') + '\n');
     const roots = harnessReadRoots({
       PATH: `${bin}:${path.join(root, 'opt/tool/bin')}:/usr/bin`, LEAN_PATH: path.join(home, 'lean-path'),
       DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'conf/math.env'), [HARNESS_READ_ROOTS_ENV]: `${path.join(home, 'granted')}:relative`,
       DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT: JSON.stringify({ rootPath: path.join(home, 'proof'), leaseSocket: path.join(home, 'lease.sock') }),
-      DEEPSCIENTIST_MATH_TOOLS_ROOT: path.join(root, 'tools/runtime'),
+      DEEPSCIENTIST_MATH_TOOLS_ROOT: path.join(root, 'tools/runtime'), DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS: cache,
     }, [workspace], path.join(bin, 'codex'), [path.join(home, 'app')], [home]);
     expect(roots).toEqual(expect.arrayContaining([bin, path.join(bin, 'codex'), path.join(current, 'bin/codex'), release,
       path.join(home, '.codex/packages/releases/1'), npm, path.join(root, 'opt/tool/bin'), path.join(root, 'opt/tool'),
       path.join(home, 'lean-path'), path.join(root, 'conf'), path.join(home, 'granted'), path.join(home, 'proof'),
       path.join(home, 'lease.sock'), path.join(root, 'tools/runtime'), path.join(root, 'tools'), path.join(home, '.elan'),
       path.join(home, 'app'), cache, gitdir, path.join(home, 'repo/.git')]));
-    // Neither a home nor its `.local` counts as an installation prefix.
-    for (const personal of [home, path.join(home, '.local'), '/', 'relative']) expect(roots).not.toContain(personal);
+    // Neither a home nor its `.local` counts as an installation prefix; a workspace link grants nothing.
+    for (const personal of [home, path.join(home, '.local'), '/', 'relative', unlisted]) expect(roots).not.toContain(personal);
     // A read root's top-level links are followed; deeper links are not scanned.
     const deps = path.join(home, 'deps'), deep = path.join(home, 'deep'), app = path.join(home, 'app');
     for (const directory of [deps, deep, path.join(app, 'sub')]) fs.mkdirSync(directory, { recursive: true });
@@ -145,6 +147,44 @@ describe('shared native harness process isolation', () => {
     fs.mkdirSync(path.dirname(node), { recursive: true }); fs.writeFileSync(node, '');
     fs.writeFileSync(script, `#!${node}\n`, { mode: 0o700 });
     expect(harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [], script, [], [home])).toEqual([path.join(root, 'elan'), node, script].sort());
+  });
+
+  it('never widens the home allowlist from links or a forged .git the harness wrote in its own directories', () => {
+    const home = path.join(root, 'home'), runs = path.join(home, 'runs/other-problem'), repo = path.join(home, 'repo/.git');
+    const real = path.join(repo, 'worktrees/real'), stranger = path.join(repo, 'worktrees/stranger');
+    for (const directory of [runs, real, stranger, path.join(workspace, 'a/b')]) fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(runs, 'answer'), 'other answer');
+    for (const gitdir of [real, stranger]) fs.writeFileSync(path.join(gitdir, 'commondir'), '../..\n');
+    fs.writeFileSync(path.join(real, 'gitdir'), path.join(workspace, '.git') + '\n');
+    fs.writeFileSync(path.join(stranger, 'gitdir'), path.join(outside, 'stranger/.git') + '\n');
+    const granted = () => harnessReadRoots({ ELAN_HOME: path.join(root, 'elan') }, [workspace, profile], undefined, [], [home]);
+    // Links planted at any depth of the workspace or profile.
+    fs.symlinkSync(home, path.join(workspace, 'h')); fs.symlinkSync(runs, path.join(workspace, 'a/b/x'));
+    fs.symlinkSync(home, path.join(profile, 'h'));
+    expect(granted()).toEqual([path.join(root, 'elan')]);
+    // A `.git` file naming a directory that does not name this checkout back, or not a worktree's metadata.
+    for (const target of [runs, stranger, path.join(home, 'repo')]) {
+      fs.writeFileSync(path.join(workspace, '.git'), `gitdir: ${target}\n`);
+      expect(granted()).toEqual([path.join(root, 'elan')]);
+    }
+    // A `.git` symlink is not a worktree marker either.
+    fs.rmSync(path.join(workspace, '.git')); fs.symlinkSync(path.join(real, 'gitdir'), path.join(workspace, '.git'));
+    expect(granted()).toEqual([path.join(root, 'elan')]);
+    fs.rmSync(path.join(workspace, '.git')); fs.writeFileSync(path.join(workspace, '.git'), `gitdir: ${real}\n`);
+    expect(granted()).toEqual([path.join(root, 'elan'), repo, real].sort());
+    // The shell cannot read through any planted link.
+    vi.stubEnv('HOME', home);
+    try {
+      const launch = prepareHarnessProcess({ workspace, profile, environment: { ...process.env, ELAN_HOME: path.join(root, 'elan') } },
+        process.execPath, ['-e', `const fs=require('fs');
+          for (const file of ${JSON.stringify([path.join(runs, 'answer'), path.join(workspace, 'h/runs/other-problem/answer'),
+            path.join(workspace, 'a/b/x/answer'), path.join(profile, 'h/runs/other-problem/answer')])}) {
+            let text=''; try { text=fs.readFileSync(file,'utf8'); } catch(e) { if(e.code!=='ENOENT'&&e.code!=='EACCES') throw e; }
+            if(text) process.exit(7);
+          }`]);
+      const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
+      expect(result.status, result.stderr).toBe(0);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('masks a home around its launch and read roots, following user-owned links only', () => {

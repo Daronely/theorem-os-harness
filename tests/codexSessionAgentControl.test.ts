@@ -276,6 +276,17 @@ describe('native AgentControl stdio integration without model calls', () => {
     expect(session.usageSource).toBe('native-thread-totals');
   });
 
+  it('resumes a budget-gated Lead from metadata once its replayed history exceeds the stdio frame limit', async () => {
+    session = await createCodexMathSession({ ...options, threadId: 'root-id', nativeAgentControl: host,
+      requestGate: () => ({ allowed: true, settle: () => {} }),
+      environment: { ...options.environment, LONG_RESUME_HISTORY: '1' } });
+    const resumes = calls().filter(call => call.method === 'thread/resume').map(call => call.params.excludeTurns);
+    expect(resumes).toEqual([undefined, true]);
+    expect(session.threadId).toBe('root-id');
+    expect(session.usageSource).toBe('native-thread-totals');
+    expect(await session.run('Continue the saved proof.', 'task', directory, () => {})).toBe('completed');
+  });
+
   it('keeps native compaction open until the completed maintenance turn releases the writer', async () => {
     const release = deferred<void>(), reachedRelease = deferred<void>();
     session = await createCodexMathSession({ ...options, nativeAgentControl: { request: async request => {

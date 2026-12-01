@@ -90,7 +90,6 @@ const READ_ROOT_FILES = ['DEEPSCIENTIST_LEAN_EVAL_TOOL_MANIFEST', 'DEEPSCIENTIST
 const READ_ROOT_LISTS = ['PATH', 'LEAN_PATH', 'DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS', 'DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS',
   HARNESS_READ_ROOTS_ENV] as const;
 const READ_ROOT_DESCRIPTORS = ['DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT', 'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SANDBOX'] as const;
-const LINK_SCAN_DEPTH = 5, LINK_SCAN_ENTRIES = 20_000;
 
 function hostHomes(): string[] {
   const homes = [os.homedir()];
@@ -143,33 +142,24 @@ function scriptInterpreter(file: string): string | undefined {
   } catch { return undefined; } finally { if (descriptor !== undefined) fs.closeSync(descriptor); }
 }
 
-/** Targets of symlinks in a launch directory, such as `.lake/packages` or a git worktree's metadata. */
-function linkedTargets(directory: string): string[] {
-  const targets: string[] = [];
-  let budget = LINK_SCAN_ENTRIES;
-  const visit = (current: string, depth: number) => {
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
-    for (const entry of entries) {
-      if (--budget < 0) return;
-      const child = path.join(current, entry.name);
-      if (entry.isSymbolicLink()) {
-        try { const real = fs.realpathSync(child); if (!isMathPathWithin(directory, real)) targets.push(real); } catch { /* dangling */ }
-      } else if (entry.isDirectory() && depth < LINK_SCAN_DEPTH && !['.git', '.scratch', 'node_modules'].includes(entry.name)) {
-        visit(child, depth + 1);
-      } else if (entry.isFile() && entry.name === '.git' && depth === 0) {
-        // A git worktree names its metadata directory; that directory names the shared repository.
-        try {
-          const gitdir = path.resolve(current, /^gitdir: (.+)$/mu.exec(fs.readFileSync(child, 'utf8'))![1]!.trim());
-          targets.push(gitdir);
-          const common = fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim();
-          targets.push(path.resolve(gitdir, common));
-        } catch { /* not a worktree link */ }
-      }
-    }
-  };
-  visit(directory, 0);
-  return targets;
+/**
+ * Metadata of the git worktree a launch directory checks out. The directory is writable by the harness, so
+ * its own symlinks and `.git` file never widen the home allowlist: a link target is readable only through a
+ * host-declared root. A `.git` file is followed only when its metadata directory, which the harness cannot
+ * write, names this checkout back and lies under the shared repository's `worktrees`.
+ */
+function worktreeMetadata(directory: string): string[] {
+  const marker = path.join(directory, '.git');
+  try {
+    if (!fs.lstatSync(marker).isFile()) return [];
+    const gitdir = realOrResolved(path.resolve(directory, /^gitdir: (.+)$/mu.exec(fs.readFileSync(marker, 'utf8'))![1]!.trim()));
+    if (isMathPathWithin(directory, gitdir)) return [];
+    const back = fs.readFileSync(path.join(gitdir, 'gitdir'), 'utf8').trim();
+    if (realOrResolved(path.resolve(gitdir, back)) !== realOrResolved(marker)) return [];
+    const common = realOrResolved(path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()));
+    if (path.dirname(gitdir) !== path.join(common, 'worktrees')) return [];
+    return [gitdir, common];
+  } catch { return []; /* not a worktree checkout */ }
 }
 
 // A granted read root such as an app worktree links its dependencies (`node_modules`) from its top level.
@@ -185,8 +175,8 @@ function rootLinks(root: string): string[] {
 
 /**
  * Home paths a harness launch may read: its PATH (with the installation prefix of each `bin`), the Lean,
- * cache and tool roots its environment names, the launcher's package, the targets of symlinks in its
- * workspace and profile and of top-level symlinks in its extra read roots. Everything else in a home is masked.
+ * cache and tool roots its environment names, the launcher's package, the verified git worktree metadata of its
+ * workspace and profile and the targets of top-level symlinks in its extra read roots. Everything else in a home is masked.
  */
 export function harnessReadRoots(environment: NodeJS.ProcessEnv, directories: readonly string[] = [],
   executable?: string, extra: readonly string[] = [], homes: readonly string[] = hostHomes()): string[] {
@@ -247,7 +237,7 @@ export function harnessReadRoots(environment: NodeJS.ProcessEnv, directories: re
     const interpreter = scriptInterpreter(addProgram(executable));
     if (interpreter) addProgram(interpreter);
   }
-  for (const directory of directories) for (const target of linkedTargets(directory)) add(target);
+  for (const directory of directories) for (const target of worktreeMetadata(directory)) add(target);
   return [...roots].sort();
 }
 

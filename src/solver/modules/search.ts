@@ -528,5 +528,7 @@ export function planResearchCooldown(error: string | undefined, cycles: number, 
   if (budget.maxTurns !== Infinity || budget.remainingMs !== Infinity || budget.aborted ||
       !['math_model_concurrency_limit', 'math_model_request_failed', 'math_model_request_timeout',
         'math_codex_transport_closed'].includes(reason)) return undefined;
+  // An oversized frame recurs while the same history is replayed; after one cooldown it is not transient.
+  if (error === 'math_codex_transport_closed:frame_too_large' && cycles > 0) return undefined;
   return { cycle: cycles + 1, delayMs: Math.min(300_000, 60_000 * 2 ** Math.min(cycles, 3)), reason };
 }

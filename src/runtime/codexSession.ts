@@ -313,7 +313,19 @@ class CodexRpc {
   }
 }
 
+const RESUME_HISTORY_TOO_LARGE = 'math_codex_resume_history_too_large';
+
 export async function createCodexMathSession(options: MathAgentOptions): Promise<MathAgentSession> {
+  try { return await openCodexMathSession(options, false); }
+  catch (error) {
+    // The usage replay is optional; a thread whose history no longer fits one frame resumes from metadata.
+    if (!(error instanceof Error) || error.message !== RESUME_HISTORY_TOO_LARGE) throw error;
+    options.signal?.throwIfAborted();
+    return openCodexMathSession(options, true);
+  }
+}
+
+async function openCodexMathSession(options: MathAgentOptions, forceMetadataOnlyResume: boolean): Promise<MathAgentSession> {
   options.signal?.throwIfAborted();
   const skills = options.skills?.map(skill => ({ ...skill })) ?? [];
   assertMathAgentSkillsCurrent(skills);
@@ -890,15 +902,21 @@ export async function createCodexMathSession(options: MathAgentOptions): Promise
       ...(tools ? { dynamicTools: tools.definitions } : {}),
     } } : undefined;
     // Codex restores history internally. Echoing it can exceed the stdio frame limit.
-    // Retain historical usage replay for sessions that depend on native thread totals.
-    const metadataOnlyResume = usesRequestReceipts || (nativeControl && !options.requestGate);
+    // Retain historical usage replay for sessions that depend on native thread totals, unless the history
+    // already failed to fit one frame; cumulative totals of the next turn still include the skipped replay.
+    const metadataOnlyResume = forceMetadataOnlyResume || usesRequestReceipts || (nativeControl && !options.requestGate);
     const threadSettings = {
       ...settings,
       ...(options.threadId ? { threadId: options.threadId, ...(metadataOnlyResume ? { excludeTurns: true } : {}) } : {}),
       ...(!options.threadId && tools?.definitions.length ? { dynamicTools: tools.definitions } : {}),
     };
     const result = await rpc.request(bootstrap ? 'theoremos/agentControl/start' : options.threadId ? 'thread/resume' : 'thread/start',
-      bootstrap ? { version: 1, bootstrap, [options.threadId ? 'resume' : 'thread']: threadSettings } : threadSettings);
+      bootstrap ? { version: 1, bootstrap, [options.threadId ? 'resume' : 'thread']: threadSettings } : threadSettings)
+      .catch(error => {
+        if (options.threadId && !metadataOnlyResume && error instanceof Error &&
+            error.message === 'math_codex_transport_closed:frame_too_large') throw new Error(RESUME_HISTORY_TOO_LARGE, { cause: error });
+        throw error;
+      });
     const startedThreadId = object(result.thread).id;
     if (typeof startedThreadId !== 'string' || !startedThreadId) throw new Error('math_codex_thread_missing');
     threadId = startedThreadId;

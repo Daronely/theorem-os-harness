@@ -675,4 +675,12 @@ describe('recoverable failure classification', () => {
       'math_source_outside_ownership', 'math_model_turn_failed'])
       expect(planResearchCooldown(reason, 0, unlimited)).toBeUndefined();
   });
+
+  it('stops cooling an oversized frame that recurs after one cooldown', () => {
+    const unlimited = { maxTurns: Infinity, remainingMs: Infinity, aborted: false };
+    const oversized = 'math_codex_transport_closed:frame_too_large';
+    expect(planResearchCooldown(oversized, 0, unlimited)).toEqual({ cycle: 1, delayMs: 60_000, reason: 'math_codex_transport_closed' });
+    expect(planResearchCooldown(oversized, 1, unlimited)).toBeUndefined();
+    expect(planResearchCooldown('math_codex_transport_closed:process_exit:code=1:signal=none', 1, unlimited)).toMatchObject({ cycle: 2 });
+  });
 });
