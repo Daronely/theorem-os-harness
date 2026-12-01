@@ -1,25 +1,26 @@
 <div align="center">
-  <p>简体中文 · <a href="./README_EN.md" lang="en">English</a></p>
+  <p>English · <a href="./README.zh-CN.md" lang="zh-CN">简体中文</a></p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/readme-mark-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="./docs/assets/readme-mark.svg">
     <img src="./docs/assets/readme-mark.svg" alt="TheoremOS" width="60" height="60">
   </picture>
   <h1>TheoremOS</h1>
-  <p><strong>人机协同的 Lean 4 数学研究工作台与模块化可编程运行时</strong></p>
+  <p><strong>Open-Source Human-in-the-Loop Lean 4 Research Workbench &amp; Modular Agent Runtime</strong></p>
   <p>
-    由<a href="https://www.westlake.edu.cn/">西湖大学</a>
-    <a href="https://westlakenlp.com/"><img src="./docs/assets/westlakenlp-logo.png" alt="WestlakeNLP" width="18" height="18"> <strong>WestlakeNLP 实验室</strong></a>（自然语言处理实验室）开源研发
+    Developed at
+    <a href="https://westlakenlp.com/"><img src="./docs/assets/westlakenlp-logo.png" alt="WestlakeNLP" width="18" height="18"> <strong>WestlakeNLP</strong></a>
+    (Natural Language Processing Lab, <a href="https://en.westlake.edu.cn/">Westlake University</a>)
   </p>
   <p>
-    <a href="https://github.com/HuggingMath/theorem-os"><strong>⭐ 点赞收藏</strong></a> ·
-    <a href="#demo-video">演示视频</a> ·
-    <a href="https://app.theoremos.top/">在线工作台</a> ·
-    <a href="https://theoremos.top/">产品官网</a> ·
-    <a href="https://github.com/HuggingMath/TheoremOS">公开证明档案</a> ·
-    <a href="./docs/usage.md">运行指南</a> ·
-    <a href="./docs/solver-modules.md">研究组件 (M1–M5)</a> ·
-    <a href="./CITATION.cff">引用本项目</a>
+    <a href="https://github.com/HuggingMath/theorem-os"><strong>⭐ Star</strong></a> ·
+    <a href="#overview-film">1-Min Film</a> ·
+    <a href="#verified-proof-highlights">Proof Highlights</a> ·
+    <a href="#quick-start">5-Cmd Replay</a> ·
+    <a href="https://theoremos.top/en/archive.html">Browse 29 Proofs</a> ·
+    <a href="https://app.theoremos.top/">Cloud Workbench</a> ·
+    <a href="./docs/solver-modules.md">M1–M5 Modules</a> ·
+    <a href="./CITATION.cff">Cite</a>
   </p>
   <p>
     <a href="https://github.com/HuggingMath/theorem-os"><img alt="GitHub stars" src="https://img.shields.io/github/stars/HuggingMath/theorem-os?style=flat&amp;labelColor=292524&amp;color=1e3a5f"></a>
@@ -31,48 +32,66 @@
   </p>
   <br>
   <a href="https://app.theoremos.top/">
-    <img src="./docs/assets/workbench-desktop.png" alt="TheoremOS 研究工作台界面：支持自然语言、TeX 与 Lean 题目输入、研究配置与预算控制" width="100%">
+    <img src="./docs/assets/workbench-desktop-en.png" alt="TheoremOS workbench entry supporting natural language, TeX, and Lean problem input, research mode selection, and budget controls" width="100%">
   </a>
 </div>
 
-**TheoremOS** 是一套面向前沿数学与形式化推理的**人机协同 Lean 4 研究系统**，包含完整开源的[网页研究工作台](./docs/web-workbench.md)、命令行求解器（`bun run math` / `theorem-os`）、独立的 Lean 内核验收运行时（`S1` 档案与 `S3` 终验），以及可逐个替换的 **M1–M5 研究决策组件**。
+**TheoremOS** is an open-source **human-in-the-loop Lean 4 mathematical research workbench and modular agent runtime** (`AGPL-3.0-only`). Instead of trusting black-box LLM claims of *"proof complete"*, TheoremOS lets mathematicians review formal statements via blind back-translation, steer lemma decomposition, swap five versioned research policy modules (**M1–M5**), and enforce **zero-trust independent Lean 4 kernel acceptance** (`S1` archives &amp; `S3` final verification).
+
+<a id="verified-proof-highlights"></a>
+
+### Verified Proof Highlights
+
+| 🏆 10 Official Lean-Eval Passes | 📐 IMO 2026: `6/6` (`15/15` Goals) | 🔬 18 OpenAI Math Trajectories |
+| :--- | :--- | :--- |
+| Officially accepted on frozen submission targets — incl. ***Unit Conjecture***, ***Hopf–Rinow***, ***Dimitrov***, ***Improved Sunflower Bounds***, ***Lorentzian Polynomials***, and ***Optimal Paper Möbius Band*** ([view table](#lean-eval-and-public-records)). | Verified on aligned AxiomMath formalizations (`TheoremOS + GPT-5.6`, **285.55 min** total; local independent Lean kernel check, `official: false`). Full proofs &amp; timing in [`examples/imo2026/RESULTS.md`](./examples/imo2026/RESULTS.md). | Locally checked in Lean 4 with problem comparators (`official: false`) and full saved research trajectories — browseable with **zero login** in the [Interactive Proof Archive](https://theoremos.top/en/archive.html). |
+
+> [!NOTE]
+> All public records strictly separate **official hosted evaluations** (`official: true`) from **local independent Lean kernel checks** (`official: false`). Archived success chains and preview runs do not represent a general zero-shot pass rate.
 
 > [!TIP]
-> **觉得这个开源研究底座有帮助？** 欢迎点击右上角给 [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os)（以及我们的公开证明档案与官网仓库 [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS)）点亮 **⭐ Star**！你的支持能帮助更多数学与 AI4Science 研究者发现本项目，并持续追踪 [WestlakeNLP](https://westlakenlp.com/) 的后续研究进展。
-
-<a id="demo-video"></a>
-
-### 演示视频（1 分钟 · 1080p）
-
-https://github.com/user-attachments/assets/57562769-aa15-474c-87ff-73265f097ec8
-
-<p align="center"><sub><strong>TheoremOS 官方演示视频（1:07 · 英文旁白与字幕）</strong> — 提出猜想 → 引理图谱与人机点拨 → 终端诊断 → 多学者协作 → M1–M5 开放架构 → S3 独立核验 → 公开档案与成功解答轨迹回溯 · <a href="https://github.com/HuggingMath/theorem-os/releases/download/v0.1.0/theoremos-promo-1080p.mp4">下载 1080p 高码率原片 (31 MB)</a></sub></p>
-
-### 核心亮点
-
-| 网页工作台与人机协同 | 零信任独立 Lean 验收 (`S1` / `S3`) | M1–M5 可替换策略与实验对比 |
-| :--- | :--- | :--- |
-| 内置 [`apps/web`](./apps/web/) 科研工作台，支持自然语言、TeX 与单文件 Lean 输入、后台语义审查、Codex 原生团队、可选的首轮路线审批与实时 Lean 反馈视图。 | 模型输出“已完成”或局部引理通过**从不替代最终验收**；[`evaluation.ts`](./src/solver/evaluation.ts) 固定完整原题与环境独立重验，[`archive.ts`](./src/solver/archive.ts) 完整保留每轮尝试、报错与用量以便断点续跑。 | 将证明构造、检查反馈、搜索调度、上下文筛选与协作分工拆分为 5 个带版本的 TypeScript 组件，历史对照消融实验可用各自固定的版本复现。 |
-
-| 仓库 | 定位与内容 | 许可证 |
-| --- | --- | --- |
-| [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os)（本仓库） | 开源网页工作台、命令行工具（`bun run math`）、M1–M5 核心运行时与测试 | [`AGPL-3.0-only`](./LICENSE) |
-| [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS) | [产品官网](https://theoremos.top/)、29 条公开证明档案、Dimitrov 独立复核包与双语指南 | [Rights reserved](https://github.com/HuggingMath/TheoremOS/blob/main/LICENSE) |
+> **Finding TheoremOS useful?** Click **⭐ Star** on [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os) to bookmark the open-source workbench, CLI, and M1–M5 runtime and follow upcoming releases from [WestlakeNLP](https://westlakenlp.com/).
 
 ---
 
-## 快速开始
+<a id="overview-film"></a>
 
-| 你想做什么 | 推荐入口 | 需要准备 |
+## Overview Film (1 min · 1080p)
+
+https://github.com/user-attachments/assets/57562769-aa15-474c-87ff-73265f097ec8
+
+<p align="center"><sub><strong>TheoremOS Overview Film (1:07 · EN narration &amp; subtitles)</strong> — Conjecture → Lean Lemma Graph &amp; Guidance → CLI Replay → Co-Authorship → M1–M5 Harness → S3 Kernel Acceptance → Public Archives &amp; Solved Proof Trajectory · <a href="https://github.com/HuggingMath/theorem-os/releases/download/v0.1.0/theoremos-promo-1080p.mp4">Download full-bitrate 1080p master (31 MB)</a></sub></p>
+
+---
+
+## Why TheoremOS?
+
+| Human-in-the-Loop Workbench | Zero-Trust Acceptance (`S1` / `S3`) | Replaceable M1–M5 Modules |
+| :--- | :--- | :--- |
+| Built-in [`apps/web`](./apps/web/) UI supporting natural language, TeX, or single-file Lean input, blind back-translation statement review, native Codex teams, optional initial route approval, and live Lean diagnostics. | A model claiming completion or passing local helper lemmas **never counts as theorem acceptance**; [`evaluation.ts`](./src/solver/evaluation.ts) re-verifies the frozen original problem cleanly, while [`archive.ts`](./src/solver/archive.ts) checkpoints every attempt for pause and resume. | Decouples proof construction, evidence checks, search scheduling, context assembly, and role assignment into 5 versioned TypeScript interfaces (`M1–M5`) so ablation runs stay reproducible on pinned revisions. |
+
+| Repository | Role &amp; Contents | License |
 | --- | --- | --- |
-| **免密钥体验独立 Lean 验收闭环** | [小题示例与回放](./examples/getting-started/README.md) | Linux、Bun 1.2+、Lean 4.36.0（无需模型 API Key） |
-| **使用在线云端工作台** | [在线工作台](https://app.theoremos.top/) · [申请内测](https://github.com/HuggingMath/TheoremOS/issues/new?template=early-access.yml) | 白名单邮箱与支持 Responses API 的模型 Key |
-| **本地 Docker Compose 自部署网页工作台** | [工作台部署指南](./docs/web-workbench.md) · [`compose.yml`](./apps/web/compose.yml) | Linux、Docker Compose、`/dev/fuse`（完整 Mathlib 环境） |
-| **替换 M1–M5 研究策略并跑基准对比** | [组件替换示例](./examples/components/README.md) · [IMO2026 示例](./examples/imo2026/README.md) | Codex CLI、Elan/Lean、Bubblewrap 与 FUSE |
+| [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os) *(main open-source repo)* | Web workbench (`apps/web`), CLI runner (`bun run math`), M1–M5 runtime, S1/S3 verifier &amp; tests | [`AGPL-3.0-only`](./LICENSE) |
+| [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS) *(archive &amp; site)* | [Product website](https://theoremos.top/en/), 29 archived proof records, Dimitrov proof kit &amp; bilingual guides | [Rights reserved](https://github.com/HuggingMath/TheoremOS/blob/main/LICENSE) |
 
-### 1. 五条命令本地体验预设验收回放（无需模型 API Key）
+---
 
-从 GitHub 克隆后安装依赖并准备示例所需的 Lean 工具链（只需标准库，无需下载 Mathlib）：
+<a id="quick-start"></a>
+
+## Quick Start
+
+| What you want to do | Where to start | Requirements |
+| --- | --- | --- |
+| **Replay local Lean verification (no API key)** | [5-Command Replay below](#1-replay-preset-local-lean-verification-in-5-commands-zero-api-keys) · [Getting-Started](./examples/getting-started/README.md) | Linux, Bun 1.2+, Lean 4.36.0 (stdlib only; zero LLM calls) |
+| **Browse 29 verified proofs &amp; trajectories** | [Proof Archive (EN)](https://theoremos.top/en/archive.html) · [中文档案](https://theoremos.top/archive.html) | Browser only (no account required) |
+| **Self-host the workbench via Docker Compose** | [Workbench Deployment Guide](./docs/web-workbench.md) · [`compose.yml`](./apps/web/compose.yml) | Linux, Docker Compose, `/dev/fuse` (full Mathlib image) |
+| **Try the hosted cloud workbench** | [Cloud Workbench](https://app.theoremos.top/) · [Request Access](https://github.com/HuggingMath/TheoremOS/issues/new?template=early-access.yml) | Allowlisted email &amp; Responses API key |
+| **Swap M1–M5 research policies &amp; benchmark** | [Component Example](./examples/components/README.md) · [IMO2026 Guide](./examples/imo2026/README.md) | Codex CLI, Elan/Lean, Bubblewrap &amp; FUSE |
+
+### 1. Replay Preset Local Lean Verification in 5 Commands (Zero API Keys)
+
+Run the standalone standard-library example on your host (no Mathlib download or LLM credentials needed):
 
 ```bash
 git clone https://github.com/HuggingMath/theorem-os.git && cd theorem-os
@@ -85,21 +104,21 @@ bun run math example replay --dir "$THEOREMOS_REPLAY"
 bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-回放会在本机真实构建并运行宿主检查流程：先提交故意失败的候选并接收 Lean 报错，再用 `Nat.zero_add` 修复并由独立内核验收输出 `evaluated_passed`（`modelInvoked: false`、`official: false`）。准备好模型凭据后，可按 [运行指南](./docs/usage.md) 运行 `bun run math example prepare / check / resume`。
+The replay builds the pinned runtime, submits a deliberately failing candidate, inspects the Lean diagnostic, repairs it using `Nat.zero_add`, and runs independent whole-problem verification (`evaluated_passed`, `modelInvoked: false`, `official: false`). Once your model profile is ready, continue with `bun run math example prepare / check / resume` — see the [Usage Guide](./docs/usage.md).
 
 <details>
-<summary><b>2. 使用 Docker Compose 或 GHCR 镜像本地自部署网页工作台</b></summary>
+<summary><b>2. Self-Host the Web Workbench with Docker Compose or GHCR Images</b></summary>
 
-完整依赖与 FUSE / 磁盘要求（建议为每个并发 Mathlib 任务预留 30 GiB 可用磁盘）详见 [网页工作台文档](./docs/web-workbench.md) 与[运维指南](./docs/web-operations.md)：
+See the [Web Workbench Guide](./docs/web-workbench.md) and [Operations Guide](./docs/web-operations.md) for host `/dev/fuse` requirements and disk headroom (~30 GiB recommended per concurrent Mathlib run):
 
 ```bash
-# 方式 A：从当前源码构建 web、worker 和 tex 镜像并启动
+# Option A: Build web, worker and tex locally, then start the workbench
 THEOREMOS_SOURCE_COMMIT=$(git rev-parse HEAD) docker compose -f apps/web/compose.yml build worker web tex
 docker compose -f apps/web/compose.yml up -d web
 docker compose -f apps/web/compose.yml ps
 
-# 方式 B：拉取 GitHub Actions 发布到 GHCR 的同一 SHA 的三个镜像
-export THEOREMOS_IMAGE_TAG=<完整的40位提交SHA>
+# Option B: Pull all three images published by GitHub Actions for the same commit
+export THEOREMOS_IMAGE_TAG=<full-40-char-commit-sha>
 docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml pull worker web tex
 bun scripts/web-operations.ts images --commit "$THEOREMOS_IMAGE_TAG"
 docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml up -d --no-build web
@@ -108,60 +127,60 @@ docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml up -d --no-b
 </details>
 
 <details>
-<summary><b>3. 生成并验证自定义研究组件（M1–M5）</b></summary>
+<summary><b>3. Scaffold and Check a Custom M1–M5 Research Module</b></summary>
 
-可在不改动宿主运行时或 `S3` 验收规则的前提下，生成自定义 `SolverModules` 模板并运行本地静态/排序校验（见 [组件替换示例](./examples/components/README.md)）：
+Swap individual research policies without altering the host verification loop or `S3` acceptance contract (details in [Component Replacement Guide](./examples/components/README.md)):
 
 ```bash
 bun run math component init --name my-search
 bun run math component check --name my-search
 ```
 
-新版协作由 Codex Lead 派工。旧宿主协作的档案继续可查，续跑和 M3 调度对照使用各自固定的历史版本。[续跑说明](./docs/usage.md#4-恢复运行)
+The Codex Lead assigns work in current collaborative runs. You can still inspect older host-scheduled runs. Resume them and reproduce M3 scheduling experiments with their respective pinned historical revisions. [Resume guide](./docs/harness-portability.md#resume-and-isolation)
 
 </details>
 
 ---
 
-## 工作台界面与研究架构展示
+## Workbench &amp; Architecture Showcase
 
 <table width="100%">
   <tr>
     <td width="50%" align="center" valign="middle">
-      <a href="./docs/assets/workbench-modules-desktop.png"><img src="./docs/assets/workbench-modules-desktop.png" alt="TheoremOS 五个可替换研究模块与独立 S3 验收循环图谱" width="100%"></a>
+      <a href="./docs/assets/workbench-modules-desktop-en.png"><img src="./docs/assets/workbench-modules-desktop-en.png" alt="TheoremOS five replaceable research modules separated from independent S3 acceptance" width="100%"></a>
     </td>
     <td width="50%" align="center" valign="middle">
-      <a href="./docs/assets/workbench-source-detail.png"><img src="./docs/assets/workbench-source-detail.png" alt="TheoremOS Lean 与 Mathlib 实时代码工作区" width="100%"></a>
+      <a href="./docs/assets/workbench-source-detail-en.png"><img src="./docs/assets/workbench-source-detail-en.png" alt="TheoremOS Lean and Mathlib live source workspace" width="100%"></a>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <sub><strong>研究循环图谱</strong> — M1–M5 决策边界与 S3 独立最终验收解耦（<a href="./docs/assets/workbench-modules-desktop-en.png">EN</a>）。</sub>
+      <sub><strong>Modular Research Loop</strong> — Five swappable M1–M5 components separated from fixed S3 acceptance (<a href="./docs/assets/workbench-modules-desktop.png">中文图</a>).</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <sub><strong>Lean 实时工作区</strong> — 按题隔离环境、依赖导入与编译器诊断一目了然（<a href="./docs/assets/workbench-source-detail-en.png">EN</a>）。</sub>
+      <sub><strong>Live Lean Workspace</strong> — Per-task sealed environment, imports, and compiler diagnostics (<a href="./docs/assets/workbench-source-detail.png">中文截图</a>).</sub>
     </td>
   </tr>
 </table>
 
 <details>
-<summary><b>查看更多界面截图与本地验收回放示例</b></summary>
+<summary><b>View verification replay output and strategy plan library screenshots</b></summary>
 <br>
 <table width="100%">
   <tr>
     <td width="50%" align="center" valign="middle">
-      <a href="./docs/assets/replay.png"><img src="./docs/assets/replay.png" alt="TheoremOS 本地预设 Lean 验收回放输出：evaluated_passed 且 official 为 false" width="100%"></a>
+      <a href="./docs/assets/replay.png"><img src="./docs/assets/replay.png" alt="TheoremOS preset local Lean replay output showing evaluated_passed and official false" width="100%"></a>
     </td>
     <td width="50%" align="center" valign="middle">
-      <a href="./docs/assets/workbench-library-desktop.png"><img src="./docs/assets/workbench-library-desktop.png" alt="TheoremOS 方案库管理与策略配置界面" width="100%"></a>
+      <a href="./docs/assets/workbench-library-desktop-en.png"><img src="./docs/assets/workbench-library-desktop-en.png" alt="TheoremOS saved strategy plan library interface" width="100%"></a>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center" valign="top">
-      <sub><strong>预设回放结果</strong> — 无模型调用展示 <code>evaluated_passed</code> 与零 <code>sorry</code> 检查输出。</sub>
+      <sub><strong>Preset Local Replay</strong> — Zero-model verification check showing <code>evaluated_passed</code> and zero <code>sorry</code> placeholders.</sub>
     </td>
     <td width="50%" align="center" valign="top">
-      <sub><strong>研究方案库</strong> — 浏览器内保存、切换、导入或导出自定义研究配置（<a href="./docs/assets/workbench-library-desktop-en.png">EN</a>）。</sub>
+      <sub><strong>Strategy Plan Library</strong> — Save, switch, export, or import custom module configurations (<a href="./docs/assets/workbench-library-desktop.png">中文截图</a>).</sub>
     </td>
   </tr>
 </table>
@@ -169,60 +188,77 @@ bun run math component check --name my-search
 
 ---
 
-## 五个可替换研究组件与核心文档
+## Five Replaceable Research Components
 
-系统将策略决策与结果验收分开。下表也列出了解读历史调度实验所需的 M3 任务排序与 M5 固定角色契约。新版团队的分工由 Codex Lead 决定。[模块说明](./docs/solver-modules.md)
+TheoremOS separates research decisions from proof verification. The table includes the historical M3 task ordering and M5 fixed-role contracts used to interpret scheduling experiments. The Codex Lead assigns work in current teams. [Module guide](./docs/solver-modules.md)
 
-| 组件 / 层级 | 核心职责 | 实现入口 | 文档与示例 |
+| Component / Layer | Responsibility | Implementation | Guide &amp; Examples |
 | --- | --- | --- | --- |
-| **M1 · 执行** | 在隔离工作区执行模型对话、候选生成与笔记记录 | [`execution.ts`](./src/solver/modules/execution.ts) | [组件合约](./examples/components/README.md) |
-| **M2 · 证据** | 绑定 commit 与声明身份，执行 Lean 候选检查与诊断反馈 | [`evidence.ts`](./src/solver/modules/evidence.ts) | [形式化检查](./docs/formalization.md) |
-| **M3 · 搜索调度** | 选择下一步操作、就绪任务排序与可恢复重试策略 | [`search.ts`](./src/solver/modules/search.ts) | [M3 替换示例](./examples/components/README.md) |
-| **M4 · 上下文选择** | 为模型轮次按版本和预算组装精确的题目、依赖与约束信息 | [`context.ts`](./src/solver/modules/context.ts) | [恢复与检查点](./docs/recovery.md) |
-| **M5 · 职责分配** | 向协作角色、Engineer 与独立审阅者分派研究与验证任务 | [`organization.ts`](./src/solver/modules/organization.ts) | [模块边界说明](./docs/solver-modules.md) |
-| **S1 / S3 · 宿主验收** | 归档完整过程状态，并在洁净环境里按原始完整原题重验（不可被研究策略跳过） | [`archive.ts`](./src/solver/archive.ts) · [`evaluation.ts`](./src/solver/evaluation.ts) | [运行指南](./docs/usage.md) |
+| **M1 · Execution** | Run bounded agent turns, candidate synthesis, and research notes in an isolated workspace | [`execution.ts`](./src/solver/modules/execution.ts) | [Component Contracts](./examples/components/README.md) |
+| **M2 · Evidence** | Bind commits and declaration identity, run Lean candidate checks and compiler feedback | [`evidence.ts`](./src/solver/modules/evidence.ts) | [Formalization Guide](./docs/formalization.md) |
+| **M3 · Search Scheduling** | Select next actions, prioritize ready tasks, and manage recoverable retries | [`search.ts`](./src/solver/modules/search.ts) | [M3 Replacement Demo](./examples/components/README.md) |
+| **M4 · Context Selection** | Assemble version-consistent theorem statements, dependencies, and constraints within budgets | [`context.ts`](./src/solver/modules/context.ts) | [Recovery &amp; Checkpoints](./docs/recovery.md) |
+| **M5 · Organization** | Assign tasks, engineers, and independent reviewers across isolated slots | [`organization.ts`](./src/solver/modules/organization.ts) | [Module Boundaries](./docs/solver-modules.md) |
+| **S1 / S3 · Host Acceptance** | Archive all search attempts/receipts and re-verify the full original problem cleanly | [`archive.ts`](./src/solver/archive.ts) · [`evaluation.ts`](./src/solver/evaluation.ts) | [Usage Guide](./docs/usage.md) |
 
 ---
 
-## 独立验收与公开实验记录
+<a id="lean-eval-and-public-records"></a>
 
-> [!NOTE]
-> 以下公开记录均明确区分**官方托管验收**（`official: true`）与**本地独立 Lean 内核核验**（`official: false`）；选定成功链或早期试用反馈均不能外推为当前系统的零样本通过率。
+## Verification &amp; Public Experimental Records
 
-- **IMO2026 公开对比（`6/6` 题目 / `15/15` 目标）**：在对齐的 AxiomMath 形式化题面下完成全部 6 题（`TheoremOS + GPT-5.6` 合计 **285.55 分钟**，本地独立 Lean 内核验收 `official: false`），完整记录与统计口径说明见 [`examples/imo2026/RESULTS.md`](./examples/imo2026/RESULTS.md) 与 [IMO2026 复现指引](./examples/imo2026/README.md)。
-- **Lean-Eval 与扩展基准**：公开提交归档与源码哈希记录见 [`accepted/accepted.json`](./accepted/accepted.json)、[`submitted/README.md`](./submitted/README.md)、[PutnamBench 示例](./examples/putnambench/README.md) 与 [First Proof 示例](./examples/first-proof/README.md)，完整浏览请访问 [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS) 与 [**theoremos.top/archive.html**](https://theoremos.top/archive.html)。
-- **工作台文档与试用记录**：[自然语言形式化](./docs/formalization.md) · [非形式化讲解](./docs/informalization.md) · [站点发布架构](./docs/website.md) · [首轮试用记录](./docs/web-release-trial.md) · [v0.1.0 发布说明](./docs/releases/v0.1.0.md)
+- **IMO 2026 Public Comparison (`6/6` problems / `15/15` goals)**: Verified on aligned AxiomMath formal statements (`TheoremOS + GPT-5.6` total **285.55 min**, local Lean verification `official: false`); methodology, timing definitions, and complete proofs are in [`examples/imo2026/RESULTS.md`](./examples/imo2026/RESULTS.md) and the [IMO2026 Guide](./examples/imo2026/README.md).
+- **Lean-Eval &amp; Extended Benchmarks**: Frozen archive provenance in [`accepted/accepted.json`](./accepted/accepted.json) and [`submitted/README.md`](./submitted/README.md), alongside [PutnamBench](./examples/putnambench/README.md) and [First Proof](./examples/first-proof/README.md) adapters. Browse all 29 interactive trajectories at [**theoremos.top/en/archive.html**](https://theoremos.top/en/archive.html) or [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS).
+- **Technical Documentation**: [Formalization](./docs/formalization.md) · [Informalization](./docs/informalization.md) · [Website &amp; Archive Architecture](./docs/website.md) · [Release Trial Notes](./docs/web-release-trial.md) · [v0.1.0 Release Notes](./docs/releases/v0.1.0.md)
+
+<details>
+<summary><b>View all 10 proofs officially accepted by Lean-Eval</b></summary>
+
+| Proof Package | Area | Official Result |
+| --- | --- | --- |
+| [Unit conjecture: a nontrivial group-ring unit](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/annals_unit_conjecture) | Algebra | [#1246 · pass](https://github.com/leanprover/lean-eval-submissions/issues/1246#issuecomment-5380977645) |
+| [Rademacher type and Enflo type coincide](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/annals_rademacher_enflo_type) | Functional analysis | [#2115 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2115#issuecomment-6161355838) |
+| [Equiangular lines with a fixed angle](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/annals_equiangular_lines_fixed_angle) | Discrete geometry | [#2135 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2135#issuecomment-6186332699) |
+| [Fractional expectation thresholds](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/annals_fractional_expectation_thresholds) | Probabilistic combinatorics | [#2141 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2141#issuecomment-6197783762) |
+| [Dimitrov's lower bound for algebraic integers](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/dimitrov) | Algebraic number theory | [#2143 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2143#issuecomment-6215093969) |
+| [Hopf–Rinow theorem](https://github.com/HuggingMath/TheoremOS/tree/main/accepted/hopf_rinow) | Riemannian geometry | [#2143 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2143#issuecomment-6215093969) |
+| [Improved bounds for the sunflower lemma](https://github.com/HuggingMath/TheoremOS/tree/main/submitted/annals_improved_bounds_sunflower_lemma) | Combinatorics | [#2144 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2144#issuecomment-6222767100) |
+| [Lorentzian polynomials](https://github.com/HuggingMath/TheoremOS/tree/main/submitted/annals_lorentzian_polynomials) | Algebraic combinatorics | [#2144 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2144#issuecomment-6222767100) |
+| [The optimal paper Möbius band](https://github.com/HuggingMath/TheoremOS/tree/main/submitted/annals_optimal_moebius) | Geometry | [#2144 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2144#issuecomment-6222767100) |
+| [Algebraic integers: an upper bound for λ_SSS](https://github.com/HuggingMath/TheoremOS/tree/main/submitted/annals_algebraic_integers) | Algebraic number theory | [#2144 · pass](https://github.com/leanprover/lean-eval-submissions/issues/2144#issuecomment-6222767100) |
+
+</details>
 
 ---
 
-## 关于 WestlakeNLP
+## About WestlakeNLP
 
 <table width="100%">
   <tr>
     <td width="124" align="center" valign="middle">
       <a href="https://westlakenlp.com/">
-        <img src="./docs/assets/westlakenlp-logo.png" alt="WestlakeNLP · 西湖大学自然语言处理实验室" width="88" height="88">
+        <img src="./docs/assets/westlakenlp-logo.png" alt="WestlakeNLP · Westlake University" width="88" height="88">
       </a>
     </td>
     <td valign="middle">
-      TheoremOS 由<a href="https://www.westlake.edu.cn/">西湖大学</a> <a href="https://westlakenlp.com/"><strong>WestlakeNLP 实验室</strong></a>（自然语言处理实验室，2018 年成立，由<a href="https://en.westlake.edu.cn/faculty/nlp/yue-zhang.html">张岳教授</a>领导）研发。实验室围绕自然语言处理、大模型推理与 AI for Science 开展基础与应用研究，致力于探索辅助自然科学与人文社科发现的智能系统。
+      TheoremOS is developed at <a href="https://westlakenlp.com/"><strong>WestlakeNLP</strong></a>, the Natural Language Processing Lab at <a href="https://en.westlake.edu.cn/">Westlake University</a> (founded in 2018 and led by <a href="https://en.westlake.edu.cn/faculty/nlp/yue-zhang.html">Prof. Yue Zhang</a>). The lab pursues fundamental and applied research in natural language processing, language-model reasoning, and AI for Science.
       <br><br>
-      <strong>实验室官网：</strong><a href="https://westlakenlp.com/">westlakenlp.com</a> ·
-      <strong>X (Twitter)：</strong><a href="https://x.com/NlpWestlake">@NlpWestlake</a> ·
-      <strong>联系邮箱：</strong><a href="mailto:liuzhenhao@westlake.edu.cn">liuzhenhao@westlake.edu.cn</a>
+      <strong>Website:</strong> <a href="https://westlakenlp.com/">westlakenlp.com</a> ·
+      <strong>X (Twitter):</strong> <a href="https://x.com/NlpWestlake">@NlpWestlake</a> ·
+      <strong>Contact:</strong> <a href="mailto:liuzhenhao@westlake.edu.cn">liuzhenhao@westlake.edu.cn</a>
     </td>
   </tr>
 </table>
 
 ---
 
-## 许可证、致谢与引用
+## License, Attributions &amp; Citation
 
-- 本仓库自有源代码默认采用 **[AGPL-3.0-only](./LICENSE)** 许可；具体范围说明、第三方组件、字体、内置 Lean 库（44 个上游模块）、改编自 [DeepScientist](https://github.com/ResearAI/DeepScientist)（及其含有的 `Apache-2.0` 文件与 [AionUi](https://github.com/iOfficeAI/AionUi) 源流）、[LeanAide](https://github.com/zhangir-azerbayev/LeanAide)、[autoform-bot](https://github.com/reaslab/autoform-bot)、Codex 后端及基准题面各自保留的许可声明，均完整记录于 **[NOTICE](./NOTICE)**。
-- 学术研究、实验对照或工程二次开发使用 TheoremOS 时，请参照 **[CITATION.cff](./CITATION.cff)** 引用本项目（建议附上使用的 release 标签或 commit），并按各自条款署名所涉及的第三方软件、数学题目及证明作者。
+- Project-authored source code in this repository is licensed under **[AGPL-3.0-only](./LICENSE)**. Third-party notices—covering components adapted from [DeepScientist](https://github.com/ResearAI/DeepScientist) (including `Apache-2.0` files tracing back to [AionUi](https://github.com/iOfficeAI/AionUi)), [LeanAide](https://github.com/zhangir-azerbayev/LeanAide), [autoform-bot](https://github.com/reaslab/autoform-bot), bundled fonts, the 44 upstream Lean modules, Codex backend notices, and benchmark problem licenses—are detailed in **[NOTICE](./NOTICE)**.
+- When citing TheoremOS in papers or evaluations, please follow **[CITATION.cff](./CITATION.cff)** (including the release tag or commit used) and cite third-party software, problems, or datasets separately under their respective terms.
 
 <details>
-<summary><b>引用 TheoremOS（BibTeX）</b></summary>
+<summary><b>Cite TheoremOS (BibTeX)</b></summary>
 
 ```bibtex
 @software{liu2026theoremos,
@@ -240,15 +276,16 @@ bun run math component check --name my-search
 
 ---
 
-## 支持与社区参与
+## Support &amp; Community
 
-- **⭐ Star 支持两个仓库** — 给本仓库 [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os) 点星追踪工作台、CLI 与 M1–M5 运行时更新；同时关注 [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS) 收藏 29 条公开证明档案与独立复核包。
-- **💬 反馈问题与共建** — 欢迎提交 Pull Request 改进研究策略模块或工具链支持，或在 [Issues / 反馈中心](https://github.com/HuggingMath/TheoremOS/issues/new/choose) 交流本地复现与功能建议。
-- **🤝 学术合作** — 关注 [@NlpWestlake](https://x.com/NlpWestlake)，或发信至 [liuzhenhao@westlake.edu.cn](mailto:liuzhenhao@westlake.edu.cn) 讨论多文件 Lake 工程接入、自定义工具链与联合评测。
+- **⭐ Star this repository** — Bookmark [**HuggingMath/theorem-os**](https://github.com/HuggingMath/theorem-os) for open-source workbench, CLI, and M1–M5 solver releases.
+- **📚 Explore archived proofs** — Visit [**HuggingMath/TheoremOS**](https://github.com/HuggingMath/TheoremOS) or [**theoremos.top/en/archive.html**](https://theoremos.top/en/archive.html) for the 29 archived proof records and standalone Dimitrov verification kit.
+- **💬 Contribute &amp; report issues** — Open Pull Requests for solver module ideas and toolchain support, or share feedback and verification findings via [GitHub Issues](https://github.com/HuggingMath/TheoremOS/issues/new/choose).
+- **🤝 Research collaboration** — Follow [@NlpWestlake](https://x.com/NlpWestlake) or email [liuzhenhao@westlake.edu.cn](mailto:liuzhenhao@westlake.edu.cn) to discuss multi-file Lake projects and joint evaluations.
 
 <p align="center">
-  <a href="https://github.com/HuggingMath/theorem-os"><b>⭐ Star theorem-os</b></a> ·
-  <a href="https://github.com/HuggingMath/TheoremOS"><b>⭐ Star TheoremOS</b></a> ·
-  <a href="https://app.theoremos.top/"><b>体验在线工作台</b></a> ·
-  <a href="https://github.com/HuggingMath/TheoremOS/issues/new/choose"><b>提交反馈 / Issue</b></a>
+  <a href="https://github.com/HuggingMath/theorem-os"><b>⭐ Star TheoremOS</b></a> ·
+  <a href="https://theoremos.top/en/archive.html"><b>Browse 29 Proofs</b></a> ·
+  <a href="https://app.theoremos.top/"><b>Launch Cloud Workbench</b></a> ·
+  <a href="https://github.com/HuggingMath/TheoremOS/issues/new/choose"><b>Open an Issue</b></a>
 </p>
