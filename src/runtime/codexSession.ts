@@ -1218,7 +1218,9 @@ export async function createCodexMathSession(options: MathAgentOptions): Promise
       close: closeSession,
       stopForFreeze: async () => {
         // An interrupt RPC acknowledgement does not settle the active turn.
-        if (completion || activeTurn || compacting || tools?.busy || nativeControl?.busy)
+        // Once closing, await shutdown instead: run and compact can await the
+        // same shutdown before clearing their local turn state.
+        if (!closing && (completion || activeTurn || compacting || tools?.busy || nativeControl?.busy))
           return { status: 'unconfirmed', reason: 'turn-not-settled' };
         try {
           await closeSession();

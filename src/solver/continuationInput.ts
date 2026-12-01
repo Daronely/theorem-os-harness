@@ -8,7 +8,8 @@ import type { ContextSection } from './contextCompiler';
 import { largestFittingPage, splitsSurrogate } from './textPage';
 
 export const MAX_CONTINUATION_ATTACHMENT_BYTES = 16_000_000;
-const maxTotalBytes = 64_000_000, maxManifestBytes = 1_000_000;
+export const MAX_CONTINUATION_TOTAL_BYTES = 64_000_000;
+const maxManifestBytes = 1_000_000;
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const provenance = z.object({
   source: z.string().min(1).max(1000).optional(),
@@ -42,7 +43,7 @@ export type ContinuationInput = Readonly<{ digest: string; manifest: Continuatio
 
 function validateAttachments(manifest: { attachments: ContinuationAttachment[] }) {
   if (new Set(manifest.attachments.map(item => item.id)).size !== manifest.attachments.length ||
-      manifest.attachments.reduce((total, item) => total + item.bytes, 0) > maxTotalBytes)
+      manifest.attachments.reduce((total, item) => total + item.bytes, 0) > MAX_CONTINUATION_TOTAL_BYTES)
     throw new Error('math_continuation_attachments_invalid');
   const sizes = new Map<string, number>();
   for (const item of manifest.attachments) {

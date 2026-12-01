@@ -25,8 +25,13 @@ export const teamDeclarationListSchema = z.array(z.object({
   file: z.string().refine(value => allowedKnowledgeFile(value) && value.endsWith('.lean')),
   name: z.string().min(1).max(1000).refine(isSimpleLeanName),
   kind: z.literal('definition').optional(),
-  type: z.string().trim().min(1).refine(value => Buffer.byteLength(value) <= MAX_LEAN_EXPECTED_TYPE_BYTES,
-    { message: `Expected declaration type must be at most ${MAX_LEAN_EXPECTED_TYPE_BYTES} UTF-8 bytes.` }),
+  type: z.string().min(1).transform(value => {
+    const type = value.trimEnd();
+    // The first line's indentation can be significant in a multiline Lean term.
+    return /[\r\n]/u.test(type) ? type : type.trimStart();
+  }).refine(value => value.length > 0, { message: 'Expected declaration type must not be blank.' })
+    .refine(value => Buffer.byteLength(value) <= MAX_LEAN_EXPECTED_TYPE_BYTES,
+      { message: `Expected declaration type must be at most ${MAX_LEAN_EXPECTED_TYPE_BYTES} UTF-8 bytes.` }),
   description: z.string().max(8000).optional(), premises: z.array(z.string().max(8000)).max(128).optional(),
 }).strict()).min(1);
 export const declarationSubmissionSchema = z.object({ declarations: teamDeclarationListSchema.max(32) }).strict();

@@ -1954,7 +1954,7 @@ const prepareLeanDeclarationQuery = async (
               'run_cmd Lean.Elab.Command.liftTermElabM do',
               `  let parsedType <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(type)} with`,
               '    | .ok stx => pure stx',
-              '    | .error message => throwError "Invalid expected declaration type. Supply a closed Lean type, for example (∀ (n : Nat), n = n). Parser: {message}"',
+              '    | .error message => throwError "Invalid expected declaration type. Supply a closed Lean type or paste the full #check output. Preserve line breaks and indentation, especially around let and have. Parser: {message}"',
               `  let name := (${JSON.stringify(leanNameWithoutRoot(name))} : String).toName`,
               ...(universes ? [
                 '  let info <- Lean.getConstInfo name',

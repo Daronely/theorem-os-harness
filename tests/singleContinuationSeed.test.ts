@@ -8,8 +8,9 @@ import { readSolverRunState, writeSolverRunState } from '../src/solver/archive';
 import { saveAgentTeamResearchArtifact } from '../src/solver/agentTeamResearch';
 import { searchContinuation } from '../src/solver/continuationSearch';
 import { seedSingleSolverContinuation } from '../src/solver/singleContinuationSeed';
-import { freezeContinuationInput, readContinuationContents, readContinuationPage, type ContinuationManifest } from '../src/solver/continuationInput';
-import { readDeclarationArtifacts } from '../src/solver/declarationArtifacts';
+import { freezeContinuationInput, MAX_CONTINUATION_ATTACHMENT_BYTES, readContinuationContents, readContinuationPage,
+  type ContinuationManifest } from '../src/solver/continuationInput';
+import { createDeclarationArtifactChecker, readDeclarationArtifacts } from '../src/solver/declarationArtifacts';
 import { committedSource, commitSolverSources, git } from '../src/solver/problem';
 import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 import { withVerificationCheckpoints } from '../src/solver/verificationCheckpoint';
@@ -198,16 +199,82 @@ describe('single researcher continuation', () => {
 
   it('retries an interrupted zero-turn import from the frozen capture even if the old run has changed', async () => {
     const f = fixture(); addHistoricalHelper(f, 'other_helper');
+    f.state.pendingContinuationSource = f.sourceStateFile;
+    writeSolverRunState(f.stateFile, f.state);
+    const deferred = await seedSingleSolverContinuation({ ...f.options, deferChecks: true });
+    expect(deferred).toMatchObject({ stage: 'awaiting-checks', candidates: ['other_helper', 'saved'], checked: [],
+      sourcesInstalled: true, evidence: 'advisory-sources-require-recheck' });
+    expect(host.verify).not.toHaveBeenCalled();
+    expect(readSolverRunState(f.stateFile)).toMatchObject({ continuationDigest: deferred.snapshotDigest,
+      pendingContinuationSource: f.sourceStateFile });
     host.verify.mockRejectedValueOnce(new Error('fixture_interrupted_check'));
     await expect(f.seed()).rejects.toThrow('fixture_interrupted_check');
     expect(host.verify).toHaveBeenCalledOnce();
+    expect(readSolverRunState(f.stateFile).pendingContinuationSource).toBe(f.sourceStateFile);
     const frozen = fs.readFileSync(path.join(f.directory, 'continuation-single-source.json'));
     fs.appendFileSync(path.join(f.sourceWorktree, 'RESEARCH.md'), 'New old-run activity after capture');
     f.archived.turns += 1; writeSolverRunState(f.sourceStateFile, f.archived);
     expect(await f.seed()).toMatchObject({ stage: 'complete', checked: ['other_helper', 'saved'] });
+    expect(readSolverRunState(f.stateFile).pendingContinuationSource).toBeUndefined();
     expect(fs.readFileSync(path.join(f.directory, 'continuation-single-source.json'))).toEqual(frozen);
     expect(fs.readFileSync(path.join(f.worktree, 'RESEARCH.md'), 'utf8')).toBe(f.canonicalNotes);
   });
+
+  it('stores shared declaration source bytes once and resumes a legacy oversized capture from its frozen bytes', async () => {
+    const f = fixture();
+    const key = 'Submission.lean', file = path.join(f.sourceWorktree, f.problem.projectRelative, key);
+    const name = 'Tutorial.saved_helper', source = f.sources + '\n/- ' + 'archive-source\n'.repeat(75_000) + '-/\n';
+    fs.writeFileSync(file, source);
+    const commit = commitSolverSources(f.problem, f.sourceWorktree);
+    f.archived.cooperation!.canonicalCommit = commit;
+    writeSolverRunState(f.sourceStateFile, f.archived);
+    const check = createDeclarationArtifactChecker({ state: f.archived, worktree: f.sourceWorktree, commit,
+      env: f.options.preparedEnvironment, signal: f.options.signal, assertWriterStopped: () => {} });
+    const [first] = await check([{ file: key, name, type: 'True' }]);
+    const { id: _id, ...receipt } = first!;
+    const artifacts = Array.from({ length: 17 }, (_, i) => {
+      const record = { ...receipt, declaration: { ...receipt.declaration, description: `Recorded note ${i}` } };
+      return { ...record, id: mathDigest(canonicalMathJson(record)) };
+    });
+    const declarationFile = path.join(f.oldDirectory, 'declarations.json');
+    fs.writeFileSync(declarationFile, canonicalMathJson({ schema: 'theorem-os.declaration-artifacts.v1',
+      runId: f.archived.runId, problemReceiptDigest: f.problem.receiptDigest,
+      environmentDigest: f.archived.environmentDigest, artifacts }));
+    const frozenFile = path.join(f.directory, 'continuation-single-source.json');
+    const snapshotFile = path.join(f.directory, 'continuation.json'), archiveId = 'seed-declaration-artifacts';
+    const fresh = await f.seed();
+    expect(fresh).toMatchObject({ stage: 'complete', checked: ['saved'] });
+    const frozen = JSON.parse(fs.readFileSync(frozenFile, 'utf8'));
+    const archive = frozen.documents.find((item: { id: string }) => item.id === archiveId)!;
+    expect(JSON.parse(archive.text)).toEqual({ schema: 'theorem-os.continuation-declaration-archive.v2',
+      artifacts, sourcesByCommit: { [commit]: { [key]: source } } });
+    const firstSnapshot = readContinuationContents(snapshotFile, fresh.snapshotDigest!);
+    expect(firstSnapshot.contents.get(firstSnapshot.snapshot.manifest.attachments.find(item => item.id === archiveId)!.sha256))
+      .toBe(archive.text);
+
+    // Recreate a legacy failure after the source capture was written and before any destination install.
+    git(f.worktree, ['reset', '--hard', f.problem.baseCommit]); writeSolverRunState(f.stateFile, f.state);
+    for (const entry of ['continuation.json', 'continuation-seed.json', 'declarations.json'])
+      fs.unlinkSync(path.join(f.directory, entry));
+    archive.text = canonicalMathJson(artifacts.map(artifact => ({ artifact, sources: { [key]: source } })));
+    expect(Buffer.byteLength(archive.text)).toBeGreaterThan(MAX_CONTINUATION_ATTACHMENT_BYTES);
+    const legacy = canonicalMathJson(frozen), sourceDigest = mathDigest(legacy);
+    fs.unlinkSync(frozenFile); fs.writeFileSync(frozenFile, legacy, { mode: 0o400 });
+    fs.unlinkSync(declarationFile);
+    fs.writeFileSync(file, '-- the source has changed since capture\n');
+    host.verify.mockClear();
+    const retried = await f.seed();
+    expect(retried).toMatchObject({ stage: 'complete', sourceDigest, checked: ['saved'] });
+    expect(host.verify).toHaveBeenCalledOnce();
+    expect(mathDigest(fs.readFileSync(frozenFile))).toBe(sourceDigest);
+    expect(fs.readFileSync(path.join(f.worktree, f.problem.projectRelative, key), 'utf8')).toBe(source);
+    const index = JSON.parse(readContinuationPage(snapshotFile, retried.snapshotDigest!, archiveId).text);
+    expect(index).toEqual({ schema: 'theorem-os.continuation-declaration-archive-index.v1',
+      capture: { runId: f.state.runId, file: 'continuation-single-source.json', sha256: sourceDigest },
+      declarations: artifacts.map(({ id }) => ({ id, name, file: key, commit })) });
+    const repeated = await f.seed();
+    expect(repeated).toMatchObject({ snapshotDigest: retried.snapshotDigest, sourceDigest, checked: ['saved'] });
+  }, 30_000);
 
   it('rejects changed destination source and started research instead of overwriting it', async () => {
     const f = fixture(); await f.seed();

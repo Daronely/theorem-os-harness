@@ -338,6 +338,35 @@ describe('native AgentControl stdio integration without model calls', () => {
     expect(record.writerStopUnconfirmed).toBeUndefined();
   });
 
+  it('confirms a closed writer while cancelled compaction is still unwinding', async () => {
+    const reachedRelease = deferred<void>(), shutdownStarted = deferred<void>(), release = deferred<void>();
+    session = await createCodexMathSession({ ...options, nativeAgentControl: { request: async (request, _connection, { signal }) => {
+      if (request.operation === 'releaseTurn' && request.payload.turnId === 'compact-turn') {
+        signal.addEventListener('abort', () => shutdownStarted.resolve(), { once: true });
+        reachedRelease.resolve();
+        await release.promise;
+      }
+      return { result: { admitted: request.operation === 'admitTurn' } };
+    } } });
+    const current = session, compact = current.compact!().catch((error: unknown) => error);
+    await reachedRelease.promise;
+    const record: { writerStopUnconfirmed?: { at: number; reason: string } } = {};
+    const confirmed = vi.fn();
+    const freezing = stopProofWriter({ session: current, record, workerId: 'lead', close: () => current.close(), save: () => {},
+      deferred: () => {}, confirmed });
+    try {
+      await shutdownStarted.promise;
+      expect(record.writerStopUnconfirmed?.reason).toBe('turn-not-settled');
+      expect(confirmed).not.toHaveBeenCalled();
+    } finally {
+      release.resolve();
+      await freezing;
+    }
+    expect(confirmed).toHaveBeenCalledWith('turn-not-settled');
+    expect(record.writerStopUnconfirmed).toBeUndefined();
+    expect(await compact).toBeInstanceOf(Error);
+  });
+
   it('waits for the native terminal handoff and guard release before reporting a completed writer', async () => {
     let release!: () => void, entered!: () => void;
     const blocked = new Promise<void>(resolve => { release = resolve; });

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootstrapLeanTask, readLeanTaskReceipt, LEAN_TASK_DECLARATIONS_MAX, LEAN_TASK_SOURCE_MAX_BYTES } from '../src/math/leanTask';
 import { LOCAL_EXAMPLE_TOOLCHAIN } from '../src/math/localExample';
-import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment, type LeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { canonicalMathProblemStatementPayloads } from '../src/math/contracts';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { LIBRARY_PACK_SCHEMA, libraryPackDigest, parseLibraryPack } from '../src/math/libraryPacks';
@@ -333,6 +333,23 @@ end User
     const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
     manifest.packages[0].rev = '0'.repeat(40);
     fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+    expect(() => readLeanTaskReceipt(receipt.activeProblemPath)).toThrow('lean_task_protected_file_changed:lake-manifest.json');
+  });
+
+  it('reads a frozen Mathlib 4.33 receipt using its original dependency bytes', () => {
+    const { receipt } = fixture('mathlib');
+    const environment = recordedLeanTaskEnvironment('mathlib', 'c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db')!;
+    for (const [file, bytes] of Object.entries(environment.files)) fs.writeFileSync(path.join(receipt.projectRoot, file), bytes);
+    const message = 'TheoremOS Lean task seed\n\n' + canonicalMathJson({ schema: 'theorem-os.lean-task-seed.v1',
+      sourceHash: mathDigest(source), task, environment: environment.id, environmentDigest: environment.dependencyDigest });
+    git(receipt.workspaceRoot, ['add', '--', 'generated']);
+    git(receipt.workspaceRoot, ['-c', 'user.name=Test', '-c', 'user.email=test@localhost',
+      'commit', '--amend', '--no-gpg-sign', '--quiet', '--cleanup=verbatim', '-m', message]);
+    const historical = { ...receipt, environmentDigest: environment.dependencyDigest, toolchain: environment.toolchain,
+      baseCommit: git(receipt.workspaceRoot, ['rev-parse', 'HEAD']) };
+    saveReceipt(receipt, historical);
+    expect(readLeanTaskReceipt(receipt.activeProblemPath)).toEqual(historical);
+    fs.writeFileSync(path.join(receipt.projectRoot, 'lake-manifest.json'), getLeanTaskEnvironment('mathlib').files['lake-manifest.json']!);
     expect(() => readLeanTaskReceipt(receipt.activeProblemPath)).toThrow('lean_task_protected_file_changed:lake-manifest.json');
   });
 

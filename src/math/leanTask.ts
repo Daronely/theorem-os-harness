@@ -5,7 +5,7 @@ import { canonicalMathProblemStatementPayloads, type MathProblemContract } from 
 import { canonicalMathJson, mathDigest, readMathJson, writeMathJsonDurable } from './mathRuntimeIo';
 import { inspectLegacyLeanWhereSource, inspectScopedLeanDeclarations } from './leanSource';
 import { maskLeanCommentsAndStrings } from './leanSyntax';
-import { getLeanTaskEnvironment, type LeanTaskEnvironment } from './leanTaskEnvironment';
+import { getLeanTaskEnvironment, recordedLeanTaskEnvironment, type LeanTaskEnvironment, type LeanTaskEnvironmentConfig } from './leanTaskEnvironment';
 import { installLibraryPack, isLibraryPackFile, libraryDeclarationConflict, libraryPackDigest, MAX_LIBRARY_MODULE_BYTES,
   parseLibraryPack, type LibraryPack } from './libraryPacks';
 import { mathConstructionImports } from './mathConstructionSources';
@@ -112,10 +112,10 @@ function inspectLibraryPack(value: unknown, source: string): LibraryPack {
   return pack;
 }
 
-function trustedSources(source: string, environment: LeanTaskEnvironment): Record<string, string> {
+function trustedSources(source: string, environment: LeanTaskEnvironmentConfig): Record<string, string> {
   return {
     'Challenge.lean': source,
-    ...getLeanTaskEnvironment(environment).files,
+    ...environment.files,
   };
 }
 
@@ -160,7 +160,7 @@ export function bootstrapLeanTask(workspace: string, input: LeanTaskInput,
   if (fs.existsSync(workspace)) throw new Error('Lean task workspace already exists; use a new directory.');
   const projectRoot = path.join(workspace, projectRelative);
   fs.mkdirSync(projectRoot, { recursive: true, mode: 0o700 });
-  const sources = trustedSources(inspected.source, environment.id);
+  const sources = trustedSources(inspected.source, environment);
   for (const [relative, contents] of Object.entries({ ...sources, 'Submission.lean': inspected.source }))
     fs.writeFileSync(path.join(projectRoot, relative), contents, { flag: 'wx', mode: 0o600 });
   const libraryFiles = libraryPack && installLibraryPack(projectRoot, libraryPack,
@@ -206,14 +206,14 @@ export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
   const message = gitText(workspace, ['show', '-s', '--format=%B', parsed.baseCommit]);
   if (!message.startsWith(seedPrefix)) throw new Error('lean_task_seed_invalid');
   const seed = seedSchema.parse(JSON.parse(message.slice(seedPrefix.length)));
-  const environment = getLeanTaskEnvironment(seed.environment ?? 'standard');
   // Receipts prepared before environment selection existed retain the exact
   // standard-library inputs; only a seed can opt into a dependency environment.
   const legacy = seed.environment === undefined && seed.environmentDigest === undefined &&
     parsed.environment === undefined && parsed.environmentDigest === undefined;
-  if (parsed.toolchain !== environment.toolchain || (!legacy &&
-      (seed.environment !== environment.id || parsed.environment !== seed.environment ||
-        seed.environmentDigest !== environment.dependencyDigest || parsed.environmentDigest !== seed.environmentDigest)))
+  const environment = legacy ? getLeanTaskEnvironment('standard') :
+    seed.environment && seed.environmentDigest && recordedLeanTaskEnvironment(seed.environment, seed.environmentDigest);
+  if (!environment || parsed.toolchain !== environment.toolchain || (!legacy &&
+      (parsed.environment !== seed.environment || parsed.environmentDigest !== seed.environmentDigest)))
     throw new Error('lean_task_environment_changed');
   const libraryFiles = Object.keys(seed.libraryPack?.files ?? {}).sort();
   if (canonicalMathJson(parsed.libraryPack ?? null) !== canonicalMathJson(seed.libraryPack ?? null) ||
@@ -235,7 +235,7 @@ export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
       throw new Error('lean_task_library_binding_mismatch');
   }
   const entries = gitText(workspace, ['ls-tree', '-r', '-z', parsed.baseCommit]).split('\0').filter(Boolean);
-  const expectedFiles = [...Object.keys(trustedSources('', environment.id)), 'Submission.lean', ...libraryFiles].map(relative => `${projectRelative}/${relative}`).sort();
+  const expectedFiles = [...Object.keys(trustedSources('', environment)), 'Submission.lean', ...libraryFiles].map(relative => `${projectRelative}/${relative}`).sort();
   const actualFiles = entries.map(entry => {
     const match = /^100644 blob (?:[0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/u.exec(entry);
     if (!match) throw new Error('lean_task_seed_invalid');
@@ -256,7 +256,7 @@ export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
   }));
   const legacyWhere = canonicalMathJson(parsed.declarations) === canonicalMathJson(legacyDeclarations);
   const inspected = inspectInput({ source, task: seed.task, environment: environment.id, definitionTargets: seed.definitionTargets }, legacyWhere);
-  const sources = trustedSources(source, environment.id);
+  const sources = trustedSources(source, environment);
   if (canonicalMathJson(parsed.contract) !== canonicalMathJson(contractFor(source, inspected.task)) ||
       canonicalMathJson(parsed.publicObligations) !== canonicalMathJson(inspected.publicObligations) ||
       canonicalMathJson(parsed.declarations) !== canonicalMathJson(inspected.declarations) ||

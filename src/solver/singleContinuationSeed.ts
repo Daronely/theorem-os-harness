@@ -12,7 +12,8 @@ import { resolveMathematicsLakePackagesCache } from '../math/verifier';
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from './archive';
 import { inheritedContinuationText, singleContinuationHistory } from './continuationHistory';
 import { readAgentTeamContinuationNote, type AgentTeamResearchArtifactReference, type AgentTeamContinuationOrigin } from './agentTeamResearch';
-import { freezeContinuationInput, MAX_CONTINUATION_ATTACHMENT_BYTES, readContinuationContents, type ContinuationManifest } from './continuationInput';
+import { freezeContinuationInput, MAX_CONTINUATION_ATTACHMENT_BYTES, MAX_CONTINUATION_TOTAL_BYTES,
+  readContinuationContents, type ContinuationManifest } from './continuationInput';
 import { captureContinuationTaskDrafts, continuationOwnershipExtension, continuationSourcePolicyDigest,
   type ContinuationSeedReport, type ContinuationSeedOptions } from './continuationSeed';
 import { createDeclarationArtifactChecker, readDeclarationArtifacts, writeDeclarationArtifacts, type DeclarationArtifact } from './declarationArtifacts';
@@ -39,6 +40,13 @@ const sourceSchema = z.object({ schema: z.literal('theorem-os.single-continuatio
 }).strict();
 type SingleSource = z.infer<typeof sourceSchema>;
 type SingleSeedReport = ContinuationSeedReport & { declarationFailures?: { id: string; name: string; error: string }[] };
+const sourceFilename = 'continuation-single-source.json';
+const declarationArchiveId = 'seed-declaration-artifacts';
+type DeclarationArchive = {
+  schema: 'theorem-os.continuation-declaration-archive.v2';
+  artifacts: readonly DeclarationArtifact[];
+  sourcesByCommit: Record<string, Record<string, string>>;
+};
 
 const configurationDigest = (state: SolverRunState) => mathDigest(canonicalMathJson({ runId: state.runId,
   taskDigest: state.taskDigest, buildDigest: state.buildDigest, environmentDigest: state.environmentDigest,
@@ -51,6 +59,26 @@ const textFile = (file: string) => {
 };
 const notesAt = (worktree: string, commit: string) => git(worktree, ['ls-tree', '--format=%(objectname)', commit, '--', 'RESEARCH.md'])
   ? committedSource(worktree, commit, 'RESEARCH.md') : null;
+
+function declarationArchive(archived: SolverRunState, artifacts: readonly DeclarationArtifact[]): DeclarationArchive {
+  const commits = new Set(artifacts.map(artifact => artifact.proof.commit));
+  return { schema: 'theorem-os.continuation-declaration-archive.v2', artifacts,
+    sourcesByCommit: Object.fromEntries([...commits].map(commit => [commit,
+      Object.fromEntries(archived.problem.ownedFiles.map(file => [file,
+        committedSource(archived.worktree, commit, `${archived.problem.projectRelative}/${file}`)]))])) };
+}
+
+function declarationArchiveIndex(text: string, source: SingleSource, sourceDigest: string): string {
+  const archive = JSON.parse(text) as DeclarationArchive | { artifact: DeclarationArtifact }[];
+  // Interrupted legacy captures contain an array with a complete source map for every artifact.
+  const artifacts = Array.isArray(archive) ? archive.map(entry => entry.artifact) : archive.artifacts;
+  return canonicalMathJson({
+    schema: 'theorem-os.continuation-declaration-archive-index.v1',
+    capture: { runId: source.destination.runId, file: sourceFilename, sha256: sourceDigest },
+    declarations: artifacts.map(({ id, declaration, proof }) =>
+      ({ id, name: declaration.name, file: declaration.file, commit: proof.commit })),
+  });
+}
 
 function assertPrepared(state: SolverRunState, stateFile: string, seeded: boolean) {
   if (state.phase !== 'prepared' || state.turns !== 0 || state.solveStartedAt !== undefined || state.solveFinishedAt !== undefined ||
@@ -169,10 +197,8 @@ function captureSource(sourceStateFile: string, stateFile: string, state: Solver
   }
   const declarations = readDeclarationArtifacts(sourceDirectory, archived);
   if (declarations.length) {
-    documents.push({ id: 'seed-declaration-artifacts', kind: 'proof-source', provenance,
-      text: canonicalMathJson(declarations.map(artifact => ({ artifact,
-        sources: Object.fromEntries(archived.problem.ownedFiles.map(file => [file,
-          committedSource(archived.worktree, artifact.proof.commit, `${archived.problem.projectRelative}/${file}`)])) }))) });
+    documents.push({ id: declarationArchiveId, kind: 'proof-source', provenance,
+      text: canonicalMathJson(declarationArchive(archived, declarations)) });
     for (const artifact of declarations) {
       const declaration = artifact.declaration, key = canonicalMathJson([declaration.file, declaration.name, declaration.type]);
       if (!candidates.has(key)) candidates.set(key, { id: artifact.id, ...declaration });
@@ -188,35 +214,49 @@ function captureSource(sourceStateFile: string, stateFile: string, state: Solver
       ? declaration : { ...declaration, id: `${declaration.id}-${mathDigest(canonicalMathJson(declaration)).slice(0, 16)}` }) });
 }
 
-function freezeSource(source: SingleSource, directory: string) {
-  let documents = [{ id: 'seed-canonical', kind: 'proof-source' as const,
-    text: canonicalMathJson({ sources: source.canonicalSources, notes: source.canonicalNotes }),
-    provenance: { source: source.source.stateFile, runId: source.source.runId, evidence: 'recorded-not-replayed' as const,
-      commit: source.source.canonicalCommit } }, ...source.documents];
+function bundleDocuments(documents: SingleSource['documents'], source: SingleSource): SingleSource['documents'] {
   // Repeated migrations can exceed the existing 32-attachment manifest limit.
   // Keep the primary documents addressable; bundle overflow by kind with exact
   // text lengths and provenance so no old body needs to be discarded or rewritten.
-  if (documents.length > 32) {
-    const compact = documents.slice(0, 8), pending = documents.slice(8);
-    for (const kind of ['proof-source', 'research-notes', 'diagnostics', 'reference'] as const) {
-      let text = '';
-      const flush = () => {
-        if (!text) return;
-        compact.push({ id: `seed-archive-${compact.length + 1}`, kind, text, provenance: {
-          source: source.source.stateFile, runId: source.source.runId, evidence: 'recorded-not-replayed',
-          commit: source.source.canonicalCommit } }); text = '';
-      };
-      for (const document of pending.filter(item => item.kind === kind)) {
-        const entry = canonicalMathJson({ schema: 'theorem-os.continuation-text-record.v1', id: document.id,
-          kind: document.kind, provenance: document.provenance, textLength: document.text.length,
-          textBytes: Buffer.byteLength(document.text), textSha256: mathDigest(document.text) }) + '\n' + document.text + '\n';
-        if (Buffer.byteLength(text) + Buffer.byteLength(entry) > MAX_CONTINUATION_ATTACHMENT_BYTES) flush();
-        if (Buffer.byteLength(entry) > MAX_CONTINUATION_ATTACHMENT_BYTES) compact.push(document);
-        else text += entry;
-      }
-      flush();
+  if (documents.length <= 32) return documents;
+  const compact = documents.slice(0, 8), pending = documents.slice(8);
+  for (const kind of ['proof-source', 'research-notes', 'diagnostics', 'reference'] as const) {
+    let text = '';
+    const flush = () => {
+      if (!text) return;
+      compact.push({ id: `seed-archive-${compact.length + 1}`, kind, text, provenance: {
+        source: source.source.stateFile, runId: source.source.runId, evidence: 'recorded-not-replayed',
+        commit: source.source.canonicalCommit } }); text = '';
+    };
+    for (const document of pending.filter(item => item.kind === kind)) {
+      const entry = canonicalMathJson({ schema: 'theorem-os.continuation-text-record.v1', id: document.id,
+        kind: document.kind, provenance: document.provenance, textLength: document.text.length,
+        textBytes: Buffer.byteLength(document.text), textSha256: mathDigest(document.text) }) + '\n' + document.text + '\n';
+      if (Buffer.byteLength(text) + Buffer.byteLength(entry) > MAX_CONTINUATION_ATTACHMENT_BYTES) flush();
+      if (Buffer.byteLength(entry) > MAX_CONTINUATION_ATTACHMENT_BYTES) compact.push(document);
+      else text += entry;
     }
-    documents = compact;
+    flush();
+  }
+  return compact;
+}
+
+function freezeSource(source: SingleSource, sourceDigest: string, directory: string) {
+  const draft: SingleSource['documents'] = [{ id: 'seed-canonical', kind: 'proof-source',
+    text: canonicalMathJson({ sources: source.canonicalSources, notes: source.canonicalNotes }),
+    provenance: { source: source.source.stateFile, runId: source.source.runId, evidence: 'recorded-not-replayed',
+      commit: source.source.canonicalCommit } }, ...source.documents];
+  const sizes = draft.map(item => Buffer.byteLength(item.text));
+  let documents: SingleSource['documents'] | undefined;
+  if (sizes.every(bytes => bytes <= MAX_CONTINUATION_ATTACHMENT_BYTES) &&
+      sizes.reduce((total, bytes) => total + bytes, 0) <= MAX_CONTINUATION_TOTAL_BYTES) {
+    documents = bundleDocuments(draft, source);
+  }
+  if (!documents || documents.reduce((total, item) => total + Buffer.byteLength(item.text), 0) > MAX_CONTINUATION_TOTAL_BYTES) {
+    // Keep the full archive in the destination's immutable source capture. It must
+    // not consume the advisory attachment budget needed by the research notes.
+    documents = bundleDocuments(draft.map(item => item.id === declarationArchiveId
+      ? { ...item, text: declarationArchiveIndex(item.text, source, sourceDigest) } : item), source);
   }
   const manifest: ContinuationManifest = { schema: 'theorem-os.continuation-snapshot.v1', taskDigest: source.taskDigest,
     problemReceiptDigest: source.problemReceiptDigest, attachments: documents.map(item => {
@@ -228,15 +268,19 @@ function freezeSource(source: SingleSource, directory: string) {
     contents: new Map(documents.map(item => [mathDigest(item.text), item.text])) }, directory);
 }
 
+export function continuationSourceStateFile(sourceRun: string): string {
+  const absolute = path.resolve(sourceRun);
+  return path.basename(absolute) === 'state.json' ? absolute : `${absolute}.runtime/state.json`;
+}
+
 /** Import artifacts into a new idle single run; historical scheduling state is never recreated. */
 export async function seedSingleSolverContinuation(options: ContinuationSeedOptions): Promise<ContinuationSeedReport> {
   const stateFile = readRunInspection(options.run).stateFile, directory = path.dirname(stateFile);
-  const sourceStateFile = path.basename(path.resolve(options.sourceRun)) === 'state.json'
-    ? path.resolve(options.sourceRun) : `${path.resolve(options.sourceRun)}.runtime/state.json`;
+  const sourceStateFile = continuationSourceStateFile(options.sourceRun);
   assertMathCanonicalPath(sourceStateFile);
   if (sourceStateFile === stateFile) throw new Error('math_continuation_seed_identity_changed');
   const seed = async (lease: MathLease) => {
-    const state = readSolverRunState(stateFile), sourceFile = path.join(directory, 'continuation-single-source.json');
+    const state = readSolverRunState(stateFile), sourceFile = path.join(directory, sourceFilename);
     const reportFile = path.join(directory, 'continuation-seed.json'), seeded = fs.existsSync(sourceFile);
     assertPrepared(state, stateFile, seeded);
     if (!state.researchSkill) throw new Error('math_research_skill_identity_missing');
@@ -267,15 +311,16 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
         git(state.worktree, ['status', '--porcelain', '--untracked-files=no']) ||
         actualNotes !== notesAt(state.worktree, head) || !seeded && actualNotes !== null)
       throw new Error('math_continuation_seed_destination_changed');
+    const sourceDigest = mathDigest(canonicalMathJson(source));
     lease.assertHeld(); if (!seeded) writeMathJsonDurable(sourceFile, source, 0o400);
     const report: SingleSeedReport = { schema: 'theorem-os.continuation-seed.v1', sourceRunId: source.source.runId,
-      runId: state.runId, sourceStateFile, stateFile, sourceDigest: mathDigest(canonicalMathJson(source)), stage: 'frozen',
+      runId: state.runId, sourceStateFile, stateFile, sourceDigest, stage: 'frozen',
       candidates: source.declarations.map(item => item.id), checked: [], failed: [], evidence: 'advisory-sources-require-recheck' };
     const saveReport = () => { lease.assertHeld(); writeMathJsonDurable(reportFile, report); };
     const emit = (event: string, details: Record<string, unknown> = {}) => options.onProgress?.(event, details);
     let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
     try {
-      const snapshot = freezeSource(source, directory); report.snapshotDigest = snapshot.digest;
+      const snapshot = freezeSource(source, sourceDigest, directory); report.snapshotDigest = snapshot.digest;
       if (state.continuationDigest && state.continuationDigest !== snapshot.digest) throw new Error('math_continuation_seed_destination_changed');
       saveReport();
       const canonical = previous?.canonicalCommit ?? await withSolverWorktree(state.worktree, state.problem.baseCommit, async checkout => {
@@ -298,6 +343,10 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
       report.sourcesInstalled = true; saveReport();
       emit('continuation_seed_installed', { sourceRunId: source.source.runId, runId: state.runId,
         candidates: source.declarations.length, snapshotDigest: snapshot.digest, researchMode: 'skill', acceptance: 'not-assessed' });
+      if (options.deferChecks && source.declarations.length) {
+        report.stage = 'awaiting-checks'; saveReport();
+        options.onSeeded?.(state, []); return report;
+      }
       if (source.declarations.length) {
         const environmentFile = path.join(directory, 'environment-solver.json'); assertMathCanonicalPath(environmentFile);
         if ((fs.lstatSync(environmentFile).mode & 0o777) !== 0o400) throw new Error('math_continuation_seed_environment_not_frozen');
@@ -358,8 +407,11 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
           offset = end;
         }
       }
-      assertPrepared(state, stateFile, true); writeSolverRunState(stateFile, state);
-      report.stage = 'complete'; saveReport(); options.onSeeded?.(state, []); return report;
+      assertPrepared(state, stateFile, true);
+      report.stage = 'complete'; saveReport();
+      delete state.pendingContinuationSource;
+      writeSolverRunState(stateFile, state);
+      options.onSeeded?.(state, []); return report;
     } catch (error) {
       report.stage = 'interrupted'; report.error = error instanceof Error ? error.message : 'math_continuation_seed_failed';
       lease.assertOwned(); writeMathJsonDurable(reportFile, report); throw error;

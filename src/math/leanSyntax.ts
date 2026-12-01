@@ -53,9 +53,12 @@ export function parseLeanDeclarationType(type: string, declarationNames: readonl
     if (!closing.length && character === ':' && masked[position + 1] !== '=') {
       // Removing binder comments prevents a trailing line comment from swallowing the inserted comma.
       const binders = maskLeanComments(type.slice(start, position)).trim();
-      const conclusion = type.slice(position + 1).trim();
-      if (!conclusion) return { type };
-      return { type: binders ? `∀ ${binders}, ${conclusion}` : conclusion, ...(universes && { universes }) };
+      const conclusion = type.slice(position + 1).trimEnd();
+      if (!conclusion.trimStart()) return { type };
+      // Lean uses the first line's indentation to distinguish a local binding's value from its body.
+      const multiline = /[\r\n]/u.test(conclusion);
+      const body = multiline ? conclusion : conclusion.trimStart();
+      return { type: binders ? `∀ ${binders},${multiline ? '' : ' '}${body}` : body, ...(universes && { universes }) };
     }
     if (character === closing.at(-1)) closing.pop();
     else if (Object.hasOwn(pairs, character) && (closing.length || character !== '⟨')) closing.push(pairs[character]!);

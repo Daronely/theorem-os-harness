@@ -79,6 +79,7 @@ export function buildSkillResearchContext(problem: SolverProblem, state: Readonl
     'Only if you have at least one locally compiled standalone declaration ready for host checking, write ' +
     JSON.stringify(path.join(access.worktree, '.scratch/declaration-submission.json')) + ' containing ' +
     '{"declarations":[{"file":"OWNED_FILE.lean","name":"Qualified.helper","type":"COMPLETE_CLOSED_LEAN_TYPE"}]}, then stop editing and return. ' +
+    'For type, you can paste the full Lean #check output. Preserve line breaks and indentation, especially around let and have. ' +
     'Never write an empty declarations array. Optional description and premises describe scope. The host verifies each actual declaration and complete type independently. ' +
     'Other incomplete goals may remain; a helper that depends on them or on new axioms is rejected. ' +
     'The request is consumed after the turn, and its host feedback is saved at .scratch/declaration-feedback.json. ' +

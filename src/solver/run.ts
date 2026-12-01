@@ -44,7 +44,7 @@ import { readLibraryCatalog } from './libraryCatalog';
 import { readLeanTaskReceipt } from '../math/leanTask';
 import { copyContinuationSnapshot, freezeContinuationInput, readContinuationInput, readContinuationSnapshot,
   type ContinuationSnapshot } from './continuationInput';
-import { seedSingleSolverContinuation } from './singleContinuationSeed';
+import { continuationSourceStateFile, seedSingleSolverContinuation } from './singleContinuationSeed';
 import { assertActiveResearchState, legacyCollaborationRetired } from './researchRetirement';
 import { verifierFailureDiagnostic } from './verifierFailure';
 import { generateSolverExplanations, type SolverExplanations } from './automaticExplanations';
@@ -256,7 +256,7 @@ export async function runSolver(args: string[], root: string, customModules?: So
   let ownedState: SolverRunState | undefined;
   let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
   let continuationSeeding = false;
-  let continuationSourceRun = values['continuation-source-run'];
+  let continuationSourceRun = values['continuation-source-run'] && continuationSourceStateFile(values['continuation-source-run']);
   let ownsRun = false;
   let publishedExit: number | undefined;
   const emit = (event: string, details = {}) => console.log(JSON.stringify({ event, at: Date.now(), ...details,
@@ -402,6 +402,9 @@ export async function runSolver(args: string[], root: string, customModules?: So
       };
       if (values.resume) {
         state = resumedState!;
+        if (continuationSourceRun && state.pendingContinuationSource &&
+            continuationSourceRun !== continuationSourceStateFile(state.pendingContinuationSource))
+          throw new Error('math_resume_continuation_changed');
         continuationSourceRun ??= state.pendingContinuationSource;
         assertAgentTeamProcessesStopped(state);
         if (canonicalMathJson(state.agentHarness ?? null) !== canonicalMathJson(agentHarness ?? null))
@@ -461,6 +464,7 @@ export async function runSolver(args: string[], root: string, customModules?: So
             transport: 'native-agent-control' as const,
             workers: [], events: [], deliveries: [], adoptions: [], operations: [] } } : {}),
           ...(continuation ? { continuationDigest: continuation.digest } : {}),
+          ...(continuationSourceRun ? { pendingContinuationSource: continuationSourceRun } : {}),
           worktree, phase: 'prepared', turns: 0, dispatchCounts: {}, workerCount: 1,
           coordination, ...(planApproval ? { planApproval } : {}), moduleConfiguration, tokenBudget: buildTokenBudget(maxTotalTokens, [],
             westlakeProfile ? 'provider-observed-upstream-request-limit' : undefined) };
@@ -645,6 +649,7 @@ export async function runSolver(args: string[], root: string, customModules?: So
         return prepareAccess(accessId, workerWorktree, workerProject, workerCorpusFile, prepareSkill(workerWorktree));
       };
       if (continuationSourceRun) {
+        state.pendingContinuationSource = continuationSourceRun;
         save(); continuationSeeding = true;
         await seedSingleSolverContinuation({ sourceRun: continuationSourceRun, run: stateFile, root, buildManifest: buildFile,
           signal, lease, preparedEnvironment: env, timeoutMs: maxRunMs === Infinity ? Infinity : Math.max(1, preparationMs - (Date.now() - preparationStarted)),
