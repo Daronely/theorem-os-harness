@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { paperDraftActive } from '../apps/web/paperTypes';
 
 const GiB = 1024 ** 3;
-type Entry = { path: string; bytes: number; sha256: string };
+type Entry = { path: string; bytes: number; sha256: string; readOnly?: true };
 type Snapshot = { schema: 'theorem-os.backup.v1'; createdAt: string; files: Entry[] };
 type Queue = { running: number; queued: number; oldestQueuedAt?: string };
 export type Operations = { maintenance: boolean; ready?: boolean; queues: Record<string, Queue>;
@@ -19,6 +19,7 @@ const sha256 = (value: Buffer) => crypto.createHash('sha256').update(value).dige
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const docker = (args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 const inside = (parent: string, candidate: string) => candidate === parent || candidate.startsWith(parent + path.sep);
+const packedCatalogFile = /^owners\/[a-f0-9]{64}\/catalogs\/[a-f0-9]{64}\/catalog\.json(?:\.objects\/[a-f0-9]{64})?$/u;
 
 function files(directory: string, prefix = ''): string[] {
   return fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
@@ -57,11 +58,13 @@ export function pruneBackups(backupRoot: string, retentionDays = 7, apply = fals
 function copyFiles(source: string, target: string): Entry[] {
   fs.mkdirSync(target, { recursive: true, mode: 0o700 });
   return files(source).map(relative => {
-    const content = fs.readFileSync(path.join(source, relative));
+    const original = path.join(source, relative);
+    const content = fs.readFileSync(original);
     const file = path.join(target, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, content, { flag: 'wx', mode: 0o600 });
-    return { path: relative, bytes: content.length, sha256: sha256(content) };
+    const readOnly = (fs.statSync(original).mode & 0o222) === 0;
+    return { path: relative, bytes: content.length, sha256: sha256(content), ...(readOnly ? { readOnly: true as const } : {}) };
   });
 }
 function atomicDirectory(output: string, build: (temporary: string) => void) {
@@ -83,8 +86,10 @@ export function backupData(dataRoot: string, target: string) {
   atomicDirectory(output, temporary => {
     const entries = copyFiles(source, path.join(temporary, 'data'));
     // Detect a mistakenly live directory changing while it is copied. Container pause is the consistency boundary.
-    if (JSON.stringify(files(source)) !== JSON.stringify(entries.map(entry => entry.path)) ||
-      entries.some(entry => sha256(fs.readFileSync(path.join(source, entry.path))) !== entry.sha256)) throw new Error('backup_source_changed');
+    if (JSON.stringify(files(source)) !== JSON.stringify(entries.map(entry => entry.path)) || entries.some(entry => {
+      const original = path.join(source, entry.path);
+      return sha256(fs.readFileSync(original)) !== entry.sha256 || ((fs.statSync(original).mode & 0o222) === 0) !== Boolean(entry.readOnly);
+    })) throw new Error('backup_source_changed');
     const snapshot: Snapshot = { schema: 'theorem-os.backup.v1', createdAt: new Date().toISOString(), files: entries };
     fs.writeFileSync(path.join(temporary, 'snapshot.json'), JSON.stringify(snapshot, null, 2) + '\n', { mode: 0o600 });
     count = entries.length;
@@ -101,7 +106,8 @@ export function restoreData(snapshotRoot: string, target: string) {
   for (const entry of manifest.files) {
     if (typeof entry.path !== 'string' || entry.path.split('/').some(part => !part || part === '.' || part === '..') ||
       entry.path.includes('\\') || entry.path.includes('\0') || seen.has(entry.path) || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-      !Number.isSafeInteger(entry.bytes) || entry.bytes < 0) throw new Error('invalid_snapshot_entry');
+      !Number.isSafeInteger(entry.bytes) || entry.bytes < 0 || entry.readOnly !== undefined && entry.readOnly !== true)
+      throw new Error('invalid_snapshot_entry');
     seen.add(entry.path);
   }
   const source = path.join(snapshot, 'data');
@@ -110,6 +116,9 @@ export function restoreData(snapshotRoot: string, target: string) {
     const restored = copyFiles(source, temporary);
     if (restored.some((entry, index) => entry.sha256 !== manifest.files[index].sha256 || entry.bytes !== manifest.files[index].bytes))
       throw new Error('snapshot_checksum_mismatch');
+    for (const entry of manifest.files) {
+      if (entry.readOnly || packedCatalogFile.test(entry.path)) fs.chmodSync(path.join(temporary, entry.path), 0o400);
+    }
   });
   return { output, files: manifest.files.length, createdAt: manifest.createdAt };
 }

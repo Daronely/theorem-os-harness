@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebPaperDrafts } from '../apps/web/paperDrafts';
 import { WebStorage } from '../apps/web/storage';
 import { backupData, capacityEnvelope, inspectSignals, localOperations, main, maintenanceFile, pruneBackups, restoreData } from '../scripts/web-operations';
+import { buildTheoremKnowledge } from '../src/solver/theoremKnowledge';
+import { readKnowledgeCatalog, writePackedKnowledge } from '../src/solver/theoremKnowledgeStore';
 
 describe('operator backup, recovery and monitoring with disposable offline data', () => {
   let root: string, data: string;
@@ -28,6 +30,32 @@ describe('operator backup, recovery and monitoring with disposable offline data'
     expect(fs.statSync(path.join(snapshot, 'data/accounts/user.json')).mode & 0o777).toBe(0o600);
     expect(JSON.stringify([result, recovery])).not.toMatch(/private@example|private proof|encrypted-fixture/);
     expect(fs.readFileSync(path.join(snapshot, 'snapshot.json'), 'utf8')).not.toMatch(/private@example|private proof|encrypted-fixture/);
+  });
+
+  it('restores readable frozen catalogs from both current and legacy backups', () => {
+    const frozen = 'owners/frozen.json';
+    write(frozen, { evidence: 'protected' });
+    fs.chmodSync(path.join(data, frozen), 0o400);
+    const catalog = `owners/${'a'.repeat(64)}/catalogs/${'b'.repeat(64)}/catalog.json`;
+    const base = buildTheoremKnowledge([{ name: 'identity', file: 'Submission.lean', type: 'True',
+      typeKind: 'closed-task-type', kind: 'lemma', description: 'Identity fixture', premises: [],
+      dependencies: { statement: [], proof: [], tasks: [], coverage: 'unavailable' },
+      files: { 'Submission.lean': 'theorem identity : True := trivial\n' },
+      provenance: { kind: 'solver-check', problemId: 'identity', source: '/test/state.json', sourceDigest: 'c'.repeat(64),
+        runId: 'run', environmentDigest: 'test-env', sourceCommit: 'source', checkedCommit: 'checked', receiptIds: ['receipt'] } }]);
+    const packed = writePackedKnowledge(path.join(data, catalog), base);
+    const snapshot = path.join(root, 'backup'), restored = path.join(root, 'restored');
+    backupData(data, snapshot);
+    restoreData(snapshot, restored);
+    expect(fs.statSync(path.join(restored, frozen)).mode & 0o222).toBe(0);
+    expect(JSON.parse(JSON.stringify(readKnowledgeCatalog(path.join(restored, catalog), packed.sha256).base))).toEqual(base);
+
+    const marker = path.join(snapshot, 'snapshot.json'), manifest = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    for (const entry of manifest.files) delete entry.readOnly;
+    fs.writeFileSync(marker, JSON.stringify(manifest));
+    const legacy = path.join(root, 'legacy');
+    restoreData(snapshot, legacy);
+    expect(JSON.parse(JSON.stringify(readKnowledgeCatalog(path.join(legacy, catalog), packed.sha256).base))).toEqual(base);
   });
 
   it('refuses to replace existing backup or restore destinations and never changes the source', () => {
