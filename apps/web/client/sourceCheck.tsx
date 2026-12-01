@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import type { WebEnvironment, WebPrecheck, WebPrecheckDiagnostic } from '../shared';
 import { Icon, Spinner } from './ui/Icon';
-import { sentences, t } from '../i18n';
+import { clause, sentences, t } from '../i18n';
 
 /** Structural findings carry a code; Lean's own diagnostics keep Lean's wording. */
 const codeMessages: Record<string, () => string> = {
@@ -123,7 +123,7 @@ function summary(check: SourceCheck): { tone: Tone; title: string; detail: strin
   const { state } = check;
   if (state.phase === 'idle') return check.stale() ? { tone: 'neutral', title: t('源码已修改，稍后自动检查'), detail: '', chip: t('待检查') } : undefined;
   if (state.phase === 'checking') return { tone: 'busy', title: t('正在用 Lean 检查原题'), detail: t('引入 Mathlib 时首次检查约需半分钟。'), chip: t('检查中') };
-  if (state.phase === 'failed') return { tone: 'warn', title: t('检查未完成'), detail: t('{0}。仍可提交。', state.message), chip: t('未检查') };
+  if (state.phase === 'failed') return { tone: 'warn', title: t('检查未完成'), detail: t('{0}。仍可提交。', clause(state.message)), chip: t('未检查') };
   if (check.stale()) return { tone: 'neutral', title: t('源码已修改，稍后自动检查'), detail: t('下方是修改前的检查结果。'), chip: t('待检查') };
   const { result } = state;
   const errors = result.diagnostics.filter(item => item.severity === 'error').length;

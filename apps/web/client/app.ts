@@ -82,7 +82,7 @@ import { installTermHints, renderGlossary } from './termHints';
 import { renderAdminPanel } from './ui/AdminPanel';
 import { feedbackUrl, localizeSiteLinks } from './feedback';
 import type { TermId } from './glossary';
-import { locale, localeTag, localizeMessage, localizeText, otherLocale, sentences, switchLocale, t } from '../i18n';
+import { clause, locale, localeTag, localizeMessage, localizeText, otherLocale, sentences, switchLocale, t } from '../i18n';
 import { tx } from './researchShared';
 import { historyStorageKey, markHistoryCollapsed, readHistoryCollapsed } from './historyPreference';
 import { detailLevel, onDetailLevel } from './detailLevel';
@@ -2991,7 +2991,7 @@ async function poll(force = false) {
   catch (error) {
     if (!currentConnection(epoch)) return;
     if (sessionFailure(error)) {
-      disconnected(t('{0}。未提交内容已保留。', message(error)));
+      disconnected(t('{0}。未提交内容已保留。', clause(message(error))));
       await initialize();
       return;
     }
@@ -3180,7 +3180,7 @@ function initialize(): Promise<void> {
       setGlobalNotice(session.runtime.ready && session.providers.length ? '' : localizeText(session.runtime.message) || t('运行环境未就绪'));
     } catch (error) {
       if (currentConnection(epoch)) {
-        disconnected(t('{0}。未提交内容已保留。', message(error)));
+        disconnected(t('{0}。未提交内容已保留。', clause(message(error))));
         if (!state.session) renderRunList(true);
       }
     }

@@ -506,6 +506,8 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
       if (request.headers.origin && request.headers.origin !== origin.origin) throw new HttpError(403, '跨站请求已拒绝。');
       const url = new URL(request.url || '/', origin);
       if (url.origin !== origin.origin) throw new HttpError(403, '访问地址无效。');
+      // Routes decode path segments themselves; a malformed escape such as %E0%A4%A is the client's error, not a 500.
+      try { decodeURIComponent(url.pathname); } catch { throw new HttpError(400, '访问地址无效。'); }
       if (url.pathname.startsWith('/api/')) {
         prune();
         // Behind a tunnel every request comes from the proxy, so the configured proxy header names the visitor.
@@ -1495,6 +1497,11 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
         { error: known ? error.message : invalidKnowledgeInput ? '知识查询或分页参数无效。' : '服务暂时不可用。',
           ...(error instanceof HttpError && error.code ? { code: error.code } : {}) });
       else response.end();
+      if (!known && !invalidKnowledgeInput) {
+        // The query string and share tokens stay out of the log.
+        const route = (request.url || '/').split('?')[0].replace(/^\/api\/share\/[^/]+/u, '/api/share/:token');
+        console.error(`[web_request_failed] ${request.method} ${route}`, error instanceof Error ? error.stack ?? error.message : typeof error);
+      }
     }
   });
   server.requestTimeout = 15_000; server.headersTimeout = 10_000;

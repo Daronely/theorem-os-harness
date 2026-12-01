@@ -44,6 +44,9 @@ export const t = translator(locale);
 /** Joins translated sentences: Chinese runs them together after their 。, English needs a space between them. */
 export const sentences = (...parts: string[]) => parts.filter(Boolean).join(locale === 'en' ? ' ' : '');
 
+/** Drops a message's closing punctuation so a template such as '{0}。…' can supply its own. */
+export const clause = (text: string) => text.replace(/[\s。．.！!？?]+$/u, '');
+
 const detail = /^(.*?)( · [^·]+)$/u;
 /**
  * Translates text produced elsewhere in Chinese, such as stored event messages and share labels, when it matches a key
