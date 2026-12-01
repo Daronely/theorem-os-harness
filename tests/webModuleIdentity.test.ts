@@ -16,12 +16,12 @@ describe('one frozen identity for executable research modules and the optional w
   it('pins the method digests for both executable modules and shared identity functions', () => {
     // These digests include the module versions for final review and research handoffs.
     const original: [ResearchModulePlan['scheduler'], ResearchModulePlan['context'], string][] = [
-      ['plan', 'full', '3a13f06557273451d404a55d577b91950370f4fc4382094903cbe39aa8de8c9a'],
-      ['plan', 'essential', 'dd421930f1956a64fc43b82b8c93caec63167a9d2ca520ddd3c053284d104715'],
-      ['critical-path', 'full', '52efdc4399312deadc2bf540aa4e06ce83f76cdfc0a1cbc611513cc385c04814'],
-      ['critical-path', 'essential', '8dd6d1453840acf9f77ca2e4bd800f2e9abc7fb272cd846c063bf51ec2e4fcff'],
-      ['continuation', 'full', 'd8b7b8e2720ac897bb6a266345bce9b6db16e2ad7d1b7ceff607fc6033aa7e00'],
-      ['continuation', 'essential', '2b3f0dfb1abad52360d1b167f1fb598a96f1be29c7faf741f65caab2cfd052cb'],
+      ['plan', 'full', '0bdde07fc4dd90b2f7458f2cc8c57c3d3551c44b95c2106fd297a29169242b2b'],
+      ['plan', 'essential', '4fe61fa5157c3f224876f7ae8be37cdb7d94481bf78a7378d6553b446d86fa74'],
+      ['critical-path', 'full', '773a24254088ac08e655d80888d9e9ba5a8f73520cd1b24ed42ad20630fdfcc1'],
+      ['critical-path', 'essential', '142f708638367302fa1f2afe687e7ed36d458fcec5b87570d22cc9de4c95fda1'],
+      ['continuation', 'full', 'f874054c0e17a07909a54c25753e07ccc2b0f10b86cc0f0270c73cf5841775df'],
+      ['continuation', 'essential', 'c0333782b36f87770061420c7685a620eb8b3269d31e0dbdabe1024135440f09'],
     ];
     for (const [scheduler, context, digest] of original) {
       const plan = { scheduler, context, custom: [] };
@@ -29,10 +29,10 @@ describe('one frozen identity for executable research modules and the optional w
       expect(solverIdentityMethodDigest(configuredResearchModuleIdentity(plan).identity, 'cooperative')).toBe(digest);
     }
     const advised: ['cooperative' | 'independent', number, string][] = [
-      ['cooperative', 1, '743afc2c24dab56ee088ff6d0c4ecac49bf3c28feb3cc2e75539711167282d0b'],
-      ['cooperative', 4, '3c0a4d4d40f2b9596c72d1f7b976e866c23b86dfffb6a5a967d7d53bb03b2f62'],
-      ['independent', 1, '3398b370d5cc7a05566eca9f9ba39deaba425d658845688b32c9d21f0d9229df'],
-      ['independent', 4, '3398b370d5cc7a05566eca9f9ba39deaba425d658845688b32c9d21f0d9229df'],
+      ['cooperative', 1, '37886f8a3a14e944680a6ba4e02712ef55fdc39041f686132200169dd7dfd315'],
+      ['cooperative', 4, 'e0a82486e24ca4fa7280cd93579974cf823579bbc83d33d5362ac2b473c8c413'],
+      ['independent', 1, 'ca9a7f433e3e67bbd63c41297147e62d16de07cf3eaade0aa002d7d66364648e'],
+      ['independent', 4, 'ca9a7f433e3e67bbd63c41297147e62d16de07cf3eaade0aa002d7d66364648e'],
     ];
     for (const [coordination, workers, digest] of advised) {
       const plan: ResearchModulePlan = { scheduler: 'continuation', context: 'essential', custom };

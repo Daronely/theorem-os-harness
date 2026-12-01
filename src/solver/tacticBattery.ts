@@ -19,9 +19,15 @@ const CORE_TACTICS = ['rfl', 'trivial', 'omega', '(simp; done)', '(intros; simp_
 const MATHLIB_TACTICS = ['(intros; norm_num; done)', '(intros; linarith)', '(intros; positivity)', '(intros; ring_nf; done)',
   'tauto', '(intros; aesop; done)'];
 
-/** The battery is fixed bytes; a project without Mathlib cannot parse its tactic names. */
-export function tacticBatteryProof(mathlib: boolean): string {
-  return `by first | ${[...CORE_TACTICS, ...(mathlib ? MATHLIB_TACTICS : [])].join(' | ')}`;
+// `grind` goes last: it is the costliest to fail, and every earlier alternative keeps its prior cost and order.
+const GRIND = 'grind';
+
+/**
+ * The battery is fixed bytes. A project without Mathlib cannot parse its tactic names, and a toolchain without
+ * `grind` rejects the whole `first` block as an unknown tactic.
+ */
+export function tacticBatteryProof(mathlib: boolean, grind = false): string {
+  return `by first | ${[...CORE_TACTICS, ...(mathlib ? MATHLIB_TACTICS : []), ...(grind ? [GRIND] : [])].join(' | ')}`;
 }
 
 // Each alternative must close `False` from the introduced hypotheses alone.
@@ -32,9 +38,17 @@ const MATHLIB_CONTRADICTIONS = ['linarith', '(norm_num at *; done)', 'tauto', '(
  * Proves the type only by deriving `False` from its introduced hypotheses. A type whose conclusion is
  * already `False` asks for a refutation, so the guard keeps that from being reported as vacuous.
  */
-export function vacuityProbeProof(mathlib: boolean): string {
+export function vacuityProbeProof(mathlib: boolean, grind = false): string {
   return 'by intros; (fail_if_success guard_target =ₛ False); exfalso; first | ' +
-    [...CORE_CONTRADICTIONS, ...(mathlib ? MATHLIB_CONTRADICTIONS : [])].join(' | ');
+    [...CORE_CONTRADICTIONS, ...(mathlib ? MATHLIB_CONTRADICTIONS : []), ...(grind ? [GRIND] : [])].join(' | ');
+}
+
+/** `grind` is checked on Lean 4.24.0 through 4.36.0; an unreadable, unrecognized or older toolchain omits it. */
+export function toolchainHasGrind(projectRoot: string): boolean {
+  let toolchain: string;
+  try { toolchain = fs.readFileSync(path.join(projectRoot, 'lean-toolchain'), 'utf8').trim(); } catch { return false; }
+  const match = /^leanprover\/lean4:v(\d+)\.(\d+)\.\d+(?:-rc\d+)?$/u.exec(toolchain);
+  return !!match && (Number(match[1]) > 4 || (Number(match[1]) === 4 && Number(match[2]) >= 24));
 }
 
 function importsMathlib(projectRoot: string, file: string): boolean {
@@ -100,8 +114,8 @@ export async function closeTaskByTactics(input: { problem: SolverProblem; task: 
   if (task.kind !== 'lemma' || isDefinitionTask(task) || !task.type?.trim() || !task.proofPath || !task.theoremName)
     return { ...base, status: 'skipped', reason: 'not-typed-lemma' };
   const project = path.join(input.worktree, problem.projectRelative);
-  const mathlib = importsMathlib(project, task.proofPath);
-  const proof = tacticBatteryProof(mathlib), started = Date.now();
+  const mathlib = importsMathlib(project, task.proofPath), grind = toolchainHasGrind(project);
+  const proof = tacticBatteryProof(mathlib, grind), started = Date.now();
   let edited: string | undefined;
   try {
     edited = tacticBatterySource(problem, committedSource(input.worktree, input.seedCommit,
@@ -151,7 +165,7 @@ export async function closeTaskByTactics(input: { problem: SolverProblem; task: 
       return commitSolverSources(problem, checkout);
     });
   } catch { return { ...base, status: 'unavailable', reason: 'candidate-commit-unavailable', artifact: checked.artifact }; }
-  const vacuous = await contradictoryHypotheses(project, task, input, mathlib, input.timeoutMs - (Date.now() - started));
+  const vacuous = await contradictoryHypotheses(project, task, input, mathlib, grind, input.timeoutMs - (Date.now() - started));
   return { ...base, status: 'closed', reason: 'battery-closed-erased-type', commit, artifact: checked.artifact,
     ...(vacuous ? { vacuous } : {}) };
 }
@@ -185,11 +199,11 @@ export async function assembleFamilyTask(input: { problem: SolverProblem; task: 
 
 /** Advisory only: a failed, timed-out or unavailable probe reports nothing rather than non-vacuity. */
 async function contradictoryHypotheses(project: string, task: CooperativeTask, input: { context: string; env: NodeJS.ProcessEnv;
-  signal?: AbortSignal }, mathlib: boolean, timeoutMs: number): Promise<true | undefined> {
+  signal?: AbortSignal }, mathlib: boolean, grind: boolean, timeoutMs: number): Promise<true | undefined> {
   if (timeoutMs <= 0 || input.signal?.aborted) return;
   try {
     const probe = await checkLeanType({ projectRoot: project, file: task.proofPath!, context: input.context, type: task.type!,
-      expression: vacuityProbeProof(mathlib), env: input.env, signal: input.signal, timeoutMs });
+      expression: vacuityProbeProof(mathlib, grind), env: input.env, signal: input.signal, timeoutMs });
     return probe.status === 'elaborated' && probe.constants !== undefined && !probe.constants.includes('sorryAx') ? true : undefined;
   } catch { return; }
 }

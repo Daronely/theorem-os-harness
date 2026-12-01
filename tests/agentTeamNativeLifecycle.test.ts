@@ -30,8 +30,9 @@ const fixtures: ReturnType<typeof fixture>[] = [];
 const ROOT = '00000000-0000-4000-8000-000000000001';
 
 /** Only model execution is controlled; task state, worktree isolation, source freezing and Lean checks are real. */
-function fixture({ earlyCompletion = false, beforeOpen, beforeVerification }: {
+function fixture({ earlyCompletion = false, beforeOpen, beforeVerification, emit = () => {} }: {
   earlyCompletion?: boolean; beforeOpen?: () => Promise<void>; beforeVerification?: () => Promise<void>;
+  emit?: (name: string, payload: Json) => void;
 } = {}) {
   const directory = temporaryDirectory('native-team-lifecycle-'), root = path.resolve('.');
   const receipt = bootstrapLeanTask(path.join(directory, 'primary'), {
@@ -111,7 +112,7 @@ function fixture({ earlyCompletion = false, beforeOpen, beforeVerification }: {
     leadAccess: { environment, retrievalRoot: path.join(state.worktree, problem.projectRelative), researchSkill: skill },
     modules, executable: 'offline-fixture', profile: 'offline-fixture', signal: controller.signal,
     maxAgents: 3, maxTurns: Infinity, maxTurnMs: Infinity, maxTotalTokens: 0, remainingMs: () => Infinity,
-    save: () => writeSolverRunState(path.join(directory, 'state.json'), state), emit: () => {},
+    save: () => writeSolverRunState(path.join(directory, 'state.json'), state), emit,
     exclusiveCheck: async operation => { await beforeVerification?.(); return operation(); },
   });
   const rootOptions = team.nativeAgentControlOptions()!;
@@ -454,6 +455,50 @@ describe('native AgentControl preserves the mathematical team lifecycle', () => 
     expect(fs.readFileSync(leadSource, 'utf8')).toBe(
       initialSource.replace('theorem original', prerequisite + downstream + 'theorem original'));
   }, 60_000);
+
+  it.each([['standalone helper', true], ['proof delivery', false]] as const)(
+    'closes a submitted sorry helper with the host tactic battery before the ordinary %s check', async (_kind, helpersOnly) => {
+    const emitted: Json[] = [];
+    const f = fixture({ emit: (name, payload) => { if (name === 'task_tactic_battery') emitted.push(payload); } });
+    await f.spawn('prover', 'Prove and share NativeTeam.shifted.');
+    const worker = f.team.archive.workers[0]!, file = f.source(worker.worktree);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('theorem original',
+      'theorem shifted (n : Nat) : n + 0 = n := by sorry\ntheorem original'));
+    expect(await f.tool({ operation: 'submit', helpersOnly, summary: 'Helper with an open body.',
+      declarations: [{ file: 'Submission.lean', name: 'NativeTeam.shifted', type: '∀ n : Nat, n + 0 = n' }] }, 'prover'))
+      .toMatchObject({ status: 'pending-writer-stop' });
+    await f.sessions[0]!.complete();
+    await expect.poll(() => f.team.hasActiveWorkers, { timeout: 60_000 }).toBe(false);
+    expect(emitted).toEqual([expect.objectContaining({ workerId: 'prover', declaration: 'NativeTeam.shifted',
+      status: 'closed', applied: true })]);
+    const source = fs.readFileSync(file, 'utf8');
+    expect(source).toContain('theorem shifted (n : Nat) : n + 0 = n := by first |');
+    expect(source.match(/sorry/gu)).toHaveLength(1); // only the untouched original statement
+    expect(f.team.archive.events).toContainEqual(expect.objectContaining({ to: 'prover', kind: 'message',
+      text: expect.stringContaining('host tactic battery closed the sorry in NativeTeam.shifted') }));
+    const delivery = f.team.archive.deliveries.find(item => item.agentId === 'prover');
+    expect(delivery?.kind).toBe(helpersOnly ? 'helpers' : undefined);
+    expect(readAgentTeamProofDelivery(delivery!.path, f.state).declarations.map(item => item.name)).toContain('NativeTeam.shifted');
+  }, 90_000);
+
+  it('leaves a submitted sorry helper unchanged when the host tactic battery cannot close it', async () => {
+    const emitted: Json[] = [];
+    const f = fixture({ emit: (name, payload) => { if (name === 'task_tactic_battery') emitted.push(payload); } });
+    await f.spawn('prover', 'Prove and share NativeTeam.wrong.');
+    const worker = f.team.archive.workers[0]!, file = f.source(worker.worktree);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('theorem original',
+      'theorem wrong (n : Nat) : n = n + 1 := by sorry\ntheorem original'));
+    const before = fs.readFileSync(file, 'utf8');
+    expect(await f.tool({ operation: 'submit', helpersOnly: true, summary: 'Helper with an open body.',
+      declarations: [{ file: 'Submission.lean', name: 'NativeTeam.wrong', type: '∀ n : Nat, n = n + 1' }] }, 'prover'))
+      .toMatchObject({ status: 'pending-writer-stop' });
+    await f.sessions[0]!.complete();
+    await expect.poll(() => emitted.length, { timeout: 90_000 }).toBe(1);
+    expect(emitted[0]).toMatchObject({ declaration: 'NativeTeam.wrong', status: 'failed', applied: false });
+    await expect.poll(() => f.team.hasActiveWorkers, { timeout: 60_000 }).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toBe(before);
+    expect(f.team.archive.deliveries.filter(item => item.agentId === 'prover')).toEqual([]);
+  }, 150_000);
 
   it('installs an ordinary prerequisite in an older member before retrying its dependent helper', async () => {
     const f = fixture();

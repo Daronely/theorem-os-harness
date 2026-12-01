@@ -6,7 +6,7 @@ import { checkLeanType } from '../src/math/leanTypeDiagnostics';
 import { inspectScopedLeanDeclarations } from '../src/math/leanSource';
 import { runLeanProcess } from '../src/math/mathProcess';
 import type { SolverProblem } from '../src/solver/problem';
-import { tacticBatteryProof, tacticBatterySource, vacuityProbeProof } from '../src/solver/tacticBattery';
+import { tacticBatteryProof, tacticBatterySource, toolchainHasGrind, vacuityProbeProof } from '../src/solver/tacticBattery';
 import type { CooperativeTask } from '../src/solver/tasks';
 import { newestLeanBinary } from './helpers/lean';
 
@@ -35,6 +35,22 @@ describe('tactic battery placement', () => {
     expect(vacuityProbeProof(false)).toBe('by intros; (fail_if_success guard_target =ₛ False); exfalso; ' +
       'first | contradiction | omega | (simp_all; done)');
     expect(vacuityProbeProof(true).startsWith(`${vacuityProbeProof(false)} | linarith | `)).toBe(true);
+  });
+
+  it('appends grind last to both batteries only when requested', () => {
+    expect(tacticBatteryProof(false, true)).toBe(`${proof} | grind`);
+    expect(tacticBatteryProof(true, true)).toBe(`${tacticBatteryProof(true)} | grind`);
+    expect(vacuityProbeProof(true, true)).toBe(`${vacuityProbeProof(true)} | grind`);
+  });
+
+  it.each([['leanprover/lean4:v4.36.0', true], ['leanprover/lean4:v4.24.0-rc1', true], ['leanprover/lean4:v5.0.0', true],
+    ['leanprover/lean4:v4.23.0', false], ['leanprover/lean4:v4.8.0', false], ['leanprover/lean4:nightly', false],
+    [undefined, false]] as const)('gates grind on the project toolchain %s', (toolchain, expected) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tactic-battery-toolchain-'));
+    try {
+      if (toolchain) fs.writeFileSync(path.join(root, 'lean-toolchain'), `${toolchain}\n`);
+      expect(toolchainHasGrind(root)).toBe(expected);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
   it('inserts a new helper before the anchor with a namespace-relative name', () => {
@@ -123,5 +139,20 @@ describe.skipIf(!lean)('local Lean tactic battery elaboration', () => {
   it.each(['∀ n : Nat, n + 0 = n', '∀ n : Nat, n = 0 → n + 1 = 1', '∀ n : Nat, n < 0 → False', 'False', '∀ n : Nat, ¬ (n < 0)'])
   ('does not report the satisfiable or refutation-shaped type %s as vacuous', async type => {
     expect((await check(type, vacuityProbeProof(false))).status).toBe('failed');
+    expect((await check(type, vacuityProbeProof(false, true))).status).toBe('failed');
+  });
+
+  const grindLean = /---v4\.(?:2[4-9]|[3-9]\d)\./u.test(lean ?? '');
+  it.runIf(grindLean)('closes an order-plus-congruence goal only once grind is in the battery', async () => {
+    const type = '∀ (f : Int → Int) (x y : Int), x ≤ y → y ≤ x → f x = f y';
+    expect((await check(type)).status).toBe('failed');
+    const result = await check(type, tacticBatteryProof(false, true));
+    expect(result.status, result.stdout + result.stderr).toBe('elaborated');
+    expect(result.constants).not.toContain('sorryAx');
+  });
+
+  it.runIf(grindLean)('keeps grind from closing a false goal', async () => {
+    const result = await check('∀ n : Nat, n = n + 1', tacticBatteryProof(false, true));
+    expect(result.status).toBe('failed');
   });
 });

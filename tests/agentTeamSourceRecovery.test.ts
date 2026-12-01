@@ -684,8 +684,10 @@ describe('native team source handling', () => {
     const f = fixture();
     await f.spawn('member', 'Prove the helper.');
     const first = await f.session(0), worker = f.team.archive.workers[0]!;
-    fs.writeFileSync(f.source(worker.worktree), original.replace('theorem goal', helper.replace('trivial', 'sorry') + 'theorem goal'));
-    expect(await f.call({ operation: 'submit', helpersOnly: true, declarations, summary: 'Check this draft.' }, worker.id))
+    // The host tactic battery cannot close False, so the sorry remains for the author.
+    fs.writeFileSync(f.source(worker.worktree), original.replace('theorem goal', 'theorem helper : False := by sorry\ntheorem goal'));
+    expect(await f.call({ operation: 'submit', helpersOnly: true, summary: 'Check this draft.',
+      declarations: [{ file: 'Submission.lean', name: 'Recovery.helper', type: 'False' }] }, worker.id))
       .toMatchObject({ ok: true });
     first.complete(); await idle(f.team);
     expect(worker.tasks[0]!.error).toContain('Helper source contains sorry or admit.');

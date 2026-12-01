@@ -8,7 +8,7 @@ import { NativeAgentControlInputError } from '../runtime/nativeAgentControl';
 import { planApprovalStatus, publishNativeApprovalPlan } from './planApproval';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
 import { bindLeanPackages } from '../math/leanDiagnostics';
-import { inspectScopedLeanDeclarations } from '../math/leanSource';
+import { inspectLeanSource, inspectScopedLeanDeclarations } from '../math/leanSource';
 import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { SolverRunState } from './archive';
 import type { WorkerAccess } from './research';
@@ -22,6 +22,9 @@ import { solverSourceDigest } from './modules/evidence';
 import { writeOwnedDeclarationIndex } from './declarationIndex';
 import { recordUnconfirmedWriterStartup, stopProofWriter } from './proofWriter';
 import { prepareTacticBatteryFailureCacheRoot } from './tacticBatteryFailureCache';
+import { TACTIC_BATTERY_TIMEOUT_MS } from './tacticBattery';
+import { locateKnowledgeDeclaration } from './theoremKnowledge';
+import type { CooperativeTask } from './tasks';
 import { ResearchUsage } from './researchUsage';
 import { aggregateUsage, buildTokenBudget, initializeUsageAccounting, modelDispatchAllowed } from './usageBudget';
 import { agentTeamStateSchema,
@@ -1121,8 +1124,9 @@ export class AgentResearchTeam {
     const { state } = this.input;
     try {
       assertWriterStopped();
-      const sourceCommit = task.sourceCommit ?? commitSolverSources(state.problem, worker.worktree);
       await this.input.exclusiveCheck(async () => {
+        const closed = await this.closeSubmittedSorries(worker, task, nominations, access.environment, signal, assertWriterStopped);
+        const sourceCommit = closed || !task.sourceCommit ? commitSolverSources(state.problem, worker.worktree) : task.sourceCommit;
         const expectedCommit = this.archive.canonicalCommit ?? git(state.worktree, ['rev-parse', 'HEAD']);
         const result = await landVerifiedHelpers({ state, worktree: state.worktree, expectedCommit,
           sourceWorktree: worker.worktree, sourceCommit, seedCommit: task.seedCommit ?? worker.seedCommit,
@@ -1180,6 +1184,67 @@ export class AgentResearchTeam {
     }
   }
 
+  /**
+   * Before the Lean check of a submission, try the fixed tactic battery on each nominated theorem whose body is still
+   * `sorry` or `admit`, against its exact submitted type. A closure is written into the stopped writer's sources and
+   * committed there; the ordinary check still decides acceptance. A failed or unavailable attempt changes nothing.
+   * Returns whether any source changed.
+   */
+  private async closeSubmittedSorries(worker: AgentTeamWorker, task: AgentTeamTask,
+    declarations: readonly { file?: string; name?: string; type?: string; kind?: 'definition' }[], env: NodeJS.ProcessEnv,
+    signal: AbortSignal, assertWriterStopped: () => void): Promise<boolean> {
+    const closeTask = this.input.modules.M2.closeTask, { problem } = this.input.state;
+    if (!closeTask) return false;
+    // One shared bound per submission, so several open helpers cannot multiply the host delay.
+    const deadline = Date.now() + Math.min(this.input.proofTimeoutMs ?? Infinity, TACTIC_BATTERY_TIMEOUT_MS);
+    let changed = false;
+    for (const declaration of declarations) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const { file, name, type } = declaration;
+      if (declaration.kind === 'definition' || !file || !name || !type || !problem.ownedFiles.includes(file)) continue;
+      const relative = path.join(problem.projectRelative, file);
+      let theoremName: string;
+      try {
+        const source = fs.readFileSync(path.join(worker.worktree, relative), 'utf8');
+        const located = locateKnowledgeDeclaration(source, name);
+        const body = inspectLeanSource(source.slice(located.bodyOffset, located.endOffset));
+        if (located.kind !== 'theorem' || !body.sorryCount && !body.admitCount) continue;
+        theoremName = located.qualifiedName;
+      } catch { continue; }
+      assertWriterStopped();
+      let seedCommit: string;
+      try { seedCommit = commitSolverSources(problem, worker.worktree); } catch { break; }
+      const helper: CooperativeTask = { id: 'submitted-helper', kind: 'lemma', objective: 'Close submitted helper ' + theoremName,
+        proofPath: file, theoremName, type, dependsOn: [], revision: 0 };
+      const started = Date.now();
+      const battery = await closeTask({ problem, task: helper, worktree: worker.worktree, seedCommit, context: theoremName,
+        env, signal, timeoutMs: remaining });
+      signal.throwIfAborted();
+      let applied = false;
+      if (battery.status === 'closed' && battery.commit) {
+        assertWriterStopped();
+        fs.writeFileSync(path.join(worker.worktree, relative), committedSource(worker.worktree, battery.commit, relative));
+        commitSolverSources(problem, worker.worktree);
+        applied = changed = true;
+      }
+      this.input.emit('task_tactic_battery', { taskId: task.id, workerId: worker.id, declaration: theoremName, seedCommit,
+        status: battery.status, reason: battery.reason, durationMs: Date.now() - started, applied,
+        ...(battery.cacheHit ? { cacheHit: true, cacheKey: battery.cacheKey, originDiagnosticDigest: battery.originDiagnosticDigest } : {}),
+        ...(battery.commit ? { commit: battery.commit } : {}), ...(battery.artifact ? { artifact: battery.artifact } : {}),
+        ...(battery.vacuous ? { vacuous: true } : {}) });
+      if (applied) {
+        const vacuity = battery.vacuous ? ' Host vacuity probe: its hypotheses alone derive False, so no consumer can discharge them; ' +
+          'revise the helper unless it is an intended impossible case.' : '';
+        this.event(null, worker.id, 'message', 'The host tactic battery closed the sorry in ' + theoremName +
+          ' against its submitted type, and your source now contains that proof. The ordinary Lean check still decides the submission.' + vacuity,
+          { taskId: task.id });
+        if (battery.vacuous) this.event(null, 'lead', 'message', worker.id + ' submitted ' + theoremName + '.' + vacuity, { taskId: task.id });
+      }
+    }
+    return changed;
+  }
+
   private async finishDelivery(worker: AgentTeamWorker) {
     await this.closeNativeIdle(worker);
     const pending = worker.pendingDelivery;
@@ -1200,6 +1265,12 @@ export class AgentResearchTeam {
       }));
       // A submission can replace the inherited spelling (for example, with `_root_.`).
       const inferredHelperTypes = pending.declarations.map(evidenceKey).filter(key => inheritedTypes.has(key) && !explicit.has(key));
+      // A recorded commit is a retry of the same sources; the battery only runs before the first check.
+      if (!pending.commit && task.declarations?.length) await this.input.exclusiveCheck(() => this.closeSubmittedSorries(worker, task,
+        task.declarations!, access.environment, signal, () => {
+          signal.throwIfAborted();
+          if (worker.writerStopUnconfirmed || this.live.get(worker.id)?.session) throw new Error('math_writer_stop_unconfirmed:' + worker.id);
+        }));
       const commit = commitSolverSources(this.input.state.problem, worker.worktree);
       const digest = solverSourceDigest(this.input.state.problem, worker.worktree);
       if (pending.commit && (pending.commit !== commit || pending.sourceDigest !== digest)) throw new Error('math_team_delivery_source_changed');
