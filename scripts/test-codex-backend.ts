@@ -183,9 +183,9 @@ const server = createServer(async (request, response) => {
         'A cold resume or full-history fork must not inherit Lead authority as its current mode.');
     } else {
       assert.match(mode, /You are the Lead of an explicitly requested flat team\./u);
-      assert.match(mode, /Proactively delegate useful complementary work/u);
-      assert.match(mode, /concrete gaps with a consumer and first usable result/u);
-      assert.match(mode, /instead of competing for the same deliverable/u);
+      assert.match(mode, /Use native delegation for distinct gaps/u);
+      assert.match(mode, /Follow the pinned Lead charter for scouting, review and formal assignments/u);
+      assert.match(mode, /Only Lead dispatches or interrupts members/u);
     }
     const modeChecks = observations.modeChecks ??= {};
     modeChecks[member ?? 'lead'] = (modeChecks[member ?? 'lead'] ?? 0) + 1;

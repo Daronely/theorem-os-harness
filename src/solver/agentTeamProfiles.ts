@@ -162,11 +162,8 @@ function resolveProfiles(skill: MathAgentSkill, selected: string[], coordinator:
     (selected.length ? '' : 'No catalogue profile was selected. Read references/domain-experts.md and references/team-roles.md for relevant knowledge; clarify a missing specialization with Lead.\n') +
     (unresolved.includes('lead') ? 'The lead profile is reserved for your coordinator. Continue as a member on your assigned question.\n' : '') +
     (unresolved.some(name => name !== 'lead') ? 'Unresolved names may describe custom expertise. Use the assignment to clarify that knowledge; do not claim a catalogue passage was loaded for them.\n' : '') +
-    'Use relevant definitions, assumptions and distinctions from the injected profile; choose your own proof approach. ' +
-    'Read linked material only when it addresses a concrete missing concept. Sources marked available-on-demand are locators, not loaded text. ' +
-    'This record distinguishes supplied knowledge from available reading. When useful, report knowledge actually used with its source anchor and application. ' +
-    'The source locators identify collected notes, not a new external-source read ' +
-    'or proof acceptance.\n' + passages.join('\n\n') };
+    'Read on-demand sources for concrete gaps. Use loading labels to distinguish injected passages from optional reading. Cite the source anchor and application for profile knowledge used.\n' +
+    passages.join('\n\n') };
   return { section: context, evidence };
 }
 

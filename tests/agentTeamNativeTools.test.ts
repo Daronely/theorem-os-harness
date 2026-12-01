@@ -372,11 +372,11 @@ describe.skipIf(!nativeAvailable || !process.env.THEOREMOS_TEST_CODEX_EXECUTABLE
         if (child) {
           expect(mode).toContain('You are a member of an explicitly requested flat team.');
           expect(mode).toContain('Do not spawn sub-agents or dispatch, redirect or interrupt other members.');
-          expect(mode).not.toContain('Proactively delegate useful complementary work');
+          expect(mode).not.toContain('Use native delegation for distinct gaps.');
           modes.member.add(mode!);
         } else {
           expect(mode).toContain('You are the Lead of an explicitly requested flat team.');
-          expect(mode).toContain('Proactively delegate useful complementary work');
+          expect(mode).toContain('Use native delegation for distinct gaps.');
           modes.lead.add(mode!);
         }
         let item: Json;

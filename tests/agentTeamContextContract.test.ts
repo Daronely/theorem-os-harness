@@ -86,6 +86,7 @@ describe('native team context contract', () => {
     expect(agentTeamOperationAllowed('lead', request.operation)).toBe(false);
     expect(leadHelp).toContain('operation submit');
     expect(leadHelp).toContain('only for your own Lead worktree');
+    expect(leadHelp).toContain('## long-commands');
     expect(memberHelp).toContain('operation submit');
     expect(memberHelp).not.toContain('declaration-submission.json');
     for (const context of [lead, member]) {
@@ -119,6 +120,8 @@ describe('native team context contract', () => {
           expect(full.instructions).toContain('Lead of a flat mathematical research team');
           expect(full.instructions).toContain('Call collaboration tools directly in their exposed namespace, not through functions.exec.');
           expect(full.instructions).toContain('A child\'s final answer is automatically delivered to its parent.');
+          expect(full.instructions).toContain('.scratch/theoremos-help.md');
+          expect(full.instructions).not.toContain('Read local tool-help section "long-commands"');
         }
         expect(agentTeamOperationAllowed('member', 'poll')).toBe(false);
       }

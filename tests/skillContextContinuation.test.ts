@@ -182,7 +182,7 @@ describe.each([{ common: false, mode: 'standalone skill' }, { common: true, mode
       expect(continued.message).toContain('declaration-feedback.json');
       expect(continued.message).toContain('RESEARCH.md');
       expect(continued.instructions).toBe(full.instructions);
-      expect(continued.instructions).toContain('Accepted proofs cannot use sorry');
+      expect(continued.instructions).toMatch(/(?:Accepted proofs cannot use|Proofs must be free of) sorry, admit, native_decide, unsafe (?:or|and) new axioms/u);
       expect(Buffer.byteLength(continued.message)).toBeLessThan(Buffer.byteLength(full.message));
       expect(continued.manifest?.included.some(item => item.id === 'original-problem')).toBe(false);
       expect(continued.manifest?.included.some(item => item.kind === 'feedback')).toBe(true);

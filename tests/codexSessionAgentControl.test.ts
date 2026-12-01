@@ -155,7 +155,7 @@ describe('native AgentControl stdio integration without model calls', () => {
     const start = calls().find(call => call.method === 'thread/start').params;
     expect(start.config).toMatchObject({ 'features.multi_agent': true,
       'features.multi_agent_v2': { enabled: true, root_agent_usage_hint_text: '', subagent_usage_hint_text: '',
-        multi_agent_mode_hint_text: expect.stringContaining('Proactively delegate useful complementary work') },
+        multi_agent_mode_hint_text: expect.stringContaining('Use native delegation for distinct gaps.') },
       'features.defer_mailbox_preemption': true, 'skills.include_instructions': false, 'agents.enabled': true });
     expect(session.nativeConfiguration).toEqual({ source: 'thread-start-overrides', overrides: {
       includeSkillInstructions: false, deferMailboxPreemption: true, rootAgentUsageHintText: '', subagentUsageHintText: '',
@@ -221,8 +221,8 @@ describe('native AgentControl stdio integration without model calls', () => {
       expect(delegation).toContain('first usable finding, probe result or blocker');
       expect(delegation).toContain('without waiting for a complete proof');
     } else {
-      expect(delegation).toContain('concrete gaps with a consumer and first usable result');
-      expect(delegation).toContain('instead of competing for the same deliverable');
+      expect(delegation).toContain('Follow the pinned Lead charter for scouting, review and formal assignments');
+      expect(delegation).toContain('Only Lead dispatches or interrupts members');
     }
     expect(calls().some(call => call.method === 'skills/list')).toBe(true);
     const input = calls().find(call => ['turn/start', 'theoremos/agentControl/input'].includes(call.method)).params;

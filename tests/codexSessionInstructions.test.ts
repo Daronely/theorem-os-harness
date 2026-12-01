@@ -57,14 +57,10 @@ describe('base instructions for isolated formalization sessions', () => {
   const message = 'Review the complete frozen INPUT.json and OUTPUT.schema.json.\nDo not omit either conclusion.';
   const calls = () => fs.readFileSync(traceFile, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const expectShellCallContract = (text: string) => {
-    expect(text).toContain('login shells are disabled');
-    expect(text).toContain('"login": false');
-    expect(text).toContain('Omit both justification and sandbox_permissions, including empty or default values');
-    expect(text).toContain('this session already has its permission policy');
-    expect(text).toContain('explicitly rejects a call before execution');
-    expect(text).toContain('justification requires sandbox_permissions');
-    expect(text).toContain('retry the same command with "login": false and without justification or sandbox_permissions');
-    expect(text).toContain('Do not replay a command merely because it exited with an error or its execution result is unclear');
+    expect(text).toContain('explicitly set "login": false');
+    expect(text).toContain('Omit justification and sandbox_permissions entirely');
+    expect(text).toContain('rejects the arguments before execution, retry with corrected arguments');
+    expect(text).toContain('Inspect exit errors and unclear results before deciding whether to retry');
   };
   const options = (isolated: boolean, resume: boolean): MathAgentOptions => ({
     executable, profile, workspace: root, model: 'gpt-6.1-sol', effort: 'max', instructions, onUsage: vi.fn(),

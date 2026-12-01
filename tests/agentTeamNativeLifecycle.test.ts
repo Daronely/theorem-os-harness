@@ -786,7 +786,7 @@ describe('native AgentControl preserves the mathematical team lifecycle', () => 
     expect(worker.tasks[1].deliveryId).toBe(f.state.agentTeam!.deliveries[0].id);
     expect(f.state.agentTeam!.events.find(event => event.kind === 'delivery')).toMatchObject({
       deliveryId: worker.tasks[1].deliveryId,
-      text: expect.stringContaining('Lean checked NativeTeam.reusable.'),
+      text: expect.stringContaining('Lean signature: NativeTeam.reusable (n : Nat) : n = n'),
     });
     expect(f.state.phase).toBe('running');
   }, 70_000);

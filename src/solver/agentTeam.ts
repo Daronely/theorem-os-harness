@@ -1224,8 +1224,14 @@ export class AgentResearchTeam {
       worker.pendingDelivery = undefined; worker.pendingSourceBase = undefined; worker.pendingPeerDeliveries = undefined;
       const ready = delivery.declarations.slice(0, 8).map(item => item.name).join(', ');
       const more = delivery.declarations.length - 8;
+      const checkedType = delivery.declarations.length === 1
+        ? delivery.artifacts[0]?.proof.verification.results[0]?.elaboratedDeclarationType
+        : undefined;
+      const signature = checkedType && Buffer.byteLength(checkedType, 'utf8') <= 512
+        ? '\nLean signature: ' + checkedType
+        : '';
       const checked = 'Lean checked ' + ready + (more > 0 ? ' and ' + more + ' more' : '') +
-        '. Use this deliveryId to adopt into the workspace that needs the declarations. Inspect it for exact types or evidence as needed.';
+        '.' + signature + '\nUse this deliveryId to adopt into the workspace that needs the declarations. Inspect when you need more evidence.';
       this.event(worker.id, 'lead', 'delivery', checked + (task.summary ? '\n' + task.summary : ''),
         { taskId: task.id, deliveryId: delivery.id, researchArtifactId: task.researchArtifactId });
     } catch (error) {

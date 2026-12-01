@@ -80,7 +80,7 @@ describe('soft research milestones', () => {
         : /standalone helper.*fewer than 20 lines.*RESEARCH\.md/u;
       expect(notify.mock.calls).toEqual([[expect.stringMatching(notice), { mode: 'advisory' }]]);
       if (trigger === 'team') {
-        expect(options.instructions).toContain('spawn and coordinate useful child agents');
+        expect(options.instructions).toContain('You may delegate using the native collaboration tools');
         expect(notify.mock.calls.flat()).not.toContainEqual(expect.stringContaining('declaration-submission.json'));
         // This file is handled after the turn, outside the whole-proof diagnostics watcher.
         expect(options.completedOutput?.file).toMatch(/lean-diagnostics-latest\.json$/u);

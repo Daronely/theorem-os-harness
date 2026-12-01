@@ -94,16 +94,13 @@ export function buildSkillResearchContext(problem: SolverProblem, state: Readonl
   // Coordinator identity comes from the host, never from an assignment's Profiles line.
   const leadProfile = team && !teamWorker ? resolveAgentTeamLeadProfile(skill).section : undefined;
   const cards = state.researchDelegation?.mode === 'team' ? state.researchDelegation.personalExperts?.cards : undefined;
-  const cardCatalogue = !teamWorker && cards?.length ? 'User-selected professional knowledge available for member assignments. ' +
-    'When a card fits a concrete gap, put its exact ID on the first Profiles: line of spawn or followup. ' +
-    'Only the assigned member receives its advisory text. Catalogue: ' +
+  const cardCatalogue = !teamWorker && cards?.length ? 'User expert cards: select a relevant ID with Profiles:. Only its assigned member receives the card text. ' +
     JSON.stringify(cards.map(({ assetId, name, version, summary }) => ({ id: 'asset:' + assetId, name, version, summary }))) + '\n\n' : '';
   const preferred = !teamWorker && state.researchDelegation?.mode === 'team' ? state.researchDelegation.preferredProfiles : undefined;
   const preferenceInstruction = preferred?.length ? 'User-preferred member profiles: ' +
     eligibleAgentTeamProfiles(path.dirname(skill.path)).filter(profile => preferred.includes(profile.id))
       .map(profile => profile.id + ' (' + profile.name + ')').join(', ') + '. ' +
-    'Consider these when they fit a concrete gap. You choose whether to delegate and may use any other catalogued specialty. ' +
-    'To give a member profile knowledge, put its ID on the Profiles: line of that assignment.\n\n' : '';
+    'Select these or other relevant catalogue IDs with Profiles:.\n\n' : '';
   const instructions = (state.researchDelegation?.mode === 'team'
     ? agentTeamInstructions(access.teamRole ?? { id: 'lead', role: 'lead' }, state.researchDelegation.maxAgents) : '') +
     (leadProfile ? leadProfile.text + '\n\n' : '') + preferenceInstruction + cardCatalogue +
@@ -111,19 +108,19 @@ export function buildSkillResearchContext(problem: SolverProblem, state: Readonl
       'The frozen original problem is background and source constraints; the assignment defines the result you own.\n'
       : 'Research the fixed original mathematics problem in this isolated worktree using the pinned theoremos-research skill.\n') +
     `Lean project: ${project}. Editable Lean paths relative to it: ${JSON.stringify(editable)}. ` +
-    'Only these paths may contain submitted Lean source; add helpers inside them instead of creating another Lean file. ' +
-    (team ? 'Every member has a separate worktree. Identical relative filenames belong to different copies; Lead does not own the member\'s copy. ' : '') +
-    `Public research notes: ${path.join(access.worktree, 'RESEARCH.md')}. Temporary experiments and requests belong in .scratch/tmp or the documented .scratch paths.\n` +
-    'For original declarations, keep kinds, names, types, hypotheses, options and scopes fixed. Edit only permitted proof/definition bodies. ' +
-    'You may add independent helper declarations inside the editable owned Lean files; the original-declaration restriction does not prohibit these additions. ' +
-    'Preserve trusted files, frozen definitions and all existing imports. In a Mathlib project, you may add import Mathlib or any pinned Mathlib.* import in editable files without creating import cycles. ' +
-    'Accepted proofs cannot use sorry, admit, native_decide, unsafe or new axioms. Independent helpers may be submitted while other goals remain unfinished. ' +
-    'Do not read external candidate solutions. Do not edit the pinned skill, host help, configuration or receipts. ' +
-    'A message, local diagnostic or historical receipt is never acceptance. The host freezes sources after writer shutdown and checks every original target. ' +
-    'There is no host task graph in this mode. Execution-limit observations describe any stage and hard deadlines. ' +
+    'Submit Lean code, including new helpers, only in these files. ' +
+    (team ? 'Each member has a separate worktree and its own copy of these paths. ' : '') +
+    `Save public notes in ${path.join(access.worktree, 'RESEARCH.md')} and experiments or requests under the documented .scratch paths.\n` +
+    'Edit only permitted bodies of original declarations. Keep their kinds, names, types, hypotheses, options and scopes fixed. ' +
+    'Preserve trusted files, frozen definitions and existing imports. In a Mathlib project, editable files may import pinned Mathlib or Mathlib.* without cycles. ' +
+    'Proofs must be free of sorry, admit, native_decide, unsafe and new axioms. You may submit standalone helpers while unrelated goals remain open.\n' +
+    'Do not read external candidate solutions. Leave the pinned Skill, host help, configuration and receipts unchanged. ' +
+    'Only independent host checks of every frozen original target after writer shutdown establish acceptance. ' +
+    'Choose your own decomposition. Follow reported execution limits.\n' +
     (team ? '' : 'Native child delegation is disabled in this run.\n') +
     (leanCheckCommand ? `Lean check for an editable file (run from any directory):\n${leanCheckCommand}\n` : '') +
-    toolSummary + longCommandSummary + help.instruction(access.worktree) + mathematicsRuntimeInstruction(access.environment.DEEPSCIENTIST_MATH_ENV_FILE);
+    toolSummary + (leadProfile ? '' : longCommandSummary) + help.instruction(access.worktree) +
+    mathematicsRuntimeInstruction(access.environment.DEEPSCIENTIST_MATH_ENV_FILE);
   const originalProblem: ContextSection = { id: 'original-problem', kind: 'problem',
     text: (teamWorker ? 'Frozen original problem (background for your current Lead assignment):\n' : '') + access.taskText + '\n\n' +
     JSON.stringify({ problemReceiptDigest: problem.receiptDigest, environmentDigest: state.environmentDigest,
