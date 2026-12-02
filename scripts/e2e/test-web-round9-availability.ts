@@ -25,14 +25,12 @@ const texts = {
     runtime: '当前服务暂不支持自然语言解题，可切换到 Lean 输入。',
     'old-worker': '当前运行镜像未安装原生团队后端。',
     provider: '当前服务未配置自然语言解题的模型，请联系管理员；也可切换到 Lean 输入。',
-    offline: '运行环境暂未就绪，原题会保留；恢复后可继续发送。',
   },
   en: {
     runtime: 'This service does not currently support solving natural-language problems. You can switch to Lean input.',
     'old-worker': 'The worker image does not include the native team backend.',
     provider:
       'No model service is configured for natural-language problems. Contact the administrator, or switch to Lean input.',
-    offline: 'The runtime is not ready. Your problem is kept; you can send it when the runtime recovers.',
   },
 };
 let phase = 'setup',
@@ -128,11 +126,16 @@ try {
             JSON.stringify({ capabilities, text: before }, null, 2) + '\n',
           );
           await page.screenshot({ path: path.join(output, `${kind}-${locale}-${width}.png`), fullPage: true });
-          assert.equal(
-            await page.locator('#formalize-send-status').innerText(),
-            texts[locale][kind],
-            'A disabled natural-language send must explain the current blocker',
-          );
+          if (kind === 'offline') {
+            await page.locator('#global-notice').waitFor();
+            assert.equal(await page.locator('#global-notice-text').innerText(), 'Fixture runtime unavailable');
+          } else {
+            assert.equal(
+              await page.locator('#formalize-send-status').innerText(),
+              texts[locale][kind],
+              'A disabled natural-language send must explain the current blocker',
+            );
+          }
           assert.ok(
             !before.includes('API Key 后发送') && !before.includes('Enter your API key'),
             'An unavailable capability must not be presented as a missing key',
@@ -154,7 +157,9 @@ try {
             );
           } else if (kind === 'offline') {
             runtimeReady = true;
-            // A visibility refresh respects the workbench's list refresh interval.
+            await page.locator('#retry-connection').click();
+            await page.locator('#global-notice').waitFor({ state: 'hidden' });
+            // The composer refreshes its capability list when a visible page returns after the refresh interval.
             await page.clock.fastForward(6_001);
             const refreshed = page.waitForResponse(
               response => new URL(response.url()).pathname === '/api/formalizations',
