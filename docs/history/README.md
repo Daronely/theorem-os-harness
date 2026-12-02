@@ -10,6 +10,12 @@
 | [langfuse-evaluation-insights-2026-11-01](langfuse-evaluation-insights-2026-11-01.md) | Langfuse Evaluation 阅读笔记与 TheoremOS 项目启发 |
 | [frontend-function-review](frontend-function-review.md) | 前端功能盘点与整理记录 |
 
+## 2026-11-03
+
+| 记录 | 标题 |
+| --- | --- |
+| [research-decisions-20261103](research-decisions-20261103.md) | Lead 对研究发现的采纳、归档与验证 |
+
 ## 2026-11-09
 
 | 记录 | 标题 |

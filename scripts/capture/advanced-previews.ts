@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright';
-import { readWebConfig } from '../apps/web/config';
-import { createWebService } from '../apps/web/server';
-import { localeStorageKey } from '../apps/web/i18n';
-import { freePort, startBrowser } from './e2e/web-scenario';
-import { enterLean, closeSettings, showArtifacts } from './e2e/web-ui-controls';
+import { readWebConfig } from '../../apps/web/config';
+import { createWebService } from '../../apps/web/server';
+import { localeStorageKey } from '../../apps/web/i18n';
+import { freePort, startBrowser } from '../e2e/web-scenario';
+import { enterLean, closeSettings, showArtifacts } from '../e2e/web-ui-controls';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '../..');
 const port = await freePort(),
   origin = `http://127.0.0.1:${port}`;
 const errors: string[] = [],
