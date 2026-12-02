@@ -26,7 +26,20 @@ type ExampleCase = {
   model: string;
   effort: string;
   codex?: string;
+  maxTurns?: number;
+  maxTotalTokens?: number;
+  noExplanations?: boolean;
 };
+
+const validLimit = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+function readLimit(name: string, raw?: string): number | undefined {
+  if (raw === undefined) return;
+  const value = Number(raw);
+  if (!raw.trim() || !validLimit(value)) throw new Error(`invalid --${name}: use a nonnegative integer`);
+  return value;
+}
 
 async function prepare(
   directory: string,
@@ -90,8 +103,9 @@ function replayModules(base: SolverModules = directSolverModules): SolverModules
   };
 }
 
-async function main(): Promise<number> {
+export async function runExample(argsFromCli: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
+    args: argsFromCli,
     allowPositionals: true,
     options: {
       dir: { type: 'string' },
@@ -100,12 +114,15 @@ async function main(): Promise<number> {
       codex: { type: 'string' },
       component: { type: 'string' },
       workers: { type: 'string' },
+      'max-turns': { type: 'string' },
+      'max-total-tokens': { type: 'string' },
+      'no-explanations': { type: 'boolean' },
       help: { type: 'boolean' },
     },
   });
   if (values.help) {
     console.log(
-      `Usage: theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare: create a small Lean-only problem and freeze the build and configuration.\ncheck: run the startup preflight without a model.\nsolve / resume: use the saved configuration (default: single agent, unlimited dispatches, time and tokens).\nreplay: prepare a NEW directory and check two preset candidates with real Lean; no model or provider connection.\nUse the pinned historical revision to prepare cooperative or custom-component examples.\nInstall leanprover/lean4:v4.36.0 first. Keep the same build and environment when resuming.`,
+      `Usage: theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare: create a small Lean-only problem and freeze the build and configuration. Set --max-turns N and --max-total-tokens N here (0 or omitted: unlimited); --no-explanations skips model calls for explanations after acceptance.\ncheck: run the startup preflight without a model.\nsolve / resume: use the saved model and limits with one agent; a turn already in progress may exceed the token allowance.\nreplay: prepare a NEW directory and check two preset candidates with real Lean; no model or provider connection.\nUse the pinned historical revision to prepare cooperative or custom-component examples.\nInstall leanprover/lean4:v4.36.0 first. Keep the same build and environment when resuming.`,
     );
     return 0;
   }
@@ -119,6 +136,8 @@ async function main(): Promise<number> {
   const directory = path.resolve(values.dir);
   assertMathCanonicalPath(directory);
   if (isMathPathWithin(root, directory)) throw new Error('Keep example cases outside the source checkout.');
+  for (const key of ['max-turns', 'max-total-tokens', 'no-explanations'] as const)
+    if (action !== 'prepare' && values[key] !== undefined) throw new Error(`Set --${key} on example prepare.`);
   const workers = values.workers === undefined ? 1 : Number(values.workers);
   if (!Number.isSafeInteger(workers) || workers < 1 || workers > MAX_RESEARCH_WORKERS)
     throw new Error(`--workers must be an integer from 1 to ${MAX_RESEARCH_WORKERS}.`);
@@ -141,6 +160,9 @@ async function main(): Promise<number> {
       model: values.model || 'deepseek-flash',
       effort: values.effort || 'high',
       codex: values.codex,
+      maxTurns: readLimit('max-turns', values['max-turns']),
+      maxTotalTokens: readLimit('max-total-tokens', values['max-total-tokens']),
+      noExplanations: values['no-explanations'],
     });
   if (action === 'prepare') return 0;
   const config = readMathJson(path.join(directory, 'case.json')) as ExampleCase;
@@ -151,7 +173,10 @@ async function main(): Promise<number> {
     config.workers < 1 ||
     config.workers > MAX_RESEARCH_WORKERS ||
     !config.model ||
-    !config.effort
+    !config.effort ||
+    (config.maxTurns !== undefined && !validLimit(config.maxTurns)) ||
+    (config.maxTotalTokens !== undefined && !validLimit(config.maxTotalTokens)) ||
+    (config.noExplanations !== undefined && typeof config.noExplanations !== 'boolean')
   )
     throw new Error('Invalid example case.');
   for (const key of ['model', 'effort', 'codex', 'component', 'workers'] as const)
@@ -171,15 +196,13 @@ async function main(): Promise<number> {
     output,
     '--workers',
     String(config.workers),
-    '--max-turns',
-    '0',
     '--max-run-seconds',
     '0',
     '--max-turn-seconds',
     '0',
-    '--max-total-tokens',
-    '0',
   ];
+  if (config.maxTurns !== undefined) args.push('--max-turns', String(config.maxTurns));
+  if (config.maxTotalTokens !== undefined) args.push('--max-total-tokens', String(config.maxTotalTokens));
   for (const key of ['model', 'effort', 'codex'] as const) if (config[key]) args.push(`--${key}`, config[key]);
   if (action === 'check') {
     args.push('--startup-only');
@@ -195,7 +218,7 @@ async function main(): Promise<number> {
   const stateFile = `${output}.runtime/state.json`;
   const previousTurns = fs.existsSync(stateFile) ? (readMathJson(stateFile) as { turns: number }).turns : 0;
   const previousResult = fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : undefined;
-  if (config.mode === 'replay') args.push('--no-explanations');
+  if (config.mode === 'replay' || config.noExplanations) args.push('--no-explanations');
   const code = await runSolver(args, root, config.mode === 'replay' ? replayModules(custom) : custom);
   if (code !== 0 && previousResult !== undefined && fs.readFileSync(output, 'utf8') === previousResult) {
     console.error('Run rejected or stopped without a new result; the previous result has been preserved.');
@@ -220,12 +243,13 @@ async function main(): Promise<number> {
   );
   return code;
 }
-main().then(
-  code => {
-    process.exitCode = code;
-  },
-  error => {
-    console.error(error instanceof Error ? error.message : 'Example failed.');
-    process.exitCode = 1;
-  },
-);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  runExample(process.argv.slice(2)).then(
+    code => {
+      process.exitCode = code;
+    },
+    error => {
+      console.error(error instanceof Error ? error.message : 'Example failed.');
+      process.exitCode = 1;
+    },
+  );

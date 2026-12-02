@@ -14,22 +14,28 @@ export type MathAgentSkill = Readonly<{
 
 /** Identity includes references and scripts, not just the entrypoint passed to Codex. */
 export function readMathAgentSkill(skillFile: string, loading: MathAgentSkill['loading'] = 'native'): MathAgentSkill {
-  if (!path.isAbsolute(skillFile) || path.normalize(skillFile) !== skillFile || path.basename(skillFile) !== 'SKILL.md' ||
-      !['native', 'file'].includes(loading)) throw new Error('math_codex_skill_invalid');
+  if (
+    !path.isAbsolute(skillFile) ||
+    path.normalize(skillFile) !== skillFile ||
+    path.basename(skillFile) !== 'SKILL.md' ||
+    !['native', 'file'].includes(loading)
+  )
+    throw new Error('math_codex_skill_invalid');
   assertMathCanonicalPath(skillFile);
   const directory = path.dirname(skillFile);
   const files: { path: string; bytes: number; sha256: string }[] = [];
   const collect = (relative: string) => {
     const absolute = path.join(directory, relative);
     assertMathCanonicalPath(absolute);
-    for (const entry of fs.readdirSync(absolute, { withFileTypes: true }).toSorted((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+    for (const entry of fs
+      .readdirSync(absolute, { withFileTypes: true })
+      .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const child = path.join(relative, entry.name);
       if (entry.isDirectory()) collect(child);
       else if (entry.isFile()) {
         const identity = mathBuildFile(path.join(directory, child));
         files.push({ path: child.split(path.sep).join('/'), bytes: identity.bytes!, sha256: identity.sha256! });
-      }
-      else throw new Error('math_codex_skill_file_invalid');
+      } else throw new Error('math_codex_skill_file_invalid');
     }
   };
   collect('');
@@ -47,11 +53,18 @@ export function readMathAgentSkill(skillFile: string, loading: MathAgentSkill['l
 export function assertMathAgentSkillsCurrent(skills: readonly MathAgentSkill[]): void {
   const names = new Set<string>();
   for (const skill of skills) {
-    if (!skill || typeof skill.name !== 'string' || typeof skill.path !== 'string' ||
-        !/^[a-f0-9]{64}$/u.test(skill.digest ?? '') || !['native', 'file'].includes(skill.loading) || names.has(skill.name))
+    if (
+      !skill ||
+      typeof skill.name !== 'string' ||
+      typeof skill.path !== 'string' ||
+      !/^[a-f0-9]{64}$/u.test(skill.digest ?? '') ||
+      !['native', 'file'].includes(skill.loading) ||
+      names.has(skill.name)
+    )
       throw new Error('math_codex_skill_invalid');
     names.add(skill.name);
     const current = readMathAgentSkill(skill.path, skill.loading);
-    if (current.name !== skill.name || current.digest !== skill.digest) throw new Error(`math_codex_skill_changed:${skill.name}`);
+    if (current.name !== skill.name || current.digest !== skill.digest)
+      throw new Error(`math_codex_skill_changed:${skill.name}`);
   }
 }

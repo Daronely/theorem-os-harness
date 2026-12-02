@@ -1,7 +1,7 @@
 node_modules/
 out/
 coverage/
-runtime/
+/runtime/
 .state/
 **/*.runtime/
 

@@ -159,7 +159,9 @@ seed 中没有可复用的已证声明时，M2 的可选 `closeTask` 会在模�
 
 ## 提案如何进入证明
 
-开发代码已接入以下协议，尚未部署到停止的求解任务。工作契约入口为 `src/solver/modules/contracts.ts`，研究提案记录入口为 `src/solver/researchHandoffs.ts`。
+当前原生团队由 Codex Lead 分工，成员通过[团队接口](../src/solver/agentTeam.ts)交付研究结果；[研究产物实现](../src/solver/agentTeamResearch.ts)负责保存与读取研究笔记。完整流程见[原生团队协议](codex-skill-runtime.md#agent-organized-proof-writing-team)。
+
+下面的 `lemmaRequests` 与 `handoffDecisions` 描述历史宿主调度协议，用于解读旧档案。旧提案处理器 `researchHandoffs.ts` 已在提交 `5d8643b4` 中移除；复现这套流程请使用对应运行固定的历史版本。
 
 ```text
 研究/检索结果（advisory）

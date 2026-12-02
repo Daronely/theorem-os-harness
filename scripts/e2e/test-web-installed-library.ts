@@ -831,7 +831,7 @@ async function mathematicalInterfaceMatches(page: Page, check: (typeof checks)[n
     const match = module.matchingInterfaces[0],
       link = card.locator(`[data-installed-library-match="${match.name}"]`);
     await visible(link);
-    const summary = link.locator('../..').locator('.solution-route-prose');
+    const summary = link.locator('..').locator('.solution-route-prose');
     await visible(summary);
     const visibleSummary = (await summary.innerText()).replace(/\s+/gu, '');
     for (const segment of proseSegments(match.summary[en ? 'en' : 'zh'])) {
@@ -1458,7 +1458,7 @@ try {
         })
         .focus();
       await page.keyboard.press('Enter');
-      const failedCopy = declaration.locator('[data-installed-library-copy="name"]').locator('../..');
+      const failedCopy = declaration.locator('[data-installed-library-copy="name"]').locator('..');
       await visible(failedCopy.locator('[data-copy-state="failed"]'));
       assert.equal(
         await failedCopy.locator('[data-copy-state="copied"]').count(),

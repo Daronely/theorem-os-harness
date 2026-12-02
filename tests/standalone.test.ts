@@ -124,6 +124,20 @@ describe('standalone build identity', () => {
 
 describe('standalone CLI', () => {
   const cli = path.resolve('bin/math.ts');
+  it('shows run help before building but directs proof runs to build the frozen bundle', () => {
+    const checkout = temp();
+    const entry = path.join(checkout, 'bin/math.ts');
+    fs.mkdirSync(path.dirname(entry));
+    fs.copyFileSync(cli, entry);
+    fs.symlinkSync(path.resolve('scripts'), path.join(checkout, 'scripts'), 'dir');
+    const help = spawnSync('bun', [entry, 'run', '--help'], { encoding: 'utf8', timeout: 10_000 });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('Usage: theorem-os run --workspace');
+    const run = spawnSync('bun', [entry, 'run'], { encoding: 'utf8', timeout: 10_000 });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain('bun run build');
+    expect(fs.existsSync(path.join(checkout, 'out'))).toBe(false);
+  });
   it('supports the search subcommand in an isolated direct-script wrapper', () => {
     const result = spawnSync('bun', ['scripts/mathematics/searchLean.ts', 'search-lean', '--help'], {
       encoding: 'utf8',

@@ -45,7 +45,7 @@ bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 
 | 成果 | 验证口径 |
 | --- | --- |
-| [Lean-Eval](accepted/README.md) | 十份历史提交有官方通过回执；索引列出每份证明的来源系统和对应的官方回复。 |
+| [Lean-Eval](accepted/README.md) | 十份历史提交有官方通过回执；索引列出每份证明的来源系统和对应的官方回复。想自己验证一份，可按[复验指南](examples/dimitrov/README.md)检查 Dimitrov 下界证明，无需模型密钥。 |
 | [IMO 2026](examples/imo2026/RESULTS.md) | TheoremOS + GPT-5.6 在六道形式化题目的 15 个目标上通过本地 Lean 验收。逐题报告给出证明来源和计时口径。 |
 | [公开证明档案](https://theoremos.top/archive.html) | 可浏览 OpenAI Math 研究轨迹和本地检查结果；[仓库内的证据包](results/openai-math/README.md)保留了具体目标与来源。 |
 

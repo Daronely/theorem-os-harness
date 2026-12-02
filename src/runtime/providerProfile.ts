@@ -4,9 +4,14 @@ import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { canonicalMathJson, mathDigest, readMathText } from '../math/mathRuntimeIo';
 
 type ProviderProfile = {
-  id: string; name: string; baseUrl: string; apiKeyEnvironment: string;
-  validate: (model: string, effort: string) => void; catalog: () => unknown;
-  exclude?: string[]; features?: Record<string, boolean>;
+  id: string;
+  name: string;
+  baseUrl: string;
+  apiKeyEnvironment: string;
+  validate: (model: string, effort: string) => void;
+  catalog: () => unknown;
+  exclude?: string[];
+  features?: Record<string, boolean>;
 };
 
 export function createProviderProfile(provider: ProviderProfile) {
@@ -14,16 +19,29 @@ export function createProviderProfile(provider: ProviderProfile) {
     provider.validate(model, effort);
     return {
       'config.toml': stringifyToml({
-        model, model_provider: provider.id, model_reasoning_effort: effort,
-        model_catalog_json: path.join(directory, 'models.json'), web_search: 'disabled',
-        approval_policy: 'never', sandbox_mode: 'workspace-write',
-        model_providers: { [provider.id]: { name: provider.name, base_url: provider.baseUrl,
-          // Codex uses Responses even when a bridge translates the upstream transport.
-          wire_api: 'responses', env_key: provider.apiKeyEnvironment,
-          requires_openai_auth: false, request_max_retries: 0, stream_max_retries: 0,
-          stream_idle_timeout_ms: 60_000 } },
+        model,
+        model_provider: provider.id,
+        model_reasoning_effort: effort,
+        model_catalog_json: path.join(directory, 'models.json'),
+        web_search: 'disabled',
+        approval_policy: 'never',
+        sandbox_mode: 'workspace-write',
+        model_providers: {
+          [provider.id]: {
+            name: provider.name,
+            base_url: provider.baseUrl,
+            // Codex uses Responses even when a bridge translates the upstream transport.
+            wire_api: 'responses',
+            env_key: provider.apiKeyEnvironment,
+            requires_openai_auth: false,
+            request_max_retries: 0,
+            stream_max_retries: 0,
+            stream_idle_timeout_ms: 60_000,
+          },
+        },
         shell_environment_policy: { inherit: 'all', exclude: provider.exclude ?? [provider.apiKeyEnvironment] },
-        history: { persistence: 'none' }, analytics: { enabled: false },
+        history: { persistence: 'none' },
+        analytics: { enabled: false },
         ...(provider.features ? { features: provider.features } : {}),
       }),
       'models.json': JSON.stringify(provider.catalog(), null, 2) + '\n',
@@ -31,9 +49,17 @@ export function createProviderProfile(provider: ProviderProfile) {
   };
   const expectedDigest = (directory: string, model: string, effort: string) =>
     mathDigest(canonicalMathJson(files(directory, model, effort)));
-  const digest = (directory: string) => mathDigest(canonicalMathJson(Object.fromEntries(['config.toml', 'models.json'].map(name =>
-    [name, readMathText(path.join(directory, name))]))));
-  return { expectedDigest, digest,
+  const digest = (directory: string) =>
+    mathDigest(
+      canonicalMathJson(
+        Object.fromEntries(
+          ['config.toml', 'models.json'].map(name => [name, readMathText(path.join(directory, name))]),
+        ),
+      ),
+    );
+  return {
+    expectedDigest,
+    digest,
     selected(directory: string): { profile: string; digest: string } | undefined {
       const configFile = path.join(directory, 'config.toml');
       if (!fs.existsSync(configFile) || parseToml(readMathText(configFile)).model_provider !== provider.id) return;

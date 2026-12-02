@@ -31,6 +31,7 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
+      - run: bun run check:docs
       - run: bun run format:check
       - run: bun run typecheck && bun run typecheck:web && bun run typecheck:site
       - name: Verify account, job, persistence and operations boundaries without models
@@ -156,6 +157,14 @@ jobs:
           key: ${{ runner.os }}-solver-lean-${{ matrix.lean }}
       - run: elan toolchain install "leanprover/lean4:v$THEOREMOS_TEST_LEAN_VERSION"
       - run: elan run "leanprover/lean4:v$THEOREMOS_TEST_LEAN_VERSION" lean --version
+      - name: Run the README replay with native Lean and no model
+        if: matrix.lean == '4.36.0'
+        run: |
+          replay="$RUNNER_TEMP/readme-replay"
+          bun run math doctor --lean-only
+          bun run math example replay --dir "$replay"
+          bun run math inspect --run "$replay/result.json"
+          jq -e '.status == "evaluated_passed" and .source == "preset-replay" and .modelInvoked == false and .official == false' "$replay/summary.json"
       - name: Verify solver timeout, recovery, projection and acceptance without models
         run: bun run test:solver-reliability
       - name: Verify dependency snapshots and receipt cache bindings

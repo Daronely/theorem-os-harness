@@ -27,13 +27,15 @@ bun install --frozen-lockfile
 
 ## 怎样验证改动
 
+合并到 `main` 前必须通过 GitHub Actions 的三项检查：`verify`（含类型检查与 CLI 构建）、`verify-solver (4.34.1)` 和 `verify-solver (4.36.0)`（原生 Lean 测试）。修改必需作业名称或 Lean 版本矩阵时，请同步更新 [main 的分支规则](https://github.com/HuggingMath/theorem-os/rules?ref=refs%2Fheads%2Fmain)。
+
 开发时先跑就近的测试，例如 `bunx vitest run tests/webFonts.test.ts`。提交代码前运行：
 
 ```bash
 bun run check
 ```
 
-这条命令依次检查格式、检查 CLI / 工作台 / 官网的类型，再运行 Vitest。需要自动格式化时，运行 `bun run format`；[package.json](package.json) 列出处理范围，[Prettier 配置](.prettierrc.json) 定义格式。构建、依赖真实 Lean 的专项检查和浏览器测试另有入口：
+这条命令检查主要指南中的本地 Markdown 文件链接、代码格式以及 CLI、工作台和官网的类型，再运行 Vitest。只改文档时运行 `bun run check:docs`；在命令后追加 Markdown 文件路径可单独检查该页。它不检查外部网址或章节锚点。需要自动格式化时，运行 `bun run format`；[package.json](package.json) 列出处理范围，[Prettier 配置](.prettierrc.json) 定义格式。构建、依赖真实 Lean 的专项检查和浏览器测试另有入口：
 
 | 改动范围 | 额外验证 |
 | --- | --- |
@@ -52,3 +54,9 @@ CI 会选跑 Vitest 测试，构建项目，并检查原生 Lean 和浏览器场
 - 保留 [web-scenario.ts](scripts/web-scenario.ts) 和 [web-ui-controls.ts](scripts/web-ui-controls.ts) 两个兼容入口；归档中的[复现脚本](theoremos-review/web-main/reproduce.ts) 仍从这些路径导入。
 
 做维护时，先在隔离环境复现，再修正通用机制。未经明确授权，不得直接指导正在求解的研究者、改证明与责任分配、改进度或替题目提交。不要将凭据放进提交。
+
+## 安全问题与升级
+
+发现疑似漏洞时，请按[安全问题报告说明](SECURITY.md#私下报告安全问题)私下联系。
+
+升级前，可在 [GitHub Releases](https://github.com/HuggingMath/theorem-os/releases) 查看已发布的标签版本。[v0.1.0 版本说明](docs/releases/v0.1.0.md) 介绍了研究预览版的适用范围，以及项目更名后仍可使用的 CLI 命令。升级工作台时，可在[按日期归档的发布记录](docs/releases/)中查找对应构建。
