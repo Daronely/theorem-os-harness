@@ -54,6 +54,8 @@ function skillObservation(input: WorkerInput) {
     effort: input.input.effort,
     workers: 1,
     coordination: 'independent',
+    // Non-Codex runs only accept observations that name the harness they ran on.
+    agentHarness: { id: 'opencode', executableDigest: 'c'.repeat(64), configurationDigest: 'd'.repeat(64) },
     researchMode: 'skill',
     researchSkill: { name: 'mathematical-research', digest: mathDigest('frozen-browser-skill'), loading: 'file' },
     buildDigest: mathDigest('fixture-build'),
@@ -134,7 +136,8 @@ const config = readWebConfig({
   THEOREMOS_WEB_DATA_ROOT: dataRoot,
   THEOREMOS_WEB_CONCURRENCY: '2',
 });
-config.providers = [{ id: 'fixture', name: 'Offline fixture', baseUrl: 'http://127.0.0.1:1/v1' }];
+// A non-Codex harness selects file-loaded Skill research by itself; the mode selectors stay hidden.
+config.providers = [{ id: 'fixture', name: 'Offline fixture', baseUrl: 'http://127.0.0.1:1/v1', harness: 'opencode' }];
 const service = createWebService(config, runner),
   checks: object[] = [],
   suite: ScenarioSuite = { origin, output, checks, failedScenario: '' };
@@ -151,15 +154,15 @@ try {
       `skill-create-restore-artifacts-${language}-${width}`,
       async ({ page }) => {
         await enterLean(page);
-        assert.equal(await page.locator('#research-mode').inputValue(), 'legacy');
+        assert.equal(await page.locator('#research-mode').inputValue(), 'skill');
+        assert.equal(await page.locator('#skill-loading').inputValue(), 'file');
         await fillConfig(page, 'source', 'namespace Research\ntheorem original : True := by sorry\nend Research\n');
         await page.locator('#task').fill('Prove the original goal.');
         await withSettings(page, async () => {
-          await page.locator('#research-mode').selectOption('skill');
-          await page.locator('#skill-loading').selectOption('file');
           assert.equal(await page.locator('#workers').inputValue(), '1');
           assert.equal(await page.locator('#workers').isDisabled(), true);
-          assert.equal(await page.locator('input[name="coordination"]:checked').inputValue(), 'independent');
+          // The hidden coordination radio keeps the session default; the server pins submissions to independent.
+          assert.equal(await page.locator('input[name="coordination"]:checked').isDisabled(), true);
           assert.equal(await page.locator('[data-settings-section="module-plan"]').isVisible(), false);
           assert.equal(await page.locator('.plan-approval-option').isVisible(), false);
         });
@@ -175,12 +178,7 @@ try {
         await page.locator('[data-draft-view="modules"]').click();
         await page.locator('.module-skill-mode').waitFor();
         assert.equal(await page.locator('.module-layout').isVisible(), false);
-        await withSettings(page, () => page.locator('#research-mode').selectOption('legacy'));
-        await showArtifacts(page);
-        await page.locator('.module-layout').waitFor();
         await withSettings(page, async () => {
-          assert.equal(await page.locator('#workers').isDisabled(), false);
-          await page.locator('#research-mode').selectOption('skill');
           await page.locator('#model').fill('offline-fixture');
           await page.locator('#api-key').fill(credential);
           await page.locator('#max-turns').fill('2');
@@ -209,6 +207,7 @@ try {
         assert.equal(received.input.researchMode, 'skill');
         assert.equal(received.input.skillLoading, 'file');
         assert.equal(received.input.workers, 1);
+        assert.equal(received.input.coordination, 'independent');
         assert.equal(received.input.modulePlan, undefined);
         await selectHistoryRun(page, runId, 'collaboration');
         assert.equal(await page.locator('[data-collab-nav-guide]').isVisible(), false);

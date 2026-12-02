@@ -12,7 +12,17 @@ import type { WorkerInput, WebRunInput, WorkerMessage } from '../../apps/web/sha
 import type { WebObservation, WebInspection } from '../../apps/web/collaboration';
 import type { ResearchFeedback, ResearchProjectDetail, ResearcherProfile } from '../../apps/web/researchProjectTypes';
 import type { ResearchAsset, ResearchPublication } from '../../apps/web/researchAssetTypes';
-import { closeSettings, openSettings } from './web-ui-controls';
+import { closeSettings, enterLean, openSettings } from './web-ui-controls';
+
+// The runtime declares a native team only for the visitor's new-research submit; earlier steps keep the pipeline view.
+let nativeTeam = false;
+
+/** Research headers keep the language switch inside the navigation menu, which is collapsed until opened. */
+async function switchToEnglish(page: Page) {
+  const english = page.getByRole('button', { name: 'English', exact: true });
+  if (!(await english.isVisible())) await page.locator('[data-navigation-toggle]').click();
+  await english.click();
+}
 import {
   freePort,
   postRun,
@@ -81,8 +91,8 @@ function observation(id: string): WebObservation {
     configuration: {
       model: 'fixture',
       effort: 'low',
-      workers: 2,
-      coordination: 'cooperative',
+      workers: 1,
+      coordination: 'independent',
       buildDigest: hash('b'),
       environmentDigest: hash('e'),
     },
@@ -172,7 +182,13 @@ function observation(id: string): WebObservation {
 }
 const runner: WebRunner = {
   async readiness() {
-    return { ready: true, message: 'Disposable local research UI fixture' };
+    // Native-team drafts are only accepted from a runtime that declares it; see `nativeTeam` above.
+    return {
+      ready: true,
+      nativeTeam,
+      nativeTeamExpertCards: nativeTeam,
+      message: 'Disposable local research UI fixture',
+    };
   },
   async run(input, send, signal) {
     inputs.push(input);
@@ -192,25 +208,8 @@ const runner: WebRunner = {
     });
   },
   async command(id, command) {
-    const control = controls.get(id);
-    assert.ok(control);
-    if (command.type === 'guidance') {
-      const guidance = {
-        ...command.guidance,
-        status: 'delivered' as const,
-        deliveredTo: ['fixture-lead'],
-        createdAt: now(),
-        updatedAt: now(),
-      };
-      control.observation.guidance.push(guidance);
-      control.emit();
-      return {
-        id: command.guidance.id,
-        status: 'delivered',
-        guidance,
-        observation: structuredClone(control.observation),
-      };
-    }
+    assert.ok(controls.get(id));
+    // Run guidance is retired, so no runner command is expected from these scenarios.
     throw new Error(`Unexpected fixture command: ${command.type}`);
   },
 };
@@ -238,8 +237,9 @@ const runInput: WebRunInput = {
   task: 'Disposable collaboration fixture',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 2,
-  coordination: 'cooperative',
+  // Retired multi-worker coordination is rejected at creation; runs keep one independent worker.
+  workers: 1,
+  coordination: 'independent',
 };
 const created: {
   projectId?: string;
@@ -424,21 +424,7 @@ try {
         await collaborator.keyboard.press('Space');
         await collaborator.getByRole('button', { name: '已关注', exact: true }).waitFor();
         await collaborator.locator('[data-collab-task="lemma"]').first().click();
-        await collaborator.locator('[data-collab-nav-guide]').click();
-        assert.ok(
-          await collaborator.locator('.research-collaboration').evaluate(node => node.scrollTop > 0),
-          'guidance navigation scrolls the research viewport',
-        );
-        await collaborator
-          .locator('[data-guidance-text]')
-          .fill('Use the supporting fact and keep its assumptions explicit.');
-        await request(collaborator, 'POST', `${projectPath}/runs/${ownRun.id}/guidance`, () =>
-          collaborator.locator('[data-collab-guidance-form] button[type="submit"]').click(),
-        );
-        await collaborator
-          .getByText('Use the supporting fact and keep its assumptions explicit.', { exact: true })
-          .last()
-          .waitFor();
+        // Run guidance is retired (409); the draft, selection and reading position must still survive a refresh.
         await collaborator.getByLabel('讨论内容', { exact: true }).fill('Draft retained while observations refresh.');
         const readingTop = await collaborator.locator('.research-collaboration').evaluate(node => node.scrollTop);
         controls.get(ownRun.id)!.emit();
@@ -468,7 +454,7 @@ try {
           'true',
           'mobile research starts with the task list',
         );
-        await collaborator.locator('[data-collab-section-picker]').selectOption('guidance');
+        await collaborator.locator('[data-collab-section-picker]').selectOption('records');
         assert.ok(
           await collaborator.locator('.research-collaboration').evaluate(node => node.scrollTop > 0),
           'mobile navigation scrolls the research viewport',
@@ -529,12 +515,13 @@ try {
           `/api/research/library/${created.assetId}`,
         );
         assert.equal(downloaded.item.release?.license, 'MIT');
+        nativeTeam = true;
         await visitor.getByRole('button', { name: '用于新研究', exact: true }).click();
-        await visitor.locator('.composer-research-selection').waitFor();
-        assert.ok(
-          (await visitor.locator('.composer-research-selection').innerText()).includes('Explicit assumptions Skill'),
-        );
+        // The panel shows a loading line until the selected release is frozen into a configuration.
+        await visitor.locator('.composer-research-selection', { hasText: 'Explicit assumptions Skill' }).waitFor();
         await ready(visitor);
+        // The workbench opens on the natural-language chat; the Lean composer owns #source and #submit-run.
+        await enterLean(visitor);
         await openSettings(visitor);
         await visitor.locator('#provider').selectOption('openai');
         await visitor.locator('#model').fill('fixture');
@@ -549,18 +536,23 @@ try {
         const started = await request(visitor, 'POST', '/api/runs', () =>
           visitor.locator('#submit-run:enabled').click(),
         );
+        nativeTeam = false;
         const worker = inputs.find(input => input.id === started.run.id);
-        assert.ok(worker?.researchConfiguration);
-        assert.equal(worker.researchConfiguration.skills[0].ref.assetId, created.assetId);
-        assert.equal(worker.researchConfiguration.skills[0].ref.version, 'v1');
-        assert.ok(
-          worker.researchConfiguration.modulePlan.custom.some(module =>
-            module.instructions.includes('list the hypotheses'),
-          ),
-        );
+        const configuration = worker?.researchConfiguration;
+        assert.ok(configuration);
+        // Codex drafts run as a native team, which freezes the Skill as a personal expert card, not a module plan.
+        assert.equal(configuration.personalExpertSelection?.skills?.[0]?.assetId, created.assetId);
+        assert.equal(configuration.personalExpertSelection?.skills?.[0]?.version, 'v1');
+        assert.equal(configuration.personalExperts?.[0]?.name, 'Explicit assumptions Skill');
+        assert.match(configuration.personalExperts![0]!.knowledge, /Keep assumptions visible/);
+        assert.equal(worker.input.modulePlan, undefined);
         const project = await http<{ item: ResearchProjectDetail }>(page, 'GET', projectPath);
         assert.equal(project.item.versions.length, 1);
-        assert.ok(project.item.feedback.some(item => item.kind === 'guidance' && item.author.id === b.researcherId));
+        assert.ok(project.item.feedback.some(item => item.kind === 'discussion'));
+        assert.ok(
+          project.item.feedback.every(item => item.kind !== 'guidance'),
+          'no run guidance is recorded',
+        );
         created.thirdCookies = await others[1].cookies();
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);
@@ -620,22 +612,25 @@ try {
       const feedback = async (control: Control, text: string, taskId: string) => {
         const task = control.observation.inspection.tasks.find(task => task.id === taskId)!;
         return (
-          await http<{ item: ResearchFeedback }>(page, 'POST', `${projectPath}/feedback`, {
-            requestId: crypto.randomUUID(),
-            kind: 'guidance',
-            text,
-            recipient: { kind: 'task', id: task.id },
-            target: {
-              runId: control.observation.webRunId,
+          // Run guidance is retired (409); discussion keeps the saved run/task context for routing and filtering.
+          (
+            await http<{ item: ResearchFeedback }>(page, 'POST', `${projectPath}/feedback`, {
+              requestId: crypto.randomUUID(),
+              kind: 'discussion',
+              text,
               statementVersionId,
-              taskRef: { id: task.id, version: task.version },
-              observationRef: {
-                sequence: control.observation.sequence,
-                stateDigest: control.observation.snapshot.stateDigest,
+              context: {
+                runId: control.observation.webRunId,
+                statementVersionId,
+                taskRef: { id: task.id, version: task.version },
+                observationRef: {
+                  sequence: control.observation.sequence,
+                  stateDigest: control.observation.snapshot.stateDigest,
+                },
               },
-            },
-          })
-        ).item;
+            })
+          ).item
+        );
       };
       const historical = await feedback(
         control,
@@ -676,14 +671,13 @@ try {
         status = page.locator('[data-feedback-status]'),
         search = page.locator('[data-feedback-search]');
       const article = (item: ResearchFeedback) => page.locator(`article#feedback-${item.id}`);
-      const oldArticle = article(historical),
-        currentArticle = article(current);
+      const oldArticle = article(historical);
       const expectedAll = [historical, current, goal, other].map(item => `feedback-${item.id}`).sort();
       assert.equal(await scope.inputValue(), 'all', 'the feedback workspace starts with the whole project');
       await status.selectOption('all');
       assert.deepEqual(await visibleFeedback(page), expectedAll);
       await oldArticle.getByText('记录采纳决定', { exact: true }).click();
-      const reason = 'Keep the v1 rationale while adopting the explicitly linked v2 execution.';
+      const reason = 'Keep the v1 rationale for the revised lemma.';
       await oldArticle.getByLabel('理由', { exact: true }).fill(reason);
       const retainedArticle = (await oldArticle.elementHandle())!;
       await scope.selectOption('task');
@@ -734,12 +728,12 @@ try {
         await retainedArticle.evaluate((node, id) => node === document.getElementById(id), `feedback-${historical.id}`),
         true,
       );
-      await oldArticle.getByLabel('证据引用，每行一项').fill('task:lemma@lemma-v2\ntask:goal@goal-v1');
+      // Discussion has no bound run, so task evidence refs would be rejected; the rationale alone records the decision.
       const accepted = await request(page, 'POST', `${projectPath}/feedback/${historical.id}/decision`, () =>
         oldArticle.getByRole('button', { name: '保存决定', exact: true }).click(),
       );
       assert.equal(accepted.item.decision.status, 'accepted');
-      assert.equal(accepted.item.execution.status, 'not-started');
+      assert.equal(accepted.item.decision.reason, reason);
       await status.selectOption('accepted');
       await oldArticle.waitFor({ state: 'visible' });
       assert.deepEqual(await visibleFeedback(page), [`feedback-${historical.id}`]);
@@ -747,45 +741,13 @@ try {
       await scope.selectOption('task');
       assert.deepEqual(
         await visibleFeedback(page),
-        [historical, current].map(item => `feedback-${item.id}`).sort(),
-        'an explicit execution reference can associate the older feedback with v2',
+        [`feedback-${current.id}`],
+        'accepting older discussion does not move it to the revised task version',
       );
-      await oldArticle.locator('.guidance-outcome-details > summary').click();
-      const executionLinks = oldArticle.getByRole('link', { name: /^查看执行节点/u });
-      assert.equal(await executionLinks.count(), 2, 'both recorded execution nodes can be inspected');
-      for (const link of await executionLinks.all()) {
-        const target = new URL((await link.getAttribute('href'))!, page.url());
-        assert.equal(target.searchParams.get('run'), run.id);
-        assert.equal(target.searchParams.get('version'), statementVersionId);
-        assert.ok(
-          ['lemma@lemma-v2', 'goal@goal-v1'].includes(
-            `${target.searchParams.get('task')}@${target.searchParams.get('taskVersion')}`,
-          ),
-        );
-      }
-      await status.selectOption('executing');
-      assert.deepEqual(await visibleFeedback(page), []);
-      const lemma = control.observation.inspection.tasks.find(task => task.id === 'lemma')!;
-      lemma.status = 'running';
-      lemma.attempts = 1;
-      control.emit();
-      await oldArticle.waitFor({ state: 'visible' });
-      assert.deepEqual(await visibleFeedback(page), [`feedback-${historical.id}`]);
-      await status.selectOption('completed');
-      assert.deepEqual(await visibleFeedback(page), []);
-      for (const task of control.observation.inspection.tasks) {
-        task.status = 'completed';
-        task.proof = { status: 'checked' };
-      }
-      control.observation.inspection.progress.openProofTasks = [];
-      control.observation.inspection.progress.checkedProofTasks = 2;
-      control.emit();
-      await oldArticle.waitFor({ state: 'visible' });
-      assert.deepEqual(await visibleFeedback(page), [`feedback-${historical.id}`]);
       assert.equal(
-        await currentArticle.evaluate(node => node instanceof HTMLElement && node.hidden),
+        await oldArticle.evaluate(node => node instanceof HTMLElement && node.hidden),
         true,
-        'an unaccepted current suggestion is not completed by nearby task activity',
+        'the accepted v1 discussion stays with v1',
       );
       await fit(page, 'feedback desktop');
       await page.screenshot({ path: path.join(output, 'feedback-route-desktop.png'), fullPage: true });
@@ -795,12 +757,14 @@ try {
       const timeline = page.locator(`a[href="#feedback-${historical.id}"]`).first();
       await timeline.click();
       assert.equal(new URL(page.url()).hash, `#feedback-${historical.id}`);
-      await oldArticle.getByText('查看对应节点', { exact: true }).click();
-      await page.waitForURL(
-        url => url.searchParams.get('task') === 'lemma' && url.searchParams.get('taskVersion') === 'lemma-v1',
+      const returnContext = new URL(
+        (await oldArticle.locator('[data-discussion-return-context]').getAttribute('href'))!,
+        page.url(),
       );
-      assert.equal(new URL(page.url()).searchParams.get('run'), run.id);
-      assert.equal(new URL(page.url()).searchParams.get('version'), statementVersionId);
+      assert.equal(returnContext.searchParams.get('run'), run.id);
+      assert.equal(returnContext.searchParams.get('task'), 'lemma');
+      assert.equal(returnContext.searchParams.get('taskVersion'), 'lemma-v1', 'discussion keeps its saved version');
+      await page.goto(href('lemma', 'lemma-v1'));
       await page.locator('[data-inspected-task-version]').filter({ hasText: 'lemma-v1' }).waitFor();
       assert.match(await page.locator('[data-task-history-notice]').innerText(), /历史/u);
       assert.match(
@@ -823,24 +787,17 @@ try {
       );
       await fit(page, 'historical feedback mobile');
       await page.screenshot({ path: path.join(output, 'feedback-route-mobile.png'), fullPage: true });
-      const outcomeDetails = oldArticle.locator('.guidance-outcome-details');
-      if (!(await outcomeDetails.evaluate(element => (element as HTMLDetailsElement).open)))
-        await outcomeDetails.locator(':scope > summary').click();
-      const executionHref = await oldArticle
-        .getByRole('link', { name: /^查看执行节点/u })
-        .evaluateAll(links => links.map(link => link.getAttribute('href')!));
-      const toCurrent = executionHref.find(value => new URL(value, page.url()).searchParams.get('task') === 'lemma')!;
-      await oldArticle.locator(`a[href="${toCurrent}"]`).click();
-      await page.waitForURL(url => url.searchParams.get('taskVersion') === 'lemma-v2');
+      await page.goto(href('lemma', 'lemma-v2'));
       await page.locator('[data-inspected-task-version]').filter({ hasText: 'lemma-v2' }).waitFor();
-      await page.getByRole('button', { name: 'English', exact: true }).click();
+      await switchToEnglish(page);
       await page.getByRole('heading', { name: project.item.title, level: 1, exact: true }).waitFor();
       assert.equal(await page.locator('html').getAttribute('lang'), 'en');
       await status.selectOption('all');
       await scope.selectOption('all');
-      await oldArticle.getByText('View corresponding node', { exact: true }).waitFor();
-      await oldArticle.locator('.guidance-outcome-details > summary').click();
-      assert.equal(await oldArticle.getByRole('link', { name: /^View execution node/u }).count(), 2);
+      assert.match(
+        await oldArticle.locator('[data-discussion-return-context]').innerText(),
+        /Return to this step at the saved moment/u,
+      );
       assert.ok((await page.locator('[data-feedback-summary]').innerText()).trim());
       await fit(page, 'English feedback mobile');
       await page.screenshot({ path: path.join(output, 'feedback-route-en-mobile.png'), fullPage: true });
@@ -916,7 +873,7 @@ try {
       assert.equal(await page.locator('.skip-link').evaluate(node => node === document.activeElement), true);
       await page.keyboard.press('Enter');
       assert.equal(await page.locator('#main').evaluate(node => node === document.activeElement), true);
-      await page.getByRole('button', { name: 'English', exact: true }).click();
+      await switchToEnglish(page);
       await page.locator('html[lang="en"]').waitFor();
       assert.equal(await page.locator('html').getAttribute('lang'), 'en');
       await fit(page, 'English mobile');

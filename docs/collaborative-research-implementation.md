@@ -151,4 +151,4 @@ bun scripts/build.ts --state-root /home/lzh/workspace/scratch/theorem-os/collabo
 | 最终镜像 | 772 个源文件与固定 Git blobs 相符；四个运行包、53 个内置库模块、十个工具核验通过；七个前端文件与本地验收构建摘要一致 |
 | 发布与公网 | 维护、排空、私有备份及 checksum 恢复、成对切换和健康/就绪/页面/API/静态摘要检查通过；维护关闭，三个匿名页面的桌面与 390px 手机布局六项通过，无页面脚本错误、溢出或写请求 |
 
-功能源码为 `apps/web/client/researchDiscussionGuidance.tsx`，验收脚本为 `scripts/e2e/test-web-discussion-guidance.ts`。本轮证据位于 `/home/lzh/workspace/outputs/theoremos-discussion-guidance-20261109/`，入口为 `README.md` 与 `verification.json`。浏览器使用真实本地 HTTP、临时研究身份及模拟 Runner；未调用真实模型、未重新进行 Lean 编译或整题 S3 验收，原有 solver 回归结果保留为历史证据。独立数学 campaign、控制器和 next-runtime 保持各自会话所有权。
+功能源码为 `apps/web/client/researchDiscussionGuidance.tsx`，当时的验收脚本为 `scripts/e2e/test-web-discussion-guidance.ts`（运行指导退役、`POST /runs/:id/guidance` 返回 409 后已删除；讨论反馈及其运行/任务上下文由 `scripts/e2e/test-web-research-space.ts` 覆盖）。本轮证据位于 `/home/lzh/workspace/outputs/theoremos-discussion-guidance-20261109/`，入口为 `README.md` 与 `verification.json`。浏览器使用真实本地 HTTP、临时研究身份及模拟 Runner；未调用真实模型、未重新进行 Lean 编译或整题 S3 验收，原有 solver 回归结果保留为历史证据。独立数学 campaign、控制器和 next-runtime 保持各自会话所有权。
