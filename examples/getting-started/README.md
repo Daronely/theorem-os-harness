@@ -8,7 +8,7 @@
 
 ## 准备工具
 
-在 Linux 上安装 Git、Bun 1.2+、Node.js 22+、Python 3、util-linux 和 Bubblewrap。
+在 Linux 上安装 Git、Bun 1.4.0（仓库固定版本）、Node.js 22+、Python 3、util-linux 和 Bubblewrap。
 宿主需要允许 Bubblewrap 创建用户命名空间。
 安装 Elan 后，准备示例固定的编译器：
 
@@ -45,22 +45,30 @@ bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 
 ## 再让 Agent 自己证明
 
-使用另一个新目录。CLI 默认使用本机已配置的 Sub2API DeepSeek profile；需要其他配置时设置 `CODEX_HOME`：
+先安装 Codex CLI，并选用自己已认证的 Codex 配置目录。把下面两个示例值换成你的目录和服务商支持的模型名。未设置 `CODEX_HOME` 时，CLI 会查找 `~/.config/deepscientist/math-sol-codex`；仓库不包含该目录的凭据。若 `codex` 不在 PATH 中，可设置 `DEEPSCIENTIST_MATH_CODEX_EXECUTABLE` 为可执行文件的绝对路径，供预检和求解使用。
 
 ```bash
+export CODEX_HOME="/path/to/your/authenticated/codex-profile"
+export THEOREMOS_MODEL="your-provider-model-id"
 export THEOREMOS_CASE="$PWD/../theorem-os-runs/first-model-run"
 
 bun run math doctor
-bun run math example prepare --dir "$THEOREMOS_CASE"
+bun run math example prepare --dir "$THEOREMOS_CASE" \
+  --model "$THEOREMOS_MODEL" --effort high \
+  --max-turns 3 --max-total-tokens 12000 --no-explanations
 bun run math doctor --project "$THEOREMOS_CASE/workspace/generated/addition"
 bun run math example check --dir "$THEOREMOS_CASE"
+```
+
+以上命令只准备和检查环境，不调用模型。预检通过后，执行下面这条命令才会开始模型求解，费用按服务商规则计算：
+
+```bash
 bun run math example resume --dir "$THEOREMOS_CASE"
 ```
 
-`prepare` 和 `check` 不调用模型；`resume` 会调用模型并产生相应费用。
-默认使用单 Agent、`deepseek-flash`、`max`，调度轮数、解题时间和 Token 均不设上限。
-需要其他模型时，在 `prepare` 中传入 `--model`、`--effort` 或 `--codex`，后续命令会使用保存的配置。
-中断后保留原构建、环境和配置，重复 `resume` 命令继续。
+这次求解最多调度 3 轮。服务商报告的累计用量达到 12000 token 后，不再开启新轮次；正在执行的一轮仍可能超出该数值。示例没有时间上限。`--no-explanations` 跳过验收通过后的模型讲解；启用讲解时，其用量不计入求解预算。
+
+示例默认使用单 Agent、`deepseek-flash` 和 `high`。轮数或 token 限额设为 `0` 或省略时，该项不限；省略 `--no-explanations` 时会自动讲解。在 `prepare` 阶段选定这些配置。中断后使用原目录重复 `resume`，会沿用相同的模型、限额与累计用量。
 
 ## 文件与结果
 

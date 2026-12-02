@@ -57,6 +57,15 @@ export async function diagnoseEnvironment(
     status: checks.some(check => check.status === 'fail') ? 'needs_attention' : 'ready',
     checks,
   });
+  if (options.project !== undefined && !options.project.trim()) {
+    add(
+      'project-toolchain',
+      'fail',
+      '--project requires a nonempty directory.',
+      'Pass the Lean project directory or omit --project for host checks.',
+    );
+    return report();
+  }
   add(
     'platform',
     process.platform === 'linux' ? 'pass' : 'fail',

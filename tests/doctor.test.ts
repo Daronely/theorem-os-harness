@@ -182,6 +182,20 @@ describe('environment doctor', () => {
     expect(report.checks).toContainEqual(expect.objectContaining({ id: 'project-toolchain', status: 'fail' }));
     expect(mocks.readiness).not.toHaveBeenCalled();
   });
+  it.each(['', '   '])('rejects an explicitly blank project directory (%j)', async project => {
+    const report = await diagnoseEnvironment({ project, env: fixture().env });
+    expect(report).toMatchObject({
+      status: 'needs_attention',
+      checks: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'project-toolchain',
+          status: 'fail',
+          message: expect.stringContaining('--project'),
+        }),
+      ]),
+    });
+    expect(mocks.run).not.toHaveBeenCalled();
+  });
   it('uses the existing credential-free provider check only when requested', async () => {
     const { env } = fixture();
     mocks.network.mockResolvedValue({ status: 'reachable', httpStatus: 401 });
@@ -195,6 +209,7 @@ describe('environment doctor', () => {
     const report = await diagnoseEnvironment({ env, leanOnly: true });
     expect(report.checks.some(check => check.id === 'codex' || check.id === 'codex-auth')).toBe(false);
     expect(report.status).toBe('ready');
+    expect(report.checks).toContainEqual(expect.objectContaining({ id: 'project-toolchain', status: 'warn' }));
     expect(mocks.network).not.toHaveBeenCalled();
   });
   it('checks a bare compiler even when an unrelated Elan installation is on PATH', async () => {

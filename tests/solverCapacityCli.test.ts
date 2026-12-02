@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runSolver } from '../src/solver/run';
+import * as solver from '../src/solver/run';
 import { configurableSolverModules } from '../src/solver/modules/custom';
 import { defaultResearchModulePlan } from '../src/solver/modules/policy';
 import { MAX_RESEARCH_WORKERS } from '../src/solver/modules/organization';
@@ -13,6 +14,9 @@ import { describeModuleExperiment, moduleExperimentSchema } from '../scripts/mat
 import * as buildManifest from '../src/math/mathBuildManifest';
 import * as imoAdapter from '../src/math/imo2026Adapter';
 import * as solverProblem from '../src/solver/problem';
+import * as mathProcess from '../src/math/mathProcess';
+import * as localExample from '../src/math/localExample';
+import { runExample } from '../scripts/mathematics/runExample';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const directories: string[] = [];
@@ -143,6 +147,83 @@ describe('CLI worker capacity', () => {
     expect(result.stderr).toContain('--effort differs from the prepared case');
     expect(read(path.join(directory, 'case.json'))).toEqual(config);
     expect(fs.readdirSync(directory)).toEqual(['case.json']);
+  });
+});
+
+describe('tutorial model budget', () => {
+  it('uses the prepared limits for preflight, solve and resume without starting a model', async () => {
+    const directory = path.join(temporary(), 'case');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(mathProcess, 'runMathProcess').mockResolvedValue({
+      exitCode: 0,
+      stdout: JSON.stringify({ buildManifestRef: 'fixture' }),
+    } as Awaited<ReturnType<typeof mathProcess.runMathProcess>>);
+    vi.spyOn(buildManifest, 'readMathBuildManifest').mockReturnValue({} as never);
+    vi.spyOn(localExample, 'bootstrapLocalExample').mockReturnValue({ projectRoot: directory } as never);
+    const run = vi.spyOn(solver, 'runSolver').mockResolvedValue(0);
+    expect(
+      await runExample([
+        'prepare',
+        '--dir',
+        directory,
+        '--max-turns',
+        '3',
+        '--max-total-tokens',
+        '1500',
+        '--no-explanations',
+      ]),
+    ).toBe(0);
+    expect(run).not.toHaveBeenCalled();
+    expect(read(path.join(directory, 'case.json'))).toMatchObject({
+      maxTurns: 3,
+      maxTotalTokens: 1500,
+      noExplanations: true,
+    });
+    for (const action of ['check', 'solve', 'resume']) {
+      expect(await runExample([action, '--dir', directory])).toBe(0);
+      const args = run.mock.lastCall![0];
+      expect(args.slice(args.indexOf('--max-turns'), args.indexOf('--max-turns') + 2)).toEqual(['--max-turns', '3']);
+      expect(args.slice(args.indexOf('--max-total-tokens'), args.indexOf('--max-total-tokens') + 2)).toEqual([
+        '--max-total-tokens',
+        '1500',
+      ]);
+      expect(args).toContain('--no-explanations');
+      expect(args.includes('--resume')).toBe(action === 'resume');
+      expect(args.includes('--startup-only')).toBe(action === 'check');
+    }
+    await expect(runExample(['resume', '--dir', directory, '--max-total-tokens', '0'])).rejects.toThrow(
+      'Set --max-total-tokens on example prepare',
+    );
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it('resumes old cases without resetting a token allowance saved by the solver', async () => {
+    const directory = temporary();
+    fs.writeFileSync(
+      path.join(directory, 'case.json'),
+      JSON.stringify({
+        schema: 'theorem-os.example-case.v1',
+        mode: 'model',
+        workers: 1,
+        model: 'fixture',
+        effort: 'max',
+        buildManifestRef: 'fixture',
+      }),
+    );
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const run = vi.spyOn(solver, 'runSolver').mockResolvedValue(0);
+    expect(await runExample(['resume', '--dir', directory])).toBe(0);
+    expect(run.mock.calls[0][0]).not.toContain('--max-total-tokens');
+    expect(run.mock.calls[0][0]).not.toContain('--no-explanations');
+  });
+
+  it.each([
+    ['--max-turns', '-1'],
+    ['--max-total-tokens', '1.5'],
+  ])('rejects invalid %s before creating the case', async (flag, value) => {
+    const directory = path.join(temporary(), 'case');
+    await expect(runExample(['prepare', '--dir', directory, `${flag}=${value}`])).rejects.toThrow(`invalid ${flag}`);
+    expect(fs.existsSync(directory)).toBe(false);
   });
 });
 

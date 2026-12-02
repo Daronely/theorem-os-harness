@@ -46,6 +46,9 @@ const commands: Readonly<Record<string, string>> = {
   summarize: 'scripts/mathematics/summarizeMathProofRuns.ts',
 };
 const [command, ...args] = process.argv.slice(2);
+if (args.length === 1 && args[0] === '-h') args[0] = '--help';
+const runHelp = command === 'run' && args.length === 1 && args[0] === '--help';
+const missingBundle = command === 'run' && !fs.existsSync(path.join(root, commands.run));
 if (!command || ['help', '--help', '-h'].includes(command)) {
   console.log(`theorem-os <command> [arguments]
 
@@ -87,15 +90,20 @@ if (!command || ['help', '--help', '-h'].includes(command)) {
 
 Use theorem-os <command> --help for command arguments.`);
 } else if (!Object.hasOwn(commands, command)) {
-  console.error(`Unknown command: ${command}`);
+  console.error(`Unknown command: ${command}. Run theorem-os --help to list commands.`);
+  process.exitCode = 1;
+} else if (missingBundle && !runHelp) {
+  console.error('Solver bundle not found. From the checkout, run bun run build, then retry theorem-os run.');
   process.exitCode = 1;
 } else {
+  // Only help may use the source entry; proof runs require the frozen bundle.
+  const entry = missingBundle ? 'scripts/mathematics/runMathProof.ts' : commands[command]!;
   const env = {
     ...process.env,
     CODEX_HOME: process.env.CODEX_HOME || path.join(os.homedir(), '.config', 'deepscientist', 'math-sol-codex'),
   };
   // Argument arrays preserve literal task/evaluator arguments without a shell.
-  const child = spawn(process.execPath, [path.join(root, commands[command]!), ...args], {
+  const child = spawn(process.execPath, [path.join(root, entry), ...args], {
     cwd: process.cwd(),
     env,
     stdio: 'inherit',
