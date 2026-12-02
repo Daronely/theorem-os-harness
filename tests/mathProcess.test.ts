@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import {
   closeMathProcess,
   confirmMathProcessStopped,
@@ -13,6 +14,7 @@ import {
   runMathProcess,
   runLeanProcess,
   trackMathProcessSession,
+  watchMathProcessNamespace,
 } from '../src/math/mathProcess';
 
 const roots: string[] = [];
@@ -147,6 +149,83 @@ describe('process lifecycle and bounded output', () => {
       }
     },
   );
+  const namespaceLauncher = () => {
+    const info = new PassThrough();
+    const child = Object.assign(new EventEmitter(), {
+      pid: 424242,
+      exitCode: null,
+      signalCode: null,
+      stdio: [null, null, null, info],
+    }) as unknown as ChildProcess;
+    const exit = () => {
+      Object.assign(child, { signalCode: 'SIGKILL' });
+      child.emit('exit', null, 'SIGKILL');
+    };
+    return { child, info, exit };
+  };
+
+  it.skipIf(process.platform !== 'linux')('reaps the verified namespace init after its launcher exits', async () => {
+    const { child, info, exit } = namespaceLauncher();
+    const pid = 424243;
+    const gone = Object.assign(new Error('No process'), { code: 'ESRCH' });
+    let live = true;
+    const readFile = fs.readFileSync;
+    const read = vi.spyOn(fs, 'readFileSync').mockImplementation((file, options) => {
+      if (file === `/proc/${pid}/status`) return `NSpid:\t${pid}\t1\n`;
+      if (file === `/proc/${pid}/stat`) {
+        if (!live) throw gone;
+        return `${pid} (init) S ${'0 '.repeat(18)}1234`;
+      }
+      return readFile(file, options);
+    });
+    const link = vi.spyOn(fs, 'readlinkSync').mockReturnValue('pid:[4321]');
+    const kill = vi.spyOn(process, 'kill').mockImplementation((target, signal) => {
+      if (target === pid && signal === 'SIGKILL') {
+        live = false;
+        return true;
+      }
+      if (target === -child.pid! && signal === 0) throw gone;
+      throw new Error(`unexpected signal ${signal} to ${target}`);
+    });
+    try {
+      const identity = watchMathProcessNamespace(child, 3);
+      info.write('{"child-pid":');
+      info.end(`${pid},"pid-namespace":4321}`);
+      await expect(identity).resolves.toMatchObject({ pid, startTime: '1234', pidNamespace: 'pid:[4321]' });
+      expect(kill).not.toHaveBeenCalled();
+      exit();
+      expect(kill).toHaveBeenCalledWith(pid, 'SIGKILL');
+      expect(await confirmMathProcessStopped(child, 0)).toEqual({ status: 'stopped' });
+    } finally {
+      kill.mockRestore();
+      link.mockRestore();
+      read.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform !== 'linux')(
+    'cannot confirm a signalled launcher with a missing init report',
+    async () => {
+      const { child, info, exit } = namespaceLauncher();
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw Object.assign(new Error('No process'), { code: 'ESRCH' });
+      });
+      try {
+        const identity = watchMathProcessNamespace(child, 3);
+        info.end();
+        await expect(identity).rejects.toThrow('math_harness_process_identity_unavailable');
+        exit();
+        expect(await confirmMathProcessStopped(child, 0)).toEqual({
+          status: 'unconfirmed',
+          reason: 'process-identity-unavailable',
+        });
+        expect(kill.mock.calls).toEqual([[-child.pid!, 0]]);
+      } finally {
+        kill.mockRestore();
+      }
+    },
+  );
+
   // Codex starts sandbox helpers in their own process groups inside its session.
   // `set -m` gives the background sleep its own group, so a group signal misses it.
   const spawnSessionWithStrayGroup = (keepLeader: boolean) => {

@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import {
+  confirmHarnessProcessStopped,
+  readHarnessProcessIdentity,
+  type HarnessProcessIdentity as MathProcessNamespace,
+} from './mathProcessIdentity';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { Readable } from 'node:stream';
@@ -30,17 +35,24 @@ export function runLeanProcess(
   command: string,
   args: string[],
   options: Parameters<typeof runMathProcess>[2] & {
+    bwrapPidNamespace?: boolean;
     onLockProgress?: (event: 'lean_lock_waiting' | 'lean_lock_acquired') => void;
   },
 ) {
   const lock = (options.env ?? process.env).DEEPSCIENTIST_MATH_LEAN_LOCK;
+  // Keep inherited mount FDs and the optional progress pipe in their original slots.
+  const descriptor = 3 + (options.inheritedFds?.length ?? 0);
+  if (options.bwrapPidNamespace) {
+    const namespaceInfoDescriptor = descriptor + (lock || options.onExtraPipe ? 1 : 0);
+    args = ['--info-fd', String(namespaceInfoDescriptor), ...args];
+    options = { ...options, namespaceInfoDescriptor };
+  }
   if (!lock) return runMathProcess(command, args, options);
   if (process.platform !== 'linux' || !path.isAbsolute(lock))
     throw new Error('math_lean_lock_requires_absolute_linux_path');
   const progress = options.onLockProgress ?? (event => console.error(JSON.stringify({ event, at: Date.now() })));
   if (!options.signal?.aborted) progress('lean_lock_waiting');
   // A separate pipe reports acquisition without changing Lean output or inherited input descriptors.
-  const descriptor = 3 + (options.inheritedFds?.length ?? 0);
   return runMathProcess(
     '/usr/bin/flock',
     ['--exclusive', lock, '/bin/sh', '-c', `printf 1 >&${descriptor}; exec "$@"`, 'math-lean-lock', command, ...args],
@@ -177,6 +189,127 @@ const killSessionMembers = (child: ChildProcess, members: readonly SessionMember
   }
 };
 
+type NamespaceWatch = {
+  identity: Promise<MathProcessNamespace>;
+  ready: Promise<void>;
+  settled: boolean;
+  value?: MathProcessNamespace;
+  absent?: boolean;
+};
+const namespaceWatches = new WeakMap<ChildProcess, NamespaceWatch>();
+const NAMESPACE_INFO_LIMIT = 4096;
+const NAMESPACE_INFO_TIMEOUT_MS = 10_000;
+const NAMESPACE_STOP_WAIT_MS = 2_000;
+
+function mathProcessNamespaceState(identity: MathProcessNamespace): 'stopped' | 'active' | 'unavailable' {
+  const receipt = confirmHarnessProcessStopped(identity);
+  if (receipt.status === 'stopped') return 'stopped';
+  return receipt.reason === 'process-group-active' ? 'active' : 'unavailable';
+}
+
+/** Kill a namespace init its launcher left behind; killing a PID namespace's init ends every process in it. */
+function reapMathProcessNamespace(child: ChildProcess, force = false): void {
+  const identity = namespaceWatches.get(child)?.value;
+  if (!identity || (!force && !childExited(child)) || mathProcessNamespaceState(identity) !== 'active') return;
+  try {
+    process.kill(identity.pid, 'SIGKILL');
+  } catch {
+    /* Already exited. */
+  }
+}
+
+/** Read the bwrap `--info-fd` pipe a child was spawned with.
+ * With `--unshare-pid` the init runs in its own session (`--new-session`), outside the launcher's group and
+ * session sweeps; a launcher killed before the init sets PR_SET_PDEATHSIG strands it, holding our pipes open.
+ * Stop paths therefore wait for this report before signalling and kill the verified init once the launcher
+ * has exited. */
+export function watchMathProcessNamespace(
+  child: ChildProcess,
+  descriptor: number,
+  timeoutMs = NAMESPACE_INFO_TIMEOUT_MS,
+): Promise<MathProcessNamespace> {
+  const existing = namespaceWatches.get(child);
+  if (existing) return existing.identity;
+  const stream = child.stdio[descriptor] as Readable | null | undefined;
+  const watch = { settled: false } as NamespaceWatch;
+  watch.identity = new Promise<MathProcessNamespace>((resolve, reject) => {
+    if (!stream) {
+      watch.settled = true;
+      return reject(new Error('math_harness_process_identity_unavailable'));
+    }
+    let text = '';
+    const settle = (error: Error | undefined, value?: MathProcessNamespace) => {
+      if (watch.settled) return;
+      watch.settled = true;
+      clearTimeout(timer);
+      stream.off('data', data).off('end', unavailable).off('close', unavailable).off('error', unavailable);
+      child.off('close', unavailable).off('error', unavailable);
+      stream.destroy();
+      if (value) {
+        watch.value = value;
+        reapMathProcessNamespace(child);
+        resolve(value);
+      } else reject(error);
+    };
+    const unavailable = () => settle(new Error('math_harness_process_identity_unavailable'));
+    const data = (chunk: Buffer | string) => {
+      text += String(chunk);
+      if (Buffer.byteLength(text) > NAMESPACE_INFO_LIMIT)
+        return settle(new Error('math_harness_process_identity_invalid'));
+      let info: unknown;
+      try {
+        info = JSON.parse(text);
+      } catch {
+        return;
+      }
+      const record = info && typeof info === 'object' && !Array.isArray(info) ? (info as Record<string, unknown>) : {};
+      try {
+        settle(undefined, readHarnessProcessIdentity(record));
+      } catch (error) {
+        const pid = record['child-pid'];
+        watch.absent =
+          typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1 && !fs.existsSync(`/proc/${pid}`);
+        settle(error as Error);
+      }
+    };
+    const timer = timeoutMs > 0 ? setTimeout(unavailable, timeoutMs).unref() : undefined;
+    stream.on('data', data).once('end', unavailable).once('close', unavailable).once('error', unavailable);
+    child.once('close', unavailable).once('error', unavailable);
+  });
+  watch.ready = watch.identity.then(
+    () => undefined,
+    () => undefined,
+  );
+  namespaceWatches.set(child, watch);
+  child.once('exit', () => reapMathProcessNamespace(child));
+  return watch.identity;
+}
+
+/** Bounded wait for a still-pending namespace report before the first stop signal. */
+const namespacePending = (child: ChildProcess): Promise<void> | undefined => {
+  const watch = namespaceWatches.get(child);
+  if (!watch || watch.settled || childExited(child)) return undefined;
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer);
+      child.off('exit', done);
+      resolve();
+    };
+    const timer = setTimeout(done, NAMESPACE_STOP_WAIT_MS);
+    child.once('exit', done);
+    void watch.ready.then(done);
+  });
+};
+
+const namespaceStopState = (child: ChildProcess): 'stopped' | 'active' | 'unavailable' | 'pending' => {
+  const watch = namespaceWatches.get(child);
+  if (!watch) return 'stopped';
+  if (watch.value) return mathProcessNamespaceState(watch.value);
+  if (!watch.settled) return 'pending';
+  // Without a report, a launcher that exited by itself stranded nothing; one ended by a signal may have.
+  return watch.absent || child.signalCode === null ? 'stopped' : 'unavailable';
+};
+
 /** A bounded close is cleanup, not proof that the owned writer process group has exited. */
 export async function confirmMathProcessStopped(
   child: ChildProcess,
@@ -199,8 +332,12 @@ export async function confirmMathProcessStopped(
       group = 'absent';
     }
     const members = exited && group === 'absent' ? leakedSessionMembers(child) : [];
-    if (exited && group === 'absent' && !members.length) return { status: 'stopped' };
+    const namespace = namespaceStopState(child);
+    if (exited && group === 'absent' && !members.length && namespace === 'stopped') return { status: 'stopped' };
     killSessionMembers(child, members);
+    if (exited) reapMathProcessNamespace(child);
+    if (exited && group === 'absent' && namespace === 'unavailable')
+      return { status: 'unconfirmed', reason: 'process-identity-unavailable' };
     const remaining = deadline - Date.now();
     if (remaining <= 0)
       return {
@@ -209,7 +346,9 @@ export async function confirmMathProcessStopped(
           ? 'process-exit-unconfirmed'
           : group === 'active'
             ? 'process-group-active'
-            : 'process-session-active',
+            : namespace === 'pending'
+              ? 'process-identity-unavailable'
+              : 'process-session-active',
       };
     await delay(Math.min(25, remaining));
   }
@@ -218,6 +357,13 @@ export async function confirmMathProcessStopped(
 /** Cleanup has a finite deadline even when solving has none. Launch owned children detached on POSIX. */
 export function closeMathProcess(child: ChildProcess, gracefulInput = false, graceMs = 3_000): Promise<void> {
   trackMathProcessSession(child);
+  const pending = namespacePending(child);
+  return pending
+    ? pending.then(() => closeNow(child, gracefulInput, graceMs))
+    : closeNow(child, gracefulInput, graceMs);
+}
+
+function closeNow(child: ChildProcess, gracefulInput: boolean, graceMs: number): Promise<void> {
   return new Promise(resolve => {
     let force: NodeJS.Timeout | undefined, fallback: NodeJS.Timeout | undefined;
     const finish = () => {
@@ -226,6 +372,7 @@ export function closeMathProcess(child: ChildProcess, gracefulInput = false, gra
       child.off('close', finish);
       stopMathProcess(child, 'SIGKILL');
       killSessionMembers(child, leakedSessionMembers(child));
+      reapMathProcessNamespace(child, true);
       resolve();
     };
     if ((child.exitCode !== null || child.signalCode !== null) && child.stdout?.closed && child.stderr?.closed)
@@ -262,9 +409,17 @@ export const runMathProcess = (
     onOutput?: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => void;
     inheritedFds?: readonly number[];
     onExtraPipe?: (stream: Readable) => void;
+    /** Descriptor of a bwrap `--info-fd` pipe, allocated after inherited fds and the extra pipe. */
+    namespaceInfoDescriptor?: number;
   },
 ): Promise<MathProcessResult> =>
   new Promise(resolve => {
+    const extraDescriptor = 3 + (options.inheritedFds?.length ?? 0);
+    if (
+      options.namespaceInfoDescriptor !== undefined &&
+      options.namespaceInfoDescriptor !== extraDescriptor + (options.onExtraPipe ? 1 : 0)
+    )
+      throw new Error('math_harness_info_descriptor_invalid');
     const startedAt = Date.now();
     let child: ChildProcess;
     let extraPipe: Readable | undefined;
@@ -304,6 +459,7 @@ export const runMathProcess = (
       if (stopping) {
         stopMathProcess(child, 'SIGKILL');
         killSessionMembers(child, leakedSessionMembers(child));
+        reapMathProcessNamespace(child, true);
       }
       if (timeout) clearTimeout(timeout);
       if (forceStopTimeout) clearTimeout(forceStopTimeout);
@@ -328,17 +484,24 @@ export const runMathProcess = (
     const requestStop = (): void => {
       if (stopping || settled) return;
       stopping = true;
-      stopMathProcess(child, options.stopGraceMs === 0 ? 'SIGKILL' : 'SIGTERM');
-      forceStopTimeout = setTimeout(() => {
-        stopMathProcess(child, 'SIGKILL');
-        fallbackTimeout = setTimeout(() => {
-          child.stdin?.destroy();
-          child.stdout?.destroy();
-          child.stderr?.destroy();
-          extraPipe?.destroy();
-          finish(child.exitCode, child.signalCode);
-        }, PROCESS_STOP_GRACE_MS);
-      }, options.stopGraceMs ?? PROCESS_STOP_GRACE_MS);
+      const begin = () => {
+        if (settled) return;
+        stopMathProcess(child, options.stopGraceMs === 0 ? 'SIGKILL' : 'SIGTERM');
+        forceStopTimeout = setTimeout(() => {
+          stopMathProcess(child, 'SIGKILL');
+          fallbackTimeout = setTimeout(() => {
+            child.stdin?.destroy();
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+            extraPipe?.destroy();
+            if (options.namespaceInfoDescriptor !== undefined) child.stdio[options.namespaceInfoDescriptor]?.destroy();
+            finish(child.exitCode, child.signalCode);
+          }, PROCESS_STOP_GRACE_MS);
+        }, options.stopGraceMs ?? PROCESS_STOP_GRACE_MS);
+      };
+      const pending = namespacePending(child);
+      if (pending) void pending.then(begin);
+      else begin();
     };
 
     const abort = (): void => {
@@ -357,6 +520,7 @@ export const runMathProcess = (
           'pipe',
           ...(options.inheritedFds ?? []),
           ...(options.onExtraPipe ? ['pipe' as const] : []),
+          ...(options.namespaceInfoDescriptor === undefined ? [] : ['pipe' as const]),
         ],
       });
     } catch (error) {
@@ -378,6 +542,10 @@ export const runMathProcess = (
       stderr = capture(stderr, chunk);
     });
     trackMathProcessSession(child);
+    if (options.namespaceInfoDescriptor !== undefined)
+      // The compile lock may queue bwrap for longer than the RPC handshake timeout.
+      // This process already has its own deadline and bounded stop wait.
+      void watchMathProcessNamespace(child, options.namespaceInfoDescriptor, 0).catch(() => undefined);
     child.once('spawn', () => {
       started = true;
     });
@@ -394,7 +562,7 @@ export const runMathProcess = (
     child.once('close', (exitCode, signal) => finish(exitCode, signal));
 
     if (options.onExtraPipe) {
-      extraPipe = child.stdio.at(-1) as Readable;
+      extraPipe = child.stdio[extraDescriptor] as Readable;
       options.onExtraPipe(extraPipe);
     }
 

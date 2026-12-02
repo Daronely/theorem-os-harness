@@ -194,6 +194,23 @@ describe('official verifier identity and cleanup', () => {
     },
   );
 
+  it.runIf(process.platform === 'linux').each([false, true])(
+    'passes the verifier namespace report pipe through to bwrap (compile lock: %s)',
+    async locked => {
+      const tool = path.join(directory, 'tools/bin/bwrap');
+      fs.writeFileSync(
+        tool,
+        `#!${process.execPath}\nconst args = process.argv.slice(2);
+const index = args.indexOf('--info-fd');
+if (index < 0 || !args.includes('--unshare-pid')) process.exit(1);
+require('node:fs').writeSync(Number(args[index + 1]), '{}\\n');\n`,
+      );
+      if (locked) environment.DEEPSCIENTIST_MATH_LEAN_LOCK = path.join(directory, 'compile.lock');
+      const result = await runOfficialComparator(request('committed'), { env: environment });
+      expect(result.status).toBe('official_verified');
+    },
+  );
+
   it.runIf(process.platform === 'linux').each([
     ['none', 0],
     ['worktree', 0],
