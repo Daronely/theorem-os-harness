@@ -15,7 +15,14 @@ type Json = Record<string, unknown>;
 
 /** Harness events describe execution; none of them grants mathematical acceptance. */
 export type MathAgentActivity = {
-  event: 'item_started' | 'item_completed' | 'reasoning' | 'message' | 'command_output' | 'lean_lock_waiting' | 'lean_lock_acquired'
+  event:
+    | 'item_started'
+    | 'item_completed'
+    | 'reasoning'
+    | 'message'
+    | 'command_output'
+    | 'lean_lock_waiting'
+    | 'lean_lock_acquired'
     | 'lean_environment_ready';
   itemType?: string;
   /** Present on the host's pre-model lean_environment_ready event. */
@@ -62,7 +69,9 @@ export type MathAgentOptions = {
   /** Hide present and future peer directories, then expose only this workspace below its direct parent. */
   isolatedWorkspaceParent?: string;
   readIsolation?: {
-    environment: LeanTaskEnvironment; packages?: 'none' | 'sources'; library?: { file: string; digest: string };
+    environment: LeanTaskEnvironment;
+    packages?: 'none' | 'sources';
+    library?: { file: string; digest: string };
     upstreamIdleTimeoutMs?: number;
   };
   completedOutput?: {
@@ -98,8 +107,9 @@ export type MathAgentSession = {
   compact?: () => Promise<void>;
   interrupt: () => Promise<void>;
   close: () => Promise<void>;
-  stopForFreeze?: () => Promise<MathProcessStopReceipt | Readonly<{ status: 'unconfirmed';
-    reason: 'turn-not-settled' | 'shutdown-failed' }>>;
+  stopForFreeze?: () => Promise<
+    MathProcessStopReceipt | Readonly<{ status: 'unconfirmed'; reason: 'turn-not-settled' | 'shutdown-failed' }>
+  >;
 };
 
 export type MathNativeConfiguration = Readonly<{

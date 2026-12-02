@@ -9,12 +9,25 @@ export class ExecutionDeadline {
   private waitingSince?: number;
   private stopped = false;
 
-  constructor(private readonly limitMs: number, private readonly expire: () => void) { this.arm(); }
+  constructor(
+    private readonly limitMs: number,
+    private readonly expire: () => void,
+  ) {
+    this.arm();
+  }
 
-  get waiting() { return this.waitingSince !== undefined; }
-  executionMs() { return this.usedMs + (this.stopped || this.waiting ? 0 : Math.max(0, Date.now() - this.activeSince)); }
-  waitingMs() { return this.waitedMs + (this.waitingSince === undefined ? 0 : Math.max(0, Date.now() - this.waitingSince)); }
-  remainingMs() { return Math.max(0, this.limitMs - this.executionMs()); }
+  get waiting() {
+    return this.waitingSince !== undefined;
+  }
+  executionMs() {
+    return this.usedMs + (this.stopped || this.waiting ? 0 : Math.max(0, Date.now() - this.activeSince));
+  }
+  waitingMs() {
+    return this.waitedMs + (this.waitingSince === undefined ? 0 : Math.max(0, Date.now() - this.waitingSince));
+  }
+  remainingMs() {
+    return Math.max(0, this.limitMs - this.executionMs());
+  }
 
   setWaiting(waiting: boolean) {
     if (this.stopped || waiting === this.waiting) return;
@@ -23,7 +36,11 @@ export class ExecutionDeadline {
       this.usedMs = this.executionMs();
       this.cancelTimer?.();
       // A late pause must not revive an execution allowance that already ran out.
-      if (this.usedMs >= this.limitMs) { this.stopped = true; this.expire(); return; }
+      if (this.usedMs >= this.limitMs) {
+        this.stopped = true;
+        this.expire();
+        return;
+      }
       this.waitingSince = now;
     } else {
       this.waitedMs = this.waitingMs();
