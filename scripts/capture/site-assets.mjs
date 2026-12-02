@@ -5,9 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const resultFile = process.argv[2];
-if (!resultFile) throw new Error('Usage: node scripts/capture-site-assets.mjs /path/to/preset-replay/result.json');
+if (!resultFile) throw new Error('Usage: node scripts/capture/site-assets.mjs /path/to/preset-replay/result.json');
 const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
 assert.equal(result.example?.source, 'preset-replay');
 assert.equal(result.example?.modelInvoked, false);
@@ -75,7 +75,7 @@ try {
   }, evidence);
   await page.screenshot({ path: path.join(assets, 'replay.png') });
   execFileSync('bun', ['run', 'build:site'], { cwd: root, stdio: 'inherit' });
-  execFileSync('node', [path.join(root, 'scripts/capture-archive.mjs')], { cwd: root, stdio: 'inherit' });
+  execFileSync('node', [path.join(root, 'scripts/capture/archive.mjs')], { cwd: root, stdio: 'inherit' });
   console.log(
     'Generated mark.png, replay.png, responsive archive previews, and replay.json from recorded local evidence.',
   );

@@ -100,7 +100,7 @@ bun run build:site
 
 正式域名 `theoremos.top` 在阿里云注册，DNS 托管在 Cloudflare（NS 为 `fay` / `houston.ns.cloudflare.com`）。站点是 Worker `theorem-os` 的静态资源，路由 `theoremos.top/*` 指向它；根域名的 AAAA `100::`（代理）只是让路由生效的占位记录，`www` 跳转到根域名。HTTP 一律 301 到 HTTPS，证书由 Cloudflare 自动签发。静态资源设置 `html_handling: auto-trailing-slash`（`/x.html` 307 到 `/x`，保留查询参数）和 `not_found_handling: 404-page`。
 
-`docs/web/site.ts` 的 `pagesOrigin` 为 `https://huggingmath.github.io/TheoremOS`，`customDomain` 为 `theoremos.top`。首页直接使用正式域名，其余页面源文件中的 Pages 绝对地址（`og:image`、`hreflang`）由构建替换为正式域名，并写出 `CNAME`。换域名时同步更新首页绝对地址和 `customDomain`、重新构建发布，再运行 `node scripts/capture-promo.mjs` 更新分享卡片上的网址。工作台里的官网链接在 `apps/web/client/feedback.ts` 的 `siteUrl` 和各页面的 `data-site` 链接里，需要一起改。
+`docs/web/site.ts` 的 `pagesOrigin` 为 `https://huggingmath.github.io/TheoremOS`，`customDomain` 为 `theoremos.top`。首页直接使用正式域名，其余页面源文件中的 Pages 绝对地址（`og:image`、`hreflang`）由构建替换为正式域名，并写出 `CNAME`。换域名时同步更新首页绝对地址和 `customDomain`、重新构建发布，再运行 `node scripts/capture/promo.mjs` 更新分享卡片上的网址。工作台里的官网链接在 `apps/web/client/feedback.ts` 的 `siteUrl` 和各页面的 `data-site` 链接里，需要一起改。
 
 ## 验证
 
@@ -149,31 +149,31 @@ bun run export:site /home/lzh/theorem-os-site
 
 ```bash
 bun run build:web
-bun scripts/capture-natural-entry.ts
+bun scripts/capture/natural-entry.ts
 ```
 
-`workbench-source-detail.png` 是 850×450 逻辑像素的桌面 Lean 工作区片段，`workbench-source-mobile.png` 另取手机视口中的 360×450 源码区域，保留草稿尚未提交的状态。桌面模块图谱与方案库分别取 848×530 和 632×395 的实际区域，共用 8:5 比例；手机两图均为 360×650，切换时面板高度不变。源码、模块图谱和方案库均有独立的 `-en.png` 英文截图，由 `bun scripts/capture-advanced-previews.ts` 捕获，验证零 API POST。源码、模块和手机方案库使用 2 倍像素密度，桌面方案库使用 3 倍。它与 `capture-natural-entry.ts` 分别负责自己的素材，可在 `build:web` 后任意顺序运行；旧的 `capture-workbench.mjs` 不属于这套生成流程。
+`workbench-source-detail.png` 是 850×450 逻辑像素的桌面 Lean 工作区片段，`workbench-source-mobile.png` 另取手机视口中的 360×450 源码区域，保留草稿尚未提交的状态。桌面模块图谱与方案库分别取 848×530 和 632×395 的实际区域，共用 8:5 比例；手机两图均为 360×650，切换时面板高度不变。源码、模块图谱和方案库均有独立的 `-en.png` 英文截图，由 `bun scripts/capture/advanced-previews.ts` 捕获，验证零 API POST。源码、模块和手机方案库使用 2 倍像素密度，桌面方案库使用 3 倍。它与 `scripts/capture/natural-entry.ts` 分别负责自己的素材，可在 `build:web` 后任意顺序运行；旧的 `scripts/capture/workbench.mjs` 不属于这套生成流程。
 
 `social-preview.png` 是中文分享卡片，`social-preview-en.png` 是英文卡片，均截取对应语言首页的验收回放窗口。修改设计后运行：
 
 ```bash
 bun run build:site
-node scripts/capture-promo.mjs
+node scripts/capture/promo.mjs
 bun run build:site
 ```
 
-`replay.png` 是保留的历史回放素材；页面中的播放器直接展示候选源码、修复和验收回执，不再以该截图代替播放。公开记录字段保存在 `replay.json`，明确注明没有调用模型、不是官方评测。首页通过文字链接进入实际档案。需要独立的档案素材时，`capture-archive.mjs` 可生成 2 倍像素密度的桌面 `archive-preview.png` 和手机题目详情 `archive-preview-mobile.png`：
+`replay.png` 是保留的历史回放素材；页面中的播放器直接展示候选源码、修复和验收回执，不再以该截图代替播放。公开记录字段保存在 `replay.json`，明确注明没有调用模型、不是官方评测。首页通过文字链接进入实际档案。需要独立的档案素材时，`scripts/capture/archive.mjs` 可生成 2 倍像素密度的桌面 `archive-preview.png` 和手机题目详情 `archive-preview-mobile.png`：
 
 ```bash
 bun run build:site
-node scripts/capture-archive.mjs
+node scripts/capture/archive.mjs
 bun run build:site
 ```
 
 重新生成回放素材时，先完成一次预设回放，再运行：
 
 ```bash
-node scripts/capture-site-assets.mjs /path/to/preset-replay/result.json
+node scripts/capture/site-assets.mjs /path/to/preset-replay/result.json
 bun run build:site
 ```
 

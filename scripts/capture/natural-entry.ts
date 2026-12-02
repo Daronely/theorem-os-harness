@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { readWebConfig } from '../apps/web/config';
-import { createWebService } from '../apps/web/server';
-import { localeStorageKey } from '../apps/web/i18n';
-import { freePort, startBrowser } from './e2e/web-scenario';
+import { readWebConfig } from '../../apps/web/config';
+import { createWebService } from '../../apps/web/server';
+import { localeStorageKey } from '../../apps/web/i18n';
+import { freePort, startBrowser } from '../e2e/web-scenario';
 
-const root = path.resolve(import.meta.dirname, '..');
+const root = path.resolve(import.meta.dirname, '../..');
 const port = await freePort(),
   origin = `http://127.0.0.1:${port}`;
 let modelInvocations = 0;

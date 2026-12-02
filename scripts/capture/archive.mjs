@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const catalog = JSON.parse(await fs.readFile(path.join(root, 'out/site/data/catalog.json'), 'utf8'));
 const acceptedCount = catalog.records.filter(record => record.status === 'official_accepted').length;
 const browser = await chromium.launch();
