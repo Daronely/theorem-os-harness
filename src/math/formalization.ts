@@ -681,7 +681,7 @@ export function prepareFormalization(
   const request = formalizationRequestSchema.parse({
     ...base,
     schema: 'theorem-os.formalization-request.v3',
-    outputDelivery: input.outputDelivery ?? 'native-schema',
+    outputDelivery: input.outputDelivery ?? (input.statementOnly ? 'file' : 'native-schema'),
     contextProtocol: input.contextProtocol ?? LEAN_STATEMENT_CONTEXT_PROTOCOL,
     ...(retrieval ? { retrieval: retrieval.configuration } : {}),
     ...(exemplars ? { exemplars } : {}),

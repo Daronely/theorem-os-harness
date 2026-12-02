@@ -87,7 +87,7 @@ bun run math formalize --phase prepare --statement-only \
 bun run math formalize --phase run --directory /absolute/path/to/question-request
 ```
 
-This mode uses direct generation. `run` returns `status: "approved"` and `proofVerified: false` after compilation. Read the generated source at the returned `statementFile` path (`artifact/Statement.lean`). This mode creates no proof task or solver arguments. Use `--phase inspect` to validate the saved artifact and retrieve its path. The flag applies at preparation and is frozen with the request. To use it with a previously prepared question, create a fresh request directory.
+New requests in this mode use direct generation and submit the candidate through `OUTPUT.json` in the isolated workspace. `run` returns `status: "approved"` and `proofVerified: false` after compilation. Read the generated source at the returned `statementFile` path (`artifact/Statement.lean`). This mode creates no proof task or solver arguments. Use `--phase inspect` to validate the saved artifact and retrieve its path. The mode and delivery method are frozen at preparation. To apply this mode or its current delivery default to a previously prepared question, create a fresh request directory.
 
 ## Prepare without calling a model
 
