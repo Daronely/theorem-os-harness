@@ -237,6 +237,13 @@ export class WebFormalizations {
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  /** The saved association of an owned formalization, without reading or verifying its evidence. */
+  link(owner: string, id: string): Pick<WebFormalization, 'id' | 'runId'> | undefined {
+    const record = this.record(owner, id);
+    if (!record || record.owner !== owner) return undefined;
+    const { id: linkedId, runId } = record.formalization;
+    return runId ? { id: linkedId, runId } : { id: linkedId };
+  }
   counts() {
     const queued = [...this.jobs.values()].filter(job => job.record.formalization.status === 'queued');
     const auditQueued = [...this.auditJobs.values()].filter(

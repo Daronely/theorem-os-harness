@@ -780,6 +780,7 @@ export function createWebService(
           throw error;
         }
       },
+      formalizationLink: (owner, id) => formalizations.link(owner, id),
       commandReceipt: (owner, runId, id) => jobs.commandReceipt(owner, runId, id),
     },
     (owner, call, signal) => explainer.ask(owner, call, signal),
