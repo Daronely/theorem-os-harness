@@ -73,7 +73,21 @@ Lean elaboration establishes that the proposed definitions and targets are well 
 
 The current source admission supports ordinary imports, namespaces/sections, variables/universes, named definitions/abbreviations/instances, and theorem/lemma declarations. It uses existing Mathlib structures; custom structures, inductive declarations, custom notation and metaprogramming commands are currently rejected with repair feedback. The host removes comments and all theorem proof bodies before compilation and review. Definitions must be complete. Incomplete exported declaration context blocks automatic approval.
 
-The current answer contract supports proof tasks. A plan classifying a question as `decision` or `construction` stops that frozen request, including later resumes. For example, a First Proof question asking whether a map is a quasi-isomorphism needs an explicit answer and proof/counterexample contract; assuming yes or proving `P ∨ ¬P` is insufficient. A planner can still misclassify prose, so reviewers must check the task kind against the original.
+The proof workflow supports proof tasks. A plan classifying a question as `decision` or `construction` stops that frozen request, including later resumes. A First Proof question asking whether a map is a quasi-isomorphism needs an explicit answer and proof or counterexample contract. A planner can still misclassify prose, so reviewers must check the task kind against the original. Use the statement-only mode below when the deliverable is the formal question itself.
+
+## Formalize an open question
+
+Use `--statement-only` when the task asks you to express a question such as “Does X exist?” in Lean while leaving its answer open. The generated file defines `formalizedQuestion : Prop`, with any required supporting definitions. Lean checks that the proposition and its definitions compile.
+
+```sh
+bun run math formalize --phase prepare --statement-only \
+  --directory /absolute/path/to/question-request \
+  --problem my_question --task-file /absolute/path/to/question.txt \
+  --build-manifest /absolute/path/to/manifest.json
+bun run math formalize --phase run --directory /absolute/path/to/question-request
+```
+
+This mode uses direct generation. `run` returns `status: "approved"` and `proofVerified: false` after compilation. Read the generated source at the returned `statementFile` path (`artifact/Statement.lean`). This mode creates no proof task or solver arguments. Use `--phase inspect` to validate the saved artifact and retrieve its path. The flag applies at preparation and is frozen with the request. To use it with a previously prepared question, create a fresh request directory.
 
 ## Prepare without calling a model
 
@@ -160,9 +174,9 @@ The first complete schema-valid OUTPUT.json is an explicit role submission. The 
 bun run math formalize --phase inspect --directory /tmp/theorem-os-formalization-bounded
 ```
 
-An approved run returns the artifact directory, `workspaceRoot`, `receiptFile`, `taskFile`, and `runArguments` for the proof solver. The artifact preserves `original.txt`, `Statement.lean` and `evidence.json`. Identity checks cover the original, source, targets, environment and review. Pass the returned `runArguments` to `bun run math run`, adding team capacity, initial route approval or budget options as needed. Solving still requires independent Lean acceptance.
+An approved proof task returns the artifact directory, `workspaceRoot`, `receiptFile`, `taskFile`, and `runArguments` for the proof solver. The artifact preserves `original.txt`, `Statement.lean` and `evidence.json`. Identity checks cover the original, source, targets, environment and review. Pass the returned `runArguments` to `bun run math run`, adding team capacity, initial route approval or budget options as needed. Solving still requires independent Lean acceptance.
 
-`report` writes a compiled direct run or an independently reviewed run as one offline comparison page. Direct reports show the original, Lean statement and compiler status, mark semantic review as not performed, and omit absent backtranslation and review sections. It calls no model and needs `bun run build:web` first:
+For proof tasks, `report` writes a compiled direct run or an independently reviewed run as one offline comparison page. Direct reports show the original, Lean statement and compiler status, mark semantic review as not performed, and omit absent backtranslation and review sections. It calls no model and needs `bun run build:web` first:
 
 ```sh
 bun run math formalize --phase report --directory /tmp/theorem-os-formalization-bounded --output /absolute/path/comparison.html

@@ -108,6 +108,7 @@ function requestSummary(request: FormalizationRequest) {
     maxTotalTokens: request.maxTotalTokens,
     ...(request.contextProtocol ? { contextProtocol: request.contextProtocol } : {}),
     ...(request.reviewMode ? { reviewMode: request.reviewMode } : {}),
+    ...(request.statementOnly ? { statementOnly: true } : {}),
     ...(request.fidelityPolicy ? { fidelityPolicy: request.fidelityPolicy } : {}),
     ...(request.retrieval ? { retrieval: request.retrieval } : {}),
     ...(request.exemplars
@@ -234,6 +235,8 @@ function prepare(flags: ReadonlyMap<string, string>, directory: string) {
     flags.get('review-mode') ?? (reviewOptions.some(name => flags.has(name)) ? 'independent' : 'direct');
   if (reviewMode !== 'direct' && reviewMode !== 'independent')
     throw new Error('--review-mode must be direct or independent');
+  if (flags.has('statement-only') && reviewMode !== 'direct')
+    throw new Error('--statement-only requires --review-mode direct');
   if (reviewMode === 'direct' && reviewOptions.some(name => flags.has(name)))
     throw new Error('Planning, review, retrieval and First Proof options require --review-mode independent');
   const workflow = defaultFormalizationWorkflow(author);
@@ -277,6 +280,7 @@ function prepare(flags: ReadonlyMap<string, string>, directory: string) {
     ...(reviewMode === 'direct'
       ? { reviewMode: 'direct' as const }
       : { workflow, fidelityPolicy: 'task-preserving-v2' as const }),
+    ...(flags.has('statement-only') ? { statementOnly: true as const } : {}),
     ...(retrieval ? { retrieval } : {}),
     ...(exemplars ? { exemplars } : {}),
     ...(contextProtocol ? { contextProtocol } : {}),
@@ -333,6 +337,7 @@ function inspect(directory: string) {
     try {
       const evidence = readFormalizationArtifact(artifactDirectory);
       if (evidence.requestDigest !== requestDigest) throw new Error('formalization_artifact_request_mismatch');
+      const statementFile = path.join(artifactDirectory, 'Statement.lean');
       artifact = {
         status: 'approved',
         valid: true,
@@ -341,9 +346,13 @@ function inspect(directory: string) {
         execution: evidence.execution,
         modelInvoked: evidence.modelInvoked,
         proofVerified: evidence.proofVerified,
-        sourceSha256: evidence.sourceSha256,
-        snapshotDigest: evidence.snapshotDigest,
-        targets: evidence.targets.map(item => item.name),
+        ...(request.statementOnly
+          ? { statementOnly: true, statementFile, sourceSha256: mathDigest(readMathText(statementFile, 128 * 1024)) }
+          : {
+              sourceSha256: evidence.sourceSha256,
+              snapshotDigest: evidence.snapshotDigest,
+              targets: evidence.targets.map(item => item.name),
+            }),
         approvedAt: evidence.approvedAt,
         ...(evidence.workflow
           ? {
@@ -400,6 +409,8 @@ function inspect(directory: string) {
 function writeReport(directory: string, output: string) {
   const request = readFormalizationRequest(directory),
     requestDigest = formalizationDigest(request);
+  if (request.statementOnly)
+    throw new Error('Use --phase inspect to find Statement.lean for a statement-only request.');
   const artifactDirectory = path.join(directory, 'artifact');
   assertMathCanonicalPath(artifactDirectory);
   if (!fs.existsSync(artifactDirectory)) throw new Error('formalization_artifact_missing');
@@ -422,7 +433,7 @@ function writeReport(directory: string, output: string) {
 }
 
 export async function formalize(argv: string[]): Promise<number> {
-  const flags = parseFlags(argv, ['phase', 'directory', 'output', ...configurationFlags]);
+  const flags = parseFlags(argv, ['phase', 'directory', 'output', ...configurationFlags], ['statement-only']);
   if (flags.has('help')) {
     console.log(
       'Usage: theorem-os formalize --phase prepare|run|inspect|replay|report --directory DIR [options]\n' +
@@ -431,6 +442,7 @@ export async function formalize(argv: string[]): Promise<number> {
         '  [--environment mathlib|standard] [--model deepseek-flash] [--effort high] [--profile DIR] [--codex FILE] [--harness codex|claude-code|opencode|cli --harness-profile DIR --harness-executable FILE]\n' +
         '  [--max-rounds 0] [--max-run-seconds 0] [--max-turn-seconds 0] [--max-compile-seconds 0] [--max-total-tokens 0]\n' +
         '  [--review-mode direct|independent] (default: direct generation and Lean compilation, without model review)\n' +
+        '  [--statement-only] (direct mode: compile an open question to a Lean proposition)\n' +
         '  [--review-config FILE] [--max-planning-rounds 0] (opt in to independent planning, backtranslation and review)\n' +
         '  [--retrieval-workspace DIR --retrieval-corpus FILE] (offline opt-in: frozen matching Mathlib declarations for generation)\n' +
         '  [--retrieval-symbols lean-exact-names-v1] (with retrieval: query exact Lean types and direct structure fields)\n' +
@@ -455,7 +467,7 @@ export async function formalize(argv: string[]): Promise<number> {
   }
   const phase = required(flags, 'phase');
   const phases: Record<string, readonly string[]> = {
-    prepare: configurationFlags,
+    prepare: [...configurationFlags, 'statement-only'],
     run: [],
     inspect: [],
     replay: ['build-manifest'],

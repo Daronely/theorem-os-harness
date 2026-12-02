@@ -196,6 +196,34 @@ describe('formalize offline CLI', () => {
     expect(readFormalizationRequest(f.directory).statement).toBe(original);
   });
 
+  it('freezes statement-only mode at prepare and reports it during offline inspection', async () => {
+    const f = fixture();
+    fs.writeFileSync(f.taskFile, 'Is there a natural number larger than every natural number?\n');
+    await expect(invoke([...f.args, '--statement-only', '--review-mode', 'independent'])).rejects.toThrow(
+      '--statement-only requires --review-mode direct',
+    );
+    expect(fs.existsSync(f.directory)).toBe(false);
+
+    const prepared = await invoke([...f.args, '--statement-only']);
+    expect(prepared.report).toMatchObject({
+      phase: 'prepare',
+      request: { statementOnly: true, reviewMode: 'direct' },
+      proofVerified: false,
+    });
+    expect(readFormalizationRequest(f.directory).statementOnly).toBe(true);
+
+    const inspectArgs = ['--phase', 'inspect', '--directory', f.directory];
+    const inspected = await invoke(inspectArgs);
+    expect(inspected.report.requestDigest).toBe(prepared.report.requestDigest);
+    expect(inspected.report).toMatchObject({
+      request: { statementOnly: true },
+      artifact: { status: 'missing', valid: false },
+    });
+    await expect(invoke([...inspectArgs, '--statement-only'])).rejects.toThrow(
+      '--statement-only is not valid for --phase inspect',
+    );
+  });
+
   it.each(['medium', 'max'])(
     'freezes explicitly chosen %s effort, model, profile, environment and budgets without running them',
     async effort => {

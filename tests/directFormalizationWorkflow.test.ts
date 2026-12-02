@@ -4,6 +4,8 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  bootstrapFormalizedProblem,
+  FORMALIZED_QUESTION_PROBE,
   formalizationCandidateSchema,
   prepareFormalization,
   readFormalizationArtifact,
@@ -153,6 +155,43 @@ function withProviderRequests(
 
 // Isolated scheduling and evidence tests use synthetic compiler receipts; no model or Lean process runs here.
 describe('direct formalization workflow', () => {
+  it('exports a checked question without creating a proof task, including on resume', async () => {
+    const statement = 'Is there a natural number n such that n + n = 1?';
+    const question = 'def formalizedQuestion : Prop := ∃ n : Nat, n + n = 1\n';
+    const f = fixture(
+      [
+        candidateFixture(statement),
+        {
+          ...candidateFixture(statement),
+          source: question + FORMALIZED_QUESTION_PROBE,
+          coverage: [{ originalText: statement, targetNames: ['formalizedQuestionCheck'], explanation: 'Existence.' }],
+        },
+      ],
+      { statement, statementOnly: true },
+    );
+    let compilations = 0;
+    const options = {
+      openSession: f.openSession,
+      elaborate: ((directory, source, environment, limits) => {
+        compilations++;
+        expect(source).toBe(question + FORMALIZED_QUESTION_PROBE);
+        return syntheticElaboration(source, environment, limits);
+      }) satisfies NonNullable<Parameters<typeof runFormalization>[2]>['elaborate'],
+    };
+    const result = await runFormalization(f.directory, f.root, options);
+    const artifact = path.join(f.directory, 'artifact');
+    const statementFile = path.join(artifact, 'Statement.lean');
+    expect(result).toMatchObject({ status: 'approved', statementOnly: true, proofVerified: false, statementFile });
+    expect(result).not.toHaveProperty('runArguments');
+    expect(f.seen[1].message).toContain('formalization_statement_only_shape');
+    expect(readMathText(statementFile)).toBe(question);
+    expect(readFormalizationArtifact(artifact).candidate.source).toBe(question + FORMALIZED_QUESTION_PROBE);
+    expect(() => bootstrapFormalizedProblem(f.directory)).toThrow('formalization_statement_only_no_proof_task');
+    expect(fs.existsSync(path.join(f.directory, 'workspace'))).toBe(false);
+    expect(await runFormalization(f.directory, f.root, options)).toEqual(result);
+    expect(compilations).toBe(1);
+  });
+
   it('uses one generation and compilation, preserves the original, and restores without adding reviews', async () => {
     const f = fixture();
     let compilations = 0;

@@ -151,6 +151,17 @@ describe('formalization source admission', () => {
     );
   });
 
+  it('asks the generator to restore layout when the submission flattened multiple declarations onto one line', () => {
+    const flattened = source.trimEnd().replaceAll('\n', ' ');
+    expect(() => eraseFormalizationProofs(flattened)).toThrow(
+      'multiple Lean declarations share one physical line. Restore the original line breaks and indentation',
+    );
+    expect(formalizationTargets(eraseFormalizationProofs(source)).map(target => target.name)).toEqual([
+      'FormalizationFixture.right',
+      'FormalizationFixture.left',
+    ]);
+  });
+
   it.each(['', 'def only : Nat := 0\n', source + '\0', source + '\ud800', source + ' '.repeat(128 * 1024)])(
     'rejects missing targets or malformed and oversized source',
     input => {

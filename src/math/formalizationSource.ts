@@ -129,13 +129,18 @@ function inspectFormalizationSource(source: string) {
     ...region,
     endOffset: commandLines.find(offset => offset > region.bodyOffset && offset < region.endOffset) ?? region.endOffset,
   }));
-  if (
-    regions.some(
-      (region, index) =>
-        region.bodyOffset > region.endOffset || (index > 0 && regions[index - 1]!.endOffset > region.startOffset),
-    )
-  )
-    throw new Error('formalization_unsupported_declaration');
+  for (const [index, region] of regions.entries()) {
+    const previous = regions[index - 1];
+    if (previous && previous.endOffset > region.startOffset) {
+      const lineStart = cleaned.lastIndexOf('\n', region.startOffset - 1) + 1;
+      if (previous.startOffset >= lineStart)
+        throw new Error(
+          'formalization_unsupported_declaration: multiple Lean declarations share one physical line. Restore the original line breaks and indentation before resubmitting.',
+        );
+      throw new Error('formalization_unsupported_declaration');
+    }
+    if (region.bodyOffset > region.endOffset) throw new Error('formalization_unsupported_declaration');
+  }
   assertSupportedCommands(cleaned, regions);
 
   const theoremOffsets = new Set(targets.map(item => item.startOffset));

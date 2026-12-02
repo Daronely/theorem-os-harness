@@ -20,6 +20,7 @@ import {
 import { bootstrapLeanTask, readLeanTaskReceipt } from './leanTask';
 import { libraryPackDigest, parseLibraryPack, type LibraryPack } from './libraryPacks';
 import { eraseFormalizationProofs, formalizationTargets } from './formalizationSource';
+import { inspectScopedLeanDeclarations } from './leanSource';
 import {
   leanStatementContextCommands,
   leanStatementStructuresSchema,
@@ -175,6 +176,7 @@ export const formalizationRequestSchema = z
     maxCompileSeconds: executionLimit,
     maxTotalTokens: executionLimit,
     reviewMode: z.literal('direct').optional(),
+    statementOnly: z.literal(true).optional(),
     workflow: formalizationWorkflowSchema.optional(),
     contextProtocol: leanStatementContextProtocolSchema.optional(),
     fidelityPolicy: fidelityPolicySchema.optional(),
@@ -581,6 +583,28 @@ const coverageTargetSummary = (names: string[]) => ({
   truncated: names.length > 8,
 });
 
+export const FORMALIZED_QUESTION_PROBE = 'theorem formalizedQuestionCheck : _root_.formalizedQuestion := by sorry\n';
+
+function statementOnlySource(source: string, targets = formalizationTargets(source)): string {
+  const tail = '\n' + FORMALIZED_QUESTION_PROBE;
+  const definition = inspectScopedLeanDeclarations(source).find(
+    item => item.kind === 'definition' && item.qualifiedName === 'formalizedQuestion',
+  );
+  if (
+    !source.endsWith(tail) ||
+    targets.length !== 1 ||
+    targets[0]?.name !== 'formalizedQuestionCheck' ||
+    !definition ||
+    !/^def[ \t]+formalizedQuestion\s*:\s*Prop\s*:=/u.test(source.slice(definition.startOffset))
+  )
+    throw new Error(
+      'formalization_statement_only_shape: Define formalizedQuestion : Prop in the root namespace and end the file with ' +
+        FORMALIZED_QUESTION_PROBE.trimEnd(),
+    );
+  // The compiler checks this exact prefix before it elaborates the trailing probe.
+  return source.slice(0, -FORMALIZED_QUESTION_PROBE.length);
+}
+
 export function assertFormalizationCandidate(
   request: FormalizationRequest,
   candidate: FormalizationCandidate,
@@ -588,6 +612,7 @@ export function assertFormalizationCandidate(
   const targets = formalizationTargets(candidate.source),
     names = new Set(targets.map(item => item.name)),
     covered = new Set<string>();
+  if (request.statementOnly) statementOnlySource(candidate.source, targets);
   for (const [index, item] of candidate.coverage.entries()) {
     if (!request.statement.includes(item.originalText))
       invalidCoverage({
@@ -689,6 +714,8 @@ export function readFormalizationRequest(directory: string): FormalizationReques
 }
 
 function assertRequestWorkflow(request: FormalizationRequest): void {
+  if (request.statementOnly && request.reviewMode !== 'direct')
+    throw new Error('formalization_statement_only_requires_direct');
   if (
     request.library &&
     (request.schema !== 'theorem-os.formalization-request.v3' ||
@@ -1162,7 +1189,10 @@ export function writeFormalizationArtifact(directory: string, evidence: Formaliz
   if (fs.existsSync(artifact)) throw new Error('formalization_artifact_exists');
   const staging = path.join(path.resolve(directory), '.artifact-' + crypto.randomUUID());
   fs.mkdirSync(staging, { mode: 0o700 });
-  writeMathFrozen(path.join(staging, 'Statement.lean'), evidence.candidate.source);
+  const source = evidence.request.statementOnly
+    ? statementOnlySource(evidence.candidate.source)
+    : evidence.candidate.source;
+  writeMathFrozen(path.join(staging, 'Statement.lean'), source);
   writeMathFrozen(path.join(staging, 'original.txt'), evidence.request.statement);
   writeMathJsonDurable(path.join(staging, 'evidence.json'), evidence, 0o400);
   readFormalizationArtifact(staging);
@@ -1179,8 +1209,11 @@ export function readFormalizationArtifact(artifact: string): FormalizationEviden
     JSON.parse(readMathText(path.join(artifact, 'evidence.json'), 16_000_000)),
   );
   assertFormalizationEvidence(evidence);
+  const source = evidence.request.statementOnly
+    ? statementOnlySource(evidence.candidate.source)
+    : evidence.candidate.source;
   if (
-    readMathText(path.join(artifact, 'Statement.lean'), 128 * 1024) !== evidence.candidate.source ||
+    readMathText(path.join(artifact, 'Statement.lean'), 128 * 1024) !== source ||
     readMathText(path.join(artifact, 'original.txt'), 256 * 1024) !== evidence.request.statement
   )
     throw new Error('formalization_artifact_changed');
@@ -1191,6 +1224,7 @@ export function readFormalizationArtifact(artifact: string): FormalizationEviden
 export function bootstrapFormalizedProblem(directory: string, options: { libraryPack?: LibraryPack } = {}) {
   const artifact = path.join(directory, 'artifact'),
     evidence = readFormalizationArtifact(artifact);
+  if (evidence.request.statementOnly) throw new Error('formalization_statement_only_no_proof_task');
   const compiledLibrary = assertFormalizationLibraryPack(
     evidence.request.library,
     evidence.candidate.source,

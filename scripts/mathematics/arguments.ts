@@ -1,7 +1,14 @@
 import { parseArgs } from 'node:util';
 
-export function parseFlags(argv: readonly string[], stringOptions: readonly string[]): Map<string, string> {
-  const options = Object.fromEntries(stringOptions.map(name => [name, { type: 'string' as const }]));
+export function parseFlags(
+  argv: readonly string[],
+  stringOptions: readonly string[],
+  booleanOptions: readonly string[] = [],
+): Map<string, string> {
+  const options = Object.fromEntries([
+    ...stringOptions.map(name => [name, { type: 'string' as const }] as const),
+    ...booleanOptions.map(name => [name, { type: 'boolean' as const }] as const),
+  ]);
   const { values, tokens } = parseArgs({
     args: [...argv],
     options: { ...options, help: { type: 'boolean' } },

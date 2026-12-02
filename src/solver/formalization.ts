@@ -35,6 +35,7 @@ import { eraseFormalizationProofs } from '../math/formalizationSource';
 import {
   assertFormalizationCandidate,
   bootstrapFormalizedProblem,
+  FORMALIZED_QUESTION_PROBE,
   formalizationCandidateSchema,
   formalizationDigest,
   assertFormalizationCompiledCandidate,
@@ -224,6 +225,7 @@ type State = Omit<z.infer<typeof stateSchema>, 'sessions'> & { sessions: Session
 const summarizeRun = (directory: string, request: FormalizationRequest, state: State) => ({
   status: state.status as 'approved' | 'exhausted' | 'stopped',
   directory,
+  ...(request.statementOnly ? { statementOnly: true as const, proofVerified: false as const } : {}),
   rounds: state.rounds,
   modelInvoked: request.execution === 'model' && state.sessions.some(item => item.turns > 0),
   tokenBudget: buildTokenBudget(
@@ -261,6 +263,12 @@ const summarizeRun = (directory: string, request: FormalizationRequest, state: S
     : {}),
   ...(state.error ? { error: state.error } : {}),
 });
+
+function formalizationResultFiles(directory: string, request: FormalizationRequest) {
+  if (!request.statementOnly) return bootstrapFormalizedProblem(directory);
+  const artifact = path.join(directory, 'artifact');
+  return { artifact, statementFile: path.join(artifact, 'Statement.lean') };
+}
 type Options = {
   openSession?: (options: MathAgentOptions) => Promise<MathAgentSession>;
   elaborate?: typeof elaborateFormalization;
@@ -373,7 +381,7 @@ const generationOutputFeedback = (cause: unknown) =>
           'Definitions and statement types must contain no _, ?holes, sorry or admit, even when Lean could infer an underscore. Use ordinary implicit application, a named instance or inferInstance where appropriate. Establish local instances before quantifying objects that depend on them.',
         ]
       : []),
-    ...(errorText(cause).startsWith('formalization_unsupported_declaration')
+    ...(errorText(cause) === 'formalization_unsupported_declaration'
       ? [
           'Use only ordinary named def/abbrev/instance/theorem/lemma declarations and the allowed scope/import commands. Replace unsupported structure or inductive declarations with complete ordinary predicates or existential quantifiers.',
         ]
@@ -440,19 +448,27 @@ const roleInstructions: Record<Role, string> = {
   ].join('\n'),
   refute: FORMALIZATION_REFUTE_INSTRUCTIONS,
 };
-const directGenerationInstructions = [
-  'Translate the complete mathematical task in INPUT.json into Lean 4 declarations in the requested pinned environment.',
-  'Submit one JSON object to OUTPUT.json using the supplied schema: source, coverage, assumptions, assumptionsExplanation, definitionsExplanation. No separate planning document, backtranslation or reviewer report is needed.',
-  'source is a complete Lean file with imports, ordinary definitions and theorem targets. Every requested conclusion must be represented with its actual domains, quantifiers, hypotheses and definitions; each theorem body is := by sorry. Do not solve or prove the theorem during formalization.',
-  'Allowed source syntax is imports, namespaces, sections, variable and universe declarations, and ordinary named def, abbrev, instance, theorem and lemma declarations. Structure and inductive declarations, custom notation and metaprogramming are unsupported; do not use them.',
-  'Source admission rejects _, ?holes, sorry and admit in definitions and statement types, including inferable instance arguments. Use normal implicit application or explicit named instances/inferInstance; establish local instances before quantifying dependent objects. Only theorem proof bodies may contain sorry.',
-  'Represent towers and nested families with ordinary predicates or existential quantifiers, not new structures. Preserve successive inclusions and construct each step over the preceding object. Ambient universes must accommodate the required embeddings.',
-  'For a requested equivalence, necessity and sufficiency belong to one iff target; do not create duplicate forward and reverse targets. Proof-method, citation and auxiliary-lemma proof requirements remain in the original task for the subsequent proof stage; they do not require additional formalization targets. Add other theorem targets only for additional mathematical conclusions explicitly requested as independent statements.',
-  'Use installed library declarations when they express the source faithfully. Inspect the pinned library only for a specific missing declaration or mathematical meaning. The host compiles the submitted file and returns diagnostics for repair.',
-  'Keep exact original quotations in coverage.originalText and map them to every generated theorem name. Briefly state the actual assumptions and definitions. Do not weaken the task, assume its conclusion, replace missing definitions with True or add unsupported axioms or syntax.',
-  'Prepare source and its coverage/definition notes together. Check that one complete encoding against the original, then submit it for host compilation; do not postpone coverage until after exploring more encodings. Compilation checks Lean types, not mathematical meaning.',
-  'If a complete local candidate already compiled, reuse its exact file bytes in source and submit after checking source coverage. Revise it only for a concrete missing requirement or diagnostic; an erased-proof, unused-parameter or deprecated-alias warning alone does not require another encoding. Write OUTPUT.json atomically and stop.',
-].join('\n');
+const directGenerationInstructions = (statementOnly?: true) =>
+  [
+    'Translate the complete mathematical task in INPUT.json into Lean 4 declarations in the requested pinned environment.',
+    'Submit one JSON object to OUTPUT.json using the supplied schema: source, coverage, assumptions, assumptionsExplanation, definitionsExplanation. No separate planning document, backtranslation or reviewer report is needed.',
+    statementOnly
+      ? 'Translate the question into a closed root-level `def formalizedQuestion : Prop := ...`, with its actual domains, quantifiers, hypotheses and definitions. For a yes/no question asking whether P holds, its definition is P itself. Keep the answer open, with neither an assumed answer nor a tautology such as P or not P. After closing all scopes, end the file with exactly this one compiler probe on a separate line: ' +
+        FORMALIZED_QUESTION_PROBE.trimEnd()
+      : 'source is a complete Lean file with imports, ordinary definitions and theorem targets. Every requested conclusion must be represented with its actual domains, quantifiers, hypotheses and definitions; each theorem body is := by sorry. Do not solve or prove the theorem during formalization.',
+    'Allowed source syntax is imports, namespaces, sections, variable and universe declarations, and ordinary named def, abbrev, instance, theorem and lemma declarations. Structure and inductive declarations, custom notation and metaprogramming are unsupported; do not use them.',
+    'Source admission rejects _, ?holes, sorry and admit in definitions and statement types, including inferable instance arguments. Use normal implicit application or explicit named instances/inferInstance; establish local instances before quantifying dependent objects. Only theorem proof bodies may contain sorry.',
+    'Represent towers and nested families with ordinary predicates or existential quantifiers, not new structures. Preserve successive inclusions and construct each step over the preceding object. Ambient universes must accommodate the required embeddings.',
+    ...(statementOnly
+      ? []
+      : [
+          'For a requested equivalence, necessity and sufficiency belong to one iff target; do not create duplicate forward and reverse targets. Proof-method, citation and auxiliary-lemma proof requirements remain in the original task for the subsequent proof stage; they do not require additional formalization targets. Add other theorem targets only for additional mathematical conclusions explicitly requested as independent statements.',
+        ]),
+    'Use installed library declarations when they express the source faithfully. Inspect the pinned library only for a specific missing declaration or mathematical meaning. The host compiles the submitted file and returns diagnostics for repair.',
+    'Keep exact original quotations in coverage.originalText and map them to every generated theorem name. Briefly state the actual assumptions and definitions. Do not weaken the task, assume its conclusion, replace missing definitions with True or add unsupported axioms or syntax.',
+    'Prepare source and its coverage/definition notes together. Check that one complete encoding against the original, then submit it for host compilation; do not postpone coverage until after exploring more encodings. Compilation checks Lean types, not mathematical meaning.',
+    'If a complete local candidate already compiled, reuse its exact file bytes in source and submit after checking source coverage. Revise it only for a concrete missing requirement or diagnostic; an erased-proof, unused-parameter or deprecated-alias warning alone does not require another encoding. Write OUTPUT.json atomically and stop.',
+  ].join('\n');
 // Omit legacy benchmark shape prescriptions from this inventory prompt so the
 // planner can submit a small, source-bound result. Admission checks still apply.
 const taskPreservingPlanInstructions = [
@@ -704,7 +720,7 @@ export async function runFormalization(directory: string, root: string, options:
               : undefined;
           const baseInstructionsText =
             (direct && role === 'generate'
-              ? directGenerationInstructions
+              ? directGenerationInstructions(request.statementOnly)
               : request.fidelityPolicy && role === 'plan'
                 ? taskPreservingPlanInstructions
                 : structured && reviewing
@@ -1428,11 +1444,11 @@ export async function runFormalization(directory: string, root: string, options:
           if (fs.existsSync(path.join(directory, 'artifact'))) {
             const evidence = readFormalizationArtifact(path.join(directory, 'artifact'));
             if (evidence.requestDigest !== requestDigest) throw new Error('formalization_artifact_request_changed');
-            const seed = bootstrapFormalizedProblem(directory);
+            const resultFiles = formalizationResultFiles(directory, request);
             state.status = 'approved';
             delete state.error;
             save();
-            return { ...summary(), ...seed };
+            return { ...summary(), ...resultFiles };
           }
           if (state.status === 'approved') throw new Error('formalization_approved_artifact_missing');
           state.status = 'running';
@@ -1733,14 +1749,14 @@ export async function runFormalization(directory: string, root: string, options:
                   round: state.rounds,
                 });
                 writeFormalizationArtifact(directory, evidence);
-                const seed = bootstrapFormalizedProblem(directory);
+                const resultFiles = formalizationResultFiles(directory, request);
                 state.status = 'approved';
                 delete state.error;
                 delete state.feedback;
                 delete state.activeRound;
                 save();
                 event('formalization_approved');
-                return { ...summary(), ...seed };
+                return { ...summary(), ...resultFiles };
               }
               if (options.onCompiledCandidate) {
                 const compiled = formalizationCompiledCandidate({
