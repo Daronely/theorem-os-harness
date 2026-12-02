@@ -509,7 +509,7 @@ function filters(page: Page, expected: Record<string, string>) {
 async function peopleFlow(page: Page, record: (typeof checks)[number], en: boolean) {
   const heading = page.getByRole('heading', {
     level: 1,
-    name: en ? 'Discover mathematicians' : '发现同行',
+    name: en ? 'Discover mathematicians' : '发现数学家',
     exact: true,
   });
   await visit(page, 'people.html', heading);
@@ -997,7 +997,7 @@ async function narrowFlow(page: Page, record: (typeof checks)[number], en: boole
   const screens = [
     ...(!libraryOnly
       ? [
-          { name: 'people', href: 'people.html', heading: en ? 'Discover mathematicians' : '发现同行' },
+          { name: 'people', href: 'people.html', heading: en ? 'Discover mathematicians' : '发现数学家' },
           { name: 'theorems', href: 'theorems.html?collection=research', heading: en ? 'Theorems' : '定理' },
         ]
       : []),
