@@ -158,13 +158,16 @@ describe('direct formalization workflow', () => {
   it('exports a checked question without creating a proof task, including on resume', async () => {
     const statement = 'Is there a natural number n such that n + n = 1?';
     const question = 'def formalizedQuestion : Prop := ∃ n : Nat, n + n = 1\n';
+    const coverage = [{ originalText: statement, targetNames: ['formalizedQuestionCheck'], explanation: 'Existence.' }];
     const f = fixture(
       [
         candidateFixture(statement),
+        { ...candidateFixture(statement), source: question + '#check formalizedQuestion\n', coverage },
+        { ...candidateFixture(statement), source: question, coverage },
         {
           ...candidateFixture(statement),
           source: question + FORMALIZED_QUESTION_PROBE,
-          coverage: [{ originalText: statement, targetNames: ['formalizedQuestionCheck'], explanation: 'Existence.' }],
+          coverage,
         },
       ],
       { statement, statementOnly: true },
@@ -184,6 +187,13 @@ describe('direct formalization workflow', () => {
     expect(result).toMatchObject({ status: 'approved', statementOnly: true, proofVerified: false, statementFile });
     expect(result).not.toHaveProperty('runArguments');
     expect(f.seen[1].message).toContain('formalization_statement_only_shape');
+    expect(f.seen[2].message).toContain('formalization_unsupported_declaration');
+    expect(f.seen[3].message).toContain('formalization_targets_missing');
+    for (const retry of f.seen.slice(1)) {
+      expect(retry.message).toContain(FORMALIZED_QUESTION_PROBE.trimEnd());
+      expect(retry.message).toContain('The probe is the only theorem target');
+      expect(retry.message).toContain('use formalizedQuestionCheck in coverage.targetNames');
+    }
     expect(readMathText(statementFile)).toBe(question);
     expect(readFormalizationArtifact(artifact).candidate.source).toBe(question + FORMALIZED_QUESTION_PROBE);
     expect(() => bootstrapFormalizedProblem(f.directory)).toThrow('formalization_statement_only_no_proof_task');

@@ -182,6 +182,7 @@ describe('formalize offline CLI', () => {
     });
     const request = readFormalizationRequest(f.directory);
     expect(request.schema).toBe('theorem-os.formalization-request.v3');
+    expect(request.outputDelivery).toBe('native-schema');
     expect(request.contextProtocol).toBe('kernel-v3');
     expect(request.workflow).toBeUndefined();
     expect(request.fidelityPolicy).toBeUndefined();
@@ -210,7 +211,7 @@ describe('formalize offline CLI', () => {
       request: { statementOnly: true, reviewMode: 'direct' },
       proofVerified: false,
     });
-    expect(readFormalizationRequest(f.directory).statementOnly).toBe(true);
+    expect(readFormalizationRequest(f.directory)).toMatchObject({ statementOnly: true, outputDelivery: 'file' });
 
     const inspectArgs = ['--phase', 'inspect', '--directory', f.directory];
     const inspected = await invoke(inspectArgs);

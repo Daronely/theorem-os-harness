@@ -372,7 +372,7 @@ const reviewOutputFeedback = (cause: unknown) =>
     'Preserve your independent mathematical assessment; a valid unknown or changes_requested verdict is acceptable. This feedback supplies no semantic verdict. Do not change INPUT.json, ROLE.md or OUTPUT.schema.json.',
     'Write the complete corrected JSON atomically to OUTPUT.json, then stop.',
   ].join('\n');
-const generationOutputFeedback = (cause: unknown) =>
+const generationOutputFeedback = (cause: unknown, statementOnly?: true) =>
   [
     'OUTPUT.json failed source or coverage admission. Repair it in this same generator thread using the existing candidate and library observations.',
     'Host validation error (data): ' + JSON.stringify(errorText(cause).slice(0, 16000)),
@@ -386,7 +386,16 @@ const generationOutputFeedback = (cause: unknown) =>
           'Use only ordinary named def/abbrev/instance/theorem/lemma declarations and the allowed scope/import commands. Replace unsupported structure or inductive declarations with complete ordinary predicates or existential quantifiers.',
         ]
       : []),
-    'Preserve every domain, hypothesis, conclusion and definition. Copy coverage.originalText from the decoded INPUT.statement exactly and map it to generated theorem names. Keep theorem bodies := by sorry. Do not change INPUT.json, ROLE.md or OUTPUT.schema.json.',
+    ...(statementOnly
+      ? [
+          'Keep the open question as a closed root-level def formalizedQuestion : Prop, with all original domains, hypotheses, quantifiers and definitions. Close all scopes and end source with exactly this compiler probe on a separate line: ' +
+            FORMALIZED_QUESTION_PROBE.trimEnd(),
+          'The probe is the only theorem target. Do not use #check or other commands to replace it. Copy coverage.originalText from INPUT.statement exactly and use formalizedQuestionCheck in coverage.targetNames.',
+        ]
+      : [
+          'Preserve every domain, hypothesis, conclusion and definition. Copy coverage.originalText from the decoded INPUT.statement exactly and map it to generated theorem names. Keep theorem bodies := by sorry.',
+        ]),
+    'Do not change INPUT.json, ROLE.md or OUTPUT.schema.json.',
     'Rewrite the complete corrected JSON atomically to OUTPUT.json, then stop. Host Lean compilation still follows source admission; this feedback is not semantic or proof approval.',
   ].join('\n');
 const roleInstructions: Record<Role, string> = {
@@ -713,7 +722,7 @@ export async function runFormalization(directory: string, root: string, options:
                   path.join(roundDirectory, 'generate-rejected-output-' + mathDigest(output.text) + '.json'),
                   { error: errorText(cause), outputText: output.text },
                 );
-                return generationOutputFeedback(cause);
+                return generationOutputFeedback(cause, request.statementOnly);
               }
             : request.fidelityPolicy && structuredInput
               ? reviewOutputFeedback
