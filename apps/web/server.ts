@@ -395,7 +395,7 @@ export function createWebService(config: WebConfig, runner: WebRunner = new Dock
     formalization: (owner, id) => {
       try { return formalizations.read(owner, id); }
       catch (error) { if (error instanceof WebStorageError && error.status === 404) return undefined; throw error; }
-    }, commandReceipt: (owner, runId, id) => jobs.commandReceipt(owner, runId, id) }, (owner, call, signal) => explainer.ask(owner, call, signal));
+    }, formalizationLink: (owner, id) => formalizations.link(owner, id), commandReceipt: (owner, runId, id) => jobs.commandReceipt(owner, runId, id) }, (owner, call, signal) => explainer.ask(owner, call, signal));
   const rates = new Map<string, { count: number; expiresAt: number }>();
   const runStreams = new Map<string, Set<() => void>>();
   const origin = new URL(config.publicUrl);

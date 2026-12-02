@@ -428,7 +428,8 @@ export class DockerWebRunner implements WebRunner {
   };
 
   async readiness() {
-    if (this.cached && Date.now() - this.cached.at < 10_000) return this.cached.result;
+    // The worker image changes only on deployment; outlive the 30 s client poll so listings rarely start docker.
+    if (this.cached && Date.now() - this.cached.at < 60_000) return this.cached.result;
     const metadata = await execute('docker', ['image', 'inspect', '--format', '{{index .Config.Labels "org.theoremos.native-agent-control"}}|{{index .Config.Labels "org.theoremos.team-profile-preferences"}}|{{index .Config.Labels "org.theoremos.team-expert-cards"}}|{{index .Config.Labels "org.theoremos.worker-control"}}|{{index .Config.Labels "org.theoremos.native-team-workflow"}}|{{.Id}}',
       this.config.workerImage], { timeout: 5_000, maxBuffer: 4096 }).catch(() => undefined);
     const ready = Boolean(metadata);

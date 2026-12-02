@@ -15,6 +15,8 @@ import { failureGuide, isAcceptedRun, isStatementReviewed, runProgress, statemen
 type Resources = {
   run(owner: string, id: string): WebRun | undefined;
   formalization(owner: string, id: string): WebFormalization | undefined;
+  /** The saved association only, without verifying evidence; listing uses it so a poll never re-checks every proof record. */
+  formalizationLink?(owner: string, id: string): Pick<WebFormalization, 'id' | 'runId'> | undefined;
   commandReceipt?(owner: string, runId: string, id: string): WebCommandResult | undefined;
 };
 type Answer = (owner: string, call: Omit<WebExplainCall, 'timeoutMs'>, signal: AbortSignal) => Promise<WebExplainAnswer>;
@@ -159,7 +161,9 @@ export class WebConversations {
     if (!this.forgotten.has(owner)) this.storage.saveRecord([...directory(owner), `${conversation.id}.json`], conversation);
   }
   private resourceState(owner: string, conversation: WebConversation) {
-    const formalization = conversation.formalizationId ? this.resources.formalization(owner, conversation.formalizationId) : undefined;
+    return this.associate(owner, conversation, conversation.formalizationId ? this.resources.formalization(owner, conversation.formalizationId) : undefined);
+  }
+  private associate<F extends Pick<WebFormalization, 'id' | 'runId'>>(owner: string, conversation: WebConversation, formalization: F | undefined) {
     const runId = conversation.followFormalization ? formalization?.runId ?? conversation.runId : conversation.runId ?? formalization?.runId;
     const run = runId ? this.resources.run(owner, runId) : undefined;
     return { formalization: conversation.followFormalization || !runId || formalization?.runId === runId ? formalization : undefined, run };
@@ -194,10 +198,20 @@ export class WebConversations {
     if (changed) { conversation.updatedAt = now(); this.save(owner, conversation); }
     return conversation;
   }
+  /** Summaries show the association read() would resolve, but listing neither verifies evidence nor writes records. */
   list(owner: string): WebConversationSummary[] {
-    return this.storage.listRecords(directory(owner)).filter(file => file.endsWith('.json')).map(file => {
-      const { messages, ...summary } = this.read(owner, file.slice(0, -5));
-      return { ...summary, answering: messages.some(message => message.kind === 'text' && message.status === 'pending') };
+    const link = (id: string) => this.resources.formalizationLink ? this.resources.formalizationLink(owner, id) : this.resources.formalization(owner, id);
+    return this.storage.listRecords(directory(owner)).filter(file => /^[a-f0-9-]{36}\.json$/u.test(file)).flatMap(file => {
+      // A conversation deleted after the directory was listed is simply absent from this listing.
+      const conversation = this.storage.getRecord<WebConversation>([...directory(owner), file]);
+      if (!conversation) return [];
+      const { messages, ...summary } = conversation;
+      const { formalization, run } = this.associate(owner, conversation, conversation.formalizationId ? link(conversation.formalizationId) : undefined);
+      if (run) summary.runId = run.id;
+      const first = messages[0];
+      if (run && !formalization && !run.formalization && first?.role === 'user' && first.text === run.source
+        && summary.title === run.source.replace(/\s+/gu, ' ').slice(0, 80)) summary.title = leanOpening(run).title;
+      return [{ ...summary, answering: messages.some(message => message.kind === 'text' && message.status === 'pending') }];
     }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
   create(owner: string, association: { formalizationId?: string; runId?: string }): WebConversation {
