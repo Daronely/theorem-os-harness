@@ -7,11 +7,13 @@ describe('verification concurrency pools', () => {
     const run = createMathOperationLimiter(() => 2);
     const blockers = Array.from({ length: 4 }, deferred);
     const started: number[] = [];
-    const jobs = blockers.map((blocker, index) => run(async () => {
-      started.push(index);
-      await blocker.promise;
-      return index;
-    }));
+    const jobs = blockers.map((blocker, index) =>
+      run(async () => {
+        started.push(index);
+        await blocker.promise;
+        return index;
+      }),
+    );
     expect(started).toEqual([0, 1]);
     blockers[1]!.resolve();
     await jobs[1];
@@ -32,7 +34,9 @@ describe('verification concurrency pools', () => {
 
   it('releases capacity after an operation throws', async () => {
     const run = createMathOperationLimiter(() => 1);
-    const failed = run(() => { throw new Error('failed'); });
+    const failed = run(() => {
+      throw new Error('failed');
+    });
     const next = run(async () => 'next');
     await expect(failed).rejects.toThrow('failed');
     expect(await next).toBe('next');
@@ -78,8 +82,15 @@ describe('verification concurrency pools', () => {
     const secondBlocker = deferred();
     const first = run(() => firstBlocker.promise);
     const order: string[] = [];
-    const second = run(async () => { order.push('second'); await secondBlocker.promise; });
-    const arrival = firstBlocker.promise.then(() => run(async () => { order.push('third'); }));
+    const second = run(async () => {
+      order.push('second');
+      await secondBlocker.promise;
+    });
+    const arrival = firstBlocker.promise.then(() =>
+      run(async () => {
+        order.push('third');
+      }),
+    );
     firstBlocker.resolve();
     await first;
     expect(order).toEqual(['second']);

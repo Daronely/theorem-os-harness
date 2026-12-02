@@ -46,22 +46,33 @@ try {
     tools.push({ name, version, purpose, commands });
   }
 
-  fs.writeFileSync(path.join(stage, 'manifest.json'), JSON.stringify({ schema: 'theorem-os.math-tools.v1', tools }, null, 2) + '\n', { mode: 0o444 });
+  fs.writeFileSync(
+    path.join(stage, 'manifest.json'),
+    JSON.stringify({ schema: 'theorem-os.math-tools.v1', tools }, null, 2) + '\n',
+    { mode: 0o444 },
+  );
   const { digest } = readMathTools(stage);
   // Pin the checked bytes. A changed manifest should fail the host's resume check.
-  fs.writeFileSync(path.join(stage, 'activate.sh'), [
-    'export DEEPSCIENTIST_MATH_TOOLS_ROOT=' + quote(target),
-    'export DEEPSCIENTIST_MATH_TOOLS_SHA256=' + quote(digest),
-    'case ":${PATH:-}:" in',
-    '  *":$DEEPSCIENTIST_MATH_TOOLS_ROOT/bin:"*) ;;',
-    '  *) export PATH="${PATH:+$PATH:}$DEEPSCIENTIST_MATH_TOOLS_ROOT/bin" ;;',
-    'esac', ''
-  ].join('\n'), { mode: 0o444 });
+  fs.writeFileSync(
+    path.join(stage, 'activate.sh'),
+    [
+      'export DEEPSCIENTIST_MATH_TOOLS_ROOT=' + quote(target),
+      'export DEEPSCIENTIST_MATH_TOOLS_SHA256=' + quote(digest),
+      'case ":${PATH:-}:" in',
+      '  *":$DEEPSCIENTIST_MATH_TOOLS_ROOT/bin:"*) ;;',
+      '  *) export PATH="${PATH:+$PATH:}$DEEPSCIENTIST_MATH_TOOLS_ROOT/bin" ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o444 },
+  );
   fs.chmodSync(stage, 0o755 & ~process.umask());
   // GNU mv -n also handles a destination created after the initial existence check.
   execFileSync('mv', ['-nT', '--', stage, target]);
   if (fs.existsSync(stage)) throw new Error(`Profile already exists: ${target}`);
-  console.log(`Built ${tools.length} tool groups (${tools.flatMap(tool => tool.commands).length} commands) in ${target}`);
+  console.log(
+    `Built ${tools.length} tool groups (${tools.flatMap(tool => tool.commands).length} commands) in ${target}`,
+  );
 } finally {
   fs.rmSync(stage, { recursive: true, force: true });
 }

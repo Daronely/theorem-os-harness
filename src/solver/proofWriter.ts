@@ -2,7 +2,11 @@ import type { MathAgentSession } from '../runtime/agentSession';
 import type { SolverRunState } from './archive';
 
 /** Opening can fail before the caller has a session to stop. */
-export function recordUnconfirmedWriterStartup(record: Pick<SolverRunState, 'writerStopUnconfirmed'>, error: unknown, save: () => void): boolean {
+export function recordUnconfirmedWriterStartup(
+  record: Pick<SolverRunState, 'writerStopUnconfirmed'>,
+  error: unknown,
+  save: () => void,
+): boolean {
   if (!(error instanceof Error) || error.message !== 'math_codex_startup_shutdown_unconfirmed') return false;
   record.writerStopUnconfirmed = { at: Date.now(), reason: error.message };
   save();
@@ -28,7 +32,11 @@ export async function stopProofWriter(input: {
     input.deferred(reason);
     input.save();
     let closed = true;
-    try { await input.close(); } catch { closed = false; /* Persisted quarantine controls subsequent reuse. */ }
+    try {
+      await input.close();
+    } catch {
+      closed = false; /* Persisted quarantine controls subsequent reuse. */
+    }
     // An interrupted turn can leave host callbacks pending. Closing cancels them and
     // stops the process, so ask again instead of failing a writer that has stopped.
     if (closed && (await confirmStopped(input.session))?.status === 'stopped') {
@@ -43,6 +51,9 @@ export async function stopProofWriter(input: {
 }
 
 async function confirmStopped(session: MathAgentSession) {
-  try { return await session.stopForFreeze?.(); }
-  catch { return { status: 'unconfirmed', reason: 'shutdown-failed' } as const; }
+  try {
+    return await session.stopForFreeze?.();
+  } catch {
+    return { status: 'unconfirmed', reason: 'shutdown-failed' } as const;
+  }
 }

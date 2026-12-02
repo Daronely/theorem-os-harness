@@ -29,8 +29,10 @@ const remaining = (limit: number | undefined, used: number) =>
 export function projectAgentTeamBudget(input: AgentTeamBudgetInput) {
   const allocationEnabled = input.tokenBudget.maxTotalTokens > 0 || Number.isFinite(input.maxTurns);
   const taskBudget = allocationEnabled ? input.task?.budget : undefined;
-  const leadReserve = { tokens: allocationEnabled ? input.leadReserve?.tokens ?? 0 : 0,
-    turns: allocationEnabled ? input.leadReserve?.turns ?? 0 : 0 };
+  const leadReserve = {
+    tokens: allocationEnabled ? (input.leadReserve?.tokens ?? 0) : 0,
+    turns: allocationEnabled ? (input.leadReserve?.turns ?? 0) : 0,
+  };
   const totalRemaining = {
     tokens: remaining(input.tokenBudget.maxTotalTokens || undefined, input.tokenBudget.reportedTotalTokens ?? 0),
     turns: remaining(input.maxTurns, input.turns),
@@ -40,7 +42,9 @@ export function projectAgentTeamBudget(input: AgentTeamBudgetInput) {
   const taskTurns = input.task?.turns ?? 0;
   return {
     enforcement: 'provider-observed-request-admission' as const,
-    tokenBudget: { ...input.tokenBudget }, maxTurns: Number.isFinite(input.maxTurns) ? input.maxTurns : null, turns: input.turns,
+    tokenBudget: { ...input.tokenBudget },
+    maxTurns: Number.isFinite(input.maxTurns) ? input.maxTurns : null,
+    turns: input.turns,
     reportedTotalTokens: input.tokenBudget.reportedTotalTokens,
     usageComplete: input.tokenBudget.usageComplete,
     leadReserve,
@@ -49,16 +53,24 @@ export function projectAgentTeamBudget(input: AgentTeamBudgetInput) {
       tokens: totalRemaining.tokens === null ? null : Math.max(0, totalRemaining.tokens - leadReserve.tokens),
       turns: totalRemaining.turns === null ? null : Math.max(0, totalRemaining.turns - leadReserve.turns),
     },
-    ...(input.task ? { task: {
-      id: input.task.id,
-      budget: { ...taskBudget },
-      used: { tokens: taskTokens, turns: taskTurns },
-      usageUnavailable: Boolean(input.taskUsageUnavailable || taskTokens === null),
-      remaining: {
-        tokens: taskBudget?.tokens === undefined ? null : taskTokens === null
-          ? null : remaining(taskBudget.tokens, taskTokens),
-        turns: remaining(taskBudget?.turns, taskTurns),
-      },
-    } } : {}),
+    ...(input.task
+      ? {
+          task: {
+            id: input.task.id,
+            budget: { ...taskBudget },
+            used: { tokens: taskTokens, turns: taskTurns },
+            usageUnavailable: Boolean(input.taskUsageUnavailable || taskTokens === null),
+            remaining: {
+              tokens:
+                taskBudget?.tokens === undefined
+                  ? null
+                  : taskTokens === null
+                    ? null
+                    : remaining(taskBudget.tokens, taskTokens),
+              turns: remaining(taskBudget?.turns, taskTurns),
+            },
+          },
+        }
+      : {}),
   };
 }

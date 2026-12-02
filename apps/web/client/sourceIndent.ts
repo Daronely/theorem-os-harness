@@ -1,9 +1,21 @@
 export type IndentDirection = 'indent' | 'outdent';
 
-export function sourceIndentEdit(source: string, start: number, end: number, direction: IndentDirection): {
-  from: number; to: number; text: string; selectionStart: number; selectionEnd: number;
-} | undefined {
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > source.length) return undefined;
+export function sourceIndentEdit(
+  source: string,
+  start: number,
+  end: number,
+  direction: IndentDirection,
+):
+  | {
+      from: number;
+      to: number;
+      text: string;
+      selectionStart: number;
+      selectionEnd: number;
+    }
+  | undefined {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || end > source.length)
+    return undefined;
 
   const lineStarts = [0];
   for (const match of source.matchAll(/\r\n|\r|\n/g)) lineStarts.push(match.index + match[0].length);
@@ -14,13 +26,14 @@ export function sourceIndentEdit(source: string, start: number, end: number, dir
     const from = lineStarts[index]!;
     if (direction === 'indent') changes.push({ from, to: from, text: '  ' });
     else {
-      const count = source[from] === '\t' ? 1 : source[from] === ' ' ? source[from + 1] === ' ' ? 2 : 1 : 0;
+      const count = source[from] === '\t' ? 1 : source[from] === ' ' ? (source[from + 1] === ' ' ? 2 : 1) : 0;
       if (count) changes.push({ from, to: from + count, text: '' });
     }
   }
   if (!changes.length) return undefined;
 
-  const from = changes[0]!.from, to = changes.at(-1)!.to;
+  const from = changes[0]!.from,
+    to = changes.at(-1)!.to;
   const parts: string[] = [];
   let cursor = from;
   for (const change of changes) {

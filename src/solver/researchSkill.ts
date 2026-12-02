@@ -13,8 +13,12 @@ export function researchSkillIdentity(skill: MathAgentSkill): ResearchSkillIdent
 }
 
 /** A run reads its own pinned project skill, never a mutable personal installation. */
-export function prepareResearchSkill(root: string, worktree: string,
-  expected: ResearchSkillIdentity, problem?: SolverProblem): MathAgentSkill {
+export function prepareResearchSkill(
+  root: string,
+  worktree: string,
+  expected: ResearchSkillIdentity,
+  problem?: SolverProblem,
+): MathAgentSkill {
   const source = path.join(root, 'skills/theoremos-research/SKILL.md');
   const skill = readMathAgentSkill(source, expected.loading);
   if (skill.name !== expected.name || skill.digest !== expected.digest) throw new Error('math_research_skill_changed');
@@ -34,21 +38,26 @@ export function prepareResearchSkill(root: string, worktree: string,
     try {
       fs.cpSync(path.dirname(source), staging, { recursive: true, errorOnExist: true, force: false });
       const staged = readMathAgentSkill(path.join(staging, 'SKILL.md'), expected.loading);
-      if (staged.name !== expected.name || staged.digest !== expected.digest) throw new Error('math_research_skill_changed');
+      if (staged.name !== expected.name || staged.digest !== expected.digest)
+        throw new Error('math_research_skill_changed');
       const freeze = (directory: string) => {
         for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
           const child = path.join(directory, entry.name);
-          if (entry.isDirectory()) freeze(child); else fs.chmodSync(child, 0o400);
+          if (entry.isDirectory()) freeze(child);
+          else fs.chmodSync(child, 0o400);
         }
         fs.chmodSync(directory, 0o700);
       };
       freeze(staging);
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       fs.renameSync(staging, target);
-    } finally { fs.rmSync(stagingRoot, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(stagingRoot, { recursive: true, force: true });
+    }
   }
   const copied = readMathAgentSkill(file, expected.loading);
-  if (copied.name !== expected.name || copied.digest !== expected.digest) throw new Error('math_research_skill_changed');
+  if (copied.name !== expected.name || copied.digest !== expected.digest)
+    throw new Error('math_research_skill_changed');
   if (problem) pinSolverResearchSkill(problem, worktree, copied);
   return copied;
 }

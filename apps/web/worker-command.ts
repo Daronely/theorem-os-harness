@@ -4,7 +4,10 @@ import { handleWebWorkerCommand } from './workerBridge';
 import { standaloneObservationFrame } from './observationSources';
 
 /** Private docker-exec input; command payloads never become arguments or container metadata. */
-export async function runWebWorkerCommand(input: NodeJS.ReadableStream = process.stdin, sourceRefs = false): Promise<void> {
+export async function runWebWorkerCommand(
+  input: NodeJS.ReadableStream = process.stdin,
+  sourceRefs = false,
+): Promise<void> {
   let bytes = 0;
   const chunks: Buffer[] = [];
   try {
@@ -21,8 +24,13 @@ export async function runWebWorkerCommand(input: NodeJS.ReadableStream = process
       process.stdout.write(JSON.stringify({ ...result, observation, sourceBlobs }) + '\n');
     } else process.stdout.write(JSON.stringify(result) + '\n');
   } catch (error) {
-    process.stdout.write(JSON.stringify({ id: 'command', status: 'rejected',
-      reason: error instanceof Error ? error.message : 'web_command_failed' }) + '\n');
+    process.stdout.write(
+      JSON.stringify({
+        id: 'command',
+        status: 'rejected',
+        reason: error instanceof Error ? error.message : 'web_command_failed',
+      }) + '\n',
+    );
   }
 }
 

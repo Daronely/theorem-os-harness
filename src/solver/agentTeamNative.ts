@@ -1,20 +1,39 @@
 import crypto from 'node:crypto';
-import type { NativeAgentControlConnection, NativeAgentControlOptions, NativeAgentControlRequest } from '../runtime/nativeAgentControl';
+import type {
+  NativeAgentControlConnection,
+  NativeAgentControlOptions,
+  NativeAgentControlRequest,
+} from '../runtime/nativeAgentControl';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import type { AgentTeamState, AgentTeamWorker } from './agentTeamState';
 import { AgentTeamOperations } from './agentTeamOperations';
 
 type Json = Record<string, unknown>;
 export type NativeTeamAcceptedChild = { agent: Json; configSnapshot: Json; submissionId: string };
-export type NativeTeamSpawn = { sessionId: string; threadId: string; agentPath: string; parentThreadId: string;
-  operationId: string; requestDigest: string; bootstrap: Json; initialInput: Json; message: string };
+export type NativeTeamSpawn = {
+  sessionId: string;
+  threadId: string;
+  agentPath: string;
+  parentThreadId: string;
+  operationId: string;
+  requestDigest: string;
+  bootstrap: Json;
+  initialInput: Json;
+  message: string;
+};
 
 /** NativeChildBootstrap.initialHistory is the serde representation of Codex InitialHistory. */
 export function nativeSpawnHistory(bootstrap: Json): 'fresh' | 'parent-history' | 'unknown' {
   const history = bootstrap.initialHistory;
   if (history === 'New') return 'fresh';
-  if (history && typeof history === 'object' && Object.keys(history).length === 1 &&
-      'Forked' in history && Array.isArray(history.Forked)) return 'parent-history';
+  if (
+    history &&
+    typeof history === 'object' &&
+    Object.keys(history).length === 1 &&
+    'Forked' in history &&
+    Array.isArray(history.Forked)
+  )
+    return 'parent-history';
   return 'unknown';
 }
 
@@ -46,7 +65,8 @@ function nativeSource(source: unknown): Json {
 export function nativeTeamAssignmentMessage(input: Json): string {
   if (input.kind === 'message') {
     const message = object(input.message);
-    if (message.kind !== 'plaintext' && message.kind !== 'encrypted') throw new Error('math_team_native_assignment_message_required');
+    if (message.kind !== 'plaintext' && message.kind !== 'encrypted')
+      throw new Error('math_team_native_assignment_message_required');
     return text(message.text);
   }
   throw new Error('math_team_native_assignment_message_required');
@@ -60,8 +80,12 @@ export class AgentTeamNativeControl {
   private readonly ordered = new Map<string, Promise<unknown>>();
   private readonly updates = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly archive: AgentTeamState, private readonly lifecycle: AgentTeamNativeLifecycle,
-    private readonly save: () => void, private readonly operations = new AgentTeamOperations(archive.operations)) {
+  constructor(
+    private readonly archive: AgentTeamState,
+    private readonly lifecycle: AgentTeamNativeLifecycle,
+    private readonly save: () => void,
+    private readonly operations = new AgentTeamOperations(archive.operations),
+  ) {
     // Queue ownership transferred to a lost runtime is uncertain, never a read receipt.
     for (const mail of archive.nativeControl?.mailbox ?? []) if (mail.status === 'accepted') mail.status = 'uncertain';
   }
@@ -72,15 +96,18 @@ export class AgentTeamNativeControl {
       ...(worker?.native ? { bootstrap: worker.native.bootstrap, initialInput: worker.native.initialInput } : {}),
       request: (request, connection, context) => this.request(actor, request, connection, context.signal),
       disconnected: connection => {
-        for (const [threadId, active] of this.connections) if (active.connection === connection) {
-          this.detach(threadId);
-          this.save();
-        }
+        for (const [threadId, active] of this.connections)
+          if (active.connection === connection) {
+            this.detach(threadId);
+            this.save();
+          }
       },
       bound: async connection => {
-        const threadId = actor === 'lead' ? this.archive.nativeControl?.rootThreadId : this.worker(actor).native!.threadId;
+        const threadId =
+          actor === 'lead' ? this.archive.nativeControl?.rootThreadId : this.worker(actor).native!.threadId;
         const active = threadId && this.connections.get(threadId);
-        if (!threadId || !active || active.connection !== connection) throw new Error('math_team_native_caller_changed');
+        if (!threadId || !active || active.connection !== connection)
+          throw new Error('math_team_native_caller_changed');
         if (!connection.info) throw new Error('math_team_native_start_identity_changed');
         this.refresh(threadId, connection);
         active.bound = true;
@@ -120,7 +147,9 @@ export class AgentTeamNativeControl {
   private resolve(reference: string): string {
     const state = this.archive.nativeControl!;
     if (reference === state.rootThreadId || reference === '/root') return state.rootThreadId;
-    const worker = this.archive.workers.find(item => item.native?.threadId === reference || item.native?.agentPath === reference);
+    const worker = this.archive.workers.find(
+      item => item.native?.threadId === reference || item.native?.agentPath === reference,
+    );
     if (!worker?.native) throw new Error('math_team_native_reference_unknown');
     return worker.native.threadId;
   }
@@ -134,19 +163,27 @@ export class AgentTeamNativeControl {
     const prior = this.ordered.get(threadId) ?? Promise.resolve();
     const apply = prior.catch(() => {}).then(operation);
     this.ordered.set(threadId, apply);
-    void apply.finally(() => { if (this.ordered.get(threadId) === apply) this.ordered.delete(threadId); }).catch(() => {});
+    void apply
+      .finally(() => {
+        if (this.ordered.get(threadId) === apply) this.ordered.delete(threadId);
+      })
+      .catch(() => {});
     return apply;
   }
 
   private refresh(threadId: string, connection: NativeAgentControlConnection) {
     const info = connection.info;
     if (!info) return;
-    const agent = object(info.agent), actualId = text(agent.threadId);
+    const agent = object(info.agent),
+      actualId = text(agent.threadId);
     if (!this.archive.nativeControl || actualId !== threadId || info.sessionId !== this.archive.nativeControl.sessionId)
       throw new Error('math_team_native_start_identity_changed');
     const configSnapshot = object(info.configSnapshot);
     if (threadId === this.archive.nativeControl.rootThreadId) {
-      this.archive.nativeControl.rootAgent = { ...agent, status: this.archive.nativeControl.rootAgent?.status ?? agent.status };
+      this.archive.nativeControl.rootAgent = {
+        ...agent,
+        status: this.archive.nativeControl.rootAgent?.status ?? agent.status,
+      };
       this.archive.nativeControl.rootConfigSnapshot = configSnapshot;
     } else {
       const native = this.workerByThread(threadId).native!;
@@ -156,13 +193,19 @@ export class AgentTeamNativeControl {
     }
   }
 
-  accepted(worker: AgentTeamWorker, session: { nativeAgentControl?: NativeAgentControlConnection }, turnId: string): NativeTeamAcceptedChild {
-    const native = worker.native!, connection = session.nativeAgentControl;
+  accepted(
+    worker: AgentTeamWorker,
+    session: { nativeAgentControl?: NativeAgentControlConnection },
+    turnId: string,
+  ): NativeTeamAcceptedChild {
+    const native = worker.native!,
+      connection = session.nativeAgentControl;
     if (!connection) throw new Error('math_team_native_backend_required');
     if (this.connection(native.threadId) !== connection) throw new Error('math_team_native_child_not_bound');
     this.refresh(native.threadId, connection);
     if (!native.agent || !native.configSnapshot) throw new Error('math_team_native_child_not_bound');
-    native.turnId = turnId; native.submissionId = turnId;
+    native.turnId = turnId;
+    native.submissionId = turnId;
     native.status = native.lastOutcome?.turnId === turnId ? native.lastOutcome.status : 'running';
     native.agent = { ...native.agent, status: native.status };
     this.save();
@@ -196,20 +239,40 @@ export class AgentTeamNativeControl {
   /** A null sender denotes the host; member names, including "host", retain their identity. */
   async advisory(from: string | null, to: string, message: string): Promise<void> {
     if (from === to || !this.archive.nativeControl) return;
-    const sender = from === null ? null : from === 'lead' ? this.archive.nativeControl.rootThreadId : this.worker(from).native!.threadId;
+    const sender =
+      from === null
+        ? null
+        : from === 'lead'
+          ? this.archive.nativeControl.rootThreadId
+          : this.worker(from).native!.threadId;
     const recipient = to === 'lead' ? this.archive.nativeControl.rootThreadId : this.worker(to).native!.threadId;
     await this.queue(sender, recipient, { kind: 'plaintext', text: message });
   }
 
-  private async queue(sender: string | null, recipient: string, message: Json,
-    kind: 'advisory' | 'discussion' | 'completion' = 'advisory'): Promise<string> {
-    const id = crypto.randomUUID(), author = sender === null ? '/morpheus' : this.identity(sender).path,
+  private async queue(
+    sender: string | null,
+    recipient: string,
+    message: Json,
+    kind: 'advisory' | 'discussion' | 'completion' = 'advisory',
+  ): Promise<string> {
+    const id = crypto.randomUUID(),
+      author = sender === null ? '/morpheus' : this.identity(sender).path,
       target = this.identity(recipient).path;
-    const member = kind === 'discussion' && sender && sender !== this.archive.nativeControl!.rootThreadId
-      ? this.workerByThread(sender) : undefined;
-    this.archive.nativeControl!.mailbox.push({ id, threadId: recipient, author, recipient: target,
-      ...(kind === 'completion' ? { communication: message } : { message }), status: 'queued',
-      ...(kind === 'discussion' ? { sentAt: Date.now(), originTaskId: member?.tasks.find(task => task.status === 'running')?.id } : {}) });
+    const member =
+      kind === 'discussion' && sender && sender !== this.archive.nativeControl!.rootThreadId
+        ? this.workerByThread(sender)
+        : undefined;
+    this.archive.nativeControl!.mailbox.push({
+      id,
+      threadId: recipient,
+      author,
+      recipient: target,
+      ...(kind === 'completion' ? { communication: message } : { message }),
+      status: 'queued',
+      ...(kind === 'discussion'
+        ? { sentAt: Date.now(), originTaskId: member?.tasks.find(task => task.status === 'running')?.id }
+        : {}),
+    });
     this.save();
     await this.flush(recipient);
     return id;
@@ -217,71 +280,119 @@ export class AgentTeamNativeControl {
 
   private async flush(threadId: string): Promise<void> {
     const prior = this.flushing.get(threadId);
-    if (prior) { await prior; return this.flush(threadId); }
+    if (prior) {
+      await prior;
+      return this.flush(threadId);
+    }
     const state = this.archive.nativeControl;
     if (!this.connection(threadId) || !state) return;
     const queued = state.mailbox.filter(item => item.threadId === threadId && item.status === 'queued');
     if (!queued.length) return;
     const apply = (async () => {
       try {
-        await this.update(threadId, { mailbox: queued.map(({ id, author, recipient, message, communication }) => ({ id, author, recipient,
-          ...(communication ? { communication } : { message }) })) }, queued);
+        await this.update(
+          threadId,
+          {
+            mailbox: queued.map(({ id, author, recipient, message, communication }) => ({
+              id,
+              author,
+              recipient,
+              ...(communication ? { communication } : { message }),
+            })),
+          },
+          queued,
+        );
       } catch {
         // update() marks mail uncertain at handoff. A disconnect before handoff leaves it queued for the next bind.
       }
     })();
     this.flushing.set(threadId, apply);
-    try { await apply; } finally { this.flushing.delete(threadId); }
+    try {
+      await apply;
+    } finally {
+      this.flushing.delete(threadId);
+    }
   }
 
-  private async update(threadId: string, fields: Json,
-    mail: NonNullable<AgentTeamState['nativeControl']>['mailbox'] = []): Promise<void> {
+  private async update(
+    threadId: string,
+    fields: Json,
+    mail: NonNullable<AgentTeamState['nativeControl']>['mailbox'] = [],
+  ): Promise<void> {
     const previous = this.updates.get(threadId) ?? Promise.resolve();
-    const apply = previous.catch(() => {}).then(async () => {
-      const state = this.archive.nativeControl!, connection = this.connection(threadId);
-      if (!connection) throw new Error('math_team_native_runtime_unloaded');
-      const sequence = ++state.sequence;
-      // Persist uncertain ownership before handing off bytes: a crash cannot replay an accepted update.
-      for (const item of mail) { item.sequence = sequence; item.status = 'uncertain'; }
-      this.save();
-      const response = await connection.update({ sessionId: state.sessionId, threadId, sequence, ...fields });
-      if (response.acceptedSequence !== sequence) throw new Error('math_team_native_mailbox_ack_changed');
-      if (this.connection(threadId) !== connection) throw new Error('math_team_native_runtime_unloaded');
-      for (const item of mail) item.status = 'accepted';
-      if (mail.length) this.save();
-    });
+    const apply = previous
+      .catch(() => {})
+      .then(async () => {
+        const state = this.archive.nativeControl!,
+          connection = this.connection(threadId);
+        if (!connection) throw new Error('math_team_native_runtime_unloaded');
+        const sequence = ++state.sequence;
+        // Persist uncertain ownership before handing off bytes: a crash cannot replay an accepted update.
+        for (const item of mail) {
+          item.sequence = sequence;
+          item.status = 'uncertain';
+        }
+        this.save();
+        const response = await connection.update({ sessionId: state.sessionId, threadId, sequence, ...fields });
+        if (response.acceptedSequence !== sequence) throw new Error('math_team_native_mailbox_ack_changed');
+        if (this.connection(threadId) !== connection) throw new Error('math_team_native_runtime_unloaded');
+        for (const item of mail) item.status = 'accepted';
+        if (mail.length) this.save();
+      });
     this.updates.set(threadId, apply);
-    try { await apply; }
-    finally { if (this.updates.get(threadId) === apply) this.updates.delete(threadId); }
+    try {
+      await apply;
+    } finally {
+      if (this.updates.get(threadId) === apply) this.updates.delete(threadId);
+    }
   }
 
   private snapshot(threadId: string): Json {
-    const state = this.archive.nativeControl!, connection = this.connection(threadId);
+    const state = this.archive.nativeControl!,
+      connection = this.connection(threadId);
     if (connection) this.refresh(threadId, connection);
     const native = threadId === state.rootThreadId ? undefined : this.workerByThread(threadId).native!;
     const agent = native ? native.agent : state.rootAgent;
-    if (connection && agent) return { kind: 'loaded', agent,
-      configSnapshot: native?.configSnapshot ?? state.rootConfigSnapshot };
-    return { kind: 'unloaded', metadata: agent ? object(agent.metadata) : {
-      agentId: threadId, agentPath: this.identity(threadId).path, agentNickname: null, agentRole: null } };
+    if (connection && agent)
+      return { kind: 'loaded', agent, configSnapshot: native?.configSnapshot ?? state.rootConfigSnapshot };
+    return {
+      kind: 'unloaded',
+      metadata: agent
+        ? object(agent.metadata)
+        : {
+            agentId: threadId,
+            agentPath: this.identity(threadId).path,
+            agentNickname: null,
+            agentRole: null,
+          },
+    };
   }
 
-  private request(actor: string, request: NativeAgentControlRequest, connection: NativeAgentControlConnection,
-    signal: AbortSignal): Promise<Json> {
+  private request(
+    actor: string,
+    request: NativeAgentControlRequest,
+    connection: NativeAgentControlConnection,
+    signal: AbortSignal,
+  ): Promise<Json> {
     const payload = request.payload;
     if (request.operation === 'attach') {
-      const threadId = text(payload.threadId), proposedSessionId = text(payload.sessionId);
+      const threadId = text(payload.threadId),
+        proposedSessionId = text(payload.sessionId);
       let sessionId = proposedSessionId;
       if (request.threadId !== threadId || request.sessionId !== proposedSessionId)
         return Promise.reject(new Error('math_team_native_attach_identity_changed'));
       if (actor === 'lead') {
-        if (threadId !== sessionId || this.archive.nativeControl &&
-            (this.archive.nativeControl.sessionId !== sessionId || this.archive.nativeControl.rootThreadId !== threadId))
+        if (
+          threadId !== sessionId ||
+          (this.archive.nativeControl &&
+            (this.archive.nativeControl.sessionId !== sessionId ||
+              this.archive.nativeControl.rootThreadId !== threadId))
+        )
           return Promise.reject(new Error('math_team_native_tree_changed'));
         this.archive.nativeControl ??= { sessionId, rootThreadId: threadId, sequence: 0, mailbox: [] };
       } else {
         const native = this.worker(actor).native!;
-        if (native.threadId !== threadId || native.sessionId !== proposedSessionId && proposedSessionId !== threadId)
+        if (native.threadId !== threadId || (native.sessionId !== proposedSessionId && proposedSessionId !== threadId))
           return Promise.reject(new Error('math_team_native_attach_identity_changed'));
         sessionId = native.sessionId;
       }
@@ -294,8 +405,12 @@ export class AgentTeamNativeControl {
       return Promise.resolve({ result: { sessionId } });
     }
     const expected = actor === 'lead' ? this.archive.nativeControl?.rootThreadId : this.worker(actor).native!.threadId;
-    if (!expected || request.threadId !== expected || request.sessionId !== this.archive.nativeControl?.sessionId ||
-        this.connections.get(expected)?.connection !== connection)
+    if (
+      !expected ||
+      request.threadId !== expected ||
+      request.sessionId !== this.archive.nativeControl?.sessionId ||
+      this.connections.get(expected)?.connection !== connection
+    )
       return Promise.reject(new Error('math_team_native_caller_changed'));
     if (payload.caller !== undefined && payload.caller !== expected)
       return Promise.reject(new Error('math_team_native_caller_changed'));
@@ -307,16 +422,23 @@ export class AgentTeamNativeControl {
     const key = 'native:' + request.operationId;
     const digest = mathDigest(canonicalMathJson([request.sessionId, expected, request.operation, payload]));
     const receipt = this.operations.get(key);
-    if (receipt) return receipt.digest !== digest ? Promise.reject(new Error('math_team_call_changed')) : Promise.resolve(object(receipt.result));
+    if (receipt)
+      return receipt.digest !== digest
+        ? Promise.reject(new Error('math_team_call_changed'))
+        : Promise.resolve(object(receipt.result));
     const pending = this.pending.get(key);
-    if (pending) return pending.digest === digest ? pending.promise : Promise.reject(new Error('math_team_call_changed'));
-    const operation = request.operation === 'spawn'
-      ? this.spawn(actor, request, digest, signal)
-      : this.perform(actor, request, signal);
-    const apply = operation.then(result => {
-      const response = { result };
-      this.operations.append({ key, digest, result: response }); this.save(); return response;
-    }).finally(() => this.pending.delete(key));
+    if (pending)
+      return pending.digest === digest ? pending.promise : Promise.reject(new Error('math_team_call_changed'));
+    const operation =
+      request.operation === 'spawn' ? this.spawn(actor, request, digest, signal) : this.perform(actor, request, signal);
+    const apply = operation
+      .then(result => {
+        const response = { result };
+        this.operations.append({ key, digest, result: response });
+        this.save();
+        return response;
+      })
+      .finally(() => this.pending.delete(key));
     this.pending.set(key, { promise: apply, digest });
     return apply;
   }
@@ -325,7 +447,8 @@ export class AgentTeamNativeControl {
     if (actor !== 'lead') throw new Error('math_team_lead_operation_required');
     signal.throwIfAborted();
     const { payload, threadId: caller } = request;
-    const source = nativeSource(payload.source), agentPath = text(source.agent_path);
+    const source = nativeSource(payload.source),
+      agentPath = text(source.agent_path);
     if (!/^\/root\/[^/]+$/u.test(agentPath) || source.parent_thread_id !== caller)
       throw new Error('math_team_native_flat_team_required');
     const existing = this.archive.workers.find(worker => worker.native?.agentPath === agentPath);
@@ -337,64 +460,113 @@ export class AgentTeamNativeControl {
         return { agent: native.agent, configSnapshot: native.configSnapshot, submissionId: native.submissionId };
       throw new Error('math_team_native_spawn_unconfirmed');
     }
-    const threadId = crypto.randomUUID(), input = object(payload.input), bootstrap = { ...object(payload.bootstrap), threadId };
-    const initialInput = { author: this.identity(caller).path, input, startOptions: object(payload.startOptions ?? {}) };
-    return this.lifecycle.spawn({ sessionId: request.sessionId, threadId, agentPath, parentThreadId: caller,
-      operationId: request.operationId, requestDigest, bootstrap, initialInput, message: nativeTeamAssignmentMessage(input) }, signal);
+    const threadId = crypto.randomUUID(),
+      input = object(payload.input),
+      bootstrap = { ...object(payload.bootstrap), threadId };
+    const initialInput = {
+      author: this.identity(caller).path,
+      input,
+      startOptions: object(payload.startOptions ?? {}),
+    };
+    return this.lifecycle.spawn(
+      {
+        sessionId: request.sessionId,
+        threadId,
+        agentPath,
+        parentThreadId: caller,
+        operationId: request.operationId,
+        requestDigest,
+        bootstrap,
+        initialInput,
+        message: nativeTeamAssignmentMessage(input),
+      },
+      signal,
+    );
   }
 
   private async perform(actor: string, request: NativeAgentControlRequest, signal: AbortSignal): Promise<Json> {
-    const payload = request.payload, state = this.archive.nativeControl!, caller = request.threadId;
-    const leadOnly = () => { if (actor !== 'lead') throw new Error('math_team_lead_operation_required'); };
+    const payload = request.payload,
+      state = this.archive.nativeControl!,
+      caller = request.threadId;
+    const leadOnly = () => {
+      if (actor !== 'lead') throw new Error('math_team_lead_operation_required');
+    };
     switch (request.operation) {
-      case 'resolve': return { threadId: this.target(payload.target) };
+      case 'resolve':
+        return { threadId: this.target(payload.target) };
       case 'send': {
-        const target = this.target(payload.target), input = object(payload.input);
+        const target = this.target(payload.target),
+          input = object(payload.input);
         if (input.kind !== 'message') throw new Error('math_team_native_message_required');
         if (target === caller) throw new Error('math_team_message_self_addressed');
         if (input.mode === 'queueOnly') {
           return this.inOrder(target, async () => {
             const submissionId = await this.queue(caller, target, object(input.message), 'discussion');
             const snapshot = this.snapshot(target);
-            return { threadId: target, metadata: object(snapshot.kind === 'loaded'
-              ? object(snapshot.agent).metadata : snapshot.metadata), submissionId };
+            return {
+              threadId: target,
+              metadata: object(snapshot.kind === 'loaded' ? object(snapshot.agent).metadata : snapshot.metadata),
+              submissionId,
+            };
           });
         }
         if (input.mode !== 'triggerTurn') throw new Error('math_team_native_message_mode_invalid');
         leadOnly();
         if (target === state.rootThreadId) throw new Error('math_team_native_followup_root');
-        const result = await this.inOrder(target, () => this.lifecycle.followup(this.workerByThread(target), {
-          author: this.identity(caller).path, input, startOptions: object(payload.startOptions ?? {}) }, signal));
+        const result = await this.inOrder(target, () =>
+          this.lifecycle.followup(
+            this.workerByThread(target),
+            {
+              author: this.identity(caller).path,
+              input,
+              startOptions: object(payload.startOptions ?? {}),
+            },
+            signal,
+          ),
+        );
         return { threadId: target, metadata: object(result.agent.metadata), submissionId: result.submissionId };
       }
       case 'ensureChildLoaded': {
         if (payload.parent !== caller || actor !== 'lead') throw new Error('math_team_lead_operation_required');
         const child = this.workerByThread(text(payload.child));
         if (child.native!.parentThreadId !== caller) throw new Error('math_team_native_parent_changed');
-        await this.inOrder(child.native!.threadId, () => this.lifecycle.load(child)); return {};
+        await this.inOrder(child.native!.threadId, () => this.lifecycle.load(child));
+        return {};
       }
       case 'interrupt': {
-        leadOnly(); const target = this.target(payload.target);
-        if (target === caller || target === state.rootThreadId) throw new Error('math_team_native_interrupt_root_or_self');
+        leadOnly();
+        const target = this.target(payload.target);
+        if (target === caller || target === state.rootThreadId)
+          throw new Error('math_team_native_interrupt_root_or_self');
         return this.inOrder(target, async () => {
           const before = this.snapshot(target);
-          await this.lifecycle.interrupt(this.workerByThread(target)); return before;
+          await this.lifecycle.interrupt(this.workerByThread(target));
+          return before;
         });
       }
       case 'list': {
         const prefix = payload.pathPrefix == null ? undefined : text(payload.pathPrefix);
-        return { agents: [...this.connections.keys()].filter(id => {
-          if (!prefix) return true;
-          const agentPath = this.identity(id).path;
-          return agentPath === prefix || agentPath.startsWith(prefix + '/');
-        }).flatMap(id => {
-          const snapshot = this.snapshot(id); return snapshot.kind === 'loaded' ? [snapshot.agent] : [];
-        }) };
+        return {
+          agents: [...this.connections.keys()]
+            .filter(id => {
+              if (!prefix) return true;
+              const agentPath = this.identity(id).path;
+              return agentPath === prefix || agentPath.startsWith(prefix + '/');
+            })
+            .flatMap(id => {
+              const snapshot = this.snapshot(id);
+              return snapshot.kind === 'loaded' ? [snapshot.agent] : [];
+            }),
+        };
       }
       case 'childPaths': {
         if (payload.parent !== caller) throw new Error('math_team_native_parent_changed');
-        return { paths: this.archive.workers.filter(worker => worker.native?.parentThreadId === caller)
-          .map(worker => worker.native!.agentPath).sort() };
+        return {
+          paths: this.archive.workers
+            .filter(worker => worker.native?.parentThreadId === caller)
+            .map(worker => worker.native!.agentPath)
+            .sort(),
+        };
       }
       case 'turnFinished': {
         const outcome = object(payload.outcome);
@@ -417,22 +589,27 @@ export class AgentTeamNativeControl {
             await this.queue(caller, parent, object(payload.completionMessage), 'completion');
           }
         }
-        this.save(); return {};
+        this.save();
+        return {};
       }
       case 'admitTurn':
         if (payload.threadId !== caller) throw new Error('math_team_native_turn_identity_changed');
         if (actor !== 'lead') this.lifecycle.admit(this.worker(actor), text(payload.turnId));
         else if (state.rootAgent) state.rootAgent = { ...state.rootAgent, status: 'running' };
         return { admitted: true };
-      case 'releaseTurn': return {};
-      case 'recordUsage': return {}; // Provider request receipts own accounting; no second charge or quota.
+      case 'releaseTurn':
+        return {};
+      case 'recordUsage':
+        return {}; // Provider request receipts own accounting; no second charge or quota.
       case 'configUpdate': {
         leadOnly();
         for (const threadId of this.connections.keys())
           if (this.connection(threadId)) await this.update(threadId, { serviceTier: payload.serviceTier ?? null });
-        this.save(); return {};
+        this.save();
+        return {};
       }
-      default: throw new Error('math_team_native_operation_unknown:' + request.operation);
+      default:
+        throw new Error('math_team_native_operation_unknown:' + request.operation);
     }
   }
 }

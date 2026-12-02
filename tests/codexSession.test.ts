@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createCodexMathSession, mathWorkerPermissionConfig, type MathAgentOptions, type MathAgentSession } from '../src/runtime/codexSession';
+import {
+  createCodexMathSession,
+  mathWorkerPermissionConfig,
+  type MathAgentOptions,
+  type MathAgentSession,
+} from '../src/runtime/codexSession';
 import { deepSeekProfileDigest, prepareDeepSeekProfile } from '../src/runtime/deepseek';
 import { prepareWestlakeProfile, westlakeProfileDigest } from '../src/runtime/westlake';
 import { prepareSub2apiProfile, sub2apiProfileDigest } from '../src/runtime/sub2api';
@@ -17,7 +22,9 @@ describe('Codex app-server adapter without provider calls', () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'math-codex-'));
     const executable = path.join(root, 'fake-codex');
     fs.writeFileSync(path.join(root, 'config.toml'), '[mcp_servers.unrelated]\ncommand = "unrelated"\n');
-    fs.writeFileSync(executable, `#!${process.execPath}
+    fs.writeFileSync(
+      executable,
+      `#!${process.execPath}
 ${nativeFileWatchFixture}
 const fs = require('node:fs');
 const path = require('node:path');
@@ -206,49 +213,81 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     result({ turnId: turn.id });
   }
 });
-`);
+`,
+    );
     fs.chmodSync(executable, 0o700);
-    options = { executable, profile: root, workspace: root, model: 'gpt-6.1-sol', effort: 'xhigh',
-      instructions: 'Prove the mathematical target', onUsage: vi.fn() };
+    options = {
+      executable,
+      profile: root,
+      workspace: root,
+      model: 'gpt-6.1-sol',
+      effort: 'xhigh',
+      instructions: 'Prove the mathematical target',
+      onUsage: vi.fn(),
+    };
     session = undefined;
   });
-  afterEach(async () => { await session?.close(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await session?.close();
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   it('protects the pinned Web provider config across concurrent sessions without native agent control', async () => {
-    const profile = path.join(root, 'web-profile'), workspaces = ['scout-one', 'scout-two'].map(name => path.join(root, name));
+    const profile = path.join(root, 'web-profile'),
+      workspaces = ['scout-one', 'scout-two'].map(name => path.join(root, name));
     for (const directory of [profile, ...workspaces]) fs.mkdirSync(directory);
-    const catalog = path.join(profile, 'models.json'), configFile = path.join(profile, 'config.toml');
+    const catalog = path.join(profile, 'models.json'),
+      configFile = path.join(profile, 'config.toml');
     fs.writeFileSync(catalog, '{"models":[]}');
-    const config = Buffer.from('model_provider = "web_provider"\nmodel_catalog_json = ' + JSON.stringify(catalog) +
-      '\n[model_providers.web_provider]\nbase_url = "https://fixture.invalid/v1"\nwire_api = "responses"\nenv_key = "FIXTURE_API_KEY"\n');
+    const config = Buffer.from(
+      'model_provider = "web_provider"\nmodel_catalog_json = ' +
+        JSON.stringify(catalog) +
+        '\n[model_providers.web_provider]\nbase_url = "https://fixture.invalid/v1"\nwire_api = "responses"\nenv_key = "FIXTURE_API_KEY"\n',
+    );
     fs.writeFileSync(configFile, config);
     const environment = { PATH: process.env.PATH, FIXTURE_API_KEY: 'fixture-only' };
     const identity = bindResearchHarness('codex', options.executable, profile, environment, options.model);
-    const opened = await Promise.allSettled(workspaces.map(workspace => createCodexMathSession({
-      ...options, profile, workspace, environment, instructions: 'mutate-profile',
-    })));
+    const opened = await Promise.allSettled(
+      workspaces.map(workspace =>
+        createCodexMathSession({
+          ...options,
+          profile,
+          workspace,
+          environment,
+          instructions: 'mutate-profile',
+        }),
+      ),
+    );
     try {
-      expect(opened.map(result => result.status === 'rejected' ? result.reason.message : result.status))
-        .toEqual(['fulfilled', 'fulfilled']);
+      expect(opened.map(result => (result.status === 'rejected' ? result.reason.message : result.status))).toEqual([
+        'fulfilled',
+        'fulfilled',
+      ]);
       const runtime = path.join(profile, 'runtime');
       expect(fs.readFileSync(path.join(runtime, 'config.toml'), 'utf8')).toContain('[projects.fixture]');
       expect(fs.readdirSync(runtime).filter(file => file.startsWith('.config-'))).toEqual([]);
-      const launches = fs.readFileSync(path.join(runtime, 'calls.jsonl'), 'utf8').trim().split('\n')
-        .map(line => JSON.parse(line)).filter(call => call.method === 'thread/start');
+      const launches = fs
+        .readFileSync(path.join(runtime, 'calls.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line))
+        .filter(call => call.method === 'thread/start');
       expect(launches).toHaveLength(2);
       for (const { params } of launches) expect(params.config.model_catalog_json).toBe(catalog);
       expect(fs.readFileSync(configFile)).toEqual(config);
       expect(() => assertResearchHarnessCurrent(identity, environment, options.model)).not.toThrow();
     } finally {
-      await Promise.all(opened.flatMap(result => result.status === 'fulfilled' ? [result.value.close()] : []));
+      await Promise.all(opened.flatMap(result => (result.status === 'fulfilled' ? [result.value.close()] : [])));
     }
   });
 
   it('does not expose the host library configuration path to the agent process', async () => {
     vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', '/host/private/library-config.json');
     session = await createCodexMathSession(options);
-    expect(JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'library-host-environment.json'), 'utf8')))
-      .toEqual({ hostConfigPresent: false });
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'library-host-environment.json'), 'utf8'))).toEqual({
+      hostConfigPresent: false,
+    });
   });
 
   it('passes only the selected provider credential after environment projection and excludes it from tools', async () => {
@@ -257,27 +296,47 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     prepareDeepSeekProfile(profile, 'deepseek-v4-pro', 'high');
     vi.stubEnv('DEEPSEEK_API_KEY', 'sk-deepseek-fixture-secret');
     vi.stubEnv('UNRELATED_FIXTURE_SECRET', 'private-unrelated-fixture');
-    session = await createCodexMathSession({ ...options, profile, model: 'deepseek-v4-pro', effort: 'high',
-      environment: { PATH: process.env.PATH } });
+    session = await createCodexMathSession({
+      ...options,
+      profile,
+      model: 'deepseek-v4-pro',
+      effort: 'high',
+      environment: { PATH: process.env.PATH },
+    });
     expect(await session.run('proof', 'deepseek-turn', root, () => {})).toBe('completed');
     expect(JSON.parse(fs.readFileSync(path.join(nativeProfile, 'provider-environment.json'), 'utf8'))).toEqual({
-      deepseekKeyPresent: true, unrelatedSecretPresent: false,
+      deepseekKeyPresent: true,
+      unrelatedSecretPresent: false,
     });
     const traffic = fs.readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8');
     expect(traffic).not.toContain('sk-deepseek-fixture-secret');
-    const settings = traffic.trim().split('\n').map(line => JSON.parse(line)).find(call => call.method === 'thread/start').params;
-    expect(settings).toMatchObject({ model: 'deepseek-v4-pro', config: {
-      model_reasoning_effort: 'high', 'shell_environment_policy.exclude': ['DEEPSEEK_API_KEY'],
-      model_provider: 'deepseek', 'model_providers.deepseek.base_url': 'https://api.deepseek.com',
-    } });
+    const settings = traffic
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+      .find(call => call.method === 'thread/start').params;
+    expect(settings).toMatchObject({
+      model: 'deepseek-v4-pro',
+      config: {
+        model_reasoning_effort: 'high',
+        'shell_environment_policy.exclude': ['DEEPSEEK_API_KEY'],
+        model_provider: 'deepseek',
+        'model_providers.deepseek.base_url': 'https://api.deepseek.com',
+      },
+    });
   });
 
   it('rejects an app-server bound to another provider before any model turn', async () => {
     const profile = path.join(root, 'deepseek');
     prepareDeepSeekProfile(profile, 'deepseek-v4-pro', 'high');
-    await expect(createCodexMathSession({ ...options, profile, instructions: 'wrong-provider',
-      environment: { PATH: process.env.PATH, DEEPSEEK_API_KEY: 'fixture-key' } }))
-      .rejects.toThrow('math_codex_session_binding_mismatch');
+    await expect(
+      createCodexMathSession({
+        ...options,
+        profile,
+        instructions: 'wrong-provider',
+        environment: { PATH: process.env.PATH, DEEPSEEK_API_KEY: 'fixture-key' },
+      }),
+    ).rejects.toThrow('math_codex_session_binding_mismatch');
     expect(fs.readFileSync(path.join(profile, 'runtime', 'calls.jsonl'), 'utf8')).not.toContain('turn/start');
   });
 
@@ -285,21 +344,37 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const profile = path.join(root, 'westlake');
     const nativeProfile = path.join(profile, 'runtime');
     prepareWestlakeProfile(profile, 'deepseek-flash', 'high');
-    session = await createCodexMathSession({ ...options, profile, model: 'deepseek-flash', effort: 'high',
-      environment: { PATH: process.env.PATH, WESTLAKEHPC_API_KEY: 'upstream-westlake-fixture-secret',
-        WESTLAKEHPC_API_KEY_2: 'secondary-westlake-fixture-secret' } });
+    session = await createCodexMathSession({
+      ...options,
+      profile,
+      model: 'deepseek-flash',
+      effort: 'high',
+      environment: {
+        PATH: process.env.PATH,
+        WESTLAKEHPC_API_KEY: 'upstream-westlake-fixture-secret',
+        WESTLAKEHPC_API_KEY_2: 'secondary-westlake-fixture-secret',
+      },
+    });
     expect(JSON.parse(fs.readFileSync(path.join(nativeProfile, 'westlake-environment.json'), 'utf8'))).toEqual({
-      receivedLocalCredential: true, receivedSecondaryCredential: false,
+      receivedLocalCredential: true,
+      receivedSecondaryCredential: false,
     });
     const traffic = fs.readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8');
     expect(traffic).not.toContain('upstream-westlake-fixture-secret');
     expect(traffic).not.toContain('secondary-westlake-fixture-secret');
-    const config = traffic.trim().split('\n').map(line => JSON.parse(line)).find(call => call.method === 'thread/start').params.config;
+    const config = traffic
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+      .find(call => call.method === 'thread/start').params.config;
     const base = config['model_providers.westlake.base_url'];
     expect(base).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
     expect(config['features.multi_agent']).toBe(false);
-    expect(config).toMatchObject({ allow_login_shell: false, 'features.shell_snapshot': false,
-      'shell_environment_policy.experimental_use_profile': false });
+    expect(config).toMatchObject({
+      allow_login_shell: false,
+      'features.shell_snapshot': false,
+      'shell_environment_policy.experimental_use_profile': false,
+    });
     expect(config['shell_environment_policy.exclude']).toContain('WESTLAKEHPC_API_KEY*');
     expect((await fetch(base + '/models')).status).toBe(401);
     await session.close();
@@ -307,57 +382,101 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it.each([
-    { provider: 'deepseek', model: 'deepseek-v4-pro', apiKeyEnvironment: 'DEEPSEEK_API_KEY',
-      prepare: prepareDeepSeekProfile, profileDigest: deepSeekProfileDigest },
-    { provider: 'westlake', model: 'deepseek-flash', apiKeyEnvironment: 'WESTLAKEHPC_API_KEY',
-      prepare: prepareWestlakeProfile, profileDigest: westlakeProfileDigest },
-    { provider: 'sub2api', model: 'deepseek-flash', apiKeyEnvironment: 'SUB2API_WESTLAKE_API_KEY',
-      prepare: prepareSub2apiProfile, profileDigest: sub2apiProfileDigest },
-  ])('isolates $provider trust writes, refreshes frozen settings and preserves state for resume without copying auth', async ({
-    provider, model, apiKeyEnvironment, prepare, profileDigest,
-  }) => {
-    const profile = path.join(root, provider), nativeProfile = path.join(profile, 'runtime');
-    const digest = prepare(profile, model, 'high');
-    fs.writeFileSync(path.join(profile, 'auth.json'), 'fixture-auth-must-not-be-copied');
-    const config = fs.readFileSync(path.join(profile, 'config.toml'), 'utf8');
-    const selected = { ...options, profile, model, effort: 'high',
-      environment: { PATH: process.env.PATH, [apiKeyEnvironment]: 'fixture-only' } };
-    session = await createCodexMathSession({ ...selected, instructions: 'mutate-profile' });
-    expect(await session.run('proof', 'first-turn', root, () => {})).toBe('completed');
-    const threadId = session.threadId;
-    await session.close();
-    expect(profileDigest(profile)).toBe(digest);
-    expect(fs.statSync(path.join(profile, 'config.toml')).mode & 0o777).toBe(0o400);
-    expect(fs.readFileSync(path.join(nativeProfile, 'config.toml'), 'utf8')).toContain('[projects.fixture]');
-    expect(fs.existsSync(path.join(nativeProfile, 'auth.json'))).toBe(false);
-    fs.writeFileSync(path.join(nativeProfile, 'state-marker'), 'retained');
-    const runtimeConfig = path.join(nativeProfile, 'config.toml');
-    fs.writeFileSync(runtimeConfig, fs.readFileSync(runtimeConfig, 'utf8')
-      .replace('model_reasoning_effort = "high"', 'model_reasoning_effort = "low"'));
-    expect(fs.readFileSync(runtimeConfig, 'utf8')).toContain('model_reasoning_effort = "low"');
-    session = await createCodexMathSession({ ...selected, threadId });
-    expect(session.threadId).toBe(threadId);
-    expect(fs.readFileSync(path.join(nativeProfile, 'config.toml'), 'utf8')).toBe(config);
-    expect(fs.readFileSync(path.join(nativeProfile, 'state-marker'), 'utf8')).toBe('retained');
-    expect(fs.readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')).toContain('thread/resume');
-    const resume = fs.readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8').trim().split('\n')
-      .map(line => JSON.parse(line)).find(call => call.method === 'thread/resume');
-    expect(resume.params.config).toMatchObject({ allow_login_shell: false, 'features.shell_snapshot': false,
-      'shell_environment_policy.experimental_use_profile': false });
-    expect(resume.params.developerInstructions).toContain(selected.instructions);
-    expect(resume.params.developerInstructions).toContain('"login": false');
-    expect(await session.run('proof', 'resumed-turn', root, () => {})).toBe('completed');
-    expect(profileDigest(profile)).toBe(digest);
-  });
+    {
+      provider: 'deepseek',
+      model: 'deepseek-v4-pro',
+      apiKeyEnvironment: 'DEEPSEEK_API_KEY',
+      prepare: prepareDeepSeekProfile,
+      profileDigest: deepSeekProfileDigest,
+    },
+    {
+      provider: 'westlake',
+      model: 'deepseek-flash',
+      apiKeyEnvironment: 'WESTLAKEHPC_API_KEY',
+      prepare: prepareWestlakeProfile,
+      profileDigest: westlakeProfileDigest,
+    },
+    {
+      provider: 'sub2api',
+      model: 'deepseek-flash',
+      apiKeyEnvironment: 'SUB2API_WESTLAKE_API_KEY',
+      prepare: prepareSub2apiProfile,
+      profileDigest: sub2apiProfileDigest,
+    },
+  ])(
+    'isolates $provider trust writes, refreshes frozen settings and preserves state for resume without copying auth',
+    async ({ provider, model, apiKeyEnvironment, prepare, profileDigest }) => {
+      const profile = path.join(root, provider),
+        nativeProfile = path.join(profile, 'runtime');
+      const digest = prepare(profile, model, 'high');
+      fs.writeFileSync(path.join(profile, 'auth.json'), 'fixture-auth-must-not-be-copied');
+      const config = fs.readFileSync(path.join(profile, 'config.toml'), 'utf8');
+      const selected = {
+        ...options,
+        profile,
+        model,
+        effort: 'high',
+        environment: { PATH: process.env.PATH, [apiKeyEnvironment]: 'fixture-only' },
+      };
+      session = await createCodexMathSession({ ...selected, instructions: 'mutate-profile' });
+      expect(await session.run('proof', 'first-turn', root, () => {})).toBe('completed');
+      const threadId = session.threadId;
+      await session.close();
+      expect(profileDigest(profile)).toBe(digest);
+      expect(fs.statSync(path.join(profile, 'config.toml')).mode & 0o777).toBe(0o400);
+      expect(fs.readFileSync(path.join(nativeProfile, 'config.toml'), 'utf8')).toContain('[projects.fixture]');
+      expect(fs.existsSync(path.join(nativeProfile, 'auth.json'))).toBe(false);
+      fs.writeFileSync(path.join(nativeProfile, 'state-marker'), 'retained');
+      const runtimeConfig = path.join(nativeProfile, 'config.toml');
+      fs.writeFileSync(
+        runtimeConfig,
+        fs
+          .readFileSync(runtimeConfig, 'utf8')
+          .replace('model_reasoning_effort = "high"', 'model_reasoning_effort = "low"'),
+      );
+      expect(fs.readFileSync(runtimeConfig, 'utf8')).toContain('model_reasoning_effort = "low"');
+      session = await createCodexMathSession({ ...selected, threadId });
+      expect(session.threadId).toBe(threadId);
+      expect(fs.readFileSync(path.join(nativeProfile, 'config.toml'), 'utf8')).toBe(config);
+      expect(fs.readFileSync(path.join(nativeProfile, 'state-marker'), 'utf8')).toBe('retained');
+      expect(fs.readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')).toContain('thread/resume');
+      const resume = fs
+        .readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line))
+        .find(call => call.method === 'thread/resume');
+      expect(resume.params.config).toMatchObject({
+        allow_login_shell: false,
+        'features.shell_snapshot': false,
+        'shell_environment_policy.experimental_use_profile': false,
+      });
+      expect(resume.params.developerInstructions).toContain(selected.instructions);
+      expect(resume.params.developerInstructions).toContain('"login": false');
+      expect(await session.run('proof', 'resumed-turn', root, () => {})).toBe('completed');
+      expect(profileDigest(profile)).toBe(digest);
+    },
+  );
 
   it('closes the Westlake bridge when app-server startup fails', async () => {
     const profile = path.join(root, 'westlake');
     prepareWestlakeProfile(profile, 'deepseek-flash', 'high');
-    await expect(createCodexMathSession({ ...options, profile, model: 'deepseek-flash', effort: 'high',
-      instructions: 'wrong-provider', environment: { PATH: process.env.PATH, WESTLAKEHPC_API_KEY: 'fixture-only' } }))
-      .rejects.toThrow('math_codex_session_binding_mismatch');
+    await expect(
+      createCodexMathSession({
+        ...options,
+        profile,
+        model: 'deepseek-flash',
+        effort: 'high',
+        instructions: 'wrong-provider',
+        environment: { PATH: process.env.PATH, WESTLAKEHPC_API_KEY: 'fixture-only' },
+      }),
+    ).rejects.toThrow('math_codex_session_binding_mismatch');
     const traffic = fs.readFileSync(path.join(profile, 'runtime', 'calls.jsonl'), 'utf8');
-    const config = traffic.trim().split('\n').map(line => JSON.parse(line)).find(call => call.method === 'thread/start').params.config;
+    const config = traffic
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+      .find(call => call.method === 'thread/start').params.config;
     await expect(fetch(config['model_providers.westlake.base_url'] + '/models')).rejects.toThrow();
   });
 
@@ -365,8 +484,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const profile = path.join(root, 'westlake');
     prepareWestlakeProfile(profile, 'deepseek-flash', 'high');
     vi.stubEnv('WESTLAKEHPC_API_KEY', '');
-    await expect(createCodexMathSession({ ...options, profile, environment: { PATH: process.env.PATH } }))
-      .rejects.toThrow('math_model_api_key_missing:WESTLAKEHPC_API_KEY');
+    await expect(
+      createCodexMathSession({ ...options, profile, environment: { PATH: process.env.PATH } }),
+    ).rejects.toThrow('math_model_api_key_missing:WESTLAKEHPC_API_KEY');
     expect(fs.readdirSync(profile).sort()).toEqual(['config.toml', 'models.json']);
   });
 
@@ -374,15 +494,26 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const profile = path.join(root, 'deepseek');
     prepareDeepSeekProfile(profile, 'deepseek-v4-pro', 'high');
     vi.stubEnv('DEEPSEEK_API_KEY', '');
-    await expect(createCodexMathSession({ ...options, profile, environment: { PATH: process.env.PATH } }))
-      .rejects.toThrow('math_model_api_key_missing:DEEPSEEK_API_KEY');
+    await expect(
+      createCodexMathSession({ ...options, profile, environment: { PATH: process.env.PATH } }),
+    ).rejects.toThrow('math_model_api_key_missing:DEEPSEEK_API_KEY');
     expect(fs.readdirSync(profile).sort()).toEqual(['config.toml', 'models.json']);
   });
 
   it('keeps canonical shell filters when excluding a custom provider credential', async () => {
-    fs.writeFileSync(path.join(root, 'config.toml'), 'model_provider = "custom"\n[model_providers.custom]\nenv_key = "FIXTURE_API_KEY"\n[shell_environment_policy.filters]\nPATH = "include"\n');
-    session = await createCodexMathSession({ ...options, environment: { PATH: process.env.PATH, FIXTURE_API_KEY: 'fixture-key' } });
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    fs.writeFileSync(
+      path.join(root, 'config.toml'),
+      'model_provider = "custom"\n[model_providers.custom]\nenv_key = "FIXTURE_API_KEY"\n[shell_environment_policy.filters]\nPATH = "include"\n',
+    );
+    session = await createCodexMathSession({
+      ...options,
+      environment: { PATH: process.env.PATH, FIXTURE_API_KEY: 'fixture-key' },
+    });
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
     const config = calls.find(call => call.method === 'thread/start').params.config;
     expect(config['shell_environment_policy.filters']).toEqual({ PATH: 'include', FIXTURE_API_KEY: 'exclude' });
     expect(config).not.toHaveProperty('shell_environment_policy.exclude');
@@ -395,9 +526,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(started).toHaveBeenCalledWith('message-1');
     expect(options.onUsage).toHaveBeenCalledWith({ totalTokens: 21 }, {});
     expect(session.lastInputTokens).toBe(12345);
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
     expect(calls.find(call => call.method === 'thread/start').params.config).toMatchObject({
-      'features.apps': false, 'features.plugins': false,
+      'features.apps': false,
+      'features.plugins': false,
     });
     const start = calls.find(call => call.method === 'thread/start').params;
     expect(start.config.allow_login_shell).toBe(false);
@@ -423,47 +559,102 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('hides host socket roots unless they hold the workspace', () => {
-    expect(mathWorkerPermissionConfig('/home/user/work', [], [])['permissions.math-worker.filesystem'])
-      .toEqual({ '/': 'read', '/home/user/work': 'write', '/run': 'none', '/tmp': 'none' });
-    expect(mathWorkerPermissionConfig('/tmp/work', [], [])['permissions.math-worker.filesystem'])
-      .toEqual({ '/': 'read', '/tmp/work': 'write', '/run': 'none' });
-    expect(mathWorkerPermissionConfig('/tmpfs/work', [], [])['permissions.math-worker.filesystem'])
-      .toMatchObject({ '/tmp': 'none' });
-    expect(mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'], [])['permissions.math-worker.filesystem'])
-      .toEqual({ '/': 'read', '/work/run/a': 'write', '/run': 'none', '/tmp': 'none', '/opt/app': 'none' });
+    expect(mathWorkerPermissionConfig('/home/user/work', [], [])['permissions.math-worker.filesystem']).toEqual({
+      '/': 'read',
+      '/home/user/work': 'write',
+      '/run': 'none',
+      '/tmp': 'none',
+    });
+    expect(mathWorkerPermissionConfig('/tmp/work', [], [])['permissions.math-worker.filesystem']).toEqual({
+      '/': 'read',
+      '/tmp/work': 'write',
+      '/run': 'none',
+    });
+    expect(mathWorkerPermissionConfig('/tmpfs/work', [], [])['permissions.math-worker.filesystem']).toMatchObject({
+      '/tmp': 'none',
+    });
+    expect(
+      mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'], [])['permissions.math-worker.filesystem'],
+    ).toEqual({ '/': 'read', '/work/run/a': 'write', '/run': 'none', '/tmp': 'none', '/opt/app': 'none' });
+  });
+
+  it('keeps only the outermost hidden roots so nested ones cannot break the sandbox', () => {
+    // A home symlink to a socket under /tmp (such as a Codex app-server control socket) yields a nested private root.
+    expect(
+      mathWorkerPermissionConfig(
+        '/home/user/work',
+        ['/opt/app', '/opt/app/lib'],
+        ['/tmp/codex-daemon/sock', '/run/user/1/bus', '/home/user/.ssh'],
+      )['permissions.math-worker.filesystem'],
+    ).toEqual({
+      '/': 'read',
+      '/home/user/work': 'write',
+      '/run': 'none',
+      '/tmp': 'none',
+      '/opt/app': 'none',
+      '/home/user/.ssh': 'none',
+    });
+    // When the workspace sits under /tmp, /tmp stays open and a private root inside it is still hidden.
+    expect(
+      mathWorkerPermissionConfig('/tmp/work', [], ['/tmp/other/sock'])['permissions.math-worker.filesystem'],
+    ).toEqual({
+      '/': 'read',
+      '/tmp/work': 'write',
+      '/run': 'none',
+      '/tmp/other/sock': 'none',
+    });
   });
 
   it('denies the home outside its PATH and toolchain to worker shells by default', () => {
     const home = fs.realpathSync(fs.mkdtempSync(path.join(root, 'home-')));
-    for (const directory of ['.codex/packages', '.ssh', '.local/bin', 'services']) fs.mkdirSync(path.join(home, directory), { recursive: true });
+    for (const directory of ['.codex/packages', '.ssh', '.local/bin', 'services'])
+      fs.mkdirSync(path.join(home, directory), { recursive: true });
     fs.writeFileSync(path.join(home, '.codex/auth.json'), '{}');
-    vi.stubEnv('HOME', home); vi.stubEnv('PATH', `${path.join(home, '.local/bin')}:${process.env.PATH}`);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('PATH', `${path.join(home, '.local/bin')}:${process.env.PATH}`);
     try {
-      const filesystem = mathWorkerPermissionConfig(path.join(root, 'work'))['permissions.math-worker.filesystem'] as Record<string, string>;
+      const filesystem = mathWorkerPermissionConfig(path.join(root, 'work'))[
+        'permissions.math-worker.filesystem'
+      ] as Record<string, string>;
       // Codex does not reopen a read path below a denied one, so the home is denied entry by entry around PATH.
-      expect(filesystem).toMatchObject({ [path.join(home, '.codex')]: 'none', [path.join(home, '.ssh')]: 'none',
-        [path.join(home, 'services')]: 'none' });
+      expect(filesystem).toMatchObject({
+        [path.join(home, '.codex')]: 'none',
+        [path.join(home, '.ssh')]: 'none',
+        [path.join(home, 'services')]: 'none',
+      });
       expect(filesystem).not.toHaveProperty(home);
       expect(filesystem).not.toHaveProperty(path.join(home, '.local'));
       expect(filesystem).not.toHaveProperty(path.join(home, '.local/bin'));
-    } finally { vi.unstubAllEnvs(); }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('refuses a new thread whose app-server did not adopt the worker profile', async () => {
-    await expect(createCodexMathSession({ ...options, instructions: 'ignore-permissions' }))
-      .rejects.toThrow('math_codex_sandbox_profile_mismatch');
+    await expect(createCodexMathSession({ ...options, instructions: 'ignore-permissions' })).rejects.toThrow(
+      'math_codex_sandbox_profile_mismatch',
+    );
     const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8');
     expect(calls).not.toContain('turn/start');
     // A resumed thread keeps the sandbox it started with, so its response is not evidence either way.
-    session = await createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'ignore-permissions' });
+    session = await createCodexMathSession({
+      ...options,
+      threadId: 'retained-thread',
+      instructions: 'ignore-permissions',
+    });
     expect(session.threadId).toBe('retained-thread');
   });
 
-  it.each(['oversized-frame', 'invalid-frame', 'invalid-result'])('rejects %s before a complete valid RPC frame', async message => {
-    session = await createCodexMathSession(options);
-    await expect(session.run(message, 'frame-test', root, () => {})).rejects.toThrow('math_codex_transport_closed');
-    expect(session.lastError).toBe('math_codex_transport_closed:' + (message === 'oversized-frame' ? 'frame_too_large' : 'invalid_frame'));
-  });
+  it.each(['oversized-frame', 'invalid-frame', 'invalid-result'])(
+    'rejects %s before a complete valid RPC frame',
+    async message => {
+      session = await createCodexMathSession(options);
+      await expect(session.run(message, 'frame-test', root, () => {})).rejects.toThrow('math_codex_transport_closed');
+      expect(session.lastError).toBe(
+        'math_codex_transport_closed:' + (message === 'oversized-frame' ? 'frame_too_large' : 'invalid_frame'),
+      );
+    },
+  );
 
   it('reports bounded activity and split lock markers without exposing content or unrelated threads', async () => {
     const activities: unknown[] = [];
@@ -481,48 +672,85 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   it('passes each item of its own thread to onItem, and a failing observer never stops the turn', async () => {
     const items: [string, unknown][] = [];
-    session = await createCodexMathSession({ ...options, onItem: (phase, item) => { items.push([phase, item]); throw new Error('observer failed'); } });
+    session = await createCodexMathSession({
+      ...options,
+      onItem: (phase, item) => {
+        items.push([phase, item]);
+        throw new Error('observer failed');
+      },
+    });
     expect(await session.run('activity', 'activity-turn', root, () => {})).toBe('completed');
-    expect(items).toEqual([['started', { id: 'tool', type: 'commandExecution', command: 'secret' }],
-      ['completed', { id: 'tool', type: 'commandExecution', aggregatedOutput: 'secret' }]]);
+    expect(items).toEqual([
+      ['started', { id: 'tool', type: 'commandExecution', command: 'secret' }],
+      ['completed', { id: 'tool', type: 'commandExecution', aggregatedOutput: 'secret' }],
+    ]);
   });
 
   it.each(['output:empty', 'output:internal', 'output:foreign', 'output:late-foreign'])(
-    'routes %s through request recovery without reusing output from an earlier turn', async message => {
+    'routes %s through request recovery without reusing output from an earlier turn',
+    async message => {
       const proof = path.join(root, 'Submission.lean');
       fs.writeFileSync(proof, 'example : True := by sorry');
       session = await createCodexMathSession(options);
       expect(await session.run('proof', 'previous-turn', root, () => {})).toBe('completed');
       expect(await session.run(message, 'empty-turn', root, () => {})).toBe('failed');
-      expect(session.lastError).toBe('upstream request failed: completed turn had no assistant output or tool operation');
+      expect(session.lastError).toBe(
+        'upstream request failed: completed turn had no assistant output or tool operation',
+      );
       expect(session.lastFailureDiagnostic).toEqual({ code: 'other', reason: 'upstream_request_failed' });
       expect(fs.readFileSync(proof, 'utf8')).toBe('example : True := by sorry');
       expect(await session.run('proof', 'recovered-turn', root, () => {})).toBe('completed');
       expect(session.lastError).toBeUndefined();
       expect(session.lastFailureDiagnostic).toBeUndefined();
-    });
+    },
+  );
 
-  it.each(['output:agent-item', 'output:agent-delta', 'output:late-agent', 'output:command-delta',
-    'output:tool', 'output:file', 'output:completion-items'])(
-    'accepts %s even when the provider reports zero output tokens and there is no final message', async message => {
-      vi.stubEnv('THEOREM_OS_FIXTURE_ZERO_USAGE', '1');
-      session = await createCodexMathSession(options);
-      expect(await session.run(message, 'output-turn', root, () => {})).toBe('completed');
-      expect(options.onUsage).toHaveBeenCalledWith({ totalTokens: 0, outputTokens: 0 }, {});
-      expect(session.lastError).toBeUndefined();
-      expect(session.lastFailureDiagnostic).toBeUndefined();
-      if (['output:tool', 'output:file', 'output:completion-items'].includes(message))
-        expect(fs.readFileSync(path.join(root, message.slice(7) + '-proof.lean'), 'utf8'))
-          .toBe('example : True := by trivial');
-    });
+  it.each([
+    'output:agent-item',
+    'output:agent-delta',
+    'output:late-agent',
+    'output:command-delta',
+    'output:tool',
+    'output:file',
+    'output:completion-items',
+  ])('accepts %s even when the provider reports zero output tokens and there is no final message', async message => {
+    vi.stubEnv('THEOREM_OS_FIXTURE_ZERO_USAGE', '1');
+    session = await createCodexMathSession(options);
+    expect(await session.run(message, 'output-turn', root, () => {})).toBe('completed');
+    expect(options.onUsage).toHaveBeenCalledWith({ totalTokens: 0, outputTokens: 0 }, {});
+    expect(session.lastError).toBeUndefined();
+    expect(session.lastFailureDiagnostic).toBeUndefined();
+    if (['output:tool', 'output:file', 'output:completion-items'].includes(message))
+      expect(fs.readFileSync(path.join(root, message.slice(7) + '-proof.lean'), 'utf8')).toBe(
+        'example : True := by trivial',
+      );
+  });
 
-  const streamEvent = (turnId: string, method: string, extra: Record<string, unknown> = {}, threadId = 'thread-fixture') =>
-    ({ method, params: { threadId, turnId, ...extra, ...(method === 'turn/completed'
-      ? { turn: { ...(extra.turn as Record<string, unknown>),
-        items: [{ id: 'final', type: 'agentMessage', text: 'Completed fixture turn.' }] } } : {}) } });
+  const streamEvent = (
+    turnId: string,
+    method: string,
+    extra: Record<string, unknown> = {},
+    threadId = 'thread-fixture',
+  ) => ({
+    method,
+    params: {
+      threadId,
+      turnId,
+      ...extra,
+      ...(method === 'turn/completed'
+        ? {
+            turn: {
+              ...(extra.turn as Record<string, unknown>),
+              items: [{ id: 'final', type: 'agentMessage', text: 'Completed fixture turn.' }],
+            },
+          }
+        : {}),
+    },
+  });
   const streamEvents = async (events: { method: string; params: unknown }[]) => {
-    try { await session!.notify!('fixture-events:' + JSON.stringify(events), { waitForRequest: false }); }
-    catch (error) {
+    try {
+      await session!.notify!('fixture-events:' + JSON.stringify(events), { waitForRequest: false });
+    } catch (error) {
       // Settlement may precede this fixture control request's acknowledgement.
       if (!events.some(event => event.method === 'turn/completed')) throw error;
       expect((error as Error).message).toBe('math_codex_notification_turn_settled');
@@ -530,13 +758,17 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   };
   const startStream = async (turnId: string, message = 'public-stream') => {
     let started!: () => void;
-    const ready = new Promise<void>(resolve => { started = resolve; });
+    const ready = new Promise<void>(resolve => {
+      started = resolve;
+    });
     const done = session!.run(message, turnId, root, started);
-    await ready; return { done };
+    await ready;
+    return { done };
   };
 
   it.each(['public-stream-early', 'public-stream-early-settled'])(
-    'binds %s scheduling activity before acknowledgement to the confirmed turn', async message => {
+    'binds %s scheduling activity before acknowledgement to the confirmed turn',
+    async message => {
       const activities: unknown[] = [];
       session = await createCodexMathSession({ ...options, onActivity: activity => activities.push(activity) });
       const { done } = await startStream('early-activity-turn', message);
@@ -544,26 +776,47 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (message === 'public-stream-early') await session.interrupt();
       expect(await done).toBe(message === 'public-stream-early' ? 'interrupted' : 'completed');
       expect(activities).toEqual([{ event: 'item_started', itemType: 'reasoning' }]);
-    });
+    },
+  );
 
   it('ignores stale and settled scheduling events while retaining their audit items', async () => {
-    const activities: unknown[] = [], items: unknown[] = [];
-    session = await createCodexMathSession({ ...options, onActivity: activity => activities.push(activity),
-      onItem: (_phase, item) => items.push(item) });
+    const activities: unknown[] = [],
+      items: unknown[] = [];
+    session = await createCodexMathSession({
+      ...options,
+      onActivity: activity => activities.push(activity),
+      onItem: (_phase, item) => items.push(item),
+    });
     const { done } = await startStream('active-activity-turn');
     await streamEvents([
       streamEvent('old-turn', 'item/started', { item: { id: 'old-compaction', type: 'contextCompaction' } }),
       streamEvent('old-turn', 'item/started', { item: { id: 'old-tool', type: 'commandExecution' } }),
-      streamEvent('old-turn', 'item/commandExecution/outputDelta', { itemId: 'shared-tool', delta: '{"event":"lean_lock_' }),
-      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', { itemId: 'shared-tool', delta: 'waiting"}' }),
-      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', { itemId: 'shared-tool', delta: '{"event":"lean_lock_' }),
+      streamEvent('old-turn', 'item/commandExecution/outputDelta', {
+        itemId: 'shared-tool',
+        delta: '{"event":"lean_lock_',
+      }),
+      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', {
+        itemId: 'shared-tool',
+        delta: 'waiting"}',
+      }),
+      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', {
+        itemId: 'shared-tool',
+        delta: '{"event":"lean_lock_',
+      }),
       streamEvent('old-turn', 'item/completed', { item: { id: 'shared-tool', type: 'commandExecution' } }),
-      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', { itemId: 'shared-tool', delta: 'acquired"}' }),
+      streamEvent('active-activity-turn', 'item/commandExecution/outputDelta', {
+        itemId: 'shared-tool',
+        delta: 'acquired"}',
+      }),
       streamEvent('old-turn', 'item/reasoning/textDelta', { delta: 'old reasoning' }),
       streamEvent('active-activity-turn', 'item/started', { item: { id: 'current-tool', type: 'commandExecution' } }),
       streamEvent('active-activity-turn', 'item/completed', { item: { id: 'current-tool', type: 'commandExecution' } }),
-      streamEvent('active-activity-turn', 'turn/completed', { turn: { id: 'active-activity-turn', status: 'completed' } }),
-      streamEvent('active-activity-turn', 'item/completed', { item: { id: 'late-compaction', type: 'contextCompaction' } }),
+      streamEvent('active-activity-turn', 'turn/completed', {
+        turn: { id: 'active-activity-turn', status: 'completed' },
+      }),
+      streamEvent('active-activity-turn', 'item/completed', {
+        item: { id: 'late-compaction', type: 'contextCompaction' },
+      }),
     ]);
     expect(await done).toBe('completed');
     await expect.poll(() => items).toContainEqual({ id: 'late-compaction', type: 'contextCompaction' });
@@ -580,14 +833,19 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const activities: unknown[] = [];
     session = await createCodexMathSession({ ...options, onActivity: activity => activities.push(activity) });
     const { done } = await startStream('stopping-activity-turn');
-    await session.interrupt(); expect(await done).toBe('interrupted');
+    await session.interrupt();
+    expect(await done).toBe('interrupted');
     expect(activities).toEqual([]);
   });
 
   it('streams only public summary sections and commentary, retaining ordinary authoritative item callbacks', async () => {
-    const updates: unknown[] = [], items: unknown[] = [];
-    session = await createCodexMathSession({ ...options, onItemUpdate: (item, context) => updates.push({ item, context }),
-      onItem: (phase, item) => items.push({ phase, item }) });
+    const updates: unknown[] = [],
+      items: unknown[] = [];
+    session = await createCodexMathSession({
+      ...options,
+      onItemUpdate: (item, context) => updates.push({ item, context }),
+      onItem: (phase, item) => items.push({ phase, item }),
+    });
     const { done } = await startStream('public-turn');
     const event = (method: string, extra: Record<string, unknown>) => streamEvent('public-turn', method, extra);
     await streamEvents([
@@ -599,17 +857,35 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       event('item/reasoning/summaryPartAdded', { itemId: 'r', summaryIndex: 1 }),
       event('item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 1, delta: ' section' }),
       event('item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: -1, delta: 'invalid index' }),
-      streamEvent('public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'wrong thread' }, 'other-thread'),
-      streamEvent('other-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'wrong turn' }),
+      streamEvent(
+        'public-turn',
+        'item/reasoning/summaryTextDelta',
+        { itemId: 'r', summaryIndex: 0, delta: 'wrong thread' },
+        'other-thread',
+      ),
+      streamEvent('other-turn', 'item/reasoning/summaryTextDelta', {
+        itemId: 'r',
+        summaryIndex: 0,
+        delta: 'wrong turn',
+      }),
       event('item/started', { item: { id: 'm', type: 'agentMessage', phase: 'commentary', text: 'Checking ' } }),
       event('item/agentMessage/delta', { itemId: 'm', delta: 'the statement.' }),
       event('item/started', { item: { id: 'final', type: 'agentMessage', phase: 'final', text: '' } }),
       event('item/agentMessage/delta', { itemId: 'final', delta: 'final output is not a progress summary' }),
       event('item/started', { item: { id: 'unknown', type: 'agentMessage', text: '' } }),
       event('item/agentMessage/delta', { itemId: 'unknown', phase: 'commentary', delta: 'unknown phase' }),
-      event('item/completed', { item: { id: 'r', type: 'reasoning', summary: ['Authoritative final summary'], content: ['private final content'] } }),
+      event('item/completed', {
+        item: {
+          id: 'r',
+          type: 'reasoning',
+          summary: ['Authoritative final summary'],
+          content: ['private final content'],
+        },
+      }),
       event('item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'late item delta' }),
-      event('item/completed', { item: { id: 'm', type: 'agentMessage', phase: 'commentary', text: 'Authoritative explanation.' } }),
+      event('item/completed', {
+        item: { id: 'm', type: 'agentMessage', phase: 'commentary', text: 'Authoritative explanation.' },
+      }),
       event('item/agentMessage/delta', { itemId: 'm', delta: 'late commentary' }),
       event('turn/completed', { turn: { id: 'public-turn', status: 'completed' } }),
       event('item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'late turn delta' }),
@@ -617,12 +893,29 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(await done).toBe('completed');
     expect(updates).toEqual([
       { item: { id: 'r', type: 'reasoning', summary: ['First section'] }, context: { turnId: 'public-turn' } },
-      { item: { id: 'r', type: 'reasoning', summary: ['First section', 'Second'] }, context: { turnId: 'public-turn' } },
-      { item: { id: 'r', type: 'reasoning', summary: ['First section', 'Second section'] }, context: { turnId: 'public-turn' } },
-      { item: { id: 'm', type: 'agentMessage', phase: 'commentary', text: 'Checking the statement.' }, context: { turnId: 'public-turn' } },
+      {
+        item: { id: 'r', type: 'reasoning', summary: ['First section', 'Second'] },
+        context: { turnId: 'public-turn' },
+      },
+      {
+        item: { id: 'r', type: 'reasoning', summary: ['First section', 'Second section'] },
+        context: { turnId: 'public-turn' },
+      },
+      {
+        item: { id: 'm', type: 'agentMessage', phase: 'commentary', text: 'Checking the statement.' },
+        context: { turnId: 'public-turn' },
+      },
     ]);
     expect(JSON.stringify(updates)).not.toMatch(/private|wrong|late|invalid|unknown|final output/);
-    expect(items).toContainEqual({ phase: 'completed', item: { id: 'r', type: 'reasoning', summary: ['Authoritative final summary'], content: ['private final content'] } });
+    expect(items).toContainEqual({
+      phase: 'completed',
+      item: {
+        id: 'r',
+        type: 'reasoning',
+        summary: ['Authoritative final summary'],
+        content: ['private final content'],
+      },
+    });
   });
 
   it('binds early public updates to the returned turn and rejects a previous turn after cancellation', async () => {
@@ -632,16 +925,29 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(updates).toEqual([{ id: 'early', type: 'reasoning', summary: ['Early public summary'] }]);
     await streamEvents([
       streamEvent('first-public-turn', 'item/started', { item: { id: 'r', type: 'reasoning', summary: [] } }),
-      streamEvent('first-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Before cancellation' }),
+      streamEvent('first-public-turn', 'item/reasoning/summaryTextDelta', {
+        itemId: 'r',
+        summaryIndex: 0,
+        delta: 'Before cancellation',
+      }),
     ]);
-    await session.interrupt(); expect(await first.done).toBe('interrupted');
+    await session.interrupt();
+    expect(await first.done).toBe('interrupted');
     const cancelled = [...updates];
     const second = await startStream('second-public-turn');
     await streamEvents([
       streamEvent('first-public-turn', 'item/started', { item: { id: 'r', type: 'reasoning', summary: [] } }),
-      streamEvent('first-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Old turn' }),
+      streamEvent('first-public-turn', 'item/reasoning/summaryTextDelta', {
+        itemId: 'r',
+        summaryIndex: 0,
+        delta: 'Old turn',
+      }),
       streamEvent('second-public-turn', 'item/started', { item: { id: 'r', type: 'reasoning', summary: [] } }),
-      streamEvent('second-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Current turn' }),
+      streamEvent('second-public-turn', 'item/reasoning/summaryTextDelta', {
+        itemId: 'r',
+        summaryIndex: 0,
+        delta: 'Current turn',
+      }),
       streamEvent('second-public-turn', 'turn/completed', { turn: { id: 'second-public-turn', status: 'completed' } }),
     ]);
     expect(await second.done).toBe('completed');
@@ -651,33 +957,63 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   it('keeps public observation optional and isolates throwing update observers', async () => {
     for (const observe of [false, true]) {
-      const onItemUpdate = observe ? vi.fn(() => { throw new Error('observer failed'); }) : undefined;
+      const onItemUpdate = observe
+        ? vi.fn(() => {
+            throw new Error('observer failed');
+          })
+        : undefined;
       session = await createCodexMathSession({ ...options, onItemUpdate });
       const { done } = await startStream('optional-public-turn');
       await streamEvents([
         streamEvent('optional-public-turn', 'item/started', { item: { id: 'r', type: 'reasoning', summary: [] } }),
-        streamEvent('optional-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Public summary' }),
-        streamEvent('optional-public-turn', 'turn/completed', { turn: { id: 'optional-public-turn', status: 'completed' } }),
+        streamEvent('optional-public-turn', 'item/reasoning/summaryTextDelta', {
+          itemId: 'r',
+          summaryIndex: 0,
+          delta: 'Public summary',
+        }),
+        streamEvent('optional-public-turn', 'turn/completed', {
+          turn: { id: 'optional-public-turn', status: 'completed' },
+        }),
       ]);
       expect(await done).toBe('completed');
       if (onItemUpdate) expect(onItemUpdate).toHaveBeenCalledOnce();
-      await session.close(); session = undefined;
+      await session.close();
+      session = undefined;
     }
   });
 
   it('closes public observation and refuses further delivery when its abort signal is cancelled', async () => {
-    const controller = new AbortController(), updates: unknown[] = [];
-    session = await createCodexMathSession({ ...options, signal: controller.signal, onItemUpdate: item => updates.push(item) });
+    const controller = new AbortController(),
+      updates: unknown[] = [];
+    session = await createCodexMathSession({
+      ...options,
+      signal: controller.signal,
+      onItemUpdate: item => updates.push(item),
+    });
     const { done } = await startStream('aborted-public-turn');
     await streamEvents([
       streamEvent('aborted-public-turn', 'item/started', { item: { id: 'r', type: 'reasoning', summary: [] } }),
-      streamEvent('aborted-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'Before abort' }),
+      streamEvent('aborted-public-turn', 'item/reasoning/summaryTextDelta', {
+        itemId: 'r',
+        summaryIndex: 0,
+        delta: 'Before abort',
+      }),
     ]);
     const rejected = expect(done).rejects.toMatchObject({ name: 'AbortError' });
     controller.abort();
-    await expect(session.notify!('fixture-events:' + JSON.stringify([
-      streamEvent('aborted-public-turn', 'item/reasoning/summaryTextDelta', { itemId: 'r', summaryIndex: 0, delta: 'After abort' }),
-    ]), { waitForRequest: false })).rejects.toThrow('math_codex_notification_turn_settled');
+    await expect(
+      session.notify!(
+        'fixture-events:' +
+          JSON.stringify([
+            streamEvent('aborted-public-turn', 'item/reasoning/summaryTextDelta', {
+              itemId: 'r',
+              summaryIndex: 0,
+              delta: 'After abort',
+            }),
+          ]),
+        { waitForRequest: false },
+      ),
+    ).rejects.toThrow('math_codex_notification_turn_settled');
     await rejected;
     await session.close();
     expect(updates).toEqual([{ id: 'r', type: 'reasoning', summary: ['Before abort'] }]);
@@ -691,29 +1027,50 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('rejects an invalid proof environment before launching the app-server', async () => {
-    await expect(createCodexMathSession({ ...options, proofProjectRoot: root,
-      environment: { DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT: '{}' } })).rejects.toThrow();
+    await expect(
+      createCodexMathSession({
+        ...options,
+        proofProjectRoot: root,
+        environment: { DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT: '{}' },
+      }),
+    ).rejects.toThrow();
     expect(fs.existsSync(path.join(root, 'runtime', 'calls.jsonl'))).toBe(false);
   });
 
   it('isolates mathematical temporary files by worktree and overrides inherited shell settings', async () => {
-    fs.appendFileSync(path.join(root, 'config.toml'), '\n[shell_environment_policy.set]\nTMPDIR = "/external-profile-tmp"\nLANG = "C.UTF-8"\n');
+    fs.appendFileSync(
+      path.join(root, 'config.toml'),
+      '\n[shell_environment_policy.set]\nTMPDIR = "/external-profile-tmp"\nLANG = "C.UTF-8"\n',
+    );
     for (const name of ['worker-one', 'worker-two']) {
-      const workspace = path.join(root, name), project = path.join(workspace, 'generated', 'proof');
+      const workspace = path.join(root, name),
+        project = path.join(workspace, 'generated', 'proof');
       fs.mkdirSync(project, { recursive: true });
-      session = await createCodexMathSession({ ...options, workspace, proofProjectRoot: project,
-        environment: { PATH: process.env.PATH, TMPDIR: '/external-inherited-tmp' } });
+      session = await createCodexMathSession({
+        ...options,
+        workspace,
+        proofProjectRoot: project,
+        environment: { PATH: process.env.PATH, TMPDIR: '/external-inherited-tmp' },
+      });
       expect(await session.run('temporary-file', name, workspace, () => {})).toBe('completed');
       const temporaryDirectory = path.join(workspace, '.scratch', 'tmp');
       expect(fs.readFileSync(path.join(temporaryDirectory, `${name}.txt`), 'utf8')).toBe('temporary fixture');
       expect(fs.existsSync(path.join(project, '.scratch'))).toBe(false);
-      expect(JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'temporary-environment.json'), 'utf8')))
-        .toEqual({ inherited: temporaryDirectory, shell: temporaryDirectory });
-      const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-      expect(calls.filter(call => call.method === 'thread/start').at(-1).params.config['shell_environment_policy.set'])
-        .toEqual({ TMPDIR: temporaryDirectory, LANG: 'C.UTF-8' });
-      expect(calls.filter(call => call.method === 'thread/start').at(-1).params.config['permissions.math-worker.filesystem'])
-        .toMatchObject({ [workspace]: 'write' });
+      expect(JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'temporary-environment.json'), 'utf8'))).toEqual({
+        inherited: temporaryDirectory,
+        shell: temporaryDirectory,
+      });
+      const calls = fs
+        .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      expect(
+        calls.filter(call => call.method === 'thread/start').at(-1).params.config['shell_environment_policy.set'],
+      ).toEqual({ TMPDIR: temporaryDirectory, LANG: 'C.UTF-8' });
+      expect(
+        calls.filter(call => call.method === 'thread/start').at(-1).params.config['permissions.math-worker.filesystem'],
+      ).toMatchObject({ [workspace]: 'write' });
       expect(calls.filter(call => call.method === 'turn/start').at(-1).params).not.toHaveProperty('sandboxPolicy');
       await session.close();
       session = undefined;
@@ -723,8 +1080,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('recreates the temporary directory before a later turn after host scratch cleanup', async () => {
-    session = await createCodexMathSession({ ...options, proofProjectRoot: root,
-      environment: { PATH: process.env.PATH, TMPDIR: '/external-inherited-tmp' } });
+    session = await createCodexMathSession({
+      ...options,
+      proofProjectRoot: root,
+      environment: { PATH: process.env.PATH, TMPDIR: '/external-inherited-tmp' },
+    });
     expect(await session.run('temporary-file', 'before-cleanup', root, () => {})).toBe('completed');
     fs.rmSync(path.join(root, '.scratch'), { recursive: true });
     expect(await session.run('temporary-file', 'after-cleanup', root, () => {})).toBe('completed');
@@ -732,39 +1092,64 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it.each(['.scratch', '.scratch/tmp'])('rejects a %s symlink before host directory creation', async relative => {
-    const workspace = path.join(root, 'worker'), outside = path.join(root, 'outside');
-    fs.mkdirSync(workspace); fs.mkdirSync(outside);
+    const workspace = path.join(root, 'worker'),
+      outside = path.join(root, 'outside');
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(outside);
     const link = path.join(workspace, relative);
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(outside, link);
-    await expect(createCodexMathSession({ ...options, workspace, proofProjectRoot: workspace,
-      environment: { PATH: process.env.PATH } })).rejects.toThrow('math_path_invalid');
+    await expect(
+      createCodexMathSession({
+        ...options,
+        workspace,
+        proofProjectRoot: workspace,
+        environment: { PATH: process.env.PATH },
+      }),
+    ).rejects.toThrow('math_path_invalid');
     expect(fs.readdirSync(outside)).toEqual([]);
     expect(fs.existsSync(path.join(root, 'runtime', 'calls.jsonl'))).toBe(false);
   });
 
   it('rejects a scratch symlink inserted between turns before dispatching another turn', async () => {
-    const workspace = path.join(root, 'worker'), outside = path.join(root, 'outside');
-    fs.mkdirSync(workspace); fs.mkdirSync(outside);
-    session = await createCodexMathSession({ ...options, workspace, proofProjectRoot: workspace,
-      environment: { PATH: process.env.PATH } });
+    const workspace = path.join(root, 'worker'),
+      outside = path.join(root, 'outside');
+    fs.mkdirSync(workspace);
+    fs.mkdirSync(outside);
+    session = await createCodexMathSession({
+      ...options,
+      workspace,
+      proofProjectRoot: workspace,
+      environment: { PATH: process.env.PATH },
+    });
     expect(await session.run('temporary-file', 'first', workspace, () => {})).toBe('completed');
     fs.rmSync(path.join(workspace, '.scratch'), { recursive: true });
     fs.symlinkSync(outside, path.join(workspace, '.scratch'));
     await expect(session.run('temporary-file', 'unsafe', workspace, () => {})).rejects.toThrow('math_path_invalid');
     expect(fs.readdirSync(outside)).toEqual([]);
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
     expect(calls.filter(call => call.method === 'turn/start')).toHaveLength(1);
   });
 
   it('preserves generic session temporary directory behavior without a proof project', async () => {
-    const inherited = path.join(root, 'generic-tmp'); fs.mkdirSync(inherited);
+    const inherited = path.join(root, 'generic-tmp');
+    fs.mkdirSync(inherited);
     session = await createCodexMathSession({ ...options, environment: { PATH: process.env.PATH, TMPDIR: inherited } });
     expect(await session.run('temporary-file', 'generic', root, () => {})).toBe('completed');
     expect(fs.readFileSync(path.join(inherited, 'generic.txt'), 'utf8')).toBe('temporary fixture');
     expect(fs.existsSync(path.join(root, '.scratch'))).toBe(false);
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    expect(calls.find(call => call.method === 'thread/start').params.config).not.toHaveProperty('shell_environment_policy.set');
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(calls.find(call => call.method === 'thread/start').params.config).not.toHaveProperty(
+      'shell_environment_policy.set',
+    );
   });
 
   it('bounds unrelated early completion messages and retains the current completion', async () => {
@@ -777,7 +1162,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     session = await createCodexMathSession({ ...options, threadId: 'retained-thread' });
     expect(session.threadId).toBe('retained-thread');
     let started = false;
-    const done = session.run('wait', 'message-2', root, () => { started = true; });
+    const done = session.run('wait', 'message-2', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     await expect(session.run('second', 'message-3', root, () => {})).rejects.toThrow('math_codex_turn_already_running');
     await session.interrupt();
@@ -785,22 +1172,31 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('receives historical usage when resuming with native thread accounting', async () => {
-    session = await createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'restore-usage',
-      requestGate: () => ({ allowed: true, settle: () => {} }) });
+    session = await createCodexMathSession({
+      ...options,
+      threadId: 'retained-thread',
+      instructions: 'restore-usage',
+      requestGate: () => ({ allowed: true, settle: () => {} }),
+    });
     expect(session.usageSource).toBe('native-thread-totals');
-    await vi.waitFor(() => expect(options.onUsage).toHaveBeenCalledWith({ totalTokens: 123 }, { turnId: 'saved-turn' }));
+    await vi.waitFor(() =>
+      expect(options.onUsage).toHaveBeenCalledWith({ totalTokens: 123 }, { turnId: 'saved-turn' }),
+    );
   });
 
   it('requires turn settlement before confirming writer shutdown and retains the resumable thread', async () => {
     session = await createCodexMathSession({ ...options, threadId: 'freeze-thread' });
     let started = false;
-    const done = session.run('wait', 'ready-turn', root, () => { started = true; });
+    const done = session.run('wait', 'ready-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     expect(await session.stopForFreeze!()).toEqual({ status: 'unconfirmed', reason: 'turn-not-settled' });
     await session.interrupt();
     expect(await done).toBe('interrupted');
-    expect(await session.stopForFreeze!()).toEqual(process.platform === 'win32'
-      ? { status: 'unconfirmed', reason: 'unsupported-platform' } : { status: 'stopped' });
+    expect(await session.stopForFreeze!()).toEqual(
+      process.platform === 'win32' ? { status: 'unconfirmed', reason: 'unsupported-platform' } : { status: 'stopped' },
+    );
     expect(session.threadId).toBe('freeze-thread');
     session = await createCodexMathSession({ ...options, threadId: session.threadId });
     expect(await session.run('proof', 'continued-after-freeze', root, () => {})).toBe('completed');
@@ -810,26 +1206,41 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     session = await createCodexMathSession(options);
     await session.notify!('idle');
     let started = false;
-    const done = session.run('wait', 'active-turn', root, () => { started = true; });
+    const done = session.run('wait', 'active-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     await session.notify!('A checked dependency is available');
     await session.interrupt();
     expect(await done).toBe('interrupted');
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
-    expect(calls.filter(call => call.method === 'turn/steer').map(call => call.params)).toEqual([{
-      threadId: 'thread-fixture', expectedTurnId: 'active-turn',
-      input: [{ type: 'text', text: 'A checked dependency is available', text_elements: [] }],
-    }]);
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(calls.filter(call => call.method === 'turn/steer').map(call => call.params)).toEqual([
+      {
+        threadId: 'thread-fixture',
+        expectedTurnId: 'active-turn',
+        input: [{ type: 'text', text: 'A checked dependency is available', text_elements: [] }],
+      },
+    ]);
   });
 
-  it.each(['rate-limit', 'late-rate-limit', 'stream-disconnected'])('retains the failure reason and clears it on the next turn (%s)', async message => {
-    session = await createCodexMathSession(options);
-    expect(await session.run(message, 'failed-turn', root, () => {})).toBe('failed');
-    expect(session.lastError).toBe(message === 'stream-disconnected'
-      ? 'stream disconnected before completion: error sending request' : 'Concurrency limit exceeded for account');
-    expect(await session.run('proof', 'next-turn', root, () => {})).toBe('completed');
-    expect(session.lastError).toBeUndefined();
-  });
+  it.each(['rate-limit', 'late-rate-limit', 'stream-disconnected'])(
+    'retains the failure reason and clears it on the next turn (%s)',
+    async message => {
+      session = await createCodexMathSession(options);
+      expect(await session.run(message, 'failed-turn', root, () => {})).toBe('failed');
+      expect(session.lastError).toBe(
+        message === 'stream-disconnected'
+          ? 'stream disconnected before completion: error sending request'
+          : 'Concurrency limit exceeded for account',
+      );
+      expect(await session.run('proof', 'next-turn', root, () => {})).toBe('completed');
+      expect(session.lastError).toBeUndefined();
+    },
+  );
 
   it.each([
     ['structured-unauthorized', { code: 'unauthorized' }],
@@ -854,67 +1265,142 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it.each([
-    ['gateway concurrency wrapper', {
-      message: 'stream disconnected before completion: Concurrency limit exceeded for account, please retry later',
-      codexErrorInfo: 'other',
-    }, { code: 'other', reason: 'account_concurrency_limit' }],
-    ['gateway account slot timeout', {
-      message: 'timeout waiting for account concurrency slot', codexErrorInfo: { other: {} },
-    }, { code: 'other', reason: 'account_concurrency_limit' }],
-    ['unstructured account concurrency error', {
-      message: 'Concurrency limit exceeded for account',
-    }, { code: 'rateLimitExceeded', reason: 'account_concurrency_limit' }],
-    ['gateway upstream wrapper without hidden cause', {
-      message: 'stream disconnected before completion: Upstream request failed', codexErrorInfo: 'other',
-    }, { code: 'other', reason: 'upstream_request_failed' }],
-    ['unstructured stream disconnect', {
-      message: 'stream disconnected before completion: error sending request',
-    }, { code: 'responseStreamDisconnected', reason: 'upstream_request_failed' }],
-    ['explicit gateway tool JSON rejection', {
-      message: 'stream disconnected before completion: invalid tool call arguments from upstream: tool call "fixture" (exec_command) arguments are invalid JSON',
-      codexErrorInfo: 'other',
-    }, { code: 'other', reason: 'invalid_tool_call_arguments' }],
-    ['tool argument JSON parse failure', {
-      message: 'error parsing tool arguments: private tool arguments', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 502 } },
-    }, { code: 'responseStreamDisconnected', httpStatusCode: 502, reason: 'invalid_tool_call_arguments' }],
-    ['authoritative native authentication error', {
-      message: 'stream disconnected before completion: Upstream request failed', codexErrorInfo: 'unauthorized',
-    }, { code: 'unauthorized' }],
-    ['authoritative HTTP authentication error', {
-      message: 'stream disconnected before completion: Concurrency limit exceeded for account',
-      codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } },
-    }, { code: 'responseStreamDisconnected', httpStatusCode: 401 }],
-    ['authoritative HTTP client error', {
-      message: 'stream disconnected before completion: Upstream request failed',
-      codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 400 } },
-    }, { code: 'httpConnectionFailed', httpStatusCode: 400 }],
-    ['authoritative context limit', {
-      message: 'stream disconnected before completion: Upstream request failed', codexErrorInfo: 'contextWindowExceeded',
-    }, { code: 'contextWindowExceeded' }],
-    ['authoritative native bad request', {
-      message: 'invalid tool call arguments from upstream', codexErrorInfo: 'badRequest',
-    }, { code: 'badRequest' }],
-    ['unrelated invalid output JSON', {
-      message: 'OUTPUT.json is invalid JSON', codexErrorInfo: 'other',
-    }, { code: 'other' }],
-  ] as const)('classifies %s without copying provider data or overriding permanent failures', async (_name, error, expected) => {
-    session = await createCodexMathSession({ ...options, environment: { ...process.env,
-      THEOREM_OS_FIXTURE_PUBLIC_FAILURE_ERROR: JSON.stringify({ ...error,
-        additionalDetails: 'private response with fixture-secret', body: 'fixture-secret',
-      }),
-    } });
-    expect(await session.run('public-failure', 'failed-turn', root, () => {})).toBe('failed');
-    expect(session.lastFailureDiagnostic).toEqual(expected);
-    expect(JSON.stringify(session.lastFailureDiagnostic)).not.toMatch(/private|fixture|message|body|additionalDetails|exec_command/);
-    expect(await session.run('proof', 'next-turn', root, () => {})).toBe('completed');
-    expect(session.lastFailureDiagnostic).toBeUndefined();
-  });
+    [
+      'gateway concurrency wrapper',
+      {
+        message: 'stream disconnected before completion: Concurrency limit exceeded for account, please retry later',
+        codexErrorInfo: 'other',
+      },
+      { code: 'other', reason: 'account_concurrency_limit' },
+    ],
+    [
+      'gateway account slot timeout',
+      {
+        message: 'timeout waiting for account concurrency slot',
+        codexErrorInfo: { other: {} },
+      },
+      { code: 'other', reason: 'account_concurrency_limit' },
+    ],
+    [
+      'unstructured account concurrency error',
+      {
+        message: 'Concurrency limit exceeded for account',
+      },
+      { code: 'rateLimitExceeded', reason: 'account_concurrency_limit' },
+    ],
+    [
+      'gateway upstream wrapper without hidden cause',
+      {
+        message: 'stream disconnected before completion: Upstream request failed',
+        codexErrorInfo: 'other',
+      },
+      { code: 'other', reason: 'upstream_request_failed' },
+    ],
+    [
+      'unstructured stream disconnect',
+      {
+        message: 'stream disconnected before completion: error sending request',
+      },
+      { code: 'responseStreamDisconnected', reason: 'upstream_request_failed' },
+    ],
+    [
+      'explicit gateway tool JSON rejection',
+      {
+        message:
+          'stream disconnected before completion: invalid tool call arguments from upstream: tool call "fixture" (exec_command) arguments are invalid JSON',
+        codexErrorInfo: 'other',
+      },
+      { code: 'other', reason: 'invalid_tool_call_arguments' },
+    ],
+    [
+      'tool argument JSON parse failure',
+      {
+        message: 'error parsing tool arguments: private tool arguments',
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 502 } },
+      },
+      { code: 'responseStreamDisconnected', httpStatusCode: 502, reason: 'invalid_tool_call_arguments' },
+    ],
+    [
+      'authoritative native authentication error',
+      {
+        message: 'stream disconnected before completion: Upstream request failed',
+        codexErrorInfo: 'unauthorized',
+      },
+      { code: 'unauthorized' },
+    ],
+    [
+      'authoritative HTTP authentication error',
+      {
+        message: 'stream disconnected before completion: Concurrency limit exceeded for account',
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 401 } },
+      },
+      { code: 'responseStreamDisconnected', httpStatusCode: 401 },
+    ],
+    [
+      'authoritative HTTP client error',
+      {
+        message: 'stream disconnected before completion: Upstream request failed',
+        codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 400 } },
+      },
+      { code: 'httpConnectionFailed', httpStatusCode: 400 },
+    ],
+    [
+      'authoritative context limit',
+      {
+        message: 'stream disconnected before completion: Upstream request failed',
+        codexErrorInfo: 'contextWindowExceeded',
+      },
+      { code: 'contextWindowExceeded' },
+    ],
+    [
+      'authoritative native bad request',
+      {
+        message: 'invalid tool call arguments from upstream',
+        codexErrorInfo: 'badRequest',
+      },
+      { code: 'badRequest' },
+    ],
+    [
+      'unrelated invalid output JSON',
+      {
+        message: 'OUTPUT.json is invalid JSON',
+        codexErrorInfo: 'other',
+      },
+      { code: 'other' },
+    ],
+  ] as const)(
+    'classifies %s without copying provider data or overriding permanent failures',
+    async (_name, error, expected) => {
+      session = await createCodexMathSession({
+        ...options,
+        environment: {
+          ...process.env,
+          THEOREM_OS_FIXTURE_PUBLIC_FAILURE_ERROR: JSON.stringify({
+            ...error,
+            additionalDetails: 'private response with fixture-secret',
+            body: 'fixture-secret',
+          }),
+        },
+      });
+      expect(await session.run('public-failure', 'failed-turn', root, () => {})).toBe('failed');
+      expect(session.lastFailureDiagnostic).toEqual(expected);
+      expect(JSON.stringify(session.lastFailureDiagnostic)).not.toMatch(
+        /private|fixture|message|body|additionalDetails|exec_command/,
+      );
+      expect(await session.run('proof', 'next-turn', root, () => {})).toBe('completed');
+      expect(session.lastFailureDiagnostic).toBeUndefined();
+    },
+  );
 
   it('interrupts a long turn for a checkpoint and keeps the session usable', async () => {
     session = await createCodexMathSession({ ...options, turnTimeoutMs: 30 });
     expect(await session.run('wait', 'long-turn', root, () => {})).toBe('checkpoint');
     expect(await session.run('proof', 'next-turn', root, () => {})).toBe('completed');
-    const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
     expect(calls.filter(call => call.method === 'turn/interrupt')).toHaveLength(1);
   });
 
@@ -922,17 +1408,31 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (!value || typeof value !== 'object' || (value as Record<string, unknown>).answer !== 'valid')
       throw new Error('invalid fixture submission');
   };
-  const interrupts = (directory: string) => fs.readFileSync(path.join(directory, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n')
-    .map(line => JSON.parse(line)).filter(call => call.method === 'turn/interrupt');
-  const calls = (directory: string) => fs.readFileSync(path.join(directory, 'runtime', 'calls.jsonl'), 'utf8').trim().split('\n')
-    .map(line => JSON.parse(line));
+  const interrupts = (directory: string) =>
+    fs
+      .readFileSync(path.join(directory, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line))
+      .filter(call => call.method === 'turn/interrupt');
+  const calls = (directory: string) =>
+    fs
+      .readFileSync(path.join(directory, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
 
   it('steers an invalid exact quote and admits its repaired unknown in the original turn', async () => {
-    const file = path.join(root, 'OUTPUT.json'), source = '∀ n : Nat, n = n';
+    const file = path.join(root, 'OUTPUT.json'),
+      source = '∀ n : Nat, n = n';
     const invalidText = JSON.stringify({ candidateFragment: '∀ n : Nat, ... (reflexivity)', verdict: 'unknown' });
     const corrected = { candidateFragment: source, verdict: 'unknown' };
     const validate = (value: unknown) => {
-      if (!value || typeof value !== 'object' || !source.includes((value as { candidateFragment: string }).candidateFragment))
+      if (
+        !value ||
+        typeof value !== 'object' ||
+        !source.includes((value as { candidateFragment: string }).candidateFragment)
+      )
         throw new Error('formalization_review_fragment_not_found');
     };
     const feedback = vi.fn((error: unknown, output: { text: string; turnId: string }) => {
@@ -941,11 +1441,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       expect(output).toEqual({ text: invalidText, turnId: 'repair-turn' });
       return 'Quote a continuous exact substring. Put explanations in explanation and preserve your verdict.';
     });
-    session = await createCodexMathSession({ ...options, turnTimeoutMs: 0,
+    session = await createCodexMathSession({
+      ...options,
+      turnTimeoutMs: 0,
       environment: { ...process.env, THEOREM_OS_FIXTURE_REPAIR_JSON: JSON.stringify(corrected) },
-      completedOutput: { file, validate, validationFeedback: feedback } });
+      completedOutput: { file, validate, validationFeedback: feedback },
+    });
     let started = false;
-    const done = session.run('wait', 'repair-turn', root, () => { started = true; });
+    const done = session.run('wait', 'repair-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     fs.writeFileSync(file, invalidText);
     expect(await done).toBe('submitted');
@@ -954,20 +1459,29 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const traffic = calls(root);
     expect(traffic.filter(call => call.method === 'thread/start')).toHaveLength(1);
     expect(traffic.filter(call => call.method === 'turn/start')).toHaveLength(1);
-    expect(traffic.filter(call => call.method === 'turn/steer').map(call => call.params)).toEqual([{
-      threadId: 'thread-fixture', expectedTurnId: 'repair-turn',
-      input: [{ type: 'text', text: feedback.mock.results[0].value, text_elements: [] }],
-    }]);
+    expect(traffic.filter(call => call.method === 'turn/steer').map(call => call.params)).toEqual([
+      {
+        threadId: 'thread-fixture',
+        expectedTurnId: 'repair-turn',
+        input: [{ type: 'text', text: feedback.mock.results[0].value, text_elements: [] }],
+      },
+    ]);
     expect(interrupts(root)).toHaveLength(1);
   });
 
   it('reports each invalid output only once per session and reports new bytes with the same error', async () => {
-    const file = path.join(root, 'OUTPUT.json'), invalidText = '{"answer":"wrong"}';
-    const validate = vi.fn(validSubmission), feedback = vi.fn(() => 'Repair the output contract.');
-    session = await createCodexMathSession({ ...options,
-      completedOutput: { file, validate, validationFeedback: feedback } });
+    const file = path.join(root, 'OUTPUT.json'),
+      invalidText = '{"answer":"wrong"}';
+    const validate = vi.fn(validSubmission),
+      feedback = vi.fn(() => 'Repair the output contract.');
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: { file, validate, validationFeedback: feedback },
+    });
     let started = false;
-    const first = session.run('wait', 'first-invalid-turn', root, () => { started = true; });
+    const first = session.run('wait', 'first-invalid-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     fs.writeFileSync(file, invalidText);
     await expect.poll(() => feedback.mock.calls.length).toBe(1);
@@ -982,7 +1496,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(await first).toBe('interrupted');
     started = false;
     const previous = validate.mock.calls.length;
-    const second = session.run('wait', 'second-invalid-turn', root, () => { started = true; });
+    const second = session.run('wait', 'second-invalid-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     expect(validate.mock.calls.length).toBeGreaterThan(previous);
     expect(feedback).toHaveBeenCalledTimes(2);
@@ -991,59 +1507,91 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(calls(root).filter(call => call.method === 'turn/steer')).toHaveLength(2);
   });
 
-  it.each(['missing', 'partial', 'symlink', 'hardlink'] as const)('does not send validation feedback for a %s output', async kind => {
-    const file = path.join(root, 'OUTPUT.json'), target = path.join(root, 'other.json');
-    const feedback = vi.fn(() => 'Repair the output contract.');
-    session = await createCodexMathSession({ ...options,
-      completedOutput: { file, validate: validSubmission, validationFeedback: feedback } });
-    let started = false;
-    const done = session.run('wait', 'unready-output-turn', root, () => { started = true; });
-    await expect.poll(() => started).toBe(true);
-    if (kind === 'partial') fs.writeFileSync(file, '{"answer":');
-    if (kind === 'symlink' || kind === 'hardlink') {
-      fs.writeFileSync(target, '{"answer":"wrong"}');
-      if (kind === 'symlink') fs.symlinkSync(target, file); else fs.linkSync(target, file);
-    }
-    await new Promise(resolve => setTimeout(resolve, 250));
-    expect(feedback).not.toHaveBeenCalled();
-    expect(calls(root).filter(call => call.method === 'turn/steer')).toHaveLength(0);
-    fs.rmSync(file, { force: true }); fs.writeFileSync(file, '{"answer":"valid"}');
-    expect(await done).toBe('submitted');
-  });
+  it.each(['missing', 'partial', 'symlink', 'hardlink'] as const)(
+    'does not send validation feedback for a %s output',
+    async kind => {
+      const file = path.join(root, 'OUTPUT.json'),
+        target = path.join(root, 'other.json');
+      const feedback = vi.fn(() => 'Repair the output contract.');
+      session = await createCodexMathSession({
+        ...options,
+        completedOutput: { file, validate: validSubmission, validationFeedback: feedback },
+      });
+      let started = false;
+      const done = session.run('wait', 'unready-output-turn', root, () => {
+        started = true;
+      });
+      await expect.poll(() => started).toBe(true);
+      if (kind === 'partial') fs.writeFileSync(file, '{"answer":');
+      if (kind === 'symlink' || kind === 'hardlink') {
+        fs.writeFileSync(target, '{"answer":"wrong"}');
+        if (kind === 'symlink') fs.symlinkSync(target, file);
+        else fs.linkSync(target, file);
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+      expect(feedback).not.toHaveBeenCalled();
+      expect(calls(root).filter(call => call.method === 'turn/steer')).toHaveLength(0);
+      fs.rmSync(file, { force: true });
+      fs.writeFileSync(file, '{"answer":"valid"}');
+      expect(await done).toBe('submitted');
+    },
+  );
 
   it('handles a late steer rejection without affecting the next turn or overlapping feedback requests', async () => {
-    const file = path.join(root, 'OUTPUT.json'), feedback = vi.fn(() => 'Repair the output contract.');
-    session = await createCodexMathSession({ ...options,
+    const file = path.join(root, 'OUTPUT.json'),
+      feedback = vi.fn(() => 'Repair the output contract.');
+    session = await createCodexMathSession({
+      ...options,
       environment: { ...process.env, THEOREM_OS_FIXTURE_DEFER_STEER_ERROR: '1' },
-      completedOutput: { file, validate: validSubmission, validationFeedback: feedback } });
+      completedOutput: { file, validate: validSubmission, validationFeedback: feedback },
+    });
     let started = false;
-    const first = session.run('wait', 'late-steer-turn', root, () => { started = true; });
+    const first = session.run('wait', 'late-steer-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     fs.writeFileSync(file, '{"answer":"wrong"}');
     await expect.poll(() => calls(root).filter(call => call.method === 'turn/steer').length).toBe(1);
     fs.writeFileSync(file, '{"answer":"different wrong"}');
     await new Promise(resolve => setTimeout(resolve, 250));
     expect(feedback).toHaveBeenCalledTimes(1);
-    await session.interrupt(); expect(await first).toBe('interrupted');
+    await session.interrupt();
+    expect(await first).toBe('interrupted');
     expect(feedback).toHaveBeenCalledTimes(1);
     started = false;
-    const second = session.run('wait', 'after-late-steer-turn', root, () => { started = true; });
+    const second = session.run('wait', 'after-late-steer-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     await expect.poll(() => calls(root).filter(call => call.method === 'turn/steer').length).toBe(2);
     expect(session.lastError).toBeUndefined();
     fs.writeFileSync(file, '{"answer":"valid"}');
     expect(await second).toBe('submitted');
     expect(session.lastError).toBeUndefined();
-    expect(calls(root).filter(call => call.method === 'turn/steer').map(call => call.params.expectedTurnId))
-      .toEqual(['late-steer-turn', 'after-late-steer-turn']);
+    expect(
+      calls(root)
+        .filter(call => call.method === 'turn/steer')
+        .map(call => call.params.expectedTurnId),
+    ).toEqual(['late-steer-turn', 'after-late-steer-turn']);
   });
 
   it('surfaces a validation-feedback callback failure through the current run', async () => {
-    const file = path.join(root, 'OUTPUT.json'), failure = new Error('feedback_evidence_write_failed');
-    session = await createCodexMathSession({ ...options,
-      completedOutput: { file, validate: validSubmission, validationFeedback: () => { throw failure; } } });
+    const file = path.join(root, 'OUTPUT.json'),
+      failure = new Error('feedback_evidence_write_failed');
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: {
+        file,
+        validate: validSubmission,
+        validationFeedback: () => {
+          throw failure;
+        },
+      },
+    });
     let started = false;
-    const done = session.run('wait', 'failed-feedback-turn', root, () => { started = true; });
+    const done = session.run('wait', 'failed-feedback-turn', root, () => {
+      started = true;
+    });
     const rejected = expect(done).rejects.toBe(failure);
     await expect.poll(() => started).toBe(true);
     fs.writeFileSync(file, '{"answer":"wrong"}');
@@ -1053,10 +1601,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('does not steer a turn whose completion arrived before turn/start returned', async () => {
-    const file = path.join(root, 'OUTPUT.json'), feedback = vi.fn(() => 'Repair the output contract.');
+    const file = path.join(root, 'OUTPUT.json'),
+      feedback = vi.fn(() => 'Repair the output contract.');
     fs.writeFileSync(file, '{"answer":"wrong"}');
-    session = await createCodexMathSession({ ...options,
-      completedOutput: { file, validate: validSubmission, validationFeedback: feedback } });
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: { file, validate: validSubmission, validationFeedback: feedback },
+    });
     expect(await session.run('proof', 'already-completed-turn', root, () => {})).toBe('completed');
     expect(feedback).not.toHaveBeenCalled();
     expect(calls(root).filter(call => call.method === 'turn/steer')).toHaveLength(0);
@@ -1064,9 +1615,15 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   it('submits a valid atomic file and waits for confirmed writer interruption without a model deadline', async () => {
     const file = path.join(root, 'OUTPUT.json');
-    session = await createCodexMathSession({ ...options, turnTimeoutMs: 0, completedOutput: { file, validate: validSubmission } });
+    session = await createCodexMathSession({
+      ...options,
+      turnTimeoutMs: 0,
+      completedOutput: { file, validate: validSubmission },
+    });
     let started = false;
-    const done = session.run('wait', 'submit-turn', root, () => { started = true; });
+    const done = session.run('wait', 'submit-turn', root, () => {
+      started = true;
+    });
     await expect.poll(() => started).toBe(true);
     fs.writeFileSync(file + '.tmp', JSON.stringify({ answer: 'valid' }));
     fs.renameSync(file + '.tmp', file);
@@ -1076,49 +1633,76 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ answer: 'valid' });
   });
 
-  it.each(['partial', 'invalid', 'symlink', 'hardlink'] as const)('keeps a %s output editable until a valid regular file exists', async kind => {
-    const file = path.join(root, 'OUTPUT.json'), target = path.join(root, 'other.json');
-    session = await createCodexMathSession({ ...options, completedOutput: { file, validate: validSubmission } });
-    let started = false;
-    const done = session.run('wait', 'edit-turn', root, () => { started = true; });
-    await expect.poll(() => started).toBe(true);
-    if (kind === 'partial') fs.writeFileSync(file, '{"answer":');
-    if (kind === 'invalid') fs.writeFileSync(file, '{"answer":"wrong"}');
-    if (kind === 'symlink' || kind === 'hardlink') {
-      fs.writeFileSync(target, '{"answer":"valid"}');
-      if (kind === 'symlink') fs.symlinkSync(target, file); else fs.linkSync(target, file);
-    }
-    await new Promise(resolve => setTimeout(resolve, 250));
-    expect(interrupts(root)).toHaveLength(0);
-    fs.rmSync(file); fs.writeFileSync(file, '{"answer":"valid"}');
-    expect(await done).toBe('submitted');
-    expect(interrupts(root)).toHaveLength(1);
-  });
+  it.each(['partial', 'invalid', 'symlink', 'hardlink'] as const)(
+    'keeps a %s output editable until a valid regular file exists',
+    async kind => {
+      const file = path.join(root, 'OUTPUT.json'),
+        target = path.join(root, 'other.json');
+      session = await createCodexMathSession({ ...options, completedOutput: { file, validate: validSubmission } });
+      let started = false;
+      const done = session.run('wait', 'edit-turn', root, () => {
+        started = true;
+      });
+      await expect.poll(() => started).toBe(true);
+      if (kind === 'partial') fs.writeFileSync(file, '{"answer":');
+      if (kind === 'invalid') fs.writeFileSync(file, '{"answer":"wrong"}');
+      if (kind === 'symlink' || kind === 'hardlink') {
+        fs.writeFileSync(target, '{"answer":"valid"}');
+        if (kind === 'symlink') fs.symlinkSync(target, file);
+        else fs.linkSync(target, file);
+      }
+      await new Promise(resolve => setTimeout(resolve, 250));
+      expect(interrupts(root)).toHaveLength(0);
+      fs.rmSync(file);
+      fs.writeFileSync(file, '{"answer":"valid"}');
+      expect(await done).toBe('submitted');
+      expect(interrupts(root)).toHaveLength(1);
+    },
+  );
 
   it('keeps finite budget expiration a checkpoint when output remains invalid', async () => {
-    const file = path.join(root, 'OUTPUT.json'); fs.writeFileSync(file, '{}');
-    session = await createCodexMathSession({ ...options, turnTimeoutMs: 30, completedOutput: { file, validate: validSubmission } });
+    const file = path.join(root, 'OUTPUT.json');
+    fs.writeFileSync(file, '{}');
+    session = await createCodexMathSession({
+      ...options,
+      turnTimeoutMs: 30,
+      completedOutput: { file, validate: validSubmission },
+    });
     expect(await session.run('wait', 'checkpoint-turn', root, () => {})).toBe('checkpoint');
   });
 
   it('requires the submission interruption to complete and refuses transport failure as success', async () => {
-    const file = path.join(root, 'OUTPUT.json'); fs.writeFileSync(file, '{"answer":"valid"}');
-    session = await createCodexMathSession({ ...options, completedOutput: { file, validate: validSubmission },
-      environment: { ...process.env, THEOREM_OS_FIXTURE_INTERRUPT_EXIT: '1' } });
-    await expect(session.run('wait', 'failed-submit-turn', root, () => {})).rejects.toThrow('math_codex_transport_closed');
+    const file = path.join(root, 'OUTPUT.json');
+    fs.writeFileSync(file, '{"answer":"valid"}');
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: { file, validate: validSubmission },
+      environment: { ...process.env, THEOREM_OS_FIXTURE_INTERRUPT_EXIT: '1' },
+    });
+    await expect(session.run('wait', 'failed-submit-turn', root, () => {})).rejects.toThrow(
+      'math_codex_transport_closed',
+    );
     expect(interrupts(root)).toHaveLength(1);
   });
 
   it('does not promote a failed turn to submitted even when its output is valid', async () => {
-    const file = path.join(root, 'OUTPUT.json'); fs.writeFileSync(file, '{"answer":"valid"}');
-    session = await createCodexMathSession({ ...options, completedOutput: { file, validate: validSubmission },
-      environment: { ...process.env, THEOREM_OS_FIXTURE_INTERRUPT_STATUS: 'failed' } });
+    const file = path.join(root, 'OUTPUT.json');
+    fs.writeFileSync(file, '{"answer":"valid"}');
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: { file, validate: validSubmission },
+      environment: { ...process.env, THEOREM_OS_FIXTURE_INTERRUPT_STATUS: 'failed' },
+    });
     expect(await session.run('wait', 'failed-submit-turn', root, () => {})).toBe('failed');
   });
 
   it('rejects a mismatched model before any provider request and fails a disconnected turn', async () => {
-    await expect(createCodexMathSession({ ...options, instructions: 'mismatch' })).rejects.toThrow('math_codex_session_binding_mismatch');
-    await expect(createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'wrong-thread' })).rejects.toThrow('math_codex_session_binding_mismatch');
+    await expect(createCodexMathSession({ ...options, instructions: 'mismatch' })).rejects.toThrow(
+      'math_codex_session_binding_mismatch',
+    );
+    await expect(
+      createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'wrong-thread' }),
+    ).rejects.toThrow('math_codex_session_binding_mismatch');
     const calls = fs.readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8');
     expect(calls).not.toContain('turn/start');
     session = await createCodexMathSession(options);
@@ -1127,25 +1711,41 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('reports a process exit while restoring a saved thread', async () => {
-    await expect(createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'startup-crash' }))
-      .rejects.toThrow('math_codex_transport_closed:process_exit:code=27:signal=none');
+    await expect(
+      createCodexMathSession({ ...options, threadId: 'retained-thread', instructions: 'startup-crash' }),
+    ).rejects.toThrow('math_codex_transport_closed:process_exit:code=27:signal=none');
   });
 
-  it.each(['thread/resume', 'turn/start'])('identifies the failed %s RPC without exposing provider diagnostics', async method => {
-    const settings = { ...options, threadId: 'retained-thread',
-      environment: { ...process.env, THEOREM_OS_FIXTURE_RPC_FAILURE: method } };
-    const expected = `math_codex_rpc_failed:-32600:${method}`;
-    if (method === 'thread/resume') await expect(createCodexMathSession(settings)).rejects.toMatchObject({ message: expected });
-    else {
-      session = await createCodexMathSession(settings);
-      await expect(session.run('proof', 'failed-turn', root, () => {})).rejects.toMatchObject({ message: expected });
-      expect(session.lastError).toBe(expected);
-    }
-  });
+  it.each(['thread/resume', 'turn/start'])(
+    'identifies the failed %s RPC without exposing provider diagnostics',
+    async method => {
+      const settings = {
+        ...options,
+        threadId: 'retained-thread',
+        environment: { ...process.env, THEOREM_OS_FIXTURE_RPC_FAILURE: method },
+      };
+      const expected = `math_codex_rpc_failed:-32600:${method}`;
+      if (method === 'thread/resume')
+        await expect(createCodexMathSession(settings)).rejects.toMatchObject({ message: expected });
+      else {
+        session = await createCodexMathSession(settings);
+        await expect(session.run('proof', 'failed-turn', root, () => {})).rejects.toMatchObject({ message: expected });
+        expect(session.lastError).toBe(expected);
+      }
+    },
+  );
 
   it('keeps an invalid RPC error code out of the public failure', async () => {
-    await expect(createCodexMathSession({ ...options, threadId: 'retained-thread', environment: {
-      ...process.env, THEOREM_OS_FIXTURE_RPC_FAILURE: 'thread/resume', THEOREM_OS_FIXTURE_RPC_CODE: 'private provider credential',
-    } })).rejects.toMatchObject({ message: 'math_codex_rpc_failed:invalid_code:thread/resume' });
+    await expect(
+      createCodexMathSession({
+        ...options,
+        threadId: 'retained-thread',
+        environment: {
+          ...process.env,
+          THEOREM_OS_FIXTURE_RPC_FAILURE: 'thread/resume',
+          THEOREM_OS_FIXTURE_RPC_CODE: 'private provider credential',
+        },
+      }),
+    ).rejects.toMatchObject({ message: 'math_codex_rpc_failed:invalid_code:thread/resume' });
   });
 });

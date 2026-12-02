@@ -4,7 +4,11 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { exportHuggingMathRun, readHuggingMathBundle } from '../../src/math/huggingMathBundle';
 import { loginHuggingMath, writeHubSessionProfile } from '../../src/math/huggingMathClient';
-import { applyHuggingMathImport, previewHuggingMathImport, readbackHuggingMathImport } from '../../src/math/huggingMathImports';
+import {
+  applyHuggingMathImport,
+  previewHuggingMathImport,
+  readbackHuggingMathImport,
+} from '../../src/math/huggingMathImports';
 
 const help = `Usage: theorem-os hub <export|validate|login|preview|apply|record> [arguments]
   export  --state STATE_JSON --result RESULT_JSON --metadata METADATA_JSON --output NEW_DIRECTORY
@@ -39,23 +43,44 @@ try {
   const [command, ...args] = process.argv.slice(2);
   if (!command || ['help', '--help', '-h'].includes(command) || args.includes('--help')) console.log(help);
   else {
-    const { values } = parseArgs({ args, options: {
-      state: { type: 'string' }, result: { type: 'string' }, metadata: { type: 'string' }, output: { type: 'string' },
-      declaration: { type: 'string', multiple: true }, bundle: { type: 'string' },
-      url: { type: 'string' }, username: { type: 'string' }, 'password-env': { type: 'string' },
-      profile: { type: 'string' }, owner: { type: 'string' }, import: { type: 'string' },
-    } });
+    const { values } = parseArgs({
+      args,
+      options: {
+        state: { type: 'string' },
+        result: { type: 'string' },
+        metadata: { type: 'string' },
+        output: { type: 'string' },
+        declaration: { type: 'string', multiple: true },
+        bundle: { type: 'string' },
+        url: { type: 'string' },
+        username: { type: 'string' },
+        'password-env': { type: 'string' },
+        profile: { type: 'string' },
+        owner: { type: 'string' },
+        import: { type: 'string' },
+      },
+    });
     const required = (name: keyof typeof values): string => {
       const value = values[name];
       if (typeof value !== 'string' || !value.trim()) throw new Error(`--${name} is required`);
       return value;
     };
     if (command === 'export') {
-      const result = exportHuggingMathRun({ stateFile: path.resolve(required('state')), resultFile: path.resolve(required('result')),
-        metadataFile: path.resolve(required('metadata')), outputDirectory: path.resolve(required('output')),
-        declarationIds: values.declaration });
-      console.log(JSON.stringify({ directory: result.directory, zipFile: result.zipFile,
-        bundleDigest: result.bundleDigest, warnings: result.warnings }));
+      const result = exportHuggingMathRun({
+        stateFile: path.resolve(required('state')),
+        resultFile: path.resolve(required('result')),
+        metadataFile: path.resolve(required('metadata')),
+        outputDirectory: path.resolve(required('output')),
+        declarationIds: values.declaration,
+      });
+      console.log(
+        JSON.stringify({
+          directory: result.directory,
+          zipFile: result.zipFile,
+          bundleDigest: result.bundleDigest,
+          warnings: result.warnings,
+        }),
+      );
     } else if (command === 'validate') {
       const checked = readHuggingMathBundle(path.resolve(required('bundle')));
       console.log(JSON.stringify({ valid: true, bundleDigest: checked.bundleDigest, zipBytes: checked.zip.length }));
@@ -63,7 +88,8 @@ try {
       const output = path.resolve(required('profile'));
       if (fs.existsSync(output)) throw new Error('huggingmath_profile_exists');
       const variable = required('password-env');
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(variable)) throw new Error('--password-env must name an environment variable');
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(variable))
+        throw new Error('--password-env must name an environment variable');
       const password = process.env[variable];
       if (!password) throw new Error('huggingmath_password_environment_missing');
       const profile = await loginHuggingMath(required('url'), required('username'), password);
@@ -71,17 +97,37 @@ try {
       console.log(JSON.stringify({ profile: output, server: profile.baseUrl, authenticated: true }));
     } else if (command === 'preview') {
       const output = path.resolve(required('output'));
-      const journal = await previewHuggingMathImport({ bundleFile: path.resolve(required('bundle')),
-        profileFile: path.resolve(required('profile')), owner: values.owner, outputFile: output });
-      console.log(JSON.stringify({ importFile: output, batchId: journal.batchId, bundleDigest: journal.bundleDigest,
-        planDigest: journal.planDigest, plan: journal.preview.plan }));
+      const journal = await previewHuggingMathImport({
+        bundleFile: path.resolve(required('bundle')),
+        profileFile: path.resolve(required('profile')),
+        owner: values.owner,
+        outputFile: output,
+      });
+      console.log(
+        JSON.stringify({
+          importFile: output,
+          batchId: journal.batchId,
+          bundleDigest: journal.bundleDigest,
+          planDigest: journal.planDigest,
+          plan: journal.preview.plan,
+        }),
+      );
     } else if (command === 'apply' || command === 'record') {
       const input = path.resolve(required('import'));
       const profile = path.resolve(required('profile'));
-      const journal = command === 'apply' ? await applyHuggingMathImport(input, profile) : await readbackHuggingMathImport(input, profile);
-      console.log(JSON.stringify({ importFile: input, batchId: journal.batchId, bundleDigest: journal.bundleDigest,
-        ...(journal.result ? { result: journal.result } : { state: 'previewed' }),
-        ...(journal.record ? { record: journal.record } : {}) }));
+      const journal =
+        command === 'apply'
+          ? await applyHuggingMathImport(input, profile)
+          : await readbackHuggingMathImport(input, profile);
+      console.log(
+        JSON.stringify({
+          importFile: input,
+          batchId: journal.batchId,
+          bundleDigest: journal.bundleDigest,
+          ...(journal.result ? { result: journal.result } : { state: 'previewed' }),
+          ...(journal.record ? { record: journal.record } : {}),
+        }),
+      );
     } else throw new Error(`Unknown hub command: ${command}`);
   }
 } catch (error) {

@@ -11,9 +11,17 @@ function writer(stops: Stop[], close: () => Promise<void> = async () => {}) {
   const saved: (typeof record.writerStopUnconfirmed)[] = [];
   const events: string[] = [];
   const closeSpy = vi.fn(close);
-  const input = { session: { stopForFreeze } as unknown as MathAgentSession, record, workerId: 'lead', close: closeSpy,
-    save: () => { saved.push(record.writerStopUnconfirmed && { ...record.writerStopUnconfirmed }); },
-    deferred: (reason: string) => events.push('deferred:' + reason), confirmed: (reason: string) => events.push('confirmed:' + reason) };
+  const input = {
+    session: { stopForFreeze } as unknown as MathAgentSession,
+    record,
+    workerId: 'lead',
+    close: closeSpy,
+    save: () => {
+      saved.push(record.writerStopUnconfirmed && { ...record.writerStopUnconfirmed });
+    },
+    deferred: (reason: string) => events.push('deferred:' + reason),
+    confirmed: (reason: string) => events.push('confirmed:' + reason),
+  };
   return { input, record, saved, events, stopForFreeze, close: closeSpy };
 }
 
@@ -46,7 +54,9 @@ describe('stopProofWriter', () => {
   });
 
   it('does not trust a second answer when close itself failed', async () => {
-    const w = writer([unsettled, { status: 'stopped' }], async () => { throw new Error('close failed'); });
+    const w = writer([unsettled, { status: 'stopped' }], async () => {
+      throw new Error('close failed');
+    });
     await expect(stopProofWriter(w.input)).rejects.toThrow('math_writer_stop_unconfirmed:lead:turn-not-settled');
     expect(w.stopForFreeze).toHaveBeenCalledOnce();
     expect(w.record.writerStopUnconfirmed).toMatchObject({ reason: 'turn-not-settled' });

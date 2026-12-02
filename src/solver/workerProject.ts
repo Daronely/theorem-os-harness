@@ -7,7 +7,11 @@ const WORKER_PROJECT_FILE = '.scratch/worker-project.json';
 
 export class WorkerProjectArgumentError extends Error {
   readonly code = 'math_worktree_root_required';
-  constructor(readonly actualRoot: string, readonly worktreeRoot: string, readonly projectRoot: string) {
+  constructor(
+    readonly actualRoot: string,
+    readonly worktreeRoot: string,
+    readonly projectRoot: string,
+  ) {
     super(`Expected the worker worktree root ${worktreeRoot}; received its subdirectory ${actualRoot}.`);
     this.name = 'WorkerProjectArgumentError';
   }
@@ -34,7 +38,8 @@ export function writeWorkerProject(worktreeRoot: string, projectRelative: string
 
 /** Worker sessions start at the worktree root; Lean projects may be nested. */
 export function currentWorkerProject(worktreeRoot: string): string {
-  const worktree = fs.realpathSync(worktreeRoot), metadata = path.join(worktree, WORKER_PROJECT_FILE);
+  const worktree = fs.realpathSync(worktreeRoot),
+    metadata = path.join(worktree, WORKER_PROJECT_FILE);
   assertMathCanonicalPath(metadata);
   if (fs.existsSync(metadata)) {
     const context = JSON.parse(readMathText(metadata, 16_000));
@@ -48,10 +53,15 @@ export function currentWorkerProject(worktreeRoot: string): string {
     // A nested Lean project is a common CLI coordinate mistake. Only offer an
     // ancestor backed by valid metadata; damage to this root remains an error.
     for (let parent = path.dirname(worktree); parent !== path.dirname(parent); parent = path.dirname(parent)) {
-      const metadata = path.join(parent, WORKER_PROJECT_FILE), legacy = path.join(parent, 'COOPERATION.json');
+      const metadata = path.join(parent, WORKER_PROJECT_FILE),
+        legacy = path.join(parent, 'COOPERATION.json');
       if (!fs.existsSync(metadata) && !fs.existsSync(legacy)) continue;
       let project: string;
-      try { project = currentWorkerProject(parent); } catch { break; }
+      try {
+        project = currentWorkerProject(parent);
+      } catch {
+        break;
+      }
       if (isMathPathWithin(project, worktree)) throw new WorkerProjectArgumentError(worktree, parent, project);
       break;
     }

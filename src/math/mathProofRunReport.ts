@@ -1,11 +1,10 @@
-
 /**
  * @license
  * Copyright 2026 DeepScientist contributors
  * SPDX-License-Identifier: Apache-2.0
  * Modified by TheoremOS from the DeepScientist source.
  */
-import { canonicalMathJson, mathDigest } from "./mathRuntimeIo";
+import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
 
 export type MathProofRunMetric = Readonly<{
   schema: 'deepscientist.math.proof-run-metrics.v1';
@@ -124,7 +123,7 @@ const booleanRate = (values: readonly (boolean | null)[]): { observed: number; r
 const wilsonInterval = (
   successes: number,
   trials: number,
-  z = 1.96
+  z = 1.96,
 ): Readonly<{ lower: number; upper: number; level: number }> => {
   if (trials === 0) return Object.freeze({ lower: 0, upper: 0, level: 0.95 });
   const p = successes / trials;
@@ -135,14 +134,14 @@ const wilsonInterval = (
 };
 
 const methodSummary = (runs: readonly MathProofRunMetric[]) => {
-  const verifier = booleanRate(runs.map((run) => run.verifierFailure));
-  const evaluator = booleanRate(runs.map((run) => run.evaluatorFailure));
-  const evaluableRuns = runs.filter((run) => run.evaluable).length;
-  const rightCensoredRuns = runs.filter((run) => run.rightCensored).length;
-  const unavailableRuns = runs.filter((run) => run.evaluationDisposition === 'unavailable').length;
-  const verifiedSolves = runs.filter((run) => run.verifiedSolve).length;
-  const times = runs.map((run) => run.timeToProofMs).filter((value): value is number => value !== null);
-  const tokens = runs.map((run) => run.tokensToProof).filter((value): value is number => value !== null);
+  const verifier = booleanRate(runs.map(run => run.verifierFailure));
+  const evaluator = booleanRate(runs.map(run => run.evaluatorFailure));
+  const evaluableRuns = runs.filter(run => run.evaluable).length;
+  const rightCensoredRuns = runs.filter(run => run.rightCensored).length;
+  const unavailableRuns = runs.filter(run => run.evaluationDisposition === 'unavailable').length;
+  const verifiedSolves = runs.filter(run => run.verifiedSolve).length;
+  const times = runs.map(run => run.timeToProofMs).filter((value): value is number => value !== null);
+  const tokens = runs.map(run => run.tokensToProof).filter((value): value is number => value !== null);
   return {
     totalRuns: runs.length,
     evaluableRuns,
@@ -155,7 +154,7 @@ const methodSummary = (runs: readonly MathProofRunMetric[]) => {
     medianTimeToProofMs: median(times),
     iqrTimeToProofMs: iqr(times),
     rightCensoredElapsedMs: average(
-      runs.map((run) => run.rightCensoredElapsedMs).filter((value): value is number => value !== null)
+      runs.map(run => run.rightCensoredElapsedMs).filter((value): value is number => value !== null),
     ),
     averageTokensToProof: average(tokens),
     medianTokensToProof: median(tokens),
@@ -174,29 +173,29 @@ const defaultSlate = (runs: readonly MathProofRunMetric[]): MathProofBenchmarkSl
     benchmarkCommit: 'unspecified',
     catalogHash: 'unspecified',
     randomSeed: 'unspecified',
-    problemIds: Object.freeze([...new Set(runs.map((run) => run.problemId))].toSorted()),
-    repetitions: Math.max(0, ...runs.map((run) => run.repetition)),
+    problemIds: Object.freeze([...new Set(runs.map(run => run.problemId))].toSorted()),
+    repetitions: Math.max(0, ...runs.map(run => run.repetition)),
   });
 
 const pairRuns = (
   runs: readonly MathProofRunMetric[],
   controlMethod: string,
-  treatmentMethod: string
+  treatmentMethod: string,
 ): MathProofPairedComparison => {
-  const controlRuns = runs.filter((run) => run.benchmarkMethod === controlMethod);
-  const treatmentRuns = runs.filter((run) => run.benchmarkMethod === treatmentMethod);
-  const treatmentByKey = new Map(treatmentRuns.map((run) => [`${run.problemId}\0${run.repetition}`, run]));
+  const controlRuns = runs.filter(run => run.benchmarkMethod === controlMethod);
+  const treatmentRuns = runs.filter(run => run.benchmarkMethod === treatmentMethod);
+  const treatmentByKey = new Map(treatmentRuns.map(run => [`${run.problemId}\0${run.repetition}`, run]));
   const pairs = controlRuns
-    .map((run) => ({ control: run, treatment: treatmentByKey.get(`${run.problemId}\0${run.repetition}`) }))
+    .map(run => ({ control: run, treatment: treatmentByKey.get(`${run.problemId}\0${run.repetition}`) }))
     .filter(
-      (pair): pair is { control: MathProofRunMetric; treatment: MathProofRunMetric } => pair.treatment !== undefined
+      (pair): pair is { control: MathProofRunMetric; treatment: MathProofRunMetric } => pair.treatment !== undefined,
     );
   const valid = pairs.filter(
     ({ control: left, treatment: right }) =>
-      left.evaluable && right.evaluable && !left.infrastructureFailure && !right.infrastructureFailure
+      left.evaluable && right.evaluable && !left.infrastructureFailure && !right.infrastructureFailure,
   );
   const problems = [...new Set(valid.map(({ control }) => control.problemId))];
-  const problemDifferences = problems.map((problemId) => {
+  const problemDifferences = problems.map(problemId => {
     const rows = valid.filter(({ control }) => control.problemId === problemId);
     const left = rows.filter(({ control }) => control.verifiedSolve).length / rows.length;
     const right = rows.filter(({ treatment }) => treatment.verifiedSolve).length / rows.length;
@@ -204,13 +203,13 @@ const pairRuns = (
   });
   const totalPairs = pairs.length;
   const rightCensoredPairs = pairs.filter(
-    ({ control, treatment }) => control.rightCensored || treatment.rightCensored
+    ({ control, treatment }) => control.rightCensored || treatment.rightCensored,
   ).length;
   const infrastructurePairs = pairs.filter(
     ({ control, treatment }) =>
       !control.rightCensored &&
       !treatment.rightCensored &&
-      (control.infrastructureFailure || treatment.infrastructureFailure)
+      (control.infrastructureFailure || treatment.infrastructureFailure),
   ).length;
   const unavailablePairs = pairs.filter(
     ({ control, treatment }) =>
@@ -218,7 +217,7 @@ const pairRuns = (
       !treatment.rightCensored &&
       !control.infrastructureFailure &&
       !treatment.infrastructureFailure &&
-      (control.evaluationDisposition === 'unavailable' || treatment.evaluationDisposition === 'unavailable')
+      (control.evaluationDisposition === 'unavailable' || treatment.evaluationDisposition === 'unavailable'),
   ).length;
   return Object.freeze({
     controlMethod,
@@ -241,7 +240,13 @@ const pairRuns = (
 };
 
 /** Evaluator statuses that decide failure; any other status (`not_configured`, `skipped`, unknown) is unavailable. */
-const EVALUATOR_FAILURE: Readonly<Record<string, boolean>> = { error: true, failed: true, timeout: true, interrupted: true, passed: false };
+const EVALUATOR_FAILURE: Readonly<Record<string, boolean>> = {
+  error: true,
+  failed: true,
+  timeout: true,
+  interrupted: true,
+  passed: false,
+};
 
 /**
  * Convert a host runner receipt into a stable row.
@@ -260,7 +265,7 @@ export function deriveMathProofRunMetric(
     tokenUsageSource?: 'provider' | 'estimated';
     estimatedInputTokens?: number;
     verifierStatus?: 'passed' | 'failed' | 'missing' | 'unavailable';
-  }>
+  }>,
 ): MathProofRunMetric {
   if (!input.runId.trim() || !input.problemId.trim() || !input.benchmarkMethod.trim())
     throw new Error('math_proof_run_metric_identity_invalid');
@@ -270,8 +275,10 @@ export function deriveMathProofRunMetric(
   const evaluatorStatus = typeof evaluator?.status === 'string' ? evaluator.status : undefined;
   const receiptStatus = typeof receipt.status === 'string' ? receipt.status : undefined;
   const verifierFailure = input.verifierStatus === 'failed' ? true : input.verifierStatus === 'passed' ? false : null;
-  const evaluatorFailure = evaluatorStatus !== undefined && Object.hasOwn(EVALUATOR_FAILURE, evaluatorStatus)
-    ? EVALUATOR_FAILURE[evaluatorStatus]! : null;
+  const evaluatorFailure =
+    evaluatorStatus !== undefined && Object.hasOwn(EVALUATOR_FAILURE, evaluatorStatus)
+      ? EVALUATOR_FAILURE[evaluatorStatus]!
+      : null;
   // `evaluated_passed` and `evaluated_failed` are terminal results. A plain
   // incomplete or wall-limited run is right-censored because proof search
   // ended before a terminal result, provided no infrastructure failure occurred;
@@ -281,7 +288,7 @@ export function deriveMathProofRunMetric(
     receiptStatus === 'runtime_error' ||
     receipt.startup_only === true ||
     ['toolchain', 'sandbox', 'aborted', 'comparator_failure'].includes(
-      typeof receipt.error_code === 'string' ? receipt.error_code : ''
+      typeof receipt.error_code === 'string' ? receipt.error_code : '',
     ) ||
     ['error', 'timeout', 'interrupted'].includes(evaluatorStatus ?? '') ||
     input.verifierStatus === 'unavailable';
@@ -329,8 +336,7 @@ export function deriveMathProofRunMetric(
     censorReason,
     timeToProofMs: verifiedSolve ? elapsedProof : null,
     rightCensoredElapsedMs: evaluationDisposition === 'right_censored' ? elapsedMs : null,
-    tokensToProof:
-      verifiedSolve && input.tokenUsageSource !== 'estimated' ? totalTokens : null,
+    tokensToProof: verifiedSolve && input.tokenUsageSource !== 'estimated' ? totalTokens : null,
     tokenUsageSource:
       totalTokens !== null
         ? (input.tokenUsageSource ?? 'provider')
@@ -346,7 +352,7 @@ export function deriveMathProofRunMetric(
 /** Aggregate rows from one frozen experiment slate. */
 export function summarizeMathProofRunMetrics(
   runs: readonly MathProofRunMetric[],
-  options: MathProofRunReportOptions = {}
+  options: MathProofRunReportOptions = {},
 ) {
   const generatedAt = options.generatedAt ?? Date.now();
   if (!Number.isFinite(generatedAt) || generatedAt <= 0) throw new Error('math_proof_run_report_timestamp_invalid');
@@ -363,9 +369,9 @@ export function summarizeMathProofRunMetrics(
   }
   const all = methodSummary(runs);
   const byMethod = Object.fromEntries(
-    [...new Set(runs.map((run) => run.benchmarkMethod))]
+    [...new Set(runs.map(run => run.benchmarkMethod))]
       .toSorted()
-      .map((method) => [method, methodSummary(runs.filter((run) => run.benchmarkMethod === method))])
+      .map(method => [method, methodSummary(runs.filter(run => run.benchmarkMethod === method))]),
   );
   const base = {
     schema: 'deepscientist.math.proof-run-report.v1' as const,

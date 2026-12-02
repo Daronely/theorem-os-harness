@@ -9,15 +9,35 @@ const problem = {
   declarations: { 'Submission.lean': [{ name: 'goal', header: 'goal : True' }] },
 } as unknown as SolverProblem;
 const groups = [{ id: 'main', objective: 'Prove the original problem', status: 'active' as const, revision: 0 }];
-const research: CooperativeTask = { id: 'explore', kind: 'research', objective: 'Find a usable bridge', dependsOn: [], revision: 0 };
-const goal: CooperativeTask = { id: 'goal', kind: 'goal', theoremName: 'Submission.goal', proofPath: 'Submission.lean',
-  objective: 'Prove the original goal', dependsOn: [], revision: 0 };
-const request = { id: 'bridge', kind: 'lemma', objective: 'Prove the exact bridge consumed by the goal',
-  theoremName: 'Submission.bridge', type: '∀ (P : Prop), P → P', dependsOn: [] };
+const research: CooperativeTask = {
+  id: 'explore',
+  kind: 'research',
+  objective: 'Find a usable bridge',
+  dependsOn: [],
+  revision: 0,
+};
+const goal: CooperativeTask = {
+  id: 'goal',
+  kind: 'goal',
+  theoremName: 'Submission.goal',
+  proofPath: 'Submission.lean',
+  objective: 'Prove the original goal',
+  dependsOn: [],
+  revision: 0,
+};
+const request = {
+  id: 'bridge',
+  kind: 'lemma',
+  objective: 'Prove the exact bridge consumed by the goal',
+  theoremName: 'Submission.bridge',
+  type: '∀ (P : Prop), P → P',
+  dependsOn: [],
+};
 
 describe('research to typed proof proposals', () => {
   it('validates a new closed target without adopting it or changing accepted tasks', () => {
-    const tasks = [research, goal], versions = tasks.map(taskVersion);
+    const tasks = [research, goal],
+      versions = tasks.map(taskVersion);
     expect(validateLemmaRequests(problem, tasks, groups, research, [request])).toEqual([
       { ...request, proofPath: 'Submission.lean', revision: 0, groupId: 'main' },
     ]);
@@ -37,17 +57,29 @@ describe('research to typed proof proposals', () => {
     { ...request, dependsOn: ['bridge'] },
     { ...request, kind: 'research' },
   ])('rejects a conflicting, incomplete, cyclic or out-of-scope request: %j', invalid => {
-    expect(() => validateLemmaRequests(problem, [research, goal], groups, research, [invalid]))
-      .toThrow('math_research_lemma_requests_invalid');
+    expect(() => validateLemmaRequests(problem, [research, goal], groups, research, [invalid])).toThrow(
+      'math_research_lemma_requests_invalid',
+    );
   });
 
   it('allows only a source-bound exact proposal to be repeated after adoption', () => {
     const [proposal] = validateLemmaRequests(problem, [research, goal], groups, research, [request]);
     const adopted = { ...proposal, objective: 'Apply the same exact target', revision: 1 };
-    expect(validateLemmaRequests(problem, [research, goal, adopted], groups, research, [request], [proposal])).toEqual([proposal]);
-    expect(() => validateLemmaRequests(problem, [research, goal, adopted], groups, research, [request]))
-      .toThrow('math_research_lemma_requests_invalid');
-    expect(() => validateLemmaRequests(problem, [research, goal, { ...adopted, type: 'False' }], groups, research, [request], [proposal]))
-      .toThrow('math_research_lemma_requests_invalid');
+    expect(validateLemmaRequests(problem, [research, goal, adopted], groups, research, [request], [proposal])).toEqual([
+      proposal,
+    ]);
+    expect(() => validateLemmaRequests(problem, [research, goal, adopted], groups, research, [request])).toThrow(
+      'math_research_lemma_requests_invalid',
+    );
+    expect(() =>
+      validateLemmaRequests(
+        problem,
+        [research, goal, { ...adopted, type: 'False' }],
+        groups,
+        research,
+        [request],
+        [proposal],
+      ),
+    ).toThrow('math_research_lemma_requests_invalid');
   });
 });

@@ -11,7 +11,8 @@ import path from 'node:path';
 
 const SECRET_KEY = /(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/iu;
 const RESOLVED_ENVIRONMENT = Symbol('resolved mathematics environment');
-const withoutSecrets = (source: NodeJS.ProcessEnv) => Object.fromEntries(Object.entries(source).filter(([key]) => !SECRET_KEY.test(key)));
+const withoutSecrets = (source: NodeJS.ProcessEnv) =>
+  Object.fromEntries(Object.entries(source).filter(([key]) => !SECRET_KEY.test(key)));
 const ENV_FILE_KEYS = new Set([
   'DEEPSCIENTIST_LEAN_EVAL_ROOT',
   'DEEPSCIENTIST_LEAN_EVAL_TOOLS_ROOT',
@@ -40,8 +41,14 @@ const OPTIONAL_ENV_FILE_KEYS = new Set([
   'DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST',
   'DEEPSCIENTIST_MATH_PANTOGRAPH_SHA256',
   'DEEPSCIENTIST_MATH_SANDBOX_READ_ROOTS',
-  'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
+  'http_proxy',
+  'https_proxy',
+  'all_proxy',
+  'no_proxy',
+  'HTTP_PROXY',
+  'HTTPS_PROXY',
+  'ALL_PROXY',
+  'NO_PROXY',
 ]);
 
 export const DEFAULT_MATHEMATICS_ENV_FILE = path.join(os.homedir(), '.config', 'deepscientist-math', 'math.env');
@@ -78,12 +85,12 @@ function readEnvFile(file: string, base: NodeJS.ProcessEnv): Record<string, stri
     }
     const values = Object.entries(parsed);
     if (
-      [...ENV_FILE_KEYS].some((key) => !Object.hasOwn(parsed, key)) ||
+      [...ENV_FILE_KEYS].some(key => !Object.hasOwn(parsed, key)) ||
       values.some(
         ([key, value]) =>
           (!ENV_FILE_KEYS.has(key) && !OPTIONAL_ENV_FILE_KEYS.has(key)) ||
           typeof value !== 'string' ||
-          (key === 'DEEPSCIENTIST_MATH_ENV_FILE' && value !== file)
+          (key === 'DEEPSCIENTIST_MATH_ENV_FILE' && value !== file),
       )
     ) {
       throw new Error('Invalid mathematics environment projection');
@@ -108,20 +115,22 @@ function readEnvFile(file: string, base: NodeJS.ProcessEnv): Record<string, stri
 export function projectMathematicsRuntimeEnvironment(source: NodeJS.ProcessEnv): Readonly<Record<string, string>> {
   return Object.freeze(
     Object.fromEntries([
-      ...[...ENV_FILE_KEYS].toSorted().map((key) => [key, source[key] ?? '']),
+      ...[...ENV_FILE_KEYS].toSorted().map(key => [key, source[key] ?? '']),
       ...[...OPTIONAL_ENV_FILE_KEYS]
-        .filter((key) => source[key] !== undefined)
+        .filter(key => source[key] !== undefined)
         .toSorted()
-        .map((key) => [key, source[key]!]),
-    ])
+        .map(key => [key, source[key]!]),
+    ]),
   );
 }
 
 function systemCommandsBeforeUserScripts(entries: string[], source: NodeJS.ProcessEnv): string[] {
   if (process.platform !== 'linux') return entries;
-  const userBins = new Set([source.HOME, process.env.HOME, os.homedir()]
-    .filter((home): home is string => Boolean(home))
-    .map(home => path.resolve(home, '.local/bin')));
+  const userBins = new Set(
+    [source.HOME, process.env.HOME, os.homedir()]
+      .filter((home): home is string => Boolean(home))
+      .map(home => path.resolve(home, '.local/bin')),
+  );
   const isUserBin = (entry: string) => path.isAbsolute(entry) && userBins.has(path.normalize(entry));
   const isSystemBin = (entry: string) => ['/usr/local/bin', '/usr/bin', '/bin'].includes(path.normalize(entry));
   const lastSystemBin = entries.findLastIndex(isSystemBin);
@@ -139,7 +148,7 @@ function systemCommandsBeforeUserScripts(entries: string[], source: NodeJS.Proce
 /** Merge the local mathematics env file into subprocesses without importing secrets. */
 export function resolveMathematicsRuntimeEnvironment(
   source: NodeJS.ProcessEnv = process.env,
-  envFile = source.DEEPSCIENTIST_MATH_ENV_FILE?.trim() || DEFAULT_MATHEMATICS_ENV_FILE
+  envFile = source.DEEPSCIENTIST_MATH_ENV_FILE?.trim() || DEFAULT_MATHEMATICS_ENV_FILE,
 ): NodeJS.ProcessEnv {
   // The symbol survives host-side spreads but never enters subprocess env strings.
   if ((source as NodeJS.ProcessEnv & { [RESOLVED_ENVIRONMENT]?: string })[RESOLVED_ENVIRONMENT] === envFile)
@@ -166,8 +175,11 @@ export function resolveMathematicsRuntimeEnvironment(
   if (pathEntries.length || process.platform === 'linux') {
     // Missing PATH keeps the system search defaults; an explicit empty PATH stays restricted.
     const basePath = merged.PATH ?? defaultPath;
-    merged.PATH = [...pathEntries, ...systemCommandsBeforeUserScripts(basePath.split(path.delimiter), source),
-      ...(process.platform === 'linux' ? ['/usr/sbin'] : [])]
+    merged.PATH = [
+      ...pathEntries,
+      ...systemCommandsBeforeUserScripts(basePath.split(path.delimiter), source),
+      ...(process.platform === 'linux' ? ['/usr/sbin'] : []),
+    ]
       .filter(Boolean)
       .filter((entry, index, entries) => entries.indexOf(entry) === index)
       .join(path.delimiter);

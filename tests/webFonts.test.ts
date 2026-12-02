@@ -7,7 +7,10 @@ import { han, requiredKeys } from '../scripts/web-i18n';
 // or the first page a reader opens also downloads the 760 KB -common file for one tab label.
 const css = fs.readFileSync(path.join(import.meta.dirname, '../apps/web/client/app.css'), 'utf8');
 function range(family: string, file: string) {
-  const face = new RegExp(`@font-face\\{font-family:"${family}";src:url\\("assets/fonts/${file}"\\)[^}]*unicode-range:([^;}]*)\\}`, 'u').exec(css);
+  const face = new RegExp(
+    `@font-face\\{font-family:"${family}";src:url\\("assets/fonts/${file}"\\)[^}]*unicode-range:([^;}]*)\\}`,
+    'u',
+  ).exec(css);
   const codes = new Set<number>();
   for (const part of face![1]!.split(',')) {
     const [from, to] = part.trim().slice(2).split('-');
@@ -17,13 +20,23 @@ function range(family: string, file: string) {
 }
 
 describe('workbench Chinese font subsets', () => {
-  const faces = [['TheoremOS Sans SC', 'NotoSansSC'], ['TheoremOS Serif SC', 'NotoSerifSC']] as const;
+  const faces = [
+    ['TheoremOS Sans SC', 'NotoSansSC'],
+    ['TheoremOS Serif SC', 'NotoSerifSC'],
+  ] as const;
 
   it.each(faces)('%s draws every interface character from the -ui files', (family, file) => {
-    const ui = range(family, `${file}-ui.woff2`), extra = range(family, `${file}-ui-extra.woff2`);
-    const characters = new Set([...requiredKeys().keys.keys()].flatMap(key => [...key].filter(character => han.test(character))));
+    const ui = range(family, `${file}-ui.woff2`),
+      extra = range(family, `${file}-ui-extra.woff2`);
+    const characters = new Set(
+      [...requiredKeys().keys.keys()].flatMap(key => [...key].filter(character => han.test(character))),
+    );
     // Add missing characters to -ui-extra as docs/website.md describes (视觉素材), then move them out of -common here.
-    expect([...characters].filter(character => !ui.has(character.codePointAt(0)!) && !extra.has(character.codePointAt(0)!)).join('')).toBe('');
+    expect(
+      [...characters]
+        .filter(character => !ui.has(character.codePointAt(0)!) && !extra.has(character.codePointAt(0)!))
+        .join(''),
+    ).toBe('');
   });
 
   it.each(faces)('%s ranges do not overlap, so each character has one file', (family, file) => {
@@ -38,7 +51,10 @@ describe('workbench Chinese font subsets', () => {
   });
 
   it('ships the -ui-extra files the stylesheet names', () => {
-    for (const [, file] of faces) expect(fs.existsSync(path.join(import.meta.dirname, `../docs/assets/fonts/${file}-ui-extra.woff2`))).toBe(true);
-    expect(fs.readFileSync(path.join(import.meta.dirname, '../scripts/build-web.ts'), 'utf8')).toContain('NotoSansSC-ui-extra.woff2');
+    for (const [, file] of faces)
+      expect(fs.existsSync(path.join(import.meta.dirname, `../docs/assets/fonts/${file}-ui-extra.woff2`))).toBe(true);
+    expect(fs.readFileSync(path.join(import.meta.dirname, '../scripts/build-web.ts'), 'utf8')).toContain(
+      'NotoSansSC-ui-extra.woff2',
+    );
   });
 });

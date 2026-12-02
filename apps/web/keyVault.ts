@@ -12,7 +12,10 @@ type Sealed = { baseUrl: string; iv: string; tag: string; data: string };
 type VaultRecord = { providers: Record<string, Sealed> };
 
 export class WebKeyVault {
-  constructor(private readonly secret: Buffer, private readonly storage: WebStorage) {}
+  constructor(
+    private readonly secret: Buffer,
+    private readonly storage: WebStorage,
+  ) {}
 
   private path(accountId: string) {
     return ['keys', `${crypto.createHash('sha256').update(accountId).digest('hex')}.json`];
@@ -29,7 +32,9 @@ export class WebKeyVault {
       decipher.setAAD(this.aad(accountId, providerId, sealed.baseUrl));
       decipher.setAuthTag(Buffer.from(sealed.tag, 'base64'));
       return Buffer.concat([decipher.update(Buffer.from(sealed.data, 'base64')), decipher.final()]).toString('utf8');
-    } catch { return undefined; }
+    } catch {
+      return undefined;
+    }
   }
 
   /** The saved key for this provider at this address; a seal that no longer opens counts as none. */
@@ -44,11 +49,17 @@ export class WebKeyVault {
     });
   }
   save(accountId: string, providerId: string, baseUrl: string, key: string) {
-    const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', this.secret, iv);
+    const iv = crypto.randomBytes(12),
+      cipher = crypto.createCipheriv('aes-256-gcm', this.secret, iv);
     cipher.setAAD(this.aad(accountId, providerId, baseUrl));
     const data = Buffer.concat([cipher.update(key, 'utf8'), cipher.final()]);
     const record = this.read(accountId);
-    record.providers[providerId] = { baseUrl, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+    record.providers[providerId] = {
+      baseUrl,
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      data: data.toString('base64'),
+    };
     this.storage.saveRecord(this.path(accountId), record);
   }
   forget(accountId: string, providerId: string) {
@@ -58,5 +69,7 @@ export class WebKeyVault {
     if (Object.keys(record.providers).length) this.storage.saveRecord(this.path(accountId), record);
     else this.storage.deleteRecord(this.path(accountId));
   }
-  forgetAccount(accountId: string) { this.storage.deleteRecord(this.path(accountId)); }
+  forgetAccount(accountId: string) {
+    this.storage.deleteRecord(this.path(accountId));
+  }
 }

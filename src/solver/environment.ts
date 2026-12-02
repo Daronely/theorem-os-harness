@@ -1,4 +1,7 @@
-import { projectMathematicsRuntimeEnvironment, resolveMathematicsRuntimeEnvironment } from '../math/mathRuntimeEnvironment';
+import {
+  projectMathematicsRuntimeEnvironment,
+  resolveMathematicsRuntimeEnvironment,
+} from '../math/mathRuntimeEnvironment';
 import { canonicalMathJson, mathDigest, readMathText } from '../math/mathRuntimeIo';
 import { MATH_TOOLS_ROOT_ENV, MATH_TOOLS_SHA256_ENV, readMathTools } from '../math/mathTools';
 import { readPantographBackend, PANTOGRAPH_DIGEST_ENV } from '../math/pantographSession';
@@ -9,11 +12,14 @@ export function prepareSolverRuntimeEnvironment(source: NodeJS.ProcessEnv = proc
   let environment = resolveMathematicsRuntimeEnvironment(source);
   const corpusFile = environment.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS;
   const corpusBytes = corpusFile ? Buffer.from(readMathText(corpusFile), 'utf8') : undefined;
-  const corpus = corpusBytes ? JSON.parse(corpusBytes.toString('utf8')) as MathRetrievalCorpus : undefined;
+  const corpus = corpusBytes ? (JSON.parse(corpusBytes.toString('utf8')) as MathRetrievalCorpus) : undefined;
   if (corpusBytes) {
     const digest = mathDigest(corpusBytes);
-    if (environment.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256 &&
-        environment.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256 !== digest) throw new Error('math_corpus_identity_changed');
+    if (
+      environment.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256 &&
+      environment.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256 !== digest
+    )
+      throw new Error('math_corpus_identity_changed');
     environment = { ...environment, DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256: digest };
   }
   const mathTools = environment[MATH_TOOLS_ROOT_ENV] ? readMathTools(environment[MATH_TOOLS_ROOT_ENV]!) : undefined;

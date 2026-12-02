@@ -20,17 +20,30 @@ try {
   else {
     if (!['search', 'get'].includes(command)) throw new Error('Expected declarations search or declarations get');
     const options: ParseArgsOptionsConfig = {
-      index: { type: 'string' }, file: { type: 'string' }, limit: { type: 'string' }, 'max-bytes': { type: 'string' },
+      index: { type: 'string' },
+      file: { type: 'string' },
+      limit: { type: 'string' },
+      'max-bytes': { type: 'string' },
       ...(command === 'search' ? { query: { type: 'string', multiple: true as const } } : { name: { type: 'string' } }),
     };
     const { values } = parseArgs({ args, options });
     if (typeof values.index !== 'string' || !values.index.trim()) throw new Error('--index is required');
-    if (command === 'get' && (typeof values.name !== 'string' || !values.name.trim())) throw new Error('--name is required');
-    console.log(JSON.stringify(searchOwnedDeclarations(values.index, { queries: values.query as string[] | undefined,
-      name: values.name as string | undefined, file: values.file as string | undefined, fullTypes: command === 'get',
-      limit: values.limit === undefined ? undefined : Number(values.limit),
-      maxBytes: values['max-bytes'] === undefined ? undefined : Number(values['max-bytes']) })));
+    if (command === 'get' && (typeof values.name !== 'string' || !values.name.trim()))
+      throw new Error('--name is required');
+    console.log(
+      JSON.stringify(
+        searchOwnedDeclarations(values.index, {
+          queries: values.query as string[] | undefined,
+          name: values.name as string | undefined,
+          file: values.file as string | undefined,
+          fullTypes: command === 'get',
+          limit: values.limit === undefined ? undefined : Number(values.limit),
+          maxBytes: values['max-bytes'] === undefined ? undefined : Number(values['max-bytes']),
+        }),
+      ),
+    );
   }
 } catch (error) {
-  console.error(error instanceof Error ? error.message : String(error)); process.exitCode = 1;
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
 }

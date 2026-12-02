@@ -64,8 +64,8 @@ bun run test:web-live-source-actions
 bun run test:web-chat-session
 bun run test:web-chat-mathematics
 bun run test:web-research-login-navigation
-bun scripts/test-web-project-participation.ts
-bun scripts/test-web-project-drafts.ts
+bun scripts/e2e/test-web-project-participation.ts
+bun scripts/e2e/test-web-project-drafts.ts
 ```
 
 前三组目录脚本均覆盖桌面 1440px、手机 390px 的中英文完整流程，并补充中英文 320px 布局和键盘操作检查。OpenAI 脚本连接真实本地 HTTP 服务，逐题核对完整题目集合、原题、证明、验收和过程文件的摘要与成功运行，验证排序、数学摘要检索、概览目标清单、键盘展开、领域筛选、清除筛选后的键盘焦点、详情入口，以及旧 Library 链接迁移。研究空间脚本使用本地模拟 API，覆盖目录、详情、筛选返回、草稿保留和版本可用性。Lean 库脚本连接真实本地 HTTP 服务、仓库中的固定库目录和空的临时账号数据，验证 Library 默认展示可复用库，没有任何已发布成果时仍能搜索、分页和读取源码；通过浏览器剪贴板核对导入语句、完整 Lean 名称和接口固定链接，验证复制失败提示、链接重载定位、筛选清除回焦，以及本地接口筛选不产生额外 HTTP 请求。这些检查均不调用模型或执行 Lean，时间、Token 与轮数不设上限。实现及权限说明见[数学协作交付记录](collaborative-research-implementation.md)。

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { defaultResearchModulePlan, type CustomResearchModule, type ResearchModulePlan } from '../src/solver/modules/policy';
+import {
+  defaultResearchModulePlan,
+  type CustomResearchModule,
+  type ResearchModulePlan,
+} from '../src/solver/modules/policy';
 import { directSolverModules, solverMethodDigest } from '../src/solver/modules';
 import { decodeTaskDraft, encodeTaskDraft, type TaskDraft } from '../apps/web/client/draft';
 import { DraftRecovery } from '../apps/web/client/draftRecovery';
@@ -11,22 +15,52 @@ import { webSolverModules } from '../apps/web/worker';
 import type { WebEvent, WebRun, WorkerInput } from '../apps/web/shared';
 
 const rule = (overrides: Partial<CustomResearchModule> = {}): CustomResearchModule => ({
-  id: 'my-strategy', name: 'My proof strategy', slot: 'M1', mode: 'append', enabled: true,
-  instructions: 'Prefer a short proof using library lemmas.', ...overrides,
+  id: 'my-strategy',
+  name: 'My proof strategy',
+  slot: 'M1',
+  mode: 'append',
+  enabled: true,
+  instructions: 'Prefer a short proof using library lemmas.',
+  ...overrides,
 });
-const plan = (...rules: CustomResearchModule[]): ResearchModulePlan => ({ ...defaultResearchModulePlan(), custom: rules });
+const plan = (...rules: CustomResearchModule[]): ResearchModulePlan => ({
+  ...defaultResearchModulePlan(),
+  custom: rules,
+});
 const draft = (modulePlan?: ResearchModulePlan): TaskDraft => ({
-  providerId: 'openai', model: 'fixture', effort: 'low', environment: 'standard', coordination: 'cooperative',
-  source: 'theorem target : True := by sorry', task: 'Prove the original target.',
-  maxTurns: '2', maxRunSeconds: '60', workers: '2', templateId: '', ...(modulePlan ? { modulePlan } : {}),
+  providerId: 'openai',
+  model: 'fixture',
+  effort: 'low',
+  environment: 'standard',
+  coordination: 'cooperative',
+  source: 'theorem target : True := by sorry',
+  task: 'Prove the original target.',
+  maxTurns: '2',
+  maxRunSeconds: '60',
+  workers: '2',
+  templateId: '',
+  ...(modulePlan ? { modulePlan } : {}),
 });
 const at = '2026-10-18T12:00:00.000Z';
 const run = (modulePlan = plan(rule()), changes: Partial<WebRun> = {}): WebRun => ({
-  ...draft(modulePlan), id: 'module-plan-fixture', title: 'A theorem', status: 'running', phase: 'solve_started',
-  maxTurns: 2, maxRunSeconds: 60, workers: 2, events: [], createdAt: at, updatedAt: at, ...changes,
+  ...draft(modulePlan),
+  id: 'module-plan-fixture',
+  title: 'A theorem',
+  status: 'running',
+  phase: 'solve_started',
+  maxTurns: 2,
+  maxRunSeconds: 60,
+  workers: 2,
+  events: [],
+  createdAt: at,
+  updatedAt: at,
+  ...changes,
 });
 const event = (sequence = 1, changes: Partial<WebEvent['details']> = {}): WebEvent => ({
-  sequence, at, type: 'custom_module_applied', message: 'Rule included in compiled context',
+  sequence,
+  at,
+  type: 'custom_module_applied',
+  message: 'Rule included in compiled context',
   details: { moduleId: 'my-strategy', slot: 'M1', mode: 'append', ...changes },
 });
 
@@ -44,29 +78,49 @@ describe('web module plan persistence and worker boundary', () => {
   });
 
   it('rejects executable plugin fields or malformed plans in imported drafts', () => {
-    for (const modulePlan of [null, { ...plan(), path: '/plugin.ts' }, plan({ ...rule(), apiKey: 'not-a-module-field' } as CustomResearchModule)]) {
-      expect(() => decodeTaskDraft({ schema: 'theorem-os.web-draft.v1', draft: { ...draft(), modulePlan } })).toThrow('任务草稿格式无效');
+    for (const modulePlan of [
+      null,
+      { ...plan(), path: '/plugin.ts' },
+      plan({ ...rule(), apiKey: 'not-a-module-field' } as CustomResearchModule),
+    ]) {
+      expect(() => decodeTaskDraft({ schema: 'theorem-os.web-draft.v1', draft: { ...draft(), modulePlan } })).toThrow(
+        '任务草稿格式无效',
+      );
     }
   });
 
   it('keeps a deep snapshot in draft recovery independently of later editor changes', () => {
-    const values = new Map<string, string>(), storage = {
-      getItem: (key: string) => values.get(key) ?? null,
-      setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); },
-    };
-    const before = draft(plan(rule())), recovery = new DraftRecovery(() => storage);
+    const values = new Map<string, string>(),
+      storage = {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          values.set(key, value);
+        },
+        removeItem: (key: string) => {
+          values.delete(key);
+        },
+      };
+    const before = draft(plan(rule())),
+      recovery = new DraftRecovery(() => storage);
     recovery.remember(before, draft(), 'reset');
     before.modulePlan!.custom[0].instructions = 'A later edit';
     recovery.current!.draft.modulePlan!.custom[0].enabled = false;
-    const restored = new DraftRecovery(() => storage); restored.load();
+    const restored = new DraftRecovery(() => storage);
+    restored.load();
     expect(restored.current!.draft.modulePlan).toEqual(plan(rule()));
     expect(recovery.current!.draft.modulePlan).toEqual(plan(rule()));
     expect([...values.values()].join('')).not.toContain('apiKey');
   });
 
   it('composes BYOK with the configured scheduler without replacing Lean checks or fixed statement review', () => {
-    const request: WorkerInput = { id: 'fixture', provider: { id: 'openai', name: 'Fixture', baseUrl: 'https://example.invalid/v1' },
-      input: { ...run(plan(rule()), { modulePlan: { ...plan(rule()), scheduler: 'critical-path' } }), apiKey: 'sk-fixture-no-network' } };
+    const request: WorkerInput = {
+      id: 'fixture',
+      provider: { id: 'openai', name: 'Fixture', baseUrl: 'https://example.invalid/v1' },
+      input: {
+        ...run(plan(rule()), { modulePlan: { ...plan(rule()), scheduler: 'critical-path' } }),
+        apiKey: 'sk-fixture-no-network',
+      },
+    };
     const configured = webSolverModules(request);
     expect(configured.M3.ready).not.toBe(directSolverModules.M3.ready);
     expect(configured.M2).toBe(directSolverModules.M2);
@@ -80,32 +134,59 @@ describe('web module plan persistence and worker boundary', () => {
 
 describe('observed custom module applications', () => {
   it('translates only application identity and rejects executable, private or invalid protocol fields', () => {
-    const message = translateWebProgress({ event: 'custom_module_applied', moduleId: 'my-strategy', slot: 'M1', mode: 'append',
-      instructions: 'PRIVATE_RULE_TEXT', path: '/private/path', apiKey: 'PRIVATE_KEY' })!;
-    expect(message).toEqual({ type: 'progress', event: 'custom_module_applied', message: '已将自定义策略加入本轮上下文',
-      details: { moduleId: 'my-strategy', slot: 'M1', mode: 'append' } });
+    const message = translateWebProgress({
+      event: 'custom_module_applied',
+      moduleId: 'my-strategy',
+      slot: 'M1',
+      mode: 'append',
+      instructions: 'PRIVATE_RULE_TEXT',
+      path: '/private/path',
+      apiKey: 'PRIVATE_KEY',
+    })!;
+    expect(message).toEqual({
+      type: 'progress',
+      event: 'custom_module_applied',
+      message: '已将自定义策略加入本轮上下文',
+      details: { moduleId: 'my-strategy', slot: 'M1', mode: 'append' },
+    });
     expect(parseWorkerMessage(JSON.stringify(message))).toEqual(message);
     expect(isWebEventDetails({ moduleId: '__proto__' })).toBe(false);
     expect(isWebEventDetails({ slot: 'M2' })).toBe(false);
     expect(isWebEventDetails({ mode: 'execute' })).toBe(false);
-    expect(parseWorkerMessage(JSON.stringify({ ...message, details: { ...message.details, instructions: 'private' } }))).toBeUndefined();
+    expect(
+      parseWorkerMessage(JSON.stringify({ ...message, details: { ...message.details, instructions: 'private' } })),
+    ).toBeUndefined();
   });
 
   it('retains cumulative applications independently of the event window without inferring a model call or acceptance', () => {
     const value = run();
     for (let index = 1; index <= 5; index++) recordWebModuleEvent(value, event(index));
     expect(value.modules).toEqual({});
-    expect(webCustomModuleSnapshots(value)['my-strategy']).toMatchObject({ eventCount: 5, activeWorkers: [], lastEvent: { sequence: 5 } });
+    expect(webCustomModuleSnapshots(value)['my-strategy']).toMatchObject({
+      eventCount: 5,
+      activeWorkers: [],
+      lastEvent: { sequence: 5 },
+    });
     expect(value.events).toEqual([]);
     expect(value.result).toBeUndefined();
-    expect(customModuleState(rule(), { run: value, coordination: value.coordination, workers: value.workers }, value.moduleApplications!['my-strategy']))
-      .toBe('已应用 5 次');
+    expect(
+      customModuleState(
+        rule(),
+        { run: value, coordination: value.coordination, workers: value.workers },
+        value.moduleApplications!['my-strategy'],
+      ),
+    ).toBe('已应用 5 次');
     const legacy = run(plan(rule()), { events: [event(1), event(2)] });
     expect(webCustomModuleSnapshots(legacy)['my-strategy'].eventCount).toBe(2);
   });
 
   it('ignores unknown, disabled, mismatched and currently inapplicable module identities', () => {
-    for (const value of [run(plan(rule({ enabled: false }))), run(plan(rule({ slot: 'M4' }))), run(plan(rule({ mode: 'replace' }))), run(plan())]) {
+    for (const value of [
+      run(plan(rule({ enabled: false }))),
+      run(plan(rule({ slot: 'M4' }))),
+      run(plan(rule({ mode: 'replace' }))),
+      run(plan()),
+    ]) {
       recordWebModuleEvent(value, event());
       expect(value.moduleApplications).toEqual({});
     }
@@ -113,12 +194,19 @@ describe('observed custom module applications', () => {
       const value = run(plan(rule({ slot: 'M5' })), changes);
       recordWebModuleEvent(value, event(1, { slot: 'M5' }));
       expect(value.moduleApplications).toEqual({});
-      expect(customModuleState(rule({ slot: 'M5' }), { run: value, coordination: value.coordination, workers: value.workers }))
-        .toBe('当前模式不参与');
+      expect(
+        customModuleState(rule({ slot: 'M5' }), {
+          run: value,
+          coordination: value.coordination,
+          workers: value.workers,
+        }),
+      ).toBe('当前模式不参与');
     }
     expect(customModuleState(rule({ enabled: false }), { coordination: 'cooperative', workers: 2 })).toBe('已停用');
     expect(customModuleState(rule(), { coordination: 'cooperative', workers: 2 })).toBe('待应用');
     const finished = run(plan(rule()), { status: 'completed' });
-    expect(customModuleState(rule(), { run: finished, coordination: finished.coordination, workers: finished.workers })).toBe('无应用记录');
+    expect(
+      customModuleState(rule(), { run: finished, coordination: finished.coordination, workers: finished.workers }),
+    ).toBe('无应用记录');
   });
 });

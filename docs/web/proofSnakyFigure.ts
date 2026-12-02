@@ -12,43 +12,69 @@ export interface SnakyFigureModel {
 }
 
 export const snakyFigureStages: readonly SnakyFigureStage[] = ['base', 'placed', 'fork'];
-const shape: readonly SnakyCell[] = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [4, 1]];
+const shape: readonly SnakyCell[] = [
+  [0, 0],
+  [1, 0],
+  [2, 0],
+  [3, 0],
+  [3, 1],
+  [4, 1],
+];
 const origin: SnakyCell = [0, 0];
 const shift: SnakyCell = [-4, -1];
 const equal = (a: SnakyCell, b: SnakyCell) => a[0] === b[0] && a[1] === b[1];
 const cellText = (cell: SnakyCell) => `(${cell[0]},${cell[1]})`;
 const setText = (cells: readonly SnakyCell[]) => `{${cells.map(cellText).join(', ')}}`;
-const text = (locale: Locale, zh: string, en: string) => locale === 'en' ? en : zh;
-const html = (value: unknown) => String(value ?? '').replace(/[&<>"']/gu, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const text = (locale: Locale, zh: string, en: string) => (locale === 'en' ? en : zh);
+const html = (value: unknown) =>
+  String(value ?? '').replace(
+    /[&<>"']/gu,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
+  );
 
 /** Base row 0 and entry_6, as defined in the accepted SnakyCertificate source. */
 export function snakyFigureModel(stage: SnakyFigureStage): SnakyFigureModel {
   const envelope = stage === 'base' ? shape : shape.map(([x, y]): SnakyCell => [x + shift[0], y + shift[1]]);
   const gap = stage === 'placed' ? shift : origin;
-  return { stage, envelope, required: envelope.filter(cell => !equal(cell, gap)), gap, parentMove: origin, height: stage === 'fork' ? 2 : 1 };
+  return {
+    stage,
+    envelope,
+    required: envelope.filter(cell => !equal(cell, gap)),
+    gap,
+    parentMove: origin,
+    height: stage === 'fork' ? 2 : 1,
+  };
 }
 
-const stageTitle = (stage: SnakyFigureStage, locale: Locale) => stage === 'base'
-  ? text(locale, '基础行 0', 'Base row 0') : stage === 'placed'
-    ? text(locale, '平移后的子行', 'Placed child') : text(locale, '父行 6', 'Parent row 6');
+const stageTitle = (stage: SnakyFigureStage, locale: Locale) =>
+  stage === 'base'
+    ? text(locale, '基础行 0', 'Base row 0')
+    : stage === 'placed'
+      ? text(locale, '平移后的子行', 'Placed child')
+      : text(locale, '父行 6', 'Parent row 6');
 
 function board(model: SnakyFigureModel, locale: Locale): string {
   const px = (x: number) => 150 + x * 24;
   const py = (y: number) => 112 - y * 24;
   const title = stageTitle(model.stage, locale);
-  const description = text(locale,
+  const description = text(
+    locale,
     `所需格为 ${setText(model.required)}；包络为 ${setText(model.envelope)}；缺口为 ${cellText(model.gap)}，父行落点为 (0,0)，高度为 ${model.height}。`,
-    `Required cells: ${setText(model.required)}. Envelope: ${setText(model.envelope)}. Gap: ${cellText(model.gap)}. Parent move: (0,0). Height: ${model.height}.`);
-  const grid = Array.from({ length: 12 }, (_, i) => `<path d="M${18 + i * 24} 52V172"/>`).join('')
-    + Array.from({ length: 6 }, (_, i) => `<path d="M18 ${52 + i * 24}H282"/>`).join('');
-  const cells = model.envelope.map(cell => {
-    const required = model.required.some(other => equal(other, cell));
-    const current = equal(cell, model.parentMove);
-    const name = `${cellText(cell)} · ${required ? text(locale, '所需格', 'Required cell') : text(locale, '缺口', 'Gap')}${current ? text(locale, ' · 父行落点 o', ' · Parent move o') : ''}`;
-    return `<g data-snaky-cell="${cell.join(',')}" data-snaky-cell-role="${required ? 'required' : 'gap'}"><title>${html(name)}</title>
+    `Required cells: ${setText(model.required)}. Envelope: ${setText(model.envelope)}. Gap: ${cellText(model.gap)}. Parent move: (0,0). Height: ${model.height}.`,
+  );
+  const grid =
+    Array.from({ length: 12 }, (_, i) => `<path d="M${18 + i * 24} 52V172"/>`).join('') +
+    Array.from({ length: 6 }, (_, i) => `<path d="M18 ${52 + i * 24}H282"/>`).join('');
+  const cells = model.envelope
+    .map(cell => {
+      const required = model.required.some(other => equal(other, cell));
+      const current = equal(cell, model.parentMove);
+      const name = `${cellText(cell)} · ${required ? text(locale, '所需格', 'Required cell') : text(locale, '缺口', 'Gap')}${current ? text(locale, ' · 父行落点 o', ' · Parent move o') : ''}`;
+      return `<g data-snaky-cell="${cell.join(',')}" data-snaky-cell-role="${required ? 'required' : 'gap'}"><title>${html(name)}</title>
       <rect x="${px(cell[0]) - 10}" y="${py(cell[1]) - 10}" width="20" height="20" rx="3" fill="${required ? 'var(--green)' : 'none'}" fill-opacity=".16" stroke="${required ? 'var(--green)' : '#a36545'}" stroke-width="${required ? '1.3' : '1.8'}"${required ? '' : ' stroke-dasharray="3 2"'}/>
       ${required && !current ? `<text x="${px(cell[0])}" y="${py(cell[1]) + 3.5}" text-anchor="middle" fill="var(--green)" font-size="10">A</text>` : ''}</g>`;
-  }).join('');
+    })
+    .join('');
   return `<title>${html(text(locale, `Snaky 证书：${title}`, `Snaky certificate: ${title}`))}</title><desc>${html(description)}</desc>
     <text x="18" y="25" fill="var(--ink)" font-size="13">${html(title)}</text><text x="282" y="25" text-anchor="end" fill="var(--muted)" font-size="12">h = ${model.height}</text>
     <g stroke="var(--line)" stroke-width=".7">${grid}</g>
@@ -66,14 +92,30 @@ function board(model: SnakyFigureModel, locale: Locale): string {
 function readout(model: SnakyFigureModel, locale: Locale): string {
   const requiredName = model.stage === 'base' ? 'A₀' : model.stage === 'placed' ? 'A′' : 'A₆';
   const envelopeName = model.stage === 'base' ? 'H₀' : model.stage === 'placed' ? 'H′' : 'H₆';
-  const formula = model.stage === 'base' ? 'H₀=S, A₀=S∖{o}, h₀=1'
-    : model.stage === 'placed' ? 'P(x,y)=(x−4,y−1), A′=P(A₀), H′=P(H₀)'
-      : 'A₆=(A′∪H′)∖{o}=H′∖{o}, H₆=H′, h₆=1+1=2';
-  const explanation = model.stage === 'base'
-    ? text(locale, '从原六格 S 去掉 o，得到基础行 0 的五个所需格。缺口与父行落点此时都在 (0,0)。', 'Remove o from the six-cell shape S to obtain the five required cells of base row 0. Its gap and the parent move both lie at (0,0).')
-    : model.stage === 'placed'
-      ? text(locale, 'entry₆ 的字段为 child=0、方向=0、数字=(0,3)，因此平移为 (−4,−1)。子行缺口移到 (−4,−1)；原点 o 此时属于 A′。', 'The fields of entry₆ are child=0, orientation=0 and digits=(0,3), giving translation (−4,−1). The child gap moves to (−4,−1); the origin o now belongs to A′.')
-      : text(locale, '只有一个 child，共同包络就是 H′。分叉先把子行缺口 (−4,−1) 加入所需集，再删去父行落点 o；高度从 1 变成 2。', 'With one child, the common envelope is H′. Forking adds the child gap (−4,−1) to the required set, then removes the parent move o. Height increases from 1 to 2.');
+  const formula =
+    model.stage === 'base'
+      ? 'H₀=S, A₀=S∖{o}, h₀=1'
+      : model.stage === 'placed'
+        ? 'P(x,y)=(x−4,y−1), A′=P(A₀), H′=P(H₀)'
+        : 'A₆=(A′∪H′)∖{o}=H′∖{o}, H₆=H′, h₆=1+1=2';
+  const explanation =
+    model.stage === 'base'
+      ? text(
+          locale,
+          '从原六格 S 去掉 o，得到基础行 0 的五个所需格。缺口与父行落点此时都在 (0,0)。',
+          'Remove o from the six-cell shape S to obtain the five required cells of base row 0. Its gap and the parent move both lie at (0,0).',
+        )
+      : model.stage === 'placed'
+        ? text(
+            locale,
+            'entry₆ 的字段为 child=0、方向=0、数字=(0,3)，因此平移为 (−4,−1)。子行缺口移到 (−4,−1)；原点 o 此时属于 A′。',
+            'The fields of entry₆ are child=0, orientation=0 and digits=(0,3), giving translation (−4,−1). The child gap moves to (−4,−1); the origin o now belongs to A′.',
+          )
+        : text(
+            locale,
+            '只有一个 child，共同包络就是 H′。分叉先把子行缺口 (−4,−1) 加入所需集，再删去父行落点 o；高度从 1 变成 2。',
+            'With one child, the common envelope is H′. Forking adds the child gap (−4,−1) to the required set, then removes the parent move o. Height increases from 1 to 2.',
+          );
   return `<p><strong>${html(formula)}</strong></p><p>${html(explanation)}</p>
     <dl class="proof-figure-coordinates"><div><dt>${requiredName}</dt><dd data-snaky-required>${html(setText(model.required))}</dd></div>
     <div><dt>${envelopeName}</dt><dd data-snaky-envelope>${html(setText(model.envelope))}</dd></div>
@@ -100,14 +142,19 @@ export function mountSnakyFigure(root: HTMLElement, signal: AbortSignal): void {
     const svg = figure.querySelector<SVGSVGElement>('[data-snaky-board]')!;
     const output = figure.querySelector<HTMLElement>('[data-snaky-readout]')!;
     const buttons = [...figure.querySelectorAll<HTMLButtonElement>('button[data-snaky-stage]')];
-    for (const button of buttons) button.addEventListener('click', () => {
-      const stage = button.dataset.snakyStage as SnakyFigureStage;
-      const model = snakyFigureModel(stage);
-      svg.innerHTML = board(model, locale);
-      output.innerHTML = readout(model, locale);
-      figure.dataset.snakyCurrent = stage;
-      for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
-    }, { signal });
+    for (const button of buttons)
+      button.addEventListener(
+        'click',
+        () => {
+          const stage = button.dataset.snakyStage as SnakyFigureStage;
+          const model = snakyFigureModel(stage);
+          svg.innerHTML = board(model, locale);
+          output.innerHTML = readout(model, locale);
+          figure.dataset.snakyCurrent = stage;
+          for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
+        },
+        { signal },
+      );
   }
 }
 
@@ -136,20 +183,33 @@ export interface SnakyForkModel {
 
 export const snakyForkStages: readonly SnakyForkStage[] = ['child4', 'child6', 'combine', 'fork'];
 const hasCell = (cells: readonly SnakyCell[], cell: SnakyCell) => cells.some(other => equal(cell, other));
-const translate = (cells: readonly SnakyCell[], [dx, dy]: SnakyCell): SnakyCell[] => cells.map(([x, y]) => [x + dx, y + dy]);
-const mergeCells = (...sets: readonly (readonly SnakyCell[])[]): SnakyCell[] => sets.flat()
-  .filter((cell, index, all) => all.findIndex(other => equal(cell, other)) === index)
-  .sort(([ax, ay], [bx, by]) => ax - bx || ay - by);
+const translate = (cells: readonly SnakyCell[], [dx, dy]: SnakyCell): SnakyCell[] =>
+  cells.map(([x, y]) => [x + dx, y + dy]);
+const mergeCells = (...sets: readonly (readonly SnakyCell[])[]): SnakyCell[] =>
+  sets
+    .flat()
+    .filter((cell, index, all) => all.findIndex(other => equal(cell, other)) === index)
+    .sort(([ax, ay], [bx, by]) => ax - bx || ay - by);
 
 /** entry_7 = [(4,0,3,4),(6,0,5,4)]; RowData and forkRow in the accepted source. */
 export function snakyForkModel(stage: SnakyForkStage): SnakyForkModel {
   const envelope4 = translate(shape, [-3, -1]);
-  const source4: SnakyForkRow = { required: envelope4.filter(cell => !equal(cell, origin)), envelope: envelope4, height: 1 };
+  const source4: SnakyForkRow = {
+    required: envelope4.filter(cell => !equal(cell, origin)),
+    envelope: envelope4,
+    height: 1,
+  };
   const source6 = snakyFigureModel('fork');
   const place = (child: 4 | 6, source: SnakyForkRow, shift: SnakyCell): SnakyPlacedChild => ({
-    child, source, shift, required: translate(source.required, shift), envelope: translate(source.envelope, shift), height: source.height,
+    child,
+    source,
+    shift,
+    required: translate(source.required, shift),
+    envelope: translate(source.envelope, shift),
+    height: source.height,
   });
-  const child4 = place(4, source4, [-1, 0]), child6 = place(6, source6, [1, 0]);
+  const child4 = place(4, source4, [-1, 0]),
+    child6 = place(6, source6, [1, 0]);
   const unionRequired = mergeCells(child4.required, child6.required);
   const unionEnvelope = mergeCells(child4.envelope, child6.envelope);
   const commonEnvelope = child4.envelope.filter(cell => hasCell(child6.envelope, cell));
@@ -158,41 +218,62 @@ export function snakyForkModel(stage: SnakyForkStage): SnakyForkModel {
     envelope: mergeCells([origin], unionEnvelope),
     height: 1 + Math.max(child4.height, child6.height),
   };
-  return { stage, child4, child6, unionRequired, unionEnvelope, commonEnvelope, parent,
+  return {
+    stage,
+    child4,
+    child6,
+    unionRequired,
+    unionEnvelope,
+    commonEnvelope,
+    parent,
     addedRequired: parent.required.filter(cell => !hasCell(unionRequired, cell)),
     removedRequired: unionRequired.filter(cell => !hasCell(parent.required, cell)),
   };
 }
 
-const forkTitle = (stage: SnakyForkStage, locale: Locale) => stage === 'child4'
-  ? text(locale, '放置第 4 行', 'Place row 4') : stage === 'child6'
-    ? text(locale, '放置第 6 行', 'Place row 6') : stage === 'combine'
-      ? text(locale, '合并 A，对照 H', 'Combine A, compare H') : text(locale, '算出第 7 行', 'Compute row 7');
+const forkTitle = (stage: SnakyForkStage, locale: Locale) =>
+  stage === 'child4'
+    ? text(locale, '放置第 4 行', 'Place row 4')
+    : stage === 'child6'
+      ? text(locale, '放置第 6 行', 'Place row 6')
+      : stage === 'combine'
+        ? text(locale, '合并 A，对照 H', 'Combine A, compare H')
+        : text(locale, '算出第 7 行', 'Compute row 7');
 
 function forkBoard(model: SnakyForkModel, locale: Locale): string {
   const child = model.stage === 'child4' ? model.child4 : model.stage === 'child6' ? model.child6 : undefined;
   const required = child?.required ?? (model.stage === 'combine' ? model.unionRequired : model.parent.required);
   const envelope = child?.envelope ?? model.parent.envelope;
-  const px = (x: number) => 150 + x * 24, py = (y: number) => 112 - y * 24;
+  const px = (x: number) => 150 + x * 24,
+    py = (y: number) => 112 - y * 24;
   const title = forkTitle(model.stage, locale);
   const nameA = child ? `A${child.child === 4 ? '₄' : '₆'}′` : model.stage === 'combine' ? 'U' : 'A₇';
   const nameH = child ? `H${child.child === 4 ? '₄' : '₆'}′` : model.stage === 'combine' ? 'H₄′∪H₆′' : 'H₇';
   const description = `${nameA}=${setText(required)}; ${nameH}=${setText(envelope)}${model.stage === 'combine' ? `; C=${setText(model.commonEnvelope)}` : ''}.`;
-  const grid = Array.from({ length: 12 }, (_, i) => `<path d="M${18 + i * 24} 52V172"/>`).join('')
-    + Array.from({ length: 6 }, (_, i) => `<path d="M18 ${52 + i * 24}H282"/>`).join('');
-  const cells = envelope.map(cell => {
-    const inA = hasCell(required, cell), inCommon = hasCell(model.commonEnvelope, cell);
-    const in4 = hasCell(model.child4.required, cell), in6 = hasCell(model.child6.required, cell);
-    const common = model.stage === 'combine' && inCommon;
-    const removed = model.stage === 'fork' && hasCell(model.removedRequired, cell);
-    const label = model.stage === 'combine' ? in4 && in6 ? '4+6' : in4 ? '4' : in6 ? '6' : 'H' : inA ? 'A' : 'H';
-    const cellDescription = `${cellText(cell)} · ${inA ? nameA : `${nameH}∖${nameA}`}${common ? ' · C' : ''}${removed ? text(locale, ' · 从所需集中删去 o', ' · o removed from the required set') : ''}`;
-    return `<g data-snaky-fork-cell="${cell.join(',')}" data-snaky-fork-required="${inA}" data-snaky-fork-common="${common}" data-snaky-fork-removed="${removed}"><title>${html(cellDescription)}</title>
+  const grid =
+    Array.from({ length: 12 }, (_, i) => `<path d="M${18 + i * 24} 52V172"/>`).join('') +
+    Array.from({ length: 6 }, (_, i) => `<path d="M18 ${52 + i * 24}H282"/>`).join('');
+  const cells = envelope
+    .map(cell => {
+      const inA = hasCell(required, cell),
+        inCommon = hasCell(model.commonEnvelope, cell);
+      const in4 = hasCell(model.child4.required, cell),
+        in6 = hasCell(model.child6.required, cell);
+      const common = model.stage === 'combine' && inCommon;
+      const removed = model.stage === 'fork' && hasCell(model.removedRequired, cell);
+      const label = model.stage === 'combine' ? (in4 && in6 ? '4+6' : in4 ? '4' : in6 ? '6' : 'H') : inA ? 'A' : 'H';
+      const cellDescription = `${cellText(cell)} · ${inA ? nameA : `${nameH}∖${nameA}`}${common ? ' · C' : ''}${removed ? text(locale, ' · 从所需集中删去 o', ' · o removed from the required set') : ''}`;
+      return `<g data-snaky-fork-cell="${cell.join(',')}" data-snaky-fork-required="${inA}" data-snaky-fork-common="${common}" data-snaky-fork-removed="${removed}"><title>${html(cellDescription)}</title>
       <rect x="${px(cell[0]) - 10}" y="${py(cell[1]) - 10}" width="20" height="20" rx="3" fill="${inA ? 'var(--green)' : 'none'}" fill-opacity=".16" stroke="${inA ? 'var(--green)' : '#a36545'}" stroke-width="${inA ? '1.3' : '1.8'}"${inA ? '' : ' stroke-dasharray="3 2"'}/>
       ${common ? `<rect x="${px(cell[0]) - 7}" y="${py(cell[1]) - 7}" width="14" height="14" rx="2" fill="none" stroke="var(--green)" stroke-width=".8"/>` : ''}
       ${!equal(cell, origin) ? `<text x="${px(cell[0])}" y="${py(cell[1]) + 3.5}" text-anchor="middle" fill="${inA ? 'var(--green)' : '#a36545'}" font-size="9">${label}</text>` : ''}</g>`;
-  }).join('');
-  const value = child ? `h = ${child.height}` : model.stage === 'combine' ? `|U| = ${model.unionRequired.length}, |C| = ${model.commonEnvelope.length}` : `h = ${model.parent.height}`;
+    })
+    .join('');
+  const value = child
+    ? `h = ${child.height}`
+    : model.stage === 'combine'
+      ? `|U| = ${model.unionRequired.length}, |C| = ${model.commonEnvelope.length}`
+      : `h = ${model.parent.height}`;
   return `<title>${html(text(locale, `Snaky 证书 entry₇：${title}`, `Snaky certificate entry₇: ${title}`))}</title><desc>${html(description)}</desc>
     <text x="18" y="25" fill="var(--ink)" font-size="13">${html(title)}</text><text x="282" y="25" text-anchor="end" fill="var(--muted)" font-size="11">${value}</text>
     <g stroke="var(--line)" stroke-width=".7">${grid}</g><g stroke="var(--muted)" stroke-width=".8" opacity=".6"><path d="M18 112H282"/><path d="M150 52V172"/></g>
@@ -207,21 +288,36 @@ function forkBoard(model: SnakyForkModel, locale: Locale): string {
 }
 
 function forkReadout(model: SnakyForkModel, locale: Locale): string {
-  const setLine = (name: string, cells: readonly SnakyCell[], attribute: string) => `<div><dt>${name}</dt><dd ${attribute}>${html(cells.length ? setText(cells) : '∅')}</dd></div>`;
+  const setLine = (name: string, cells: readonly SnakyCell[], attribute: string) =>
+    `<div><dt>${name}</dt><dd ${attribute}>${html(cells.length ? setText(cells) : '∅')}</dd></div>`;
   const child = model.stage === 'child4' ? model.child4 : model.stage === 'child6' ? model.child6 : undefined;
   if (child) {
     const sub = child.child === 4 ? '₄' : '₆';
     const formula = `P${sub}(x,y)=(x${child.shift[0] < 0 ? '−1' : '+1'},y), h${sub}′=h${sub}=${child.height}`;
-    const explanation = child.child === 4
-      ? text(locale, '第一项为 (4,0,3,4)：方向 0 不旋转，数字减 4 得到平移 (−1,0)。第 4 行的五个所需格一起左移，包络中的原缺口也从 o 移到 (−1,0)。', 'The first term is (4,0,3,4). Orientation 0 preserves direction; subtracting 4 from the digits gives translation (−1,0). The five required cells of row 4 move left together, and its envelope-only origin moves to (−1,0).')
-      : text(locale, '第二项为 (6,0,5,4)：方向 0 不旋转，平移为 (1,0)。沿用上一步算出的第 6 行，五个所需格一起右移，原缺口从 o 移到 (1,0)，高度仍为 2。', 'The second term is (6,0,5,4): orientation 0 and translation (1,0). Use row 6 from the preceding step, moving its five required cells right together. Its envelope-only origin moves to (1,0), and height stays 2.');
+    const explanation =
+      child.child === 4
+        ? text(
+            locale,
+            '第一项为 (4,0,3,4)：方向 0 不旋转，数字减 4 得到平移 (−1,0)。第 4 行的五个所需格一起左移，包络中的原缺口也从 o 移到 (−1,0)。',
+            'The first term is (4,0,3,4). Orientation 0 preserves direction; subtracting 4 from the digits gives translation (−1,0). The five required cells of row 4 move left together, and its envelope-only origin moves to (−1,0).',
+          )
+        : text(
+            locale,
+            '第二项为 (6,0,5,4)：方向 0 不旋转，平移为 (1,0)。沿用上一步算出的第 6 行，五个所需格一起右移，原缺口从 o 移到 (1,0)，高度仍为 2。',
+            'The second term is (6,0,5,4): orientation 0 and translation (1,0). Use row 6 from the preceding step, moving its five required cells right together. Its envelope-only origin moves to (1,0), and height stays 2.',
+          );
     return `<p><strong>${formula}</strong></p><p>${explanation}</p><dl class="proof-figure-coordinates">
       ${setLine(`A${sub}′`, child.required, 'data-snaky-fork-a')}${setLine(`H${sub}′`, child.envelope, 'data-snaky-fork-h')}
-      ${setLine(`H${sub}′∖A${sub}′`, child.envelope.filter(cell => !hasCell(child.required, cell)), 'data-snaky-fork-envelope-only')}
+      ${setLine(
+        `H${sub}′∖A${sub}′`,
+        child.envelope.filter(cell => !hasCell(child.required, cell)),
+        'data-snaky-fork-envelope-only',
+      )}
       <div><dt>${text(locale, '高度', 'Height')}</dt><dd data-snaky-fork-height>${child.height}</dd></div></dl>
       <details><summary>${text(locale, `放置前的第 ${child.child} 行`, `Row ${child.child} before placement`)}</summary><dl class="proof-figure-coordinates">${setLine(`A${sub}`, child.source.required, 'data-snaky-fork-source-a')}${setLine(`H${sub}`, child.source.envelope, 'data-snaky-fork-source-h')}</dl></details>`;
   }
-  if (model.stage === 'combine') return `<p><strong>U=A₄′∪A₆′, C=H₄′∩H₆′</strong></p>
+  if (model.stage === 'combine')
+    return `<p><strong>U=A₄′∪A₆′, C=H₄′∩H₆′</strong></p>
     <p>${text(locale, '绿色格组成 U，格内的 4、6 标出它来自哪个子行；双边框圈出共同包络 C。C 的四格已经全部在 U 中，因此加上 C 不会新增所需格。', 'Green cells form U; labels 4 and 6 identify the contributing child. Double outlines mark the common envelope C. All four cells of C already belong to U, so adjoining C adds no required cells.')}</p>
     <dl class="proof-figure-coordinates">${setLine('U · |U|=6', model.unionRequired, 'data-snaky-fork-union-a')}${setLine('C · |C|=4', model.commonEnvelope, 'data-snaky-fork-common-h')}${setLine('H₄′∪H₆′ · 8', model.unionEnvelope, 'data-snaky-fork-union-h')}</dl>
     <p><strong>C⊆U ⇒ U∪C=U</strong><br>h₄′=1, h₆′=2</p>
@@ -254,12 +350,18 @@ export function mountSnakyForkFigure(root: HTMLElement, signal: AbortSignal): vo
     const svg = figure.querySelector<SVGSVGElement>('[data-snaky-fork-board]')!;
     const output = figure.querySelector<HTMLElement>('[data-snaky-fork-readout]')!;
     const buttons = [...figure.querySelectorAll<HTMLButtonElement>('button[data-snaky-fork-stage]')];
-    for (const button of buttons) button.addEventListener('click', () => {
-      const stage = button.dataset.snakyForkStage as SnakyForkStage;
-      const model = snakyForkModel(stage);
-      svg.innerHTML = forkBoard(model, locale); output.innerHTML = forkReadout(model, locale);
-      figure.dataset.snakyForkCurrent = stage;
-      for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
-    }, { signal });
+    for (const button of buttons)
+      button.addEventListener(
+        'click',
+        () => {
+          const stage = button.dataset.snakyForkStage as SnakyForkStage;
+          const model = snakyForkModel(stage);
+          svg.innerHTML = forkBoard(model, locale);
+          output.innerHTML = forkReadout(model, locale);
+          figure.dataset.snakyForkCurrent = stage;
+          for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
+        },
+        { signal },
+      );
   }
 }

@@ -71,7 +71,7 @@ CLI 与数学运行时独立于 Web。Agent 完成消息、引理通过和同伴
 
 [协作设计稿](collaborative-research-development.md)与[协作实现记录](collaborative-research-implementation.md)分别描述设计和落地范围。[Agensh 吸收计划](agensh-adoption-plan.md)记录研究策略的阶段性工作。计划中的目标应通过对应源码和验收确认后再计为已交付。
 
-带日期的 `frontend-*`、`research-round*` 和发布文章保留当时的修复与测试事实，当前部署从[发布状态](web-release-status.md)进入。近期记录：
+带日期的 `frontend-*`、`research-round*` 等轮次记录已归入[历史记录](history/README.md)，与发布文章一样保留当时的修复与测试事实，当前部署从[发布状态](web-release-status.md)进入。近期记录：
 
 - [2026-11-12 solver28 计划纠错与调度恢复](releases/2026-11-12-solver28.md)：状态隔离、决策修正去重和继承拒绝草稿反馈；main/Web 发布完成。
 - [2026-11-12 search27 目标检索、开放正文与引用追踪](releases/2026-11-12-search27.md)：单独target检索、已知OA正文与HTML/REF引用图；main/Web发布完成。
@@ -94,5 +94,5 @@ CLI 与数学运行时独立于 Web。Agent 完成消息、引理通过和同伴
 - [2026-11-11 统一增量发布](releases/2026-11-11-integrated-release.md)：前端草稿与产品衔接、求解器第 15 轮及形式化 universe 指导。
 - [2026-11-11 形式化增量发布](releases/2026-11-11-formalization-followup.md)：生成会话内的准入修正与可选查库模块范围。
 - [2026-11-11 跨会话发布](releases/2026-11-11-cross-session.md)：形式化查库与前端状态修复。
-- [研究状态连续性](frontend-product-state-continuity-20261111.md)、[研究产品衔接](frontend-research-product-continuity-20261111.md)、[研究生命周期](frontend-research-lifecycle-20261110.md)：各轮功能与验收记录。
-- [产品流程发布](product-flow-release-20261110.md)、[第八至十轮前端发布](frontend-round10-release-20261110.md)、[第六至七轮发布](frontend-round7-release-20261109.md)：此前发布历史。
+- [研究状态连续性](history/frontend-product-state-continuity-20261111.md)、[研究产品衔接](history/frontend-research-product-continuity-20261111.md)、[研究生命周期](history/frontend-research-lifecycle-20261110.md)：各轮功能与验收记录。
+- [产品流程发布](history/product-flow-release-20261110.md)、[第八至十轮前端发布](history/frontend-round10-release-20261110.md)、[第六至七轮发布](history/frontend-round7-release-20261109.md)：此前发布历史。

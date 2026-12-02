@@ -13,7 +13,7 @@ const normalizeJson = (item: unknown, compare: (a: string, b: string) => number)
       Object.entries(item)
         .filter(([, entry]) => entry !== undefined)
         .toSorted(([a], [b]) => compare(a, b))
-        .map(([key, entry]) => [key, normalizeJson(entry, compare)])
+        .map(([key, entry]) => [key, normalizeJson(entry, compare)]),
     );
   }
   if (
@@ -26,7 +26,7 @@ const normalizeJson = (item: unknown, compare: (a: string, b: string) => number)
   throw new Error('math_runtime_invalid_json');
 };
 
-const compareJsonKeys = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
+const compareJsonKeys = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function canonicalMathJson(value: unknown, compare: (a: string, b: string) => number = compareJsonKeys): string {
   return JSON.stringify(normalizeJson(value, compare));
@@ -55,8 +55,10 @@ function checkpointJson(item: unknown, previous: unknown): unknown {
   if (item && typeof item === 'object') {
     const prototype = Object.getPrototypeOf(item);
     if (prototype !== Object.prototype && prototype !== null) throw new Error('math_runtime_invalid_json');
-    const prior = previous && typeof previous === 'object' && !Array.isArray(previous)
-      ? previous as Record<string, unknown> : undefined;
+    const prior =
+      previous && typeof previous === 'object' && !Array.isArray(previous)
+        ? (previous as Record<string, unknown>)
+        : undefined;
     const entries = Object.entries(item);
     let length = 0;
     let unchanged = prior !== undefined;
@@ -111,8 +113,11 @@ export function createMathJsonCheckpointWriter(): (file: string, value: unknown)
 }
 
 function durableFileMatches(file: string, identity: string): boolean {
-  try { return mathFileIdentity(fs.lstatSync(file, { bigint: true })) === identity; }
-  catch { return false; } // Missing or replaced output must be written again.
+  try {
+    return mathFileIdentity(fs.lstatSync(file, { bigint: true })) === identity;
+  } catch {
+    return false;
+  } // Missing or replaced output must be written again.
 }
 
 /** Atomically replace `file` with `contents`; an unchanged, unreplaced output is not rewritten. */
@@ -129,7 +134,7 @@ function replaceMathTextDurable(file: string, contents: string, mode: 0o600 | 0o
   const descriptor = fs.openSync(
     temporary,
     fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW,
-    0o600
+    0o600,
   );
   try {
     fs.writeFileSync(descriptor, contents, 'utf8');
@@ -156,7 +161,8 @@ export function readMathFile(file: string, maxBytes = Infinity, options: { headO
     let bytes: Buffer;
     if (Number.isFinite(maxBytes)) {
       bytes = Buffer.alloc(Math.min(Number(before.size), maxBytes) + (options.headOnly ? 0 : 1));
-      let size = 0, read: number;
+      let size = 0,
+        read: number;
       while ((read = fs.readSync(descriptor, bytes, size, bytes.length - size, null)) > 0) size += read;
       if (!options.headOnly && size > maxBytes) throw new Error('math_runtime_file_too_large');
       bytes = bytes.subarray(0, size);
@@ -165,7 +171,8 @@ export function readMathFile(file: string, maxBytes = Infinity, options: { headO
     const current = fs.lstatSync(file, { bigint: true });
     if (
       mathFileIdentity(before) !== mathFileIdentity(after) ||
-      mathFileIdentity(before) !== mathFileIdentity(current) || current.nlink !== BigInt(1)
+      mathFileIdentity(before) !== mathFileIdentity(current) ||
+      current.nlink !== BigInt(1)
     )
       throw new Error('math_runtime_integrity');
     return { bytes, identity: mathFileIdentity(before), truncated: before.size > bytes.length };
@@ -182,24 +189,41 @@ export function readMathText(file: string, maxBytes = Infinity, options: { headO
 export const readMathJson = (file: string): unknown => JSON.parse(readMathText(file));
 /** Strict UTF-8 JSON; any decoding or syntax failure becomes the caller's stable error code. */
 export function parseMathJson(value: string | Uint8Array, code: string): unknown {
-  try { return JSON.parse(typeof value === 'string' ? value : new TextDecoder('utf-8', { fatal: true }).decode(value)); }
-  catch { throw new Error(code); }
+  try {
+    return JSON.parse(typeof value === 'string' ? value : new TextDecoder('utf-8', { fatal: true }).decode(value));
+  } catch {
+    throw new Error(code);
+  }
 }
 /** Exclusive, read-only, durable creation; an existing path or link is never replaced or followed. */
 export function writeMathFrozen(file: string, contents: string): void {
-  const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o400);
-  try { fs.writeFileSync(fd, contents); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  const fd = fs.openSync(
+    file,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
+    0o400,
+  );
+  try {
+    fs.writeFileSync(fd, contents);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** Whether a project-relative artifact still has its recorded digest inside `project`; absolute, escaping or unreadable paths are stale. */
-export function mathArtifactCurrent(project: string, artifact: Readonly<{ path?: string; digest?: string }> | undefined): boolean {
+export function mathArtifactCurrent(
+  project: string,
+  artifact: Readonly<{ path?: string; digest?: string }> | undefined,
+): boolean {
   try {
     if (!artifact?.path || path.isAbsolute(artifact.path)) return false;
     const file = path.resolve(project, artifact.path);
     if (!isMathPathWithin(project, file)) return false;
     assertMathCanonicalPath(file);
     return mathDigest(readMathFile(file, 4_000_000).bytes) === artifact.digest;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 export type MathLease = Readonly<{
@@ -220,7 +244,7 @@ export async function withMathRuntimeLease<T>(
     waitMs?: number;
     signal?: AbortSignal;
   }>,
-  operation: (lease: MathLease) => Promise<T>
+  operation: (lease: MathLease) => Promise<T>,
 ): Promise<T> {
   if (process.platform !== 'linux') throw new Error('math_runtime_os_lease_unavailable');
   if (input.signal?.aborted) throw new Error('math_runtime_aborted');
@@ -230,7 +254,7 @@ export async function withMathRuntimeLease<T>(
   const descriptor = fs.openSync(
     input.lockPath,
     fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW,
-    0o600
+    0o600,
   );
   const lockStat = fs.fstatSync(descriptor);
   if (!lockStat.isFile() || lockStat.nlink !== 1 || (lockStat.mode & 0o777) !== 0o600) {
@@ -245,18 +269,26 @@ export async function withMathRuntimeLease<T>(
     await new Promise<void>((resolve, reject) => {
       const child = spawn(
         input.flockExecutable,
-        [input.shared ? '--shared' : '--exclusive', ...(input.waitMs ? ['--timeout', String(input.waitMs / 1000)] : ['--nonblock']),
-          '--conflict-exit-code', '73', '3'],
-        { stdio: ['ignore', 'ignore', 'ignore', descriptor], windowsHide: true }
+        [
+          input.shared ? '--shared' : '--exclusive',
+          ...(input.waitMs ? ['--timeout', String(input.waitMs / 1000)] : ['--nonblock']),
+          '--conflict-exit-code',
+          '73',
+          '3',
+        ],
+        { stdio: ['ignore', 'ignore', 'ignore', descriptor], windowsHide: true },
       );
       let spawnFailed = false;
       child.once('error', () => {
         spawnFailed = true;
       });
-      const timeout = setTimeout(() => {
-        child.kill('SIGKILL');
-      }, Math.max(10_000, (input.waitMs ?? 0) + 1_000));
-      child.once('close', (code) => {
+      const timeout = setTimeout(
+        () => {
+          child.kill('SIGKILL');
+        },
+        Math.max(10_000, (input.waitMs ?? 0) + 1_000),
+      );
+      child.once('close', code => {
         clearTimeout(timeout);
         if (!spawnFailed && code === 0) resolve();
         else reject(new Error(code === 73 ? 'math_runtime_lease_busy' : 'math_runtime_os_lease_unavailable'));
@@ -265,18 +297,33 @@ export async function withMathRuntimeLease<T>(
     const assertOwned = (): void => {
       try {
         if (!active) throw new Error('math_runtime_lease_lost');
-        const current = fs.lstatSync(input.lockPath), retained = fs.fstatSync(descriptor);
-        if (current.dev !== lockStat.dev || current.ino !== lockStat.ino || current.nlink !== 1 || !current.isFile() ||
-            retained.dev !== lockStat.dev || retained.ino !== lockStat.ino || retained.nlink !== 1)
+        const current = fs.lstatSync(input.lockPath),
+          retained = fs.fstatSync(descriptor);
+        if (
+          current.dev !== lockStat.dev ||
+          current.ino !== lockStat.ino ||
+          current.nlink !== 1 ||
+          !current.isFile() ||
+          retained.dev !== lockStat.dev ||
+          retained.ino !== lockStat.ino ||
+          retained.nlink !== 1
+        )
           throw new Error('math_runtime_lease_lost');
-      } catch { throw new Error('math_runtime_lease_lost'); }
+      } catch {
+        throw new Error('math_runtime_lease_lost');
+      }
     };
     const assertHeld = (): void => {
       assertOwned();
       if (controller.signal.aborted || input.signal?.aborted) throw new Error('math_runtime_lease_lost');
     };
     assertHeld();
-    const result = await operation({ signal: controller.signal, assertOwned, assertHeld, inheritedDescriptor: descriptor });
+    const result = await operation({
+      signal: controller.signal,
+      assertOwned,
+      assertHeld,
+      inheritedDescriptor: descriptor,
+    });
     assertHeld();
     return result;
   } finally {

@@ -8,7 +8,14 @@ import { readWebConfig } from '../apps/web/config';
 import type { WebRunner } from '../apps/web/runner';
 import type { WebSession } from '../apps/web/shared';
 
-const runner: WebRunner = { async readiness() { return { ready: true, message: 'Test worker ready' }; }, async run() { /* No run is started here. */ } };
+const runner: WebRunner = {
+  async readiness() {
+    return { ready: true, message: 'Test worker ready' };
+  },
+  async run() {
+    /* No run is started here. */
+  },
+};
 
 describe('rate limits behind a tunnel', () => {
   let root: string | undefined, service: ReturnType<typeof createWebService> | undefined;
@@ -25,16 +32,43 @@ describe('rate limits behind a tunnel', () => {
     const port = (reservation.address() as net.AddressInfo).port;
     await new Promise<void>(resolve => reservation.close(() => resolve()));
     const baseUrl = `http://127.0.0.1:${port}`;
-    service = createWebService({ ...readWebConfig({ THEOREMOS_WEB_PORT: String(port), THEOREMOS_WEB_PUBLIC_URL: baseUrl, THEOREMOS_WEB_AUTH: 'email',
-      THEOREMOS_WEB_SMTP_URL: 'log:', THEOREMOS_WEB_DATA_ROOT: root, ...env }), staticRoot: root }, runner, { mailer: async () => {} });
+    service = createWebService(
+      {
+        ...readWebConfig({
+          THEOREMOS_WEB_PORT: String(port),
+          THEOREMOS_WEB_PUBLIC_URL: baseUrl,
+          THEOREMOS_WEB_AUTH: 'email',
+          THEOREMOS_WEB_SMTP_URL: 'log:',
+          THEOREMOS_WEB_DATA_ROOT: root,
+          ...env,
+        }),
+        staticRoot: root,
+      },
+      runner,
+      { mailer: async () => {} },
+    );
     await new Promise<void>(resolve => service!.server.listen(port, '127.0.0.1', resolve));
     const session = await fetch(`${baseUrl}/api/session`);
-    const cookie = session.headers.get('set-cookie')!.split(';')[0], csrf = (await session.json() as WebSession).csrfToken;
+    const cookie = session.headers.get('set-cookie')!.split(';')[0],
+      csrf = ((await session.json()) as WebSession).csrfToken;
     // Captchas are limited to 30 per address every 10 minutes.
     return async (visitor: string, times: number) => {
       const statuses: number[] = [];
-      for (let index = 0; index < times; index++) statuses.push((await fetch(`${baseUrl}/api/auth/captcha`, { method: 'POST',
-        headers: { Cookie: cookie, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json', 'CF-Connecting-IP': visitor }, body: '{}' })).status);
+      for (let index = 0; index < times; index++)
+        statuses.push(
+          (
+            await fetch(`${baseUrl}/api/auth/captcha`, {
+              method: 'POST',
+              headers: {
+                Cookie: cookie,
+                'X-CSRF-Token': csrf,
+                'Content-Type': 'application/json',
+                'CF-Connecting-IP': visitor,
+              },
+              body: '{}',
+            })
+          ).status,
+        );
       return statuses;
     };
   }
@@ -52,6 +86,8 @@ describe('rate limits behind a tunnel', () => {
   });
 
   it('rejects a header setting that is not a header name', () => {
-    expect(() => readWebConfig({ THEOREMOS_WEB_CLIENT_IP_HEADER: 'x-real-ip: 1.2.3.4' })).toThrow('THEOREMOS_WEB_CLIENT_IP_HEADER');
+    expect(() => readWebConfig({ THEOREMOS_WEB_CLIENT_IP_HEADER: 'x-real-ip: 1.2.3.4' })).toThrow(
+      'THEOREMOS_WEB_CLIENT_IP_HEADER',
+    );
   });
 });

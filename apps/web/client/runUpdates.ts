@@ -2,7 +2,10 @@
 export class RunUpdates {
   private source?: EventSource;
   connected = false;
-  constructor(private changed: (version: string) => void, private connectionChanged: () => void) {}
+  constructor(
+    private changed: (version: string) => void,
+    private connectionChanged: () => void,
+  ) {}
 
   start() {
     if (this.source || typeof EventSource === 'undefined') return;
@@ -11,9 +14,19 @@ export class RunUpdates {
     source.addEventListener('runs-changed', event => {
       if (this.source !== source) return;
       let payload: unknown;
-      try { payload = JSON.parse((event as MessageEvent<string>).data); } catch { return; }
-      if (!payload || typeof payload !== 'object' || !('version' in payload)
-        || typeof payload.version !== 'string' || !payload.version) return;
+      try {
+        payload = JSON.parse((event as MessageEvent<string>).data);
+      } catch {
+        return;
+      }
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !('version' in payload) ||
+        typeof payload.version !== 'string' ||
+        !payload.version
+      )
+        return;
       this.setConnected(true);
       this.changed(payload.version);
     });

@@ -16,18 +16,29 @@ export function softSliceSettings(options: SoftSliceSettings, environment: NodeJ
   };
   return {
     timeMs: setting(options.softSliceMs, 'THEOREMOS_SOFT_SLICE_MS', SOFT_SLICE_MS),
-    compactions: setting(options.maxCompactionsPerSlice, 'THEOREMOS_MAX_COMPACTIONS_PER_SLICE', MAX_COMPACTIONS_PER_SLICE),
+    compactions: setting(
+      options.maxCompactionsPerSlice,
+      'THEOREMOS_MAX_COMPACTIONS_PER_SLICE',
+      MAX_COMPACTIONS_PER_SLICE,
+    ),
     graceMs: setting(options.softSliceGraceMs, 'THEOREMOS_SOFT_SLICE_GRACE_MS', SOFT_SLICE_GRACE_MS),
   };
 }
 
 /** One turn owns the notice, grace period, and bounded wait for its next request boundary. */
-export function createSoftSlice(settings: ReturnType<typeof softSliceSettings>, hooks: {
-  current(): boolean;
-  notice(reason: 'time' | 'compaction', completedCompactions: number): void;
-  interrupt(): void;
-}) {
-  let completedCompactions = 0, started = false, requested = false, waiting = false, stopped = false;
+export function createSoftSlice(
+  settings: ReturnType<typeof softSliceSettings>,
+  hooks: {
+    current(): boolean;
+    notice(reason: 'time' | 'compaction', completedCompactions: number): void;
+    interrupt(): void;
+  },
+) {
+  let completedCompactions = 0,
+    started = false,
+    requested = false,
+    waiting = false,
+    stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const schedule = (callback: () => void, ms: number) => {
     timer = setTimeout(callback, ms);
@@ -65,7 +76,13 @@ export function createSoftSlice(settings: ReturnType<typeof softSliceSettings>, 
       if (started && settings.compactions && completedCompactions >= settings.compactions) request('compaction');
     },
     useBoundary,
-    get requested() { return requested; },
-    stop() { stopped = true; waiting = false; clearTimeout(timer); },
+    get requested() {
+      return requested;
+    },
+    stop() {
+      stopped = true;
+      waiting = false;
+      clearTimeout(timer);
+    },
   };
 }

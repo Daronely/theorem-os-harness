@@ -12,8 +12,14 @@ export const isMathPathWithin = (root: string, target: string): boolean => {
  */
 export function repositoryRelativePath(value: string, normalize = false): string | undefined {
   const relative = normalize ? value.replaceAll('\\', '/').replace(/^\.\//u, '') : value;
-  if (!relative || /[\0\\]/u.test(relative) || relative.startsWith('/') || /^[A-Za-z]:/u.test(relative)
-    || relative.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
+  if (
+    !relative ||
+    /[\0\\]/u.test(relative) ||
+    relative.startsWith('/') ||
+    /^[A-Za-z]:/u.test(relative) ||
+    relative.split('/').some(part => !part || part === '.' || part === '..')
+  )
+    return undefined;
   return relative;
 }
 

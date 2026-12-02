@@ -8,28 +8,54 @@ export type LeanDeclarationReferences = {
 
 type ReferenceModule = Readonly<{ module: string; file: string }>;
 export type LeanReferenceCollectionOptions = Readonly<{
-  maxBytes?: number; maxReferences?: number; fuel?: number;
-  expectedTheoremName?: string; expectedModules?: readonly ReferenceModule[];
+  maxBytes?: number;
+  maxReferences?: number;
+  fuel?: number;
+  expectedTheoremName?: string;
+  expectedModules?: readonly ReferenceModule[];
 }>;
-export type LeanReferenceFailureReason = 'missing-report' | 'ambiguous-report' | 'malformed-report' | 'identity-mismatch' |
-  'legacy-unknown' | 'invalid-reference' | 'traversal-budget-exhausted' | 'reference-count-limit' | 'output-byte-limit' | 'proof-unavailable';
-export type LeanReferenceReport = { status: 'complete'; references: LeanDeclarationReferences } | {
-  status: 'unavailable'; reason: LeanReferenceFailureReason; phase?: 'statement' | 'proof' | 'report'; observed?: number; limit?: number;
-};
+export type LeanReferenceFailureReason =
+  | 'missing-report'
+  | 'ambiguous-report'
+  | 'malformed-report'
+  | 'identity-mismatch'
+  | 'legacy-unknown'
+  | 'invalid-reference'
+  | 'traversal-budget-exhausted'
+  | 'reference-count-limit'
+  | 'output-byte-limit'
+  | 'proof-unavailable';
+export type LeanReferenceReport =
+  | { status: 'complete'; references: LeanDeclarationReferences }
+  | {
+      status: 'unavailable';
+      reason: LeanReferenceFailureReason;
+      phase?: 'statement' | 'proof' | 'report';
+      observed?: number;
+      limit?: number;
+    };
 const schema = 'theorem-os.lean-references.v2';
 const defaultLimits = { maxBytes: 8000, maxReferences: 256, fuel: 200000 };
 function limits(options: LeanReferenceCollectionOptions) {
-  const value = { maxBytes: options.maxBytes ?? defaultLimits.maxBytes,
-    maxReferences: options.maxReferences ?? defaultLimits.maxReferences, fuel: options.fuel ?? defaultLimits.fuel };
+  const value = {
+    maxBytes: options.maxBytes ?? defaultLimits.maxBytes,
+    maxReferences: options.maxReferences ?? defaultLimits.maxReferences,
+    fuel: options.fuel ?? defaultLimits.fuel,
+  };
   if (!Object.values(value).every(limit => Number.isSafeInteger(limit) && limit >= 0) || value.maxBytes === 0)
     throw new Error('math_lean_reference_limits_invalid');
   return value;
 }
-const moduleDigest = (modules: readonly ReferenceModule[]) => mathDigest(JSON.stringify(modules.map(item => [item.module, item.file])));
+const moduleDigest = (modules: readonly ReferenceModule[]) =>
+  mathDigest(JSON.stringify(modules.map(item => [item.module, item.file])));
 
 /** Imported library constants cannot refer back to the project: traverse project modules only. */
-export function leanReferenceCommands(theoremName: string, modules: readonly ReferenceModule[], marker: string,
-  options?: LeanReferenceCollectionOptions): string[] {
+export function leanReferenceCommands(
+  theoremName: string,
+  modules: readonly ReferenceModule[],
+  marker: string,
+  options?: LeanReferenceCollectionOptions,
+): string[] {
   if (options) return leanReferenceCommandsV2(theoremName, modules, marker, options);
   return [
     'run_cmd do',
@@ -70,8 +96,12 @@ export function leanReferenceCommands(theoremName: string, modules: readonly Ref
 }
 
 /** Explicit collection keeps failures distinct and counts unique visited constants, rather than repeated edges. */
-function leanReferenceCommandsV2(theoremName: string, modules: readonly ReferenceModule[], marker: string,
-  options: LeanReferenceCollectionOptions): string[] {
+function leanReferenceCommandsV2(
+  theoremName: string,
+  modules: readonly ReferenceModule[],
+  marker: string,
+  options: LeanReferenceCollectionOptions,
+): string[] {
   const bound = limits(options);
   return [
     'run_cmd do',
@@ -126,69 +156,146 @@ function leanReferenceCommandsV2(theoremName: string, modules: readonly Referenc
 }
 
 /** An absent, oversized or malformed report is unknown, never an empty dependency set. */
-export function parseLeanReferences(stdout: string, marker: string, files: readonly string[],
-  options?: LeanReferenceCollectionOptions): LeanDeclarationReferences | undefined {
+export function parseLeanReferences(
+  stdout: string,
+  marker: string,
+  files: readonly string[],
+  options?: LeanReferenceCollectionOptions,
+): LeanDeclarationReferences | undefined {
   const report = parseLeanReferenceReport(stdout, marker, files, options);
   return report.status === 'complete' ? report.references : undefined;
 }
 
 /** Only a complete, valid report yields references; a bounded traversal never supplies a partial dependency set. */
-export function parseLeanReferenceReport(stdout: string, marker: string, files: readonly string[],
-  options: LeanReferenceCollectionOptions = {}): LeanReferenceReport {
+export function parseLeanReferenceReport(
+  stdout: string,
+  marker: string,
+  files: readonly string[],
+  options: LeanReferenceCollectionOptions = {},
+): LeanReferenceReport {
   const bound = limits(options);
   const unavailable = (reason: LeanReferenceFailureReason): LeanReferenceReport => ({ status: 'unavailable', reason });
-  const lines = stdout.split('\n').flatMap(line => {
-    try {
-      const value = JSON.parse(line);
-      if (value && typeof value === 'object') {
-        if (typeof value.data === 'string') return value.data.split('\n');
-        if (typeof value.message === 'string') return value.message.split('\n');
+  const lines = stdout
+    .split('\n')
+    .flatMap(line => {
+      try {
+        const value = JSON.parse(line);
+        if (value && typeof value === 'object') {
+          if (typeof value.data === 'string') return value.data.split('\n');
+          if (typeof value.message === 'string') return value.message.split('\n');
+        }
+      } catch {
+        /* Rendered Lean diagnostics need no wrapper. */
       }
-    } catch { /* Rendered Lean diagnostics need no wrapper. */ }
-    return [line];
-  }).filter(line => line.includes(marker));
+      return [line];
+    })
+    .filter(line => line.includes(marker));
   if (lines.length !== 1) return unavailable(lines.length ? 'ambiguous-report' : 'missing-report');
   const text = lines[0].slice(lines[0].indexOf(marker) + marker.length);
-  if (Buffer.byteLength(text) > bound.maxBytes) return { status: 'unavailable', reason: 'output-byte-limit',
-    phase: 'report', observed: Buffer.byteLength(text), limit: bound.maxBytes };
+  if (Buffer.byteLength(text) > bound.maxBytes)
+    return {
+      status: 'unavailable',
+      reason: 'output-byte-limit',
+      phase: 'report',
+      observed: Buffer.byteLength(text),
+      limit: bound.maxBytes,
+    };
   try {
     let value: unknown = JSON.parse(text);
     if (value === null) return unavailable('legacy-unknown');
     if (value && typeof value === 'object' && !Array.isArray(value)) {
       const report = value as Record<string, unknown>;
-      if (report.schema !== schema || typeof report.theoremName !== 'string' || !report.theoremName || report.theoremName.length > 1000 ||
-          typeof report.moduleDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(report.moduleDigest) ||
-          !report.limits || typeof report.limits !== 'object' || Array.isArray(report.limits)) return unavailable('malformed-report');
+      if (
+        report.schema !== schema ||
+        typeof report.theoremName !== 'string' ||
+        !report.theoremName ||
+        report.theoremName.length > 1000 ||
+        typeof report.moduleDigest !== 'string' ||
+        !/^[a-f0-9]{64}$/u.test(report.moduleDigest) ||
+        !report.limits ||
+        typeof report.limits !== 'object' ||
+        Array.isArray(report.limits)
+      )
+        return unavailable('malformed-report');
       const recordedLimits = report.limits as Record<string, unknown>;
-      if (recordedLimits.maxBytes !== bound.maxBytes || recordedLimits.maxReferences !== bound.maxReferences || recordedLimits.fuel !== bound.fuel ||
-          options.expectedTheoremName !== undefined && report.theoremName !== options.expectedTheoremName ||
-          options.expectedModules !== undefined && report.moduleDigest !== moduleDigest(options.expectedModules)) return unavailable('identity-mismatch');
+      if (
+        recordedLimits.maxBytes !== bound.maxBytes ||
+        recordedLimits.maxReferences !== bound.maxReferences ||
+        recordedLimits.fuel !== bound.fuel ||
+        (options.expectedTheoremName !== undefined && report.theoremName !== options.expectedTheoremName) ||
+        (options.expectedModules !== undefined && report.moduleDigest !== moduleDigest(options.expectedModules))
+      )
+        return unavailable('identity-mismatch');
       if (report.complete === false) {
-        if ('references' in report || !['statement', 'proof', 'report'].includes(report.phase as string) ||
-            !Number.isSafeInteger(report.observed) || (report.observed as number) < 0 ||
-            !Number.isSafeInteger(report.limit) || (report.limit as number) < 0) return unavailable('malformed-report');
-        const valid = report.reason === 'traversal-budget-exhausted' && report.phase !== 'report' && report.limit === bound.fuel ||
-          report.reason === 'reference-count-limit' && report.phase !== 'report' && report.limit === bound.maxReferences ||
-          report.reason === 'output-byte-limit' && report.phase === 'report' && report.limit === bound.maxBytes;
-        const proofUnavailable = report.reason === 'proof-unavailable' && report.phase === 'proof' && report.limit === 0 && report.observed === 0;
-        if (!proofUnavailable && (!valid || (report.observed as number) <= (report.limit as number))) return unavailable('malformed-report');
-        return { status: 'unavailable', reason: report.reason as LeanReferenceFailureReason,
-          phase: report.phase as 'statement' | 'proof' | 'report', observed: report.observed as number, limit: report.limit as number };
+        if (
+          'references' in report ||
+          !['statement', 'proof', 'report'].includes(report.phase as string) ||
+          !Number.isSafeInteger(report.observed) ||
+          (report.observed as number) < 0 ||
+          !Number.isSafeInteger(report.limit) ||
+          (report.limit as number) < 0
+        )
+          return unavailable('malformed-report');
+        const valid =
+          (report.reason === 'traversal-budget-exhausted' &&
+            report.phase !== 'report' &&
+            report.limit === bound.fuel) ||
+          (report.reason === 'reference-count-limit' &&
+            report.phase !== 'report' &&
+            report.limit === bound.maxReferences) ||
+          (report.reason === 'output-byte-limit' && report.phase === 'report' && report.limit === bound.maxBytes);
+        const proofUnavailable =
+          report.reason === 'proof-unavailable' &&
+          report.phase === 'proof' &&
+          report.limit === 0 &&
+          report.observed === 0;
+        if (!proofUnavailable && (!valid || (report.observed as number) <= (report.limit as number)))
+          return unavailable('malformed-report');
+        return {
+          status: 'unavailable',
+          reason: report.reason as LeanReferenceFailureReason,
+          phase: report.phase as 'statement' | 'proof' | 'report',
+          observed: report.observed as number,
+          limit: report.limit as number,
+        };
       }
       if (report.complete !== true) return unavailable('malformed-report');
       value = report.references;
-    } else if (options.expectedTheoremName !== undefined || options.expectedModules !== undefined) return unavailable('identity-mismatch');
-    if (!Array.isArray(value) || value.length !== 2 || !value.every(Array.isArray)) return unavailable('malformed-report');
+    } else if (options.expectedTheoremName !== undefined || options.expectedModules !== undefined)
+      return unavailable('identity-mismatch');
+    if (!Array.isArray(value) || value.length !== 2 || !value.every(Array.isArray))
+      return unavailable('malformed-report');
     const allowedFiles = new Set(files);
     for (let index = 0; index < value.length; index++) {
       const items = value[index];
-      if (items.length > bound.maxReferences) return { status: 'unavailable', reason: 'reference-count-limit',
-        phase: index === 0 ? 'statement' : 'proof', observed: items.length, limit: bound.maxReferences };
-      if (!items.every((item: unknown) => Array.isArray(item) && item.length === 2 && typeof item[0] === 'string' && item[0].length > 0 &&
-          item[0].length <= 1000 && typeof item[1] === 'string' && allowedFiles.has(item[1]))) return unavailable('invalid-reference');
+      if (items.length > bound.maxReferences)
+        return {
+          status: 'unavailable',
+          reason: 'reference-count-limit',
+          phase: index === 0 ? 'statement' : 'proof',
+          observed: items.length,
+          limit: bound.maxReferences,
+        };
+      if (
+        !items.every(
+          (item: unknown) =>
+            Array.isArray(item) &&
+            item.length === 2 &&
+            typeof item[0] === 'string' &&
+            item[0].length > 0 &&
+            item[0].length <= 1000 &&
+            typeof item[1] === 'string' &&
+            allowedFiles.has(item[1]),
+        )
+      )
+        return unavailable('invalid-reference');
     }
-    const read = (items: string[][]) => [...new Map(items.map(([name, file]) => [name + '\0' + file, { name, file }])).values()]
-      .sort((a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name));
+    const read = (items: string[][]) =>
+      [...new Map(items.map(([name, file]) => [name + '\0' + file, { name, file }])).values()].sort(
+        (a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name),
+      );
     return { status: 'complete', references: { statement: read(value[0]), proof: read(value[1]) } };
-  } catch { return unavailable('malformed-report'); }
+  } catch {
+    return unavailable('malformed-report');
+  }
 }

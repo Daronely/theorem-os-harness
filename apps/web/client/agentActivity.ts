@@ -6,7 +6,11 @@ type Entry = {
   run: WebRun;
   /** Events older than the run's own window, read once from the server, oldest first and without gaps. */ history: WebEvent[];
   /** Every action report read so far, in sequence order. */ actions: WebAgentAction[];
-  dropped: number; version: number; busy: boolean; failed?: string; retryAt?: number;
+  dropped: number;
+  version: number;
+  busy: boolean;
+  failed?: string;
+  retryAt?: number;
   routes?: { key: string; value: AgentRoute[] };
 };
 export type AgentActivityState = { loading: boolean; failed?: string; dropped: number; version: number };
@@ -21,19 +25,40 @@ export class AgentActivity {
   private listeners = new Set<(runId: string) => void>();
   constructor(private api: Api) {}
 
-  subscribe(listener: (runId: string) => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
+  subscribe(listener: (runId: string) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
 
   /** Reads what `run` does not carry yet; `poll` also asks for new actions of a running run, whose count is saved only now and then. */
   sync(run: WebRun, poll = false) {
     let entry = this.entries.get(run.id);
-    if (!entry) { entry = { run, history: [], actions: [], dropped: 0, version: 0, busy: false }; this.entries.set(run.id, entry); }
+    if (!entry) {
+      entry = { run, history: [], actions: [], dropped: 0, version: 0, busy: false };
+      this.entries.set(run.id, entry);
+    }
     entry.run = run;
     if (entry.busy || (entry.retryAt && Date.now() < entry.retryAt) || !this.missing(entry, poll)) return;
     entry.busy = true;
     // A read that ends with something still missing (a record the server cannot read yet) waits before trying again.
-    void this.load(entry).then(() => { entry.failed = undefined; entry.retryAt = this.missing(entry, false) ? Date.now() + 5_000 : undefined; },
-      (error: unknown) => { entry.failed = error instanceof Error ? error.message : String(error); entry.retryAt = Date.now() + 10_000; })
-      .finally(() => { entry.busy = false; entry.version++; this.changed(run.id); });
+    void this.load(entry)
+      .then(
+        () => {
+          entry.failed = undefined;
+          entry.retryAt = this.missing(entry, false) ? Date.now() + 5_000 : undefined;
+        },
+        (error: unknown) => {
+          entry.failed = error instanceof Error ? error.message : String(error);
+          entry.retryAt = Date.now() + 10_000;
+        },
+      )
+      .finally(() => {
+        entry.busy = false;
+        entry.version++;
+        this.changed(run.id);
+      });
   }
   /** Tries a failed read again now. */
   retry(run: WebRun) {
@@ -44,12 +69,18 @@ export class AgentActivity {
 
   state(runId: string): AgentActivityState {
     const entry = this.entries.get(runId);
-    return { loading: Boolean(entry?.busy), failed: entry?.failed, dropped: entry?.dropped ?? 0, version: entry?.version ?? 0 };
+    return {
+      loading: Boolean(entry?.busy),
+      failed: entry?.failed,
+      dropped: entry?.dropped ?? 0,
+      version: entry?.version ?? 0,
+    };
   }
 
   /** The route map of `run` with every event and action read so far; computed again only when one of them changed. */
   routes(run: WebRun, lead?: string): AgentRoute[] {
-    const entry = this.entries.get(run.id), last = run.events.at(-1)?.sequence ?? 0;
+    const entry = this.entries.get(run.id),
+      last = run.events.at(-1)?.sequence ?? 0;
     const key = [entry?.version ?? 0, run.events.length, last, lead ?? ''].join('|');
     if (entry?.routes?.key === key) return entry.routes.value;
     const { events, actions } = this.records(run);
@@ -59,14 +90,19 @@ export class AgentActivity {
   }
   /** Every event of `run` read so far, oldest first, and its Agents' actions with started and completed reports merged. */
   records(run: WebRun): { events: readonly WebEvent[]; actions: readonly WebAgentAction[] } {
-    const entry = this.entries.get(run.id), known = entry?.history.at(-1)?.sequence ?? 0;
-    const events = entry?.history.length ? [...entry.history, ...run.events.filter(event => event.sequence > known)] : run.events;
+    const entry = this.entries.get(run.id),
+      known = entry?.history.at(-1)?.sequence ?? 0;
+    const events = entry?.history.length
+      ? [...entry.history, ...run.events.filter(event => event.sequence > known)]
+      : run.events;
     return { events, actions: mergeAgentActions(entry?.actions ?? []) };
   }
 
   private missing(entry: Entry, poll: boolean) {
-    const first = entry.run.events[0]?.sequence ?? 1, known = entry.history.at(-1)?.sequence ?? 0;
-    const count = entry.run.actions?.count ?? 0, seen = entry.actions.at(-1)?.sequence ?? 0;
+    const first = entry.run.events[0]?.sequence ?? 1,
+      known = entry.history.at(-1)?.sequence ?? 0;
+    const count = entry.run.actions?.count ?? 0,
+      seen = entry.actions.at(-1)?.sequence ?? 0;
     return first > known + 1 || count > seen || (poll && entry.run.status === 'running');
   }
   private async load(entry: Entry) {
@@ -79,18 +115,24 @@ export class AgentActivity {
       const fresh = page.events.filter(event => event.sequence > known);
       if (!fresh.length) break;
       entry.history.push(...fresh);
-      entry.version++; this.changed(entry.run.id);
+      entry.version++;
+      this.changed(entry.run.id);
     }
     for (let pages = 0; pages < 20; pages++) {
       const seen = entry.actions.at(-1)?.sequence ?? 0;
-      const page = await this.api<{ actions: WebAgentAction[]; dropped: number }>(`/api/runs/${id}/actions?after=${seen}`);
+      const page = await this.api<{ actions: WebAgentAction[]; dropped: number }>(
+        `/api/runs/${id}/actions?after=${seen}`,
+      );
       const fresh = page.actions.filter(action => action.sequence > seen);
       entry.dropped = page.dropped;
       if (!fresh.length) break;
       entry.actions.push(...fresh);
-      entry.version++; this.changed(entry.run.id);
+      entry.version++;
+      this.changed(entry.run.id);
       if (fresh.length < webAgentActionLimits.page) break;
     }
   }
-  private changed(runId: string) { for (const listener of this.listeners) listener(runId); }
+  private changed(runId: string) {
+    for (const listener of this.listeners) listener(runId);
+  }
 }

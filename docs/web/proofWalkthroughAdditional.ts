@@ -17,7 +17,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
     ),
     stages: [
       {
-        title: text('建立三态通道、Poisson 后代律与叶节点计数', 'Set up the three-state channel, Poisson law, and leaf census'),
+        title: text(
+          '建立三态通道、Poisson 后代律与叶节点计数',
+          'Set up the three-state channel, Poisson law, and leaf census',
+        ),
         summary: text(
           '验证通道转移矩阵的随机性与特征函数 $\\varphi$，构造 Poisson 后代概率测度，并将分支树观测律与深度 $n$ 处的计数对 $(X_n, Z_n)$ 对接。',
           'Verify stochasticity and the eigenfunction $\\varphi$ of the channel, construct the Poisson offspring distribution, and connect the broadcast observation law to the depth-$n$ census pair $(X_n, Z_n)$.',
@@ -25,7 +28,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
         stepIds: ['channel-and-eigenfunction', 'poisson-offspring-law', 'broadcast-and-census'],
       },
       {
-        title: text('在 Kesten-Stigum 阈值之上推导一阶与二阶矩界', 'Derive first and second moment bounds above Kesten-Stigum'),
+        title: text(
+          '在 Kesten-Stigum 阈值之上推导一阶与二阶矩界',
+          'Derive first and second moment bounds above Kesten-Stigum',
+        ),
         summary: text(
           '沿树深度递归计算 $S_n = X_n - Z_n/3$ 的条件一阶矩 $(m\\lambda)^n \\varphi(i)$ 与条件二阶矩递推式，并在 $m\\lambda^2 > 1$ 时选取一致常数 $C > 0$ 控制增长率。',
           'Propagate the conditional first moment $(m\\lambda)^n \\varphi(i)$ and second-moment recursion of $S_n = X_n - Z_n/3$ across depth, and choose a uniform constant $C > 0$ whenever $m\\lambda^2 > 1$.',
@@ -33,7 +39,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
         stepIds: ['first-moment-propagation', 'second-moment-recursion', 'uniform-second-moment-bound'],
       },
       {
-        title: text('从全变差与优势下界完成两类树的可重构性', 'Conclude reconstructibility from total variation and advantage bounds'),
+        title: text(
+          '从全变差与优势下界完成两类树的可重构性',
+          'Conclude reconstructibility from total variation and advantage bounds',
+        ),
         summary: text(
           '用 Cauchy–Schwarz 不等式将矩估计转化为观测律全变差下界 $\\ge 1/(4C)$ 与重构优势下界 $A_n \\ge 1/(12C)$，再代入正则树与 Poisson 树的一二阶矩即得目标定理。',
           'Convert the moment bounds via Cauchy–Schwarz into a total-variation bound $\\ge 1/(4C)$ and advantage bound $A_n \\ge 1/(12C)$, then specialize to regular and Poisson offspring laws.',
@@ -52,7 +61,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
     steps: [
       {
         id: 'channel-and-eigenfunction',
-        title: text('验证三态通道随机性与中心化特征函数', 'Verify three-state channel stochasticity and centered eigenfunction'),
+        title: text(
+          '验证三态通道随机性与中心化特征函数',
+          'Verify three-state channel stochasticity and centered eigenfunction',
+        ),
         given: text(
           '参数 $\\lambda \\in [-1/2, 1]$ 满足 $\\mathrm{Admissible}(\\lambda)$，通道权重定义为 $W_\\lambda(i,j) = (1+2\\lambda)/3$（$i=j$）与 $(1-\\lambda)/3$（$i\\ne j$）。',
           'The parameter $\\lambda \\in [-1/2, 1]$ satisfies $\\mathrm{Admissible}(\\lambda)$, and $W_\\lambda(i,j)$ equals $(1+2\\lambda)/3$ when $i=j$ and $(1-\\lambda)/3$ otherwise.',
@@ -116,7 +128,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'poisson-offspring-law',
-        title: text('验证 Poisson 后代权重的非负性与总质量', 'Verify nonnegativity and total mass of Poisson offspring weights'),
+        title: text(
+          '验证 Poisson 后代权重的非负性与总质量',
+          'Verify nonnegativity and total mass of Poisson offspring weights',
+        ),
         given: text(
           '对任意非负实数参数 $d \\in \\mathbb{R}_{\\ge 0}$ 与自然数 $k \\in \\mathbb{N}$，定义权重 $w_d(k) = e^{-d} d^k / k!$。',
           'For any $d \\in \\mathbb{R}_{\\ge 0}$ and $k \\in \\mathbb{N}$, define the weight $w_d(k) = e^{-d} d^k / k!$.',
@@ -169,7 +184,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'broadcast-and-census',
-        title: text('将观测分布对接广播律并构造有限叶计数对', 'Bridge observation laws to broadcast laws and finite leaf censuses'),
+        title: text(
+          '将观测分布对接广播律并构造有限叶计数对',
+          'Bridge observation laws to broadcast laws and finite leaf censuses',
+        ),
         given: text(
           '给定树广播观测族 `observationLaw lam hlam offspring`，在深度 $0$ 处为 `PMF.pure i`，在深度 $\\ell+1$ 处按 `offspring` 抽样分支数并对各子节点独立递归采样。',
           'Given `observationLaw lam hlam offspring`, depth $0$ is `PMF.pure i` and depth $\\ell+1$ draws the branching count from `offspring` and samples i.i.d. child observations.',
@@ -232,7 +250,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'first-moment-propagation',
-        title: text('推导状态计数、总叶数与带号计数的一阶矩', 'Propagate conditional first moments of state, total, and signed censuses'),
+        title: text(
+          '推导状态计数、总叶数与带号计数的一阶矩',
+          'Propagate conditional first moments of state, total, and signed censuses',
+        ),
         given: text(
           '后代分布 `offspring` 具有有限均值 $m = \\mathbb{E}[N]$ 与有限二阶阶乘矩 $\\beta = \\mathbb{E}[N(N-1)]$，且 $\\lambda$ 满足 $\\mathrm{Admissible}(\\lambda)$。',
           'The offspring law `offspring` has mean $m = \\mathbb{E}[N]$ and second factorial moment $\\beta = \\mathbb{E}[N(N-1)]$, with $\\mathrm{Admissible}(\\lambda)$.',
@@ -295,7 +316,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'second-moment-recursion',
-        title: text('建立带号计数的条件二阶矩递推公式', 'Establish the conditional second-moment recursion for the signed census'),
+        title: text(
+          '建立带号计数的条件二阶矩递推公式',
+          'Establish the conditional second-moment recursion for the signed census',
+        ),
         given: text(
           '在一步后代展开 $S_{\\ell+1}(M) = \\sum_{r=1}^k S_\\ell(o_r)$ 中，给定根节点状态 $i$ 与分支数 $k$，各子树观测 $o_1, \\dots, o_k$ 条件独立同分布。',
           'Under one-step expansion $S_{\\ell+1}(M) = \\sum_{r=1}^k S_\\ell(o_r)$, conditional on root spin $i$ and degree $k$, the child subtrees $o_1, \\dots, o_k$ are i.i.d.',
@@ -344,7 +368,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'uniform-second-moment-bound',
-        title: text('在 Kesten-Stigum 条件下给出一致二阶矩上界', 'Prove a uniform second-moment bound above the Kesten-Stigum threshold'),
+        title: text(
+          '在 Kesten-Stigum 条件下给出一致二阶矩上界',
+          'Prove a uniform second-moment bound above the Kesten-Stigum threshold',
+        ),
         given: text(
           '已知 $m > 1$、$\\beta \\ge 0$ 且 $m\\lambda^2 > 1$，并有二阶矩递推式 $Q_{\\ell+1}(i) = m\\sum_j W_\\lambda(i,j) Q_\\ell(j) + \\beta \\bigl((m\\lambda)^\\ell\\lambda\\varphi(i)\\bigr)^2$。',
           'Assume $m > 1$, $\\beta \\ge 0$, and $m\\lambda^2 > 1$, together with the recursion $Q_{\\ell+1}(i) = m\\sum_j W_\\lambda(i,j) Q_\\ell(j) + \\beta \\bigl((m\\lambda)^\\ell\\lambda\\varphi(i)\\bigr)^2$.',
@@ -397,7 +424,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'tv-and-advantage-lower-bound',
-        title: text('通过 Cauchy-Schwarz 导出全变差与重构优势下界', 'Derive total-variation and advantage lower bounds via Cauchy-Schwarz'),
+        title: text(
+          '通过 Cauchy-Schwarz 导出全变差与重构优势下界',
+          'Derive total-variation and advantage lower bounds via Cauchy-Schwarz',
+        ),
         given: text(
           '对任意深度 $n$，根节点 $0$ 与 $1$ 的一阶矩之差为 $\\mathbb{E}_0[S_n] - \\mathbb{E}_1[S_n] = (m\\lambda)^n$，且二阶矩满足 $\\mathbb{E}_0[S_n^2], \\mathbb{E}_1[S_n^2] \\le C(m\\lambda)^{2n}$。',
           'At any depth $n$, the mean gap between roots $0$ and $1$ is $\\mathbb{E}_0[S_n] - \\mathbb{E}_1[S_n] = (m\\lambda)^n$, and both second moments satisfy $\\mathbb{E}_0[S_n^2], \\mathbb{E}_1[S_n^2] \\le C(m\\lambda)^{2n}$.',
@@ -449,7 +479,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'monotone-convergence-to-reconstruction',
-        title: text('由单调收敛与两类后代矩完成正则与 Poisson 树可重构性', 'Conclude regular and Poisson reconstructibility via monotone convergence'),
+        title: text(
+          '由单调收敛与两类后代矩完成正则与 Poisson 树可重构性',
+          'Conclude regular and Poisson reconstructibility via monotone convergence',
+        ),
         given: text(
           '已有 `reconstructs_of_uniform_advantage`（来自优势序列的单调非增性 $A_{n+1} \\le A_n$ 与有下界收敛到极限 $a > 0$），以及两类后代分布：$b$-正则树 `PMF.pure b`（$b\\lambda^2 > 1$）与均值 $d$ 的 Poisson 树 `poissonPMF d`（$d\\lambda^2 > 1$）。',
           'We have `reconstructs_of_uniform_advantage` (from Markov data-processing monotonicity $A_{n+1} \\le A_n$ and convergence to $a > 0$), together with `PMF.pure b` ($b\\lambda^2 > 1$) and `poissonPMF d` ($d\\lambda^2 > 1$).',
@@ -538,7 +571,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
     ),
     stages: [
       {
-        title: text('建立切口模型端口标架与基点规范化边值', 'Construct cut-model port frames and based gauge side values'),
+        title: text(
+          '建立切口模型端口标架与基点规范化边值',
+          'Construct cut-model port frames and based gauge side values',
+        ),
         summary: text(
           '证明由 `producedMarkedValues` 产生的赋值来自切口模型的端口标架，并构造基点提升后的归一化边矩阵。',
           'Show that `producedMarkedValues` arises from cut-model port frames and construct the based-gauge normalized side matrices.',
@@ -546,7 +582,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
         stepIds: ['cut-diagram-and-port-frames', 'gauge-rebased-side-values'],
       },
       {
-        title: text('验证旧接缝、选定切口接缝与内部/横截接缝', 'Verify old, selected-cut, internal, and transverse seam families'),
+        title: text(
+          '验证旧接缝、选定切口接缝与内部/横截接缝',
+          'Verify old, selected-cut, internal, and transverse seam families',
+        ),
         summary: text(
           '在基点规范下分别验证未选旧接缝、选定切口接缝、原内接缝与镜像内接缝（单位边接缝）以及正负横截接缝的旗标与端口转移方程。',
           'Prove the seam equations for unselected old seams, the selected cut seam, original and mirror internal unit-side seams, and positive/negative transverse seams.',
@@ -554,7 +593,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
         stepIds: ['unselected-old-seams', 'selected-cut-seam', 'internal-and-mirror-seams', 'transverse-seams'],
       },
       {
-        title: text('验证首段短接缝与闭合环绕接缝并汇总全部分支', 'Verify short and wrap seams and exhaust all eight seam families'),
+        title: text(
+          '验证首段短接缝与闭合环绕接缝并汇总全部分支',
+          'Verify short and wrap seams and exhaust all eight seam families',
+        ),
         summary: text(
           '计算端口处的首段短接缝与经由 $T^{-1} J^{-1} P T$ 传递的闭合环绕接缝，最后通过八分支分类引理完成 `producedMarkedValues_allSeams`。',
           'Prove the shared first short seam and the closing wrap seam governed by $T^{-1} J^{-1} P T$, then assemble all branches into `producedMarkedValues_allSeams`.',
@@ -736,7 +778,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'selected-cut-seam',
-        title: text('验证选定切口接缝的带旗标代数与完备性', 'Verify band-flag algebra and completeness on the selected cut seam'),
+        title: text(
+          '验证选定切口接缝的带旗标代数与完备性',
+          'Verify band-flag algebra and completeness on the selected cut seam',
+        ),
         given: text(
           '在选定切口 `posSide` 处，切口两侧由基点规范边值与剪开带上的新旗标衔接。',
           'At the selected cut `posSide`, the two sides meet through the based-gauge side values and the new band flag.',
@@ -791,7 +836,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'internal-and-mirror-seams',
-        title: text('验证剪开带上的原内接缝与镜像内接缝', 'Verify original and mirror internal seams on the grafted band'),
+        title: text(
+          '验证剪开带上的原内接缝与镜像内接缝',
+          'Verify original and mirror internal seams on the grafted band',
+        ),
         given: text(
           '在剪开后插入的梯形带上，内部纵向边与镜像内部纵向边均取单位边赋值的规范形式。',
           'Along the grafted band, both original internal edges and mirror internal edges carry unit-side normalized values.',
@@ -877,10 +925,7 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
               '分别代入正、负横截分支的数据，得到 `external_producedTransversePlus_dataSeam` 与 `external_producedTransverseMinus_dataSeam`。',
               'Instantiating the positive and negative branches yields `external_producedTransversePlus_dataSeam` and `external_producedTransverseMinus_dataSeam`.',
             ),
-            reason: text(
-              '分别完成第五与第六类接缝家族。',
-              'Completes the fifth and sixth seam families.',
-            ),
+            reason: text('分别完成第五与第六类接缝家族。', 'Completes the fifth and sixth seam families.'),
           },
         ],
         next: text(
@@ -901,7 +946,10 @@ export const additionalProofWalkthroughs: ProofWalkthrough[] = [
       },
       {
         id: 'first-short-and-wrap-seams',
-        title: text('验证首段短接缝与闭合环绕接缝的旗标传递', 'Verify the first short seam and closing wrap seam via flag transport'),
+        title: text(
+          '验证首段短接缝与闭合环绕接缝的旗标传递',
+          'Verify the first short seam and closing wrap seam via flag transport',
+        ),
         given: text(
           '已有基点规范化边值、切口端口标架 $P$ 以及选定切口处的带旗标关系。',
           'We have the rebased side values, the cut port frame $P$, and the selected cut band-flag identity.',

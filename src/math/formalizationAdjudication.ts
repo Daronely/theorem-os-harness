@@ -5,29 +5,43 @@ import { mathDigest, readMathFile, readMathText } from './mathRuntimeIo';
 import { assertMathCanonicalPath } from './paths';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
-const text = z.string().min(1).refine(value => value.trim().length > 0);
+const text = z
+  .string()
+  .min(1)
+  .refine(value => value.trim().length > 0);
 const fileEvidence = z.object({ file: text, sha256: hash }).strict();
 
 /** These are saved claims with linked files, not a generic Lean certificate format. */
-export const formalizationAdjudicationsSchema = z.object({
-  schema: z.literal('theorem-os.formalization-adjudications.v1'),
-  bundleDigest: hash,
-  records: z.array(z.object({
-    caseId: z.string().regex(/^case_[a-f0-9]{64}$/u),
-    inputDigest: hash,
-    scope: z.literal('candidate-falsity-only'),
-    finding: z.literal('candidate-refuted'),
-    fidelity: z.literal('not-assessed'),
-    note: text,
-    evidence: z.object({
-      certificate: fileEvidence,
-      processRecord: fileEvidence,
-      files: z.array(fileEvidence).optional(),
-      toolchain: text.optional(),
-      mathlibRevision: z.string().regex(/^[a-f0-9]{40}$/u).optional(),
-    }).strict(),
-  }).strict()),
-}).strict();
+export const formalizationAdjudicationsSchema = z
+  .object({
+    schema: z.literal('theorem-os.formalization-adjudications.v1'),
+    bundleDigest: hash,
+    records: z.array(
+      z
+        .object({
+          caseId: z.string().regex(/^case_[a-f0-9]{64}$/u),
+          inputDigest: hash,
+          scope: z.literal('candidate-falsity-only'),
+          finding: z.literal('candidate-refuted'),
+          fidelity: z.literal('not-assessed'),
+          note: text,
+          evidence: z
+            .object({
+              certificate: fileEvidence,
+              processRecord: fileEvidence,
+              files: z.array(fileEvidence).optional(),
+              toolchain: text.optional(),
+              mathlibRevision: z
+                .string()
+                .regex(/^[a-f0-9]{40}$/u)
+                .optional(),
+            })
+            .strict(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 export type FormalizationAdjudications = z.infer<typeof formalizationAdjudicationsSchema>;
 
 /**
@@ -57,12 +71,16 @@ export function readFormalizationAdjudications(bundleDirectory: string, adjudica
     const item = metadata.get(record.caseId);
     if (!item) throw new Error('formalization_adjudication_case_unknown');
     if (item.inputDigest !== record.inputDigest) throw new Error('formalization_adjudication_input_mismatch');
-    return { ...record, upstreamLabel: item.label, evidence: {
-      ...record.evidence,
-      certificate: checkedFile(record.evidence.certificate),
-      processRecord: checkedFile(record.evidence.processRecord),
-      ...(record.evidence.files ? { files: record.evidence.files.map(checkedFile) } : {}),
-    } };
+    return {
+      ...record,
+      upstreamLabel: item.label,
+      evidence: {
+        ...record.evidence,
+        certificate: checkedFile(record.evidence.certificate),
+        processRecord: checkedFile(record.evidence.processRecord),
+        ...(record.evidence.files ? { files: record.evidence.files.map(checkedFile) } : {}),
+      },
+    };
   });
   return {
     schema: 'theorem-os.formalization-candidate-truth-evidence.v1' as const,
@@ -75,9 +93,14 @@ export function readFormalizationAdjudications(bundleDirectory: string, adjudica
     semanticTruthCertified: false as const,
     fidelity: 'not-assessed' as const,
     upstreamLabelsChanged: false as const,
-    interpretation: 'Linked file hashes and case identities were checked. Findings are saved candidate-falsity records; Lean was not replayed and certificate meaning was not verified. Candidate falsity alone does not establish mistranslation, adjudicate source fidelity, replace upstream labels or produce corrected accuracy.',
-    counts: { totalCases: prepared.bundle.cases.length, recordedCases: records.length,
-      unrecordedCases: prepared.bundle.cases.length - records.length, candidateRefutationRecords: records.length },
+    interpretation:
+      'Linked file hashes and case identities were checked. Findings are saved candidate-falsity records; Lean was not replayed and certificate meaning was not verified. Candidate falsity alone does not establish mistranslation, adjudicate source fidelity, replace upstream labels or produce corrected accuracy.',
+    counts: {
+      totalCases: prepared.bundle.cases.length,
+      recordedCases: records.length,
+      unrecordedCases: prepared.bundle.cases.length - records.length,
+      candidateRefutationRecords: records.length,
+    },
     records,
   };
 }

@@ -1,13 +1,39 @@
-import { runMathProcess as runProcess, runLeanProcess, limitMathOutput, MATH_PROCESS_OUTPUT_LIMIT, type MathProcessResult } from './mathProcess';
-import { createLeanDiagnosticCapture, leanDiagnosticPreview, renderLeanDiagnosticMessage } from './leanDiagnosticMessages';
+import {
+  runMathProcess as runProcess,
+  runLeanProcess,
+  limitMathOutput,
+  MATH_PROCESS_OUTPUT_LIMIT,
+  type MathProcessResult,
+} from './mathProcess';
+import {
+  createLeanDiagnosticCapture,
+  leanDiagnosticPreview,
+  renderLeanDiagnosticMessage,
+} from './leanDiagnosticMessages';
 import type { LeanDiagnosticMessage } from './leanTypes';
-type ProcessResult = MathProcessResult & { sandboxBackend?: SandboxBackend;
-  sourceDiagnostics?: { stdout?: LeanDiagnosticMessage; stderr?: LeanDiagnosticMessage } };
-import { declarationHashes, inspectLeanDeclarationRegions, inspectLeanSource, inspectScopedLeanDeclarations } from './leanSource';
-export { hashMathFormalSourceDeclaration, inspectLeanDeclarationRegions, inspectLeanDeclarations, inspectLeanSource } from './leanSource';
+type ProcessResult = MathProcessResult & {
+  sandboxBackend?: SandboxBackend;
+  sourceDiagnostics?: { stdout?: LeanDiagnosticMessage; stderr?: LeanDiagnosticMessage };
+};
+import {
+  declarationHashes,
+  inspectLeanDeclarationRegions,
+  inspectLeanSource,
+  inspectScopedLeanDeclarations,
+} from './leanSource';
+export {
+  hashMathFormalSourceDeclaration,
+  inspectLeanDeclarationRegions,
+  inspectLeanDeclarations,
+  inspectLeanSource,
+} from './leanSource';
 export type { MathematicsLeanSourceDeclaration } from './leanSource';
 
-import { resolveMathProofEnvironment, acquireMathProofEnvironmentLease, MathProofEnvironmentLeaseTimeoutError } from "./mathProofEnvironment";
+import {
+  resolveMathProofEnvironment,
+  acquireMathProofEnvironmentLease,
+  MathProofEnvironmentLeaseTimeoutError,
+} from './mathProofEnvironment';
 /**
  * @license
  * Copyright 2026 DeepScientist contributors
@@ -16,17 +42,34 @@ import { resolveMathProofEnvironment, acquireMathProofEnvironmentLease, MathProo
  */
 
 import crypto from 'node:crypto';
-import { assertMathConstructionSources, LAKE_CONFIGURATION_FILES, mathLocalModuleGraph, pruneMathConstructionCheckout, type MathLocalModule } from "./mathConstructionSources";
-import { createLeanModuleBuilder, leanModuleClosure } from "./leanModuleBuild";
+import {
+  assertMathConstructionSources,
+  LAKE_CONFIGURATION_FILES,
+  mathLocalModuleGraph,
+  pruneMathConstructionCheckout,
+  type MathLocalModule,
+} from './mathConstructionSources';
+import { createLeanModuleBuilder, leanModuleClosure } from './leanModuleBuild';
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MATHEMATICS_VERIFICATION_EVENT_SCHEMA, type MathematicsVerificationEvent, type MathematicsVerificationEventKind, type MathematicsVerificationEventPayloadMap } from "./leanTypes";
-import { assertMathProblemContractMatchesOfficialManifest, isMathFoundationalLeanAxiom, normalizeMathOfficialProblemManifest, type MathOfficialProblemManifest, type MathProblemContract } from "./contracts";
-import { readMathematicsReceiptSecret } from "./receiptAttestation";
-import { resolveMathematicsRuntimeEnvironment } from "./mathRuntimeEnvironment";
-import { createMathOperationLimiter, forEachWithConcurrency } from "./concurrency";
+import {
+  MATHEMATICS_VERIFICATION_EVENT_SCHEMA,
+  type MathematicsVerificationEvent,
+  type MathematicsVerificationEventKind,
+  type MathematicsVerificationEventPayloadMap,
+} from './leanTypes';
+import {
+  assertMathProblemContractMatchesOfficialManifest,
+  isMathFoundationalLeanAxiom,
+  normalizeMathOfficialProblemManifest,
+  type MathOfficialProblemManifest,
+  type MathProblemContract,
+} from './contracts';
+import { readMathematicsReceiptSecret } from './receiptAttestation';
+import { resolveMathematicsRuntimeEnvironment } from './mathRuntimeEnvironment';
+import { createMathOperationLimiter, forEachWithConcurrency } from './concurrency';
 import { canonicalMathJson, mathDigest, mathFileIdentity, readMathFile, readMathText } from './mathRuntimeIo';
 import { repositoryRelativePath } from './paths';
 import { leanReferenceCommands, parseLeanReferences, type LeanDeclarationReferences } from './leanReferences';
@@ -220,8 +263,10 @@ type PreparedFile = {
 
 /** Lean exports may key a declaration by its local name instead of its qualified name. */
 const localDeclarationName = (name: string): string => name.split('.').at(-1) || name;
-const declarationNamed = <Value>(declarations: ReadonlyMap<string, Value> | undefined, name: string): Value | undefined =>
-  declarations?.get(name) || declarations?.get(localDeclarationName(name));
+const declarationNamed = <Value>(
+  declarations: ReadonlyMap<string, Value> | undefined,
+  name: string,
+): Value | undefined => declarations?.get(name) || declarations?.get(localDeclarationName(name));
 
 type ProofSourceSnapshot = Readonly<{ source: string; hash: string; metadata: string }>;
 
@@ -256,9 +301,20 @@ const DEFAULT_OFFICIAL_TIMEOUT_MS = 60 * 60 * 1000;
 const MAX_OFFICIAL_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MIN_TIMEOUT_MS = 100;
 const EVENT_SCHEMA = MATHEMATICS_VERIFICATION_EVENT_SCHEMA;
-const sessionEvent = <Kind extends MathematicsVerificationEventKind>(sessionId: string, timestamp: number, kind: Kind,
-  payload: MathematicsVerificationEventPayloadMap[Kind]): MathematicsVerificationEvent =>
-  ({ schema: EVENT_SCHEMA, eventId: crypto.randomUUID(), sessionId, timestamp, kind, payload }) as MathematicsVerificationEvent;
+const sessionEvent = <Kind extends MathematicsVerificationEventKind>(
+  sessionId: string,
+  timestamp: number,
+  kind: Kind,
+  payload: MathematicsVerificationEventPayloadMap[Kind],
+): MathematicsVerificationEvent =>
+  ({
+    schema: EVENT_SCHEMA,
+    eventId: crypto.randomUUID(),
+    sessionId,
+    timestamp,
+    kind,
+    payload,
+  }) as MathematicsVerificationEvent;
 /** Observers are never authoritative: a throwing callback cannot change a verification result. */
 const observe = (deliver: () => void): void => {
   try {
@@ -343,7 +399,8 @@ const fingerprintVerifierDependency = (candidate: string): string => {
     if (!stat.isFile()) return fingerprintMetadataTree(candidate, 8_192);
     const descriptor = fs.openSync(candidate, 'r');
     try {
-      const digest = crypto.createHash('sha256'), buffer = Buffer.allocUnsafe(1024 * 1024);
+      const digest = crypto.createHash('sha256'),
+        buffer = Buffer.allocUnsafe(1024 * 1024);
       let bytes: number;
       while ((bytes = fs.readSync(descriptor, buffer, 0, buffer.length, null)) > 0)
         digest.update(buffer.subarray(0, bytes));
@@ -359,7 +416,7 @@ const fingerprintVerifierDependency = (candidate: string): string => {
 
 const fingerprintLakePackages = (
   projectRoot: string,
-  packagesRoot = path.join(projectRoot, '.lake', 'packages')
+  packagesRoot = path.join(projectRoot, '.lake', 'packages'),
 ): string => {
   const manifest = path.join(projectRoot, 'lake-manifest.json');
   const digest = crypto.createHash('sha256');
@@ -422,7 +479,7 @@ const canonicalProjectRoot = (projectRoot: string): string => {
       `The project root could not be canonicalized: ${error instanceof Error ? error.message : String(error)}`,
       {
         cause: error,
-      }
+      },
     );
   }
   if (!fs.statSync(canonical).isDirectory()) throw new Error('The project root must be a directory.');
@@ -450,7 +507,7 @@ const resolveLakePackagesCaches = (projectRoot: string, env: NodeJS.ProcessEnv =
     try {
       const canonical = fs.realpathSync(candidate);
       if (!fs.statSync(canonical).isDirectory()) continue;
-      if (trustedRoots.some((root) => withinProject(root, canonical))) resolved.push(canonical);
+      if (trustedRoots.some(root => withinProject(root, canonical))) resolved.push(canonical);
     } catch {
       // Try the next configured cache. A later manifest check still binds it
       // to the exact package revisions requested by this project.
@@ -463,7 +520,7 @@ const seedDetachedLakeCache = (
   sourceProjectRoot: string,
   targetProjectRoot: string,
   env: NodeJS.ProcessEnv = process.env,
-  prepareManifest = false
+  prepareManifest = false,
 ): string | undefined => {
   const sourceManifest = path.join(sourceProjectRoot, 'lake-manifest.json');
   const targetManifest = path.join(targetProjectRoot, 'lake-manifest.json');
@@ -489,7 +546,8 @@ const seedDetachedLakeCache = (
     fs.mkdirSync(path.join(targetProjectRoot, '.lake', 'packages'), { recursive: true });
     assertNoSymlinkTraversal(targetProjectRoot, path.join(targetProjectRoot, '.lake'), 'Lake cache directory');
     const overridesPath = path.join(targetProjectRoot, '.lake', 'package-overrides.json');
-    if (fs.existsSync(overridesPath)) assertNoSymlinkTraversal(targetProjectRoot, overridesPath, 'Lake package overrides');
+    if (fs.existsSync(overridesPath))
+      assertNoSymlinkTraversal(targetProjectRoot, overridesPath, 'Lake package overrides');
     // The sandbox replaces these entries with paths to the verified cache.
     fs.writeFileSync(overridesPath, JSON.stringify({ schemaVersion: '1.2.0', packages: [] }) + '\n', { mode: 0o600 });
   }
@@ -503,13 +561,13 @@ const seedDetachedLakeCache = (
 const hasUnavailablePinnedLeanModule = (
   diagnostic: string,
   projectRoot: string,
-  lakePackagesPath: string | undefined
+  lakePackagesPath: string | undefined,
 ): boolean => {
   if (!lakePackagesPath) return false;
   const missing = [
     ...diagnostic.matchAll(/\berror: unknown module prefix '([A-Za-z_][A-Za-z0-9_'.]*)'/gu),
     ...diagnostic.matchAll(
-      /\berror: object file '[^'\n]+\.olean' of module ([A-Za-z_][A-Za-z0-9_'.]*) does not exist/gu
+      /\berror: object file '[^'\n]+\.olean' of module ([A-Za-z_][A-Za-z0-9_'.]*) does not exist/gu,
     ),
   ];
   if (!missing.length) return false;
@@ -520,9 +578,9 @@ const hasUnavailablePinnedLeanModule = (
           .map((entry: { name?: unknown }) => entry.name)
           .filter((name: unknown): name is string => typeof name === 'string' && /^[A-Za-z0-9_-]+$/u.test(name))
       : [];
-    return missing.some((match) => {
+    return missing.some(match => {
       const relative = match[1].split('.').join(path.sep);
-      return packageNames.some((name) => {
+      return packageNames.some(name => {
         const packageRoot = path.join(lakePackagesPath, name);
         // Only dependency sources count, never candidate-created modules or an arbitrary path
         // printed by Lean. A typo such as Mathlib.DoesNotExist remains a proof rejection.
@@ -542,7 +600,7 @@ const hasUnavailablePinnedLeanModule = (
 const resolveVerifiedLakePackagesCache = (
   sourceProjectRoot: string,
   targetProjectRoot: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined => {
   const sealed = resolveMathProofEnvironment(targetProjectRoot, env);
   if (sealed) return sealed.packagesRoot;
@@ -568,14 +626,14 @@ const verifyLakePackagesCache = (packagesRoot: string, targetProjectRoot: string
       const git = record.git && typeof record.git === 'object' ? (record.git as Record<string, unknown>) : record;
       const revision = [git.rev, git.commit, git.revision].find((value): value is string => typeof value === 'string');
       if (!name || !revision || !/^[0-9a-f]{7,64}$/u.test(revision)) return undefined;
-      const packageDirectory = [name, name.replace(/^«(.+)»$/u, '$1')].find((candidate) =>
-        fs.existsSync(path.join(packagesRoot, candidate))
+      const packageDirectory = [name, name.replace(/^«(.+)»$/u, '$1')].find(candidate =>
+        fs.existsSync(path.join(packagesRoot, candidate)),
       );
       if (!packageDirectory) return undefined;
       const packageRoot = assertNoSymlinkTraversal(
         packagesRoot,
         path.join(packagesRoot, packageDirectory),
-        `Lake package ${name}`
+        `Lake package ${name}`,
       );
       const identity = readPackageGitIdentity(packageRoot);
       const actualRevision = identity?.split('|', 1)[0] || '';
@@ -626,7 +684,7 @@ const ensureLakePackagesMountPoint = (projectRoot: string, checkoutRoot: string)
       !fs.statSync(target).isDirectory() ||
       target === checkout ||
       target.startsWith(`${checkout}${path.sep}`) ||
-      BWRAP_RESERVED_ROOTS.some((root) => target === root || (root !== '/tmp' && target.startsWith(`${root}/`)))
+      BWRAP_RESERVED_ROOTS.some(root => target === root || (root !== '/tmp' && target.startsWith(`${root}/`)))
     ) {
       throw new Error('Lean sandbox Lake package mount target must be a regular directory.');
     }
@@ -653,14 +711,14 @@ const ensureLakePackagesMountPoint = (projectRoot: string, checkoutRoot: string)
  * frozen Lake manifest before the cache may enter the Lean sandbox. */
 export const resolveMathematicsLakePackagesCache = (
   projectRoot: string,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): string | undefined => resolveVerifiedLakePackagesCache(projectRoot, projectRoot, env);
 
 const assertNoSymlinkTraversal = (
   root: string,
   target: string,
   field: string,
-  canonicalRoot = canonicalProjectRoot(root)
+  canonicalRoot = canonicalProjectRoot(root),
 ): string => {
   const lexicalTarget = path.resolve(target);
   const lexicalRelative = path.relative(path.resolve(root), lexicalTarget);
@@ -699,8 +757,12 @@ const preview = (value: string | null | undefined): string | undefined => {
   return normalized ? limitMathOutput(normalized, MAX_OUTPUT) : undefined;
 };
 
-const clampTimeout = (timeoutMs: number | undefined, defaultMs = DEFAULT_TIMEOUT_MS,
-  maximumMs = MAX_TIMEOUT_MS, field = 'formal_verifier timeoutMs'): number => {
+const clampTimeout = (
+  timeoutMs: number | undefined,
+  defaultMs = DEFAULT_TIMEOUT_MS,
+  maximumMs = MAX_TIMEOUT_MS,
+  field = 'formal_verifier timeoutMs',
+): number => {
   if (timeoutMs === undefined) return defaultMs;
   if (timeoutMs === Infinity) return Infinity;
   if (!Number.isFinite(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS) {
@@ -712,7 +774,7 @@ const clampTimeout = (timeoutMs: number | undefined, defaultMs = DEFAULT_TIMEOUT
 const runGit = (
   projectRoot: string,
   args: string[],
-  options: MathematicsVerifierExecutionOptions
+  options: MathematicsVerifierExecutionOptions,
 ): Promise<ProcessResult> =>
   runProcess('git', args, {
     cwd: projectRoot,
@@ -774,7 +836,7 @@ const parseOfficialCommand = (command: string): { executable: string; argv: stri
   if (!executable || executable !== path.basename(executable) || !OFFICIAL_EXECUTABLE_ALLOWLIST.has(executable)) {
     throw new Error('Official comparator executable is not present in the trusted verifier allowlist.');
   }
-  if (args.some((arg) => arg === '-c' || arg === '-e' || path.isAbsolute(arg) || arg.split(/[\\/]/u).includes('..'))) {
+  if (args.some(arg => arg === '-c' || arg === '-e' || path.isAbsolute(arg) || arg.split(/[\\/]/u).includes('..'))) {
     throw new Error('Official comparator arguments must be file-bound argv without inline code or external paths.');
   }
   return { executable, argv: args };
@@ -858,7 +920,7 @@ const resolveTrustedElanHome = (source: NodeJS.ProcessEnv | undefined): string =
   // remain authoritative.  Only infer the default elan installation when the
   // restricted PATH has no Lean tool at all.
   const pathEntries = (source?.PATH || process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  if (pathEntries.some((entry) => fs.existsSync(path.join(entry, 'lean')) || fs.existsSync(path.join(entry, 'lake')))) {
+  if (pathEntries.some(entry => fs.existsSync(path.join(entry, 'lean')) || fs.existsSync(path.join(entry, 'lake')))) {
     return linkedLeanToolchain(pathEntries) ?? '';
   }
   // Inside the isolated MCP the frozen env file replaces PATH with host
@@ -890,7 +952,7 @@ const resolveTrustedToolchainBin = (
   projectRoot: string,
   projectRelative: string,
   source: NodeJS.ProcessEnv | undefined,
-  elanHome: string
+  elanHome: string,
 ): string => {
   if (!elanHome) return '';
   const elan = path.join(elanHome, 'bin', 'elan');
@@ -927,9 +989,11 @@ const resolveTrustedToolchainBin = (
 /** Higher-level projection reuse must bind the actual tools selected by the sandbox. */
 export function formalVerificationToolIdentity(projectRoot: string, env: NodeJS.ProcessEnv): string | undefined {
   try {
-    if ((env.PATH ?? process.env.PATH ?? '').split(path.delimiter).some(directory => !path.isAbsolute(directory))) return undefined;
+    if ((env.PATH ?? process.env.PATH ?? '').split(path.delimiter).some(directory => !path.isAbsolute(directory)))
+      return undefined;
     const fingerprint = (file: string) => {
-      const canonical = fs.realpathSync(file), stat = fs.statSync(canonical);
+      const canonical = fs.realpathSync(file),
+        stat = fs.statSync(canonical);
       if (!stat.isFile() || (stat.mode & 0o111) === 0) throw new Error('unavailable-tool');
       return [canonical, fingerprintVerifierDependency(canonical)];
     };
@@ -939,7 +1003,7 @@ export function formalVerificationToolIdentity(projectRoot: string, env: NodeJS.
     });
     const elanHome = resolveTrustedElanHome(env);
     const bin = resolveTrustedToolchainBin(projectRoot, '.', env, elanHome);
-    if (elanHome && !bin || !bin && commands.some(([, executable]) => !executable)) return undefined;
+    if ((elanHome && !bin) || (!bin && commands.some(([, executable]) => !executable))) return undefined;
     const selected = bin ? ['lean', 'lake'].map(command => fingerprint(path.join(bin, command))) : [];
     return mathDigest(JSON.stringify({ commands, selected }));
   } catch {
@@ -957,8 +1021,10 @@ const LEAN_SANDBOX_ADDRESS_SPACE_KB = 32 * 1024 * 1024;
 // building Mathlib dependencies; 4096 keeps a bounded fork-bomb guard.
 const LEAN_SANDBOX_PROCESS_LIMIT = 4096;
 /** Exhausting the fixed sandbox limits is a property of the checked source, not of the host. */
-export const LEAN_MEMORY_LIMIT_ERROR = 'Lean exhausted the verifier memory limit; reduce the checked computation or split it across separately compiled modules.';
-export const LEAN_STACK_LIMIT_ERROR = 'Lean exhausted the verifier stack limit; reduce the recursion depth of the checked term or split it across separately compiled modules.';
+export const LEAN_MEMORY_LIMIT_ERROR =
+  'Lean exhausted the verifier memory limit; reduce the checked computation or split it across separately compiled modules.';
+export const LEAN_STACK_LIMIT_ERROR =
+  'Lean exhausted the verifier stack limit; reduce the recursion depth of the checked term or split it across separately compiled modules.';
 
 /** Map Lean's runtime panic text to a resource-limit error; other crashes stay unexplained. */
 export function leanResourceLimitError(output: string): string | undefined {
@@ -1058,20 +1124,27 @@ type SandboxBackend = 'unshare' | 'bwrap' | 'docker' | 'podman';
 
 /** Return only backends that can be invoked without an unsafe host fallback. */
 export function inspectMathematicsSandboxBackends(
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
 ): Readonly<{ available: readonly SandboxBackend[]; preferred?: SandboxBackend; reason?: string }> {
   const pinnedImage = /@sha256:[0-9a-f]{64}$/iu.test(env.DEEPSCIENTIST_MATH_SANDBOX_IMAGE || '');
-  const candidates: SandboxBackend[] = process.platform !== 'linux' ? []
-    : ['unshare', 'bwrap', ...(pinnedImage ? ['docker', 'podman'] as const : [])];
+  const candidates: SandboxBackend[] =
+    process.platform !== 'linux' ? [] : ['unshare', 'bwrap', ...(pinnedImage ? (['docker', 'podman'] as const) : [])];
   const available = candidates.filter(kind => executableOnPath(kind, env.PATH));
   const configured = env.DEEPSCIENTIST_MATH_SANDBOX_BACKEND as SandboxBackend | undefined;
-  const preferred = configured && available.includes(configured) ? configured
-    : (pinnedImage && available.find((backend) => backend === 'docker' || backend === 'podman')) || available[0];
+  const preferred =
+    configured && available.includes(configured)
+      ? configured
+      : (pinnedImage && available.find(backend => backend === 'docker' || backend === 'podman')) || available[0];
   return Object.freeze({
     available: Object.freeze(available),
     ...(preferred ? { preferred } : {}),
-    ...(!available.length ? { reason: pinnedImage ? 'No supported Linux sandbox backend is installed.'
-      : 'No namespace sandbox is installed; Docker/Podman requires a digest-pinned image.' } : {}),
+    ...(!available.length
+      ? {
+          reason: pinnedImage
+            ? 'No supported Linux sandbox backend is installed.'
+            : 'No namespace sandbox is installed; Docker/Podman requires a digest-pinned image.',
+        }
+      : {}),
   });
 }
 
@@ -1098,50 +1171,77 @@ const sandboxEnvironmentKey = (env: NodeJS.ProcessEnv | undefined): string =>
 
 const sandboxBackendKey = (environmentKey: string, backend: SandboxBackend): string => `${environmentKey}\0${backend}`;
 
-const resolveSandboxBackends = (env: NodeJS.ProcessEnv | undefined,
-  capability = inspectMathematicsSandboxBackends(env || process.env)): MathematicsSandboxBackend[] => {
+const resolveSandboxBackends = (
+  env: NodeJS.ProcessEnv | undefined,
+  capability = inspectMathematicsSandboxBackends(env || process.env),
+): MathematicsSandboxBackend[] => {
   const environmentKey = sandboxEnvironmentKey(env);
   return capability.available
-    .filter((kind) => !sandboxBackendFailures.has(sandboxBackendKey(environmentKey, kind)))
+    .filter(kind => !sandboxBackendFailures.has(sandboxBackendKey(environmentKey, kind)))
     .toSorted((left, right) => {
       if (left === capability.preferred) return -1;
       if (right === capability.preferred) return 1;
       return 0;
     })
-    .map((kind) =>
+    .map(kind =>
       Object.freeze({
         kind,
         executable: executableOnPath(kind, env?.PATH) || `/usr/bin/${kind}`,
-      })
+      }),
     );
 };
 
 const isSandboxBackendFailure = (backend: SandboxBackend, result: ProcessResult): boolean =>
   result.errorCode === 'EPERM' ||
   /(?:uid_map|gid_map|unshare:.*(?:operation not permitted|permission denied)|bwrap:.*(?:operation not permitted|permission denied)|(?:namespace|clone|loopback).*(?:operation not permitted|permission denied))/iu.test(
-    `${result.stderr}\n${result.stdout}`
-  ) || ((backend === 'docker' || backend === 'podman') &&
+    `${result.stderr}\n${result.stdout}`,
+  ) ||
+  ((backend === 'docker' || backend === 'podman') &&
     (result.exitCode === 125 || result.errorCode === 'EACCES' || result.errorCode === 'ENOENT'));
 
 const bwrapProjectPath = (projectRelative: string): string =>
   projectRelative ? `/workspace/${projectRelative}` : '/workspace';
 
 /** Sandbox variables in argument order; the test hooks are kept even when empty unless `omitEmptyTestHooks`. */
-const sandboxVariables = (input: { runtimeRoot: string; toolchainBin: string; testCounter: string; testAxioms: string },
-  omitEmptyTestHooks = false): [string, string][] => [
-  ['PATH', `${input.runtimeRoot ? '/runtime/node:/runtime/node/bin:' : ''}${input.toolchainBin ? `${input.toolchainBin}:` : ''}/usr/local/bin:/usr/bin:/bin`],
-  ['HOME', '/tmp'], ['TMPDIR', '/tmp'], ['LANG', 'C.UTF-8'], ['ELAN_HOME', '/toolchains/elan'],
-  ['LEAN_NUM_THREADS', '1'], ['LEAN_STACK_SIZE_KB', '8192'],
-  ...([['DEEPSCIENTIST_TEST_LEAN_COUNTER', input.testCounter], ['DEEPSCIENTIST_TEST_LEAN_AXIOMS', input.testAxioms]] as [string, string][])
-    .filter(([, value]) => value || !omitEmptyTestHooks),
+const sandboxVariables = (
+  input: { runtimeRoot: string; toolchainBin: string; testCounter: string; testAxioms: string },
+  omitEmptyTestHooks = false,
+): [string, string][] => [
+  [
+    'PATH',
+    `${input.runtimeRoot ? '/runtime/node:/runtime/node/bin:' : ''}${input.toolchainBin ? `${input.toolchainBin}:` : ''}/usr/local/bin:/usr/bin:/bin`,
+  ],
+  ['HOME', '/tmp'],
+  ['TMPDIR', '/tmp'],
+  ['LANG', 'C.UTF-8'],
+  ['ELAN_HOME', '/toolchains/elan'],
+  ['LEAN_NUM_THREADS', '1'],
+  ['LEAN_STACK_SIZE_KB', '8192'],
+  ...(
+    [
+      ['DEEPSCIENTIST_TEST_LEAN_COUNTER', input.testCounter],
+      ['DEEPSCIENTIST_TEST_LEAN_AXIOMS', input.testAxioms],
+    ] as [string, string][]
+  ).filter(([, value]) => value || !omitEmptyTestHooks),
 ];
 
 const buildBwrapArguments = (input: {
-  candidateRoot: string; projectRelative: string; toolchainRoot: string; toolchainBin: string; runtimeRoot: string;
-  lakePackagesPath: string; lakePackagesMountPath?: string; writablePackageOverlay?: boolean; lakePackagesFd?: number;
-  leanLauncherPath?: string; lakePackageOverridesPath?: string; lakeManifestPath?: string;
-  command: string; commandArgs: readonly string[];
-  testCounter: string; testAxioms: string;
+  candidateRoot: string;
+  projectRelative: string;
+  toolchainRoot: string;
+  toolchainBin: string;
+  runtimeRoot: string;
+  lakePackagesPath: string;
+  lakePackagesMountPath?: string;
+  writablePackageOverlay?: boolean;
+  lakePackagesFd?: number;
+  leanLauncherPath?: string;
+  lakePackageOverridesPath?: string;
+  lakeManifestPath?: string;
+  command: string;
+  commandArgs: readonly string[];
+  testCounter: string;
+  testAxioms: string;
 }): string[] => {
   const projectPath = bwrapProjectPath(input.projectRelative);
   const packagesPath = input.lakePackagesMountPath ?? `${projectPath}/.lake/packages`;
@@ -1152,18 +1252,51 @@ const buildBwrapArguments = (input: {
     fs.mkdirSync(path.join(input.candidateRoot, input.projectRelative, '.lake', 'packages'), { recursive: true });
   }
   const args = [
-    '--unshare-user', '--uid', '0', '--gid', '0', '--unshare-net', '--unshare-pid', '--die-with-parent', '--new-session',
-    '--clearenv', '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin',
-    '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--bind', input.candidateRoot, '/workspace',
-    '--tmpfs', '/tmp', '--proc', '/proc', '--dev', '/dev', '--dir', '/toolchains', '--dir', '/runtime',
+    '--unshare-user',
+    '--uid',
+    '0',
+    '--gid',
+    '0',
+    '--unshare-net',
+    '--unshare-pid',
+    '--die-with-parent',
+    '--new-session',
+    '--clearenv',
+    '--ro-bind',
+    '/usr',
+    '/usr',
+    '--symlink',
+    'usr/bin',
+    '/bin',
+    '--symlink',
+    'usr/sbin',
+    '/sbin',
+    '--symlink',
+    'usr/lib',
+    '/lib',
+    '--symlink',
+    'usr/lib64',
+    '/lib64',
+    '--bind',
+    input.candidateRoot,
+    '/workspace',
+    '--tmpfs',
+    '/tmp',
+    '--proc',
+    '/proc',
+    '--dev',
+    '/dev',
+    '--dir',
+    '/toolchains',
+    '--dir',
+    '/runtime',
   ];
   if (input.lakePackagesFd !== undefined) args.push('--ro-bind-fd', String(input.lakePackagesFd), packagesPath);
   else if (input.lakePackagesPath)
     args.push(input.writablePackageOverlay ? '--bind' : '--ro-bind', input.lakePackagesPath, packagesPath);
   if (input.lakePackageOverridesPath)
     args.push('--ro-bind', input.lakePackageOverridesPath, `${projectPath}/.lake/package-overrides.json`);
-  if (input.lakeManifestPath)
-    args.push('--ro-bind', input.lakeManifestPath, `${projectPath}/lake-manifest.json`);
+  if (input.lakeManifestPath) args.push('--ro-bind', input.lakeManifestPath, `${projectPath}/lake-manifest.json`);
   if (input.toolchainRoot) args.push('--ro-bind', input.toolchainRoot, '/toolchains/elan');
   if (input.leanLauncherPath && input.toolchainBin) {
     const relativeBin = path.relative('/toolchains/elan', input.toolchainBin);
@@ -1171,36 +1304,84 @@ const buildBwrapArguments = (input: {
     args.push('--ro-bind', input.leanLauncherPath, `${input.toolchainBin}/lean`);
   }
   if (input.runtimeRoot) args.push('--ro-bind', input.runtimeRoot, '/runtime/node');
-  args.push('--chdir', projectPath, ...sandboxVariables(input).flatMap(([name, value]) => ['--setenv', name, value]),
-    '--', '/bin/sh', '-ceu',
+  args.push(
+    '--chdir',
+    projectPath,
+    ...sandboxVariables(input).flatMap(([name, value]) => ['--setenv', name, value]),
+    '--',
+    '/bin/sh',
+    '-ceu',
     `ulimit -v ${LEAN_SANDBOX_ADDRESS_SPACE_KB} 2>/dev/null || true; ulimit -u ${LEAN_SANDBOX_PROCESS_LIMIT} 2>/dev/null || true; ulimit -n 4096 2>/dev/null || true; exec "$@"`,
-    '--', input.command, ...input.commandArgs);
+    '--',
+    input.command,
+    ...input.commandArgs,
+  );
   return args;
 };
 
 const buildContainerArguments = (input: {
-  checkoutRoot: string; projectRelative: string; toolchainRoot: string; toolchainBin: string; runtimeRoot: string;
-  lakePackagesPath: string; lakePackageOverridesPath?: string; lakeManifestPath?: string;
-  command: string; commandArgs: readonly string[];
-  testCounter: string; testAxioms: string; image: string; interactive?: boolean; cidfile?: string;
+  checkoutRoot: string;
+  projectRelative: string;
+  toolchainRoot: string;
+  toolchainBin: string;
+  runtimeRoot: string;
+  lakePackagesPath: string;
+  lakePackageOverridesPath?: string;
+  lakeManifestPath?: string;
+  command: string;
+  commandArgs: readonly string[];
+  testCounter: string;
+  testAxioms: string;
+  image: string;
+  interactive?: boolean;
+  cidfile?: string;
 }): string[] => {
   const projectPath = bwrapProjectPath(input.projectRelative);
   return [
-    'run', '--rm', ...(input.interactive ? ['--interactive'] : []), ...(input.cidfile ? ['--cidfile', input.cidfile] : []),
-    '--network=none', '--pull=never', '--read-only', '--pids-limit=256', '--memory=8g', '--cpus=4',
-    '--ulimit', 'nofile=4096:4096', '--ulimit', 'fsize=67108864:67108864', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-    '--user', `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
-    '--tmpfs', '/tmp:rw,nosuid,nodev,mode=1777', '--tmpfs', '/etc:ro,nosuid,nodev,noexec,mode=755',
-    '--mount', `type=bind,src=${input.checkoutRoot},dst=/workspace`,
+    'run',
+    '--rm',
+    ...(input.interactive ? ['--interactive'] : []),
+    ...(input.cidfile ? ['--cidfile', input.cidfile] : []),
+    '--network=none',
+    '--pull=never',
+    '--read-only',
+    '--pids-limit=256',
+    '--memory=8g',
+    '--cpus=4',
+    '--ulimit',
+    'nofile=4096:4096',
+    '--ulimit',
+    'fsize=67108864:67108864',
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges',
+    '--user',
+    `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+    '--tmpfs',
+    '/tmp:rw,nosuid,nodev,mode=1777',
+    '--tmpfs',
+    '/etc:ro,nosuid,nodev,noexec,mode=755',
+    '--mount',
+    `type=bind,src=${input.checkoutRoot},dst=/workspace`,
     ...(input.toolchainRoot ? ['--mount', `type=bind,src=${input.toolchainRoot},dst=/toolchains/elan,ro`] : []),
     ...(input.runtimeRoot ? ['--mount', `type=bind,src=${input.runtimeRoot},dst=/runtime/node,ro`] : []),
-    ...(input.lakePackagesPath ? ['--mount', `type=bind,src=${input.lakePackagesPath},dst=${projectPath}/.lake/packages,ro`] : []),
+    ...(input.lakePackagesPath
+      ? ['--mount', `type=bind,src=${input.lakePackagesPath},dst=${projectPath}/.lake/packages,ro`]
+      : []),
     ...(input.lakePackageOverridesPath
-      ? ['--mount', `type=bind,src=${input.lakePackageOverridesPath},dst=${projectPath}/.lake/package-overrides.json,ro`] : []),
+      ? [
+          '--mount',
+          `type=bind,src=${input.lakePackageOverridesPath},dst=${projectPath}/.lake/package-overrides.json,ro`,
+        ]
+      : []),
     ...(input.lakeManifestPath
-      ? ['--mount', `type=bind,src=${input.lakeManifestPath},dst=${projectPath}/lake-manifest.json,ro`] : []),
-    '--workdir', projectPath, ...sandboxVariables(input, true).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
-    input.image, input.command, ...input.commandArgs,
+      ? ['--mount', `type=bind,src=${input.lakeManifestPath},dst=${projectPath}/lake-manifest.json,ro`]
+      : []),
+    '--workdir',
+    projectPath,
+    ...sandboxVariables(input, true).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
+    input.image,
+    input.command,
+    ...input.commandArgs,
   ];
 };
 
@@ -1245,14 +1426,13 @@ const runLeanSandboxed = async (input: {
       path.join(input.checkoutRoot, input.projectRelative),
       input.env ?? process.env,
       input.signal,
-      leaseStartedAt + input.timeoutMs
+      leaseStartedAt + input.timeoutMs,
     );
   } catch (error) {
     if (input.signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
       return { ...unavailableProcessResult('Lean environment lease was cancelled.'), aborted: true };
     if (error instanceof MathProofEnvironmentLeaseTimeoutError) {
-      if (error.kind === 'operation-deadline')
-        return { ...unavailableProcessResult(error.message), timedOut: true };
+      if (error.kind === 'operation-deadline') return { ...unavailableProcessResult(error.message), timedOut: true };
       return unavailableProcessResult(error.message);
     }
     throw error;
@@ -1284,7 +1464,7 @@ const runLeanSandboxed = async (input: {
       try {
         const mountPath = ensureLakePackagesMountPoint(
           path.join(input.checkoutRoot, input.projectRelative),
-          input.checkoutRoot
+          input.checkoutRoot,
         );
         if (mountPath) input = { ...input, lakePackagesMountPath: mountPath };
       } catch (error) {
@@ -1299,7 +1479,7 @@ const runLeanSandboxed = async (input: {
     // namespace or by a container daemon. Bind the already verified descriptor.
     // Other existing backends currently have no equivalent descriptor handoff.
     const backends = resolveSandboxBackends(input.env, capability).filter(
-      (backend) => (!proofLease && !input.lakePackagesMountPath) || backend.kind === 'bwrap'
+      backend => (!proofLease && !input.lakePackagesMountPath) || backend.kind === 'bwrap',
     );
     if (backends.length === 0) {
       if (proofLease)
@@ -1316,7 +1496,7 @@ const runLeanSandboxed = async (input: {
       const opened = fs.fstatSync(sealedRootFd, { bigint: true });
       resolveMathProofEnvironment(
         path.join(input.checkoutRoot, input.projectRelative),
-        input.env ?? process.env
+        input.env ?? process.env,
       )!.verify();
       if (!opened.isDirectory() || opened.dev !== before.dev || opened.ino !== before.ino)
         return unavailableProcessResult('Sealed proof environment descriptor changed before sandbox execution.');
@@ -1325,26 +1505,24 @@ const runLeanSandboxed = async (input: {
     const pathEntries = (input.env?.PATH || process.env.PATH || '').split(path.delimiter).filter(Boolean);
     const resolvedCommand = path.isAbsolute(input.command)
       ? input.command
-      : pathEntries.map((entry) => path.join(entry, input.command)).find((candidate) => fs.existsSync(candidate));
+      : pathEntries.map(entry => path.join(entry, input.command)).find(candidate => fs.existsSync(candidate));
     const trustedElanHome = resolveTrustedElanHome(input.env);
     const trustedToolchainBin = resolveTrustedToolchainBin(
       input.checkoutRoot,
       input.projectRelative,
       input.env,
-      trustedElanHome
+      trustedElanHome,
     );
     // Elan may link a toolchain outside ELAN_HOME. Mount the selected real
     // installation, so neither that link nor a relative path can escape it.
     const mountedElanHome = trustedToolchainBin ? path.dirname(trustedToolchainBin) : trustedElanHome;
-    const mountedToolchainBin = trustedToolchainBin
-      ? '/toolchains/elan/bin'
-      : '';
+    const mountedToolchainBin = trustedToolchainBin ? '/toolchains/elan/bin' : '';
     const trustedCommandRoot = (candidate: string): boolean => {
       try {
         const canonical = fs.realpathSync(candidate);
         return Boolean(
           (trustedElanHome && canonical === path.join(trustedElanHome, 'bin', sandboxCommand)) ||
-          (trustedToolchainBin && canonical === path.join(trustedToolchainBin, sandboxCommand))
+          (trustedToolchainBin && canonical === path.join(trustedToolchainBin, sandboxCommand)),
         );
       } catch {
         return false;
@@ -1373,7 +1551,7 @@ const runLeanSandboxed = async (input: {
 if [ "$#" = 1 ] && [ "$1" = --print-prefix ]; then printf '%s\\n' ${prefix}; exit 0; fi
 exec /runtime/pinned-lean/bin/lean "$@" -j1
 `,
-        { mode: 0o555 }
+        { mode: 0o555 },
       );
       fs.chmodSync(leanLauncherPath, 0o555);
     }
@@ -1385,7 +1563,7 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
       input.checkoutRoot,
       input.projectRelative,
       '.lake',
-      'package-overrides.json'
+      'package-overrides.json',
     );
     let sandboxPackageOverridesPath: string | undefined;
     let sandboxManifestPath: string | undefined;
@@ -1400,14 +1578,14 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
       }
       sandboxPackageOverridesPath = path.join(temporaryRoot, 'package-overrides.json');
       const manifest = JSON.parse(
-        fs.readFileSync(path.join(input.checkoutRoot, input.projectRelative, 'lake-manifest.json'), 'utf8')
+        fs.readFileSync(path.join(input.checkoutRoot, input.projectRelative, 'lake-manifest.json'), 'utf8'),
       );
       const packages = manifest.packages.map((entry: Record<string, unknown>) => {
         const name = typeof entry.name === 'string' ? entry.name : '';
         if (!name || /[/\\]/u.test(name) || name.includes('\0') || name === '.' || name === '..')
           throw new Error('Sealed environment contains an invalid package name.');
-        const directory = [name, name.replace(/^«(.+)»$/u, '$1')].find((candidate) =>
-          fs.statSync(path.join(input.lakePackagesPath!, candidate), { throwIfNoEntry: false })?.isDirectory()
+        const directory = [name, name.replace(/^«(.+)»$/u, '$1')].find(candidate =>
+          fs.statSync(path.join(input.lakePackagesPath!, candidate), { throwIfNoEntry: false })?.isDirectory(),
         );
         if (!directory) throw new Error('Sealed environment package is absent.');
         return {
@@ -1415,7 +1593,7 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
           type: 'path',
           dir: path.posix.join(
             input.lakePackagesMountPath ?? path.posix.join('/workspace', input.projectRelative, '.lake/packages'),
-            directory
+            directory,
           ),
         };
       });
@@ -1442,7 +1620,7 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
         fs.chmodSync(customPath, 0o755);
       } catch {
         return unavailableProcessResult(
-          `Lean verifier executable could not be staged: ${customSourceCommand || input.command}`
+          `Lean verifier executable could not be staged: ${customSourceCommand || input.command}`,
         );
       }
       commandForSandbox = `/workspace/.${customName}`;
@@ -1454,8 +1632,8 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
     const sandboxCounterPath = path.join(input.checkoutRoot, '.deepscientist-test-counter');
     if (testCounterPath) sandboxEnv.DEEPSCIENTIST_TEST_LEAN_COUNTER = '/workspace/.deepscientist-test-counter';
     const nodeExecutable = pathEntries
-      .map((entry) => path.join(entry, 'node'))
-      .find((candidate) => fs.existsSync(candidate));
+      .map(entry => path.join(entry, 'node'))
+      .find(candidate => fs.existsSync(candidate));
     const runtimeRoot = path.resolve(path.dirname(nodeExecutable || process.execPath), '..');
     const configuredRuntimeRoot =
       input.env?.DEEPSCIENTIST_MATH_TRUSTED_RUNTIME_ROOT || process.env.DEEPSCIENTIST_MATH_TRUSTED_RUNTIME_ROOT;
@@ -1463,7 +1641,9 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
     let trustedRuntimeRoot = '';
     if (customCommand || configuredToolsRoot) {
       try {
-        const canonicalRuntime = fs.realpathSync(customCommand ? configuredRuntimeRoot || runtimeRoot : configuredToolsRoot!);
+        const canonicalRuntime = fs.realpathSync(
+          customCommand ? configuredRuntimeRoot || runtimeRoot : configuredToolsRoot!,
+        );
         if (fs.statSync(canonicalRuntime).isDirectory()) trustedRuntimeRoot = canonicalRuntime;
       } catch {
         trustedRuntimeRoot = '';
@@ -1472,48 +1652,89 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
     try {
       const mounts = {
         projectRelative: input.projectRelative.replaceAll(path.sep, '/'),
-        toolchainRoot: mountedElanHome, toolchainBin: mountedToolchainBin, runtimeRoot: trustedRuntimeRoot,
-        lakePackagesPath: input.lakePackagesPath || '', lakePackageOverridesPath: sandboxPackageOverridesPath,
+        toolchainRoot: mountedElanHome,
+        toolchainBin: mountedToolchainBin,
+        runtimeRoot: trustedRuntimeRoot,
+        lakePackagesPath: input.lakePackagesPath || '',
+        lakePackageOverridesPath: sandboxPackageOverridesPath,
         lakeManifestPath: sandboxManifestPath,
-        command: commandForSandbox, commandArgs: input.args,
+        command: commandForSandbox,
+        commandArgs: input.args,
         testCounter: testCounterPath ? '/workspace/.deepscientist-test-counter' : '',
         testAxioms: input.env?.DEEPSCIENTIST_TEST_LEAN_AXIOMS || '',
       };
       const runBackend = async (backend: MathematicsSandboxBackend): Promise<ProcessResult> => {
-        const args = backend.kind === 'unshare'
-          ? [
-              '--user', '--map-root-user', '--net', '--mount', '--pid', '--fork', '--kill-child=SIGKILL',
-              '/bin/sh', '-ceu', LEAN_SANDBOX_SCRIPT, '--', sandboxRoot, input.checkoutRoot,
-              mounts.projectRelative, mountedElanHome, mountedToolchainBin, trustedRuntimeRoot,
-              '/workspace/.deepscientist-test-counter', mounts.testAxioms, input.lakePackagesPath || '',
-              sandboxPackageOverridesPath || '', sandboxManifestPath || '', commandForSandbox, ...input.args,
-            ]
-          : backend.kind === 'bwrap'
-            ? buildBwrapArguments({
-                ...mounts, candidateRoot: input.checkoutRoot, lakePackagesMountPath: input.lakePackagesMountPath,
-                lakePackagesFd: sealedRootFd === undefined ? undefined : 3,
-                // The shell launcher is only reliable inside the sealed proof
-                // image; the unsealed official `lake test` build cannot exec a
-                // bind-mounted script for its final Challenge job. The real
-                // pinned toolchain binary is used there instead.
-                leanLauncherPath: sealedRootFd === undefined ? undefined : leanLauncherPath,
-              })
-            : buildContainerArguments({
-                ...mounts, checkoutRoot: input.checkoutRoot,
-                interactive: Boolean(input.onDuplexSpawn || input.stdin !== undefined), cidfile: sessionContainerIdFile,
-                image: input.env?.DEEPSCIENTIST_MATH_SANDBOX_IMAGE || process.env.DEEPSCIENTIST_MATH_SANDBOX_IMAGE || '',
-              });
-        const captures = input.captureSourceDiagnostics ? {
-          stdout: createLeanDiagnosticCapture(), stderr: createLeanDiagnosticCapture(),
-        } : undefined;
+        const args =
+          backend.kind === 'unshare'
+            ? [
+                '--user',
+                '--map-root-user',
+                '--net',
+                '--mount',
+                '--pid',
+                '--fork',
+                '--kill-child=SIGKILL',
+                '/bin/sh',
+                '-ceu',
+                LEAN_SANDBOX_SCRIPT,
+                '--',
+                sandboxRoot,
+                input.checkoutRoot,
+                mounts.projectRelative,
+                mountedElanHome,
+                mountedToolchainBin,
+                trustedRuntimeRoot,
+                '/workspace/.deepscientist-test-counter',
+                mounts.testAxioms,
+                input.lakePackagesPath || '',
+                sandboxPackageOverridesPath || '',
+                sandboxManifestPath || '',
+                commandForSandbox,
+                ...input.args,
+              ]
+            : backend.kind === 'bwrap'
+              ? buildBwrapArguments({
+                  ...mounts,
+                  candidateRoot: input.checkoutRoot,
+                  lakePackagesMountPath: input.lakePackagesMountPath,
+                  lakePackagesFd: sealedRootFd === undefined ? undefined : 3,
+                  // The shell launcher is only reliable inside the sealed proof
+                  // image; the unsealed official `lake test` build cannot exec a
+                  // bind-mounted script for its final Challenge job. The real
+                  // pinned toolchain binary is used there instead.
+                  leanLauncherPath: sealedRootFd === undefined ? undefined : leanLauncherPath,
+                })
+              : buildContainerArguments({
+                  ...mounts,
+                  checkoutRoot: input.checkoutRoot,
+                  interactive: Boolean(input.onDuplexSpawn || input.stdin !== undefined),
+                  cidfile: sessionContainerIdFile,
+                  image:
+                    input.env?.DEEPSCIENTIST_MATH_SANDBOX_IMAGE || process.env.DEEPSCIENTIST_MATH_SANDBOX_IMAGE || '',
+                });
+        const captures = input.captureSourceDiagnostics
+          ? {
+              stdout: createLeanDiagnosticCapture(),
+              stderr: createLeanDiagnosticCapture(),
+            }
+          : undefined;
         const result = await runLeanProcess(backend.executable, args, {
-          cwd: path.join(input.checkoutRoot, input.projectRelative), timeoutMs: input.timeoutMs,
-          signal: input.signal, env: { ...sandboxEnv, DEEPSCIENTIST_MATH_LEAN_LOCK: input.env?.DEEPSCIENTIST_MATH_LEAN_LOCK }, stdin: input.stdin,
-          outputCapture: input.outputCapture, outputLimit: input.outputLimit, onDuplexSpawn: input.onDuplexSpawn,
-          ...(captures ? { onOutput: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => captures[stream].append(chunk) } : {}),
+          cwd: path.join(input.checkoutRoot, input.projectRelative),
+          timeoutMs: input.timeoutMs,
+          signal: input.signal,
+          env: { ...sandboxEnv, DEEPSCIENTIST_MATH_LEAN_LOCK: input.env?.DEEPSCIENTIST_MATH_LEAN_LOCK },
+          stdin: input.stdin,
+          outputCapture: input.outputCapture,
+          outputLimit: input.outputLimit,
+          onDuplexSpawn: input.onDuplexSpawn,
+          ...(captures
+            ? { onOutput: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => captures[stream].append(chunk) }
+            : {}),
           ...(backend.kind === 'bwrap' && sealedRootFd !== undefined ? { inheritedFds: [sealedRootFd] } : {}),
         });
-        return captures ? { ...result, sourceDiagnostics: { stdout: captures.stdout.finish(), stderr: captures.stderr.finish() } } : result;
+        return captures
+          ? { ...result, sourceDiagnostics: { stdout: captures.stdout.finish(), stderr: captures.stderr.finish() } }
+          : result;
       };
       // `backends` is non-empty here, so the loop always assigns a result.
       let result!: ProcessResult;
@@ -1607,8 +1828,10 @@ export async function runMathematicsSandboxedCommand(input: {
     }
   }
   const checkoutRoot = path.resolve(input.checkoutRoot);
-  const requested = (input.projectRelative ?? '').trim(), projectRelative = requested && repositoryRelativePath(requested, true);
-  if (projectRelative === undefined) return unavailableProcessResult('Lean sandbox project path must be repository-relative.');
+  const requested = (input.projectRelative ?? '').trim(),
+    projectRelative = requested && repositoryRelativePath(requested, true);
+  if (projectRelative === undefined)
+    return unavailableProcessResult('Lean sandbox project path must be repository-relative.');
   const projectRoot = path.join(checkoutRoot, projectRelative);
   try {
     const rootStat = fs.lstatSync(checkoutRoot);
@@ -1628,7 +1851,7 @@ export async function runMathematicsSandboxedCommand(input: {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return unavailableProcessResult(
-      message.includes('symlink') ? message : 'Lean sandbox checkout or project directory is missing.'
+      message.includes('symlink') ? message : 'Lean sandbox checkout or project directory is missing.',
     );
   }
   const sealed = resolveMathProofEnvironment(projectRoot, runtimeEnv);
@@ -1690,7 +1913,7 @@ const resolveGitCommit = (projectRoot: string, reference: string, options: Mathe
 
 const readGitStatus = async (
   projectRoot: string,
-  options: MathematicsVerifierExecutionOptions
+  options: MathematicsVerifierExecutionOptions,
 ): Promise<{ ok: boolean; output?: string }> => {
   const result = await runGit(projectRoot, ['status', '--porcelain=v1', '--untracked-files=all'], options);
   const output = String(result.stdout || '');
@@ -1709,7 +1932,7 @@ const readGitBlobIds = async (
   projectRoot: string,
   targetCommit: string,
   relativePaths: readonly string[],
-  options: MathematicsVerifierExecutionOptions
+  options: MathematicsVerifierExecutionOptions,
 ): Promise<ReadonlyMap<string, { committed?: string; working?: string }>> => {
   const result = new Map<string, { committed?: string; working?: string }>();
   if (relativePaths.length === 0) return result;
@@ -1732,9 +1955,7 @@ const readGitBlobIds = async (
   if (chunk.length > 0) committedChunks.push(chunk);
   const [committedResults, working] = await Promise.all([
     Promise.all(
-      committedChunks.map((paths) =>
-        runGit(projectRoot, ['ls-tree', '-r', '-z', targetCommit, '--', ...paths], options)
-      )
+      committedChunks.map(paths => runGit(projectRoot, ['ls-tree', '-r', '-z', targetCommit, '--', ...paths], options)),
     ),
     runGit(projectRoot, ['hash-object', '--no-filters', '--', ...relativePaths], options),
   ]);
@@ -1753,7 +1974,7 @@ const readGitBlobIds = async (
   if (working.exitCode === 0) {
     const hashes = working.stdout
       .split(/\r?\n/u)
-      .map((value) => value.trim())
+      .map(value => value.trim())
       .filter(Boolean);
     if (hashes.length === relativePaths.length) {
       relativePaths.forEach((relativePath, index) => {
@@ -1778,7 +1999,7 @@ const normalizeItem = (
   projectRoot: string,
   item: MathematicsVerifierBatchItem,
   index: number,
-  preparedPathByInput: Map<string, PreparedProofPath>
+  preparedPathByInput: Map<string, PreparedProofPath>,
 ): PreparedItem => {
   let preparedPath = preparedPathByInput.get(item.proofPath);
   if (!preparedPath) {
@@ -1805,7 +2026,7 @@ const normalizeItem = (
 
 const normalizeItems = (
   projectRoot: string,
-  items: readonly MathematicsVerifierBatchItem[]
+  items: readonly MathematicsVerifierBatchItem[],
 ): readonly PreparedItem[] => {
   const preparedPathByInput = new Map<string, PreparedProofPath>();
   return items.map((item, index) => normalizeItem(projectRoot, item, index, preparedPathByInput));
@@ -1813,16 +2034,16 @@ const normalizeItems = (
 
 const prepareFiles = async (
   items: readonly PreparedItem[],
-  cachePreparation?: Pick<FormalVerificationCachePreparation, 'proofSources'>
+  cachePreparation?: Pick<FormalVerificationCachePreparation, 'proofSources'>,
 ): Promise<PreparedFile[]> => {
   const grouped = new Map<string, PreparedItem[]>();
-  items.forEach((item) => {
+  items.forEach(item => {
     const existing = grouped.get(item.relativeProofPath);
     if (existing) existing.push(item);
     else grouped.set(item.relativeProofPath, [item]);
   });
   return Promise.all(
-    Array.from(grouped.values(), async (groupItems) => {
+    Array.from(grouped.values(), async groupItems => {
       const first = groupItems[0];
       let source: string;
       const cached = cachePreparation?.proofSources.get(first.relativeProofPath);
@@ -1848,12 +2069,11 @@ const prepareFiles = async (
         declarationHashes: sourceDeclarationHashes,
         sourceDeclarationHashes,
         axiomDependencies: new Map(),
-        proofHash:
-          useCachedSource ? cached.hash : mathDigest(source),
+        proofHash: useCachedSource ? cached.hash : mathDigest(source),
         inspection: inspectLeanSource(source),
         items: groupItems,
       };
-    })
+    }),
   );
 };
 
@@ -1884,7 +2104,7 @@ const prepareLeanDeclarationQuery = async (
     referenceModules?: readonly { module: string; file: string }[];
     directProof?: boolean;
   }>,
-  privateMarkers = false
+  privateMarkers = false,
 ): Promise<LeanDeclarationQuery | undefined> => {
   const theoremNameSet = new Set<string>();
   for (const item of items) {
@@ -1894,10 +2114,10 @@ const prepareLeanDeclarationQuery = async (
   if (theoremNames.length === 0) return undefined;
   const queryRelativePath = path.posix.join(
     path.posix.dirname(file.relativeProofPath),
-    `.deepscientist-declarations-${crypto.randomUUID()}.lean`
+    `.deepscientist-declarations-${crypto.randomUUID()}.lean`,
   );
   const queryAbsolutePath = path.join(verificationProjectRoot, ...queryRelativePath.split('/'));
-  const theoremQueries = theoremNames.map((name) => {
+  const theoremQueries = theoremNames.map(name => {
     const markerId = privateMarkers ? crypto.randomBytes(8).toString('hex') : mathDigest(name).slice(0, 16);
     return {
       name,
@@ -1911,7 +2131,7 @@ const prepareLeanDeclarationQuery = async (
   const queries = theoremQueries
     .map(
       ({ name, declarationBegin, declarationEnd, axiomBegin, axiomEnd }) =>
-        `#eval IO.println ${JSON.stringify(declarationBegin)}\nset_option pp.deepTerms true in\n#check ${name}\n#eval IO.println ${JSON.stringify(declarationEnd)}\n#eval IO.println ${JSON.stringify(axiomBegin)}\n#print axioms ${name}\n#eval IO.println ${JSON.stringify(axiomEnd)}`
+        `#eval IO.println ${JSON.stringify(declarationBegin)}\nset_option pp.deepTerms true in\n#check ${name}\n#eval IO.println ${JSON.stringify(declarationEnd)}\n#eval IO.println ${JSON.stringify(axiomBegin)}\n#print axioms ${name}\n#eval IO.println ${JSON.stringify(axiomEnd)}`,
     )
     .join('\n');
   const expectedType = options?.expectedDeclarationType;
@@ -1919,23 +2139,36 @@ const prepareLeanDeclarationQuery = async (
     const type = options?.expectedDeclarationTypes?.[name] ?? expectedType;
     if (type === undefined) return [];
     const declaration = findLeanTypeQueryDeclaration(file.source, name);
-    return [{ name, rawType: type, context: leanDeclarationContextCommands(file.source, name),
-      ...parseLeanDeclarationType(type, [name, ...(declaration ? [declaration.name, declaration.qualifiedName] : [])]) }];
+    return [
+      {
+        name,
+        rawType: type,
+        context: leanDeclarationContextCommands(file.source, name),
+        ...parseLeanDeclarationType(type, [
+          name,
+          ...(declaration ? [declaration.name, declaration.qualifiedName] : []),
+        ]),
+      },
+    ];
   });
   const dependencyCandidates = options?.dependencyCandidates;
   if (
     dependencyCandidates &&
     (theoremNames.length > 32 ||
       dependencyCandidates.length > 32 ||
-      dependencyCandidates.some((name) => !/^[A-Za-z_][A-Za-z0-9_'.]*$/u.test(name)))
+      dependencyCandidates.some(name => !/^[A-Za-z_][A-Za-z0-9_'.]*$/u.test(name)))
   )
     throw new Error('Dependency attribution requires bounded theorem and declaration names.');
   const dependencyMarkers = new Map(
-    theoremNames.map((name) => [name, `DS_PROOF_DEPENDENCIES_${crypto.randomBytes(16).toString('hex')}:`])
+    theoremNames.map(name => [name, `DS_PROOF_DEPENDENCIES_${crypto.randomBytes(16).toString('hex')}:`]),
   );
-  const referenceMarkers = new Map(theoremNames.map(name => [name, `DS_DECL_REFERENCES_${crypto.randomBytes(16).toString('hex')}:`]));
-  if ((expectedType && theoremNames.length !== 1) || expectedTypes.some(item => !item.rawType ||
-      Buffer.byteLength(item.rawType) > MAX_LEAN_EXPECTED_TYPE_BYTES))
+  const referenceMarkers = new Map(
+    theoremNames.map(name => [name, `DS_DECL_REFERENCES_${crypto.randomBytes(16).toString('hex')}:`]),
+  );
+  if (
+    (expectedType && theoremNames.length !== 1) ||
+    expectedTypes.some(item => !item.rawType || Buffer.byteLength(item.rawType) > MAX_LEAN_EXPECTED_TYPE_BYTES)
+  )
     throw new Error('Helper expected type requires one bounded declaration.');
   const externalChecks = options
     ? [
@@ -1950,31 +2183,34 @@ const prepareLeanDeclarationQuery = async (
             ]
           : []),
         ...expectedTypes.flatMap(({ name, type, context, universes }) => [
-              ...context.before,
-              'run_cmd Lean.Elab.Command.liftTermElabM do',
-              `  let parsedType <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(type)} with`,
-              '    | .ok stx => pure stx',
-              '    | .error message => throwError "Invalid expected declaration type. Supply a closed Lean type or paste the full #check output. Preserve line breaks and indentation, especially around let and have. Parser: {message}"',
-              `  let name := (${JSON.stringify(leanNameWithoutRoot(name))} : String).toName`,
-              ...(universes ? [
+          ...context.before,
+          'run_cmd Lean.Elab.Command.liftTermElabM do',
+          `  let parsedType <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(type)} with`,
+          '    | .ok stx => pure stx',
+          '    | .error message => throwError "Invalid expected declaration type. Supply a closed Lean type or paste the full #check output. Preserve line breaks and indentation, especially around let and have. Parser: {message}"',
+          `  let name := (${JSON.stringify(leanNameWithoutRoot(name))} : String).toName`,
+          ...(universes
+            ? [
                 '  let info <- Lean.getConstInfo name',
                 `  let levels : List Lean.Name := (${JSON.stringify(universes)} : List String).map String.toName`,
                 '  unless levels.length == info.levelParams.length && levels.eraseDups.length == levels.length do',
                 '    throwError "Helper declaration has different universe parameters"',
                 '  Lean.Elab.Term.setLevelNames levels',
-              ] : []),
-              '  let expected <- Lean.Elab.Term.elabType parsedType',
-              '  Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing',
-              '  let expected <- Lean.instantiateMVars expected',
-              '  if expected.hasMVar || expected.hasFVar then throwError "Helper expected type must be closed without metavariables"',
-              universes ? '  let declaration := Lean.mkConst name (levels.map Lean.Level.param)' :
-                '  let declaration <- Lean.Meta.mkConstWithFreshMVarLevels name',
-              '  let actual <- Lean.Meta.inferType declaration',
-              '  unless (<- Lean.Meta.isDefEq actual expected) do throwError "Helper declaration has a different type or additional assumptions"',
-              ...context.after,
-            ]),
+              ]
+            : []),
+          '  let expected <- Lean.Elab.Term.elabType parsedType',
+          '  Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing',
+          '  let expected <- Lean.instantiateMVars expected',
+          '  if expected.hasMVar || expected.hasFVar then throwError "Helper expected type must be closed without metavariables"',
+          universes
+            ? '  let declaration := Lean.mkConst name (levels.map Lean.Level.param)'
+            : '  let declaration <- Lean.Meta.mkConstWithFreshMVarLevels name',
+          '  let actual <- Lean.Meta.inferType declaration',
+          '  unless (<- Lean.Meta.isDefEq actual expected) do throwError "Helper declaration has a different type or additional assumptions"',
+          ...context.after,
+        ]),
         ...(dependencyCandidates
-          ? theoremNames.flatMap((theoremName) => [
+          ? theoremNames.flatMap(theoremName => [
               'run_cmd do',
               '  let env <- Lean.getEnv',
               `  let root <- Lean.getConstInfo (${JSON.stringify(leanNameWithoutRoot(theoremName))}.toName)`,
@@ -1996,19 +2232,25 @@ const prepareLeanDeclarationQuery = async (
               `  Lean.logInfo m!"${dependencyMarkers.get(theoremName)!}{(Lean.toJson used).compress}"`,
             ])
           : []),
-        ...(options.referenceModules ? theoremNames.flatMap(name =>
-          leanReferenceCommands(leanNameWithoutRoot(name), options.referenceModules!, referenceMarkers.get(name)!)) : []),
-        ...(options.directProof && options.referenceModules ? theoremNames.flatMap(name => [
-          'run_cmd do', '  let env <- Lean.getEnv',
-          `  let modules : List (String × String) := [${options.referenceModules!.map(item => `(${JSON.stringify(item.module)}, ${JSON.stringify(item.file)})`).join(', ')}]`,
-          `  let root <- Lean.getConstInfo (${JSON.stringify(leanNameWithoutRoot(name))}.toName)`,
-          '  let some proof := root.value? (allowOpaque := true) | return',
-          '  let refs := (Lean.Expr.getUsedConstants proof).toList.filterMap fun n => Id.run do',
-          '    let m := match env.getModuleIdxFor? n with | some i => env.header.moduleNames[i.toNat]!.toString | none => ""',
-          '    return (modules.find? (fun e => e.1 == m)).map fun e => (n.toString, e.2)',
-          '  let report := (Lean.toJson (([] : List (String × String)), refs)).compress',
-          `  Lean.logInfo m!"${referenceMarkers.get(name)!.replace('DS_DECL_REFERENCES_', 'DS_DIRECT_REFERENCES_')}{if report.utf8ByteSize <= 8000 then report else "null"}"`,
-        ]) : []),
+        ...(options.referenceModules
+          ? theoremNames.flatMap(name =>
+              leanReferenceCommands(leanNameWithoutRoot(name), options.referenceModules!, referenceMarkers.get(name)!),
+            )
+          : []),
+        ...(options.directProof && options.referenceModules
+          ? theoremNames.flatMap(name => [
+              'run_cmd do',
+              '  let env <- Lean.getEnv',
+              `  let modules : List (String × String) := [${options.referenceModules!.map(item => `(${JSON.stringify(item.module)}, ${JSON.stringify(item.file)})`).join(', ')}]`,
+              `  let root <- Lean.getConstInfo (${JSON.stringify(leanNameWithoutRoot(name))}.toName)`,
+              '  let some proof := root.value? (allowOpaque := true) | return',
+              '  let refs := (Lean.Expr.getUsedConstants proof).toList.filterMap fun n => Id.run do',
+              '    let m := match env.getModuleIdxFor? n with | some i => env.header.moduleNames[i.toNat]!.toString | none => ""',
+              '    return (modules.find? (fun e => e.1 == m)).map fun e => (n.toString, e.2)',
+              '  let report := (Lean.toJson (([] : List (String × String)), refs)).compress',
+              `  Lean.logInfo m!"${referenceMarkers.get(name)!.replace('DS_DECL_REFERENCES_', 'DS_DIRECT_REFERENCES_')}{if report.utf8ByteSize <= 8000 then report else "null"}"`,
+            ])
+          : []),
       ].join('\n')
     : file.source;
   await fs.promises.writeFile(queryAbsolutePath, `${externalChecks}\n${queries}\n`, 'utf8');
@@ -2022,26 +2264,39 @@ const prepareLeanDeclarationQuery = async (
       const usedDependencies = new Map<string, string[]>();
       const references = new Map<string, LeanDeclarationReferences>();
       const direct = new Map<string, LeanDeclarationReferences['proof']>();
-      if (options?.referenceModules) for (const [name, marker] of referenceMarkers) {
-        const report = parseLeanReferences(stdout, marker, options.referenceModules.map(module => module.file));
-        if (report) references.set(name, report);
-        if (options.directProof) {
-          const immediate = parseLeanReferences(stdout, marker.replace('DS_DECL_REFERENCES_', 'DS_DIRECT_REFERENCES_'), options.referenceModules.map(module => module.file));
-          if (immediate && report && immediate.proof.every(item => report.proof.some(ref => ref.file === item.file && ref.name === item.name)))
-            direct.set(name, immediate.proof);
+      if (options?.referenceModules)
+        for (const [name, marker] of referenceMarkers) {
+          const report = parseLeanReferences(
+            stdout,
+            marker,
+            options.referenceModules.map(module => module.file),
+          );
+          if (report) references.set(name, report);
+          if (options.directProof) {
+            const immediate = parseLeanReferences(
+              stdout,
+              marker.replace('DS_DECL_REFERENCES_', 'DS_DIRECT_REFERENCES_'),
+              options.referenceModules.map(module => module.file),
+            );
+            if (
+              immediate &&
+              report &&
+              immediate.proof.every(item => report.proof.some(ref => ref.file === item.file && ref.name === item.name))
+            )
+              direct.set(name, immediate.proof);
+          }
         }
-      }
       if (dependencyCandidates) {
         for (const [theoremName, dependencyMarker] of dependencyMarkers) {
-          const lines = stdout.split('\n').filter((line) => line.includes(dependencyMarker));
+          const lines = stdout.split('\n').filter(line => line.includes(dependencyMarker));
           try {
             if (lines.length !== 1) throw new Error('Missing unique dependency report');
             const values: unknown = JSON.parse(
-              lines[0].slice(lines[0].indexOf(dependencyMarker) + dependencyMarker.length)
+              lines[0].slice(lines[0].indexOf(dependencyMarker) + dependencyMarker.length),
             );
             if (
               !Array.isArray(values) ||
-              values.some((value) => typeof value !== 'string' || !dependencyCandidates.includes(value))
+              values.some(value => typeof value !== 'string' || !dependencyCandidates.includes(value))
             )
               throw new Error('Invalid dependency report');
             usedDependencies.set(theoremName, values as string[]);
@@ -2056,9 +2311,7 @@ const prepareLeanDeclarationQuery = async (
         if (start < 0 || finish < 0) {
           return { error: `Lean did not export the requested theorem declaration: ${query.name}` };
         }
-        const elaboratedType = stdout
-          .slice(start + query.declarationBegin.length, finish)
-          .trim();
+        const elaboratedType = stdout.slice(start + query.declarationBegin.length, finish).trim();
         if (!elaboratedType) return { error: `Lean exported an empty theorem declaration: ${query.name}` };
         const hash = mathDigest(elaboratedType);
         types.set(query.name, elaboratedType);
@@ -2076,7 +2329,7 @@ const prepareLeanDeclarationQuery = async (
         const dependencies = dependencyMatch?.[1]
           ? dependencyMatch[1]
               .split(',')
-              .map((axiom) => axiom.trim())
+              .map(axiom => axiom.trim())
               .filter(Boolean)
           : /does not depend on any axioms/iu.test(axiomOutput)
             ? []
@@ -2106,12 +2359,13 @@ const receiptIdFor = (base: ResultBase): string =>
       proofPath: base.proofPath,
       theoremName: base.theoremName || null,
       theoremDeclarationHash: base.theoremDeclarationHash || null,
-    })).slice(0, 24)}`;
+    }),
+  ).slice(0, 24)}`;
 
 const aggregateStatus = (results: MathematicsVerifierResult[]): MathematicsVerifierStatus => {
-  if (results.length > 0 && results.every((result) => result.status === 'kernel_verified')) return 'kernel_verified';
-  if (results.some((result) => result.status === 'failed')) return 'failed';
-  if (results.some((result) => result.status === 'blocked')) return 'blocked';
+  if (results.length > 0 && results.every(result => result.status === 'kernel_verified')) return 'kernel_verified';
+  if (results.some(result => result.status === 'failed')) return 'failed';
+  if (results.some(result => result.status === 'blocked')) return 'blocked';
   return 'unavailable';
 };
 
@@ -2119,41 +2373,55 @@ const isUnavailableProcess = (result: ProcessResult): boolean => {
   if (result.errorCode === 'ENOENT' || result.errorCode === 'EACCES') return true;
   if (result.exitCode !== 127) return false;
   return /(?:command not found|not recognized|no such file|could not find)/iu.test(
-    `${result.stderr}\n${result.stdout}`
+    `${result.stderr}\n${result.stdout}`,
   );
 };
 
 /** Everything other than local sources that can change a compiled module; undefined disables the host cache. */
 const leanModuleEnvironmentDigest = (input: {
-  projectRoot: string; verifierCommand: string; env: NodeJS.ProcessEnv; lakePackagesPath?: string;
+  projectRoot: string;
+  verifierCommand: string;
+  env: NodeJS.ProcessEnv;
+  lakePackagesPath?: string;
 }): string | undefined => {
   const sealedEnvironment = resolveMathProofEnvironment(input.projectRoot, input.env);
   if (sealedEnvironment && input.lakePackagesPath !== sealedEnvironment.packagesRoot) return undefined;
   const toolIdentity = formalVerificationToolIdentity(input.projectRoot, input.env);
   if (!toolIdentity) return undefined;
   const executable = resolveCommandForFingerprint(input.verifierCommand, input.env);
-  return mathDigest(canonicalMathJson({
-    toolIdentity, verifierCommand: input.verifierCommand,
-    verifierExecutable: executable ? fingerprintVerifierDependency(executable) : null,
-    // The overrides file is rewritten for each sandbox; the manifest pins the packages it binds.
-    configuration: LAKE_CONFIGURATION_FILES.filter(file => file !== '.lake/package-overrides.json').map(file => {
-      const absolute = path.join(input.projectRoot, file);
-      return [file, fs.existsSync(absolute) ? mathDigest(fs.readFileSync(absolute)) : null];
+  return mathDigest(
+    canonicalMathJson({
+      toolIdentity,
+      verifierCommand: input.verifierCommand,
+      verifierExecutable: executable ? fingerprintVerifierDependency(executable) : null,
+      // The overrides file is rewritten for each sandbox; the manifest pins the packages it binds.
+      configuration: LAKE_CONFIGURATION_FILES.filter(file => file !== '.lake/package-overrides.json').map(file => {
+        const absolute = path.join(input.projectRoot, file);
+        return [file, fs.existsSync(absolute) ? mathDigest(fs.readFileSync(absolute)) : null];
+      }),
+      packages: sealedEnvironment
+        ? { sealed: sealedEnvironment.identity }
+        : fingerprintLakePackages(input.projectRoot, input.lakePackagesPath),
+      testAxioms: input.env.DEEPSCIENTIST_TEST_LEAN_AXIOMS ?? null,
     }),
-    packages: sealedEnvironment ? { sealed: sealedEnvironment.identity }
-      : fingerprintLakePackages(input.projectRoot, input.lakePackagesPath),
-    testAxioms: input.env.DEEPSCIENTIST_TEST_LEAN_AXIOMS ?? null,
-  }));
+  );
 };
 
 const leanModuleSucceeded = (result: ProcessResult) => result.exitCode === 0 && !result.timedOut && !result.aborted;
 
 /** Compile each project-local module of this checkout in its own sandboxed root. */
 function createVerifierModuleBuilder(input: {
-  temporaryRoot: string; checkoutRoot: string; verificationProjectRoot: string; relativeProjectRoot: string;
-  verifierCommand: string; runtimeEnvironment: NodeJS.ProcessEnv; lakePackagesPath?: string;
+  temporaryRoot: string;
+  checkoutRoot: string;
+  verificationProjectRoot: string;
+  relativeProjectRoot: string;
+  verifierCommand: string;
+  runtimeEnvironment: NodeJS.ProcessEnv;
+  lakePackagesPath?: string;
   sandboxCapability: ReturnType<typeof inspectMathematicsSandboxBackends>;
-  request: MathematicsVerifierBatchRequest; options: MathematicsVerifierExecutionOptions; batchDeadlineAt: number;
+  request: MathematicsVerifierBatchRequest;
+  options: MathematicsVerifierExecutionOptions;
+  batchDeadlineAt: number;
 }) {
   const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
   const relativeProjectRoot = input.relativeProjectRoot.split(path.sep).join('/');
@@ -2174,49 +2442,104 @@ function createVerifierModuleBuilder(input: {
     invalid: message => ({ ...unavailableProcessResult(message), errorCode: 'MODULE_BUILD_INVALID' }),
     hostCache: () => {
       const secret = readMathematicsReceiptSecret();
-      const environmentDigest = secret && leanModuleEnvironmentDigest({ projectRoot: input.verificationProjectRoot,
-        verifierCommand: input.verifierCommand, env: input.runtimeEnvironment, lakePackagesPath: input.lakePackagesPath });
-      return secret && environmentDigest ? { secret, environmentDigest,
-        directory: path.join(process.env.DEEPSCIENTIST_CACHE_DIR || os.tmpdir(), 'mathematics', 'lean-modules-v1') } : undefined;
+      const environmentDigest =
+        secret &&
+        leanModuleEnvironmentDigest({
+          projectRoot: input.verificationProjectRoot,
+          verifierCommand: input.verifierCommand,
+          env: input.runtimeEnvironment,
+          lakePackagesPath: input.lakePackagesPath,
+        });
+      return secret && environmentDigest
+        ? {
+            secret,
+            environmentDigest,
+            directory: path.join(process.env.DEEPSCIENTIST_CACHE_DIR || os.tmpdir(), 'mathematics', 'lean-modules-v1'),
+          }
+        : undefined;
     },
     compile: async (module: MathLocalModule, root: string) => {
       const result = await withLeanProcessSlot(() => {
         const availableMs = input.batchDeadlineAt - Date.now();
         if (availableMs < MIN_TIMEOUT_MS) throw new FormalVerificationBatchDeadlineError();
         const output = `.lake/build/lib/lean/${path.posix.relative(module.sourceRoot, module.file).replace(/\.lean$/u, '.olean')}`;
-        return runLeanSandboxed({ checkoutRoot: root, projectRelative: relativeProjectRoot, command: input.verifierCommand,
-          args: ['env', '/bin/sh', '-ceu', `mkdir -p ${quote(path.posix.dirname(output))}\nexec lean -j1 -R ${quote(module.sourceRoot)} -o ${quote(output)} ${quote(module.file)} 1>&2`],
-          env: input.runtimeEnvironment, sandboxCapability: input.sandboxCapability, signal: input.options.signal,
-          timeoutMs: Math.min(clampTimeout(input.request.timeoutMs), availableMs), outputLimit: MATH_PROCESS_OUTPUT_LIMIT,
+        return runLeanSandboxed({
+          checkoutRoot: root,
+          projectRelative: relativeProjectRoot,
+          command: input.verifierCommand,
+          args: [
+            'env',
+            '/bin/sh',
+            '-ceu',
+            `mkdir -p ${quote(path.posix.dirname(output))}\nexec lean -j1 -R ${quote(module.sourceRoot)} -o ${quote(output)} ${quote(module.file)} 1>&2`,
+          ],
+          env: input.runtimeEnvironment,
+          sandboxCapability: input.sandboxCapability,
+          signal: input.options.signal,
+          timeoutMs: Math.min(clampTimeout(input.request.timeoutMs), availableMs),
+          outputLimit: MATH_PROCESS_OUTPUT_LIMIT,
           captureSourceDiagnostics: true,
-          lakePackagesPath: input.lakePackagesPath });
+          lakePackagesPath: input.lakePackagesPath,
+        });
       }, input.options.signal);
       return leanModuleSucceeded(result) ? { ok: true as const } : { ok: false as const, failure: result };
     },
   });
 }
 
-function classifyLeanCheck(result: ProcessResult, context: {
-  command: string; batchDeadlineAt: number; projectRoot: string; packagesPath?: string; exportError?: string;
-}): Pick<MathematicsVerifierResult, 'status' | 'verifier' | 'error'> {
+function classifyLeanCheck(
+  result: ProcessResult,
+  context: {
+    command: string;
+    batchDeadlineAt: number;
+    projectRoot: string;
+    packagesPath?: string;
+    exportError?: string;
+  },
+): Pick<MathematicsVerifierResult, 'status' | 'verifier' | 'error'> {
   const blocked = (error: string) => ({ status: 'blocked' as const, verifier: 'lean-kernel' as const, error });
-  if (isUnavailableProcess(result)) return { status: 'unavailable', verifier: 'unavailable',
-    error: `${context.command} is not installed or could not be started.` };
+  if (isUnavailableProcess(result))
+    return {
+      status: 'unavailable',
+      verifier: 'unavailable',
+      error: `${context.command} is not installed or could not be started.`,
+    };
   if (result.aborted) return blocked('Formal verification was aborted.');
-  if (result.timedOut) return blocked(Date.now() >= context.batchDeadlineAt
-    ? 'Formal verification batch deadline exceeded.' : 'Lean verification timed out.');
+  if (result.timedOut)
+    return blocked(
+      Date.now() >= context.batchDeadlineAt
+        ? 'Formal verification batch deadline exceeded.'
+        : 'Lean verification timed out.',
+    );
   if (result.errorMessage) return blocked(`Lean could not be executed: ${result.errorMessage}`);
   if (result.exitCode !== 0) {
-    const output = [result.stdout, result.stderr, ...Object.values(result.sourceDiagnostics ?? {}).flatMap(message =>
-      message ? [renderLeanDiagnosticMessage(message)] : [])].join('\n');
-    if (/(?:^|\n)(?:error: (?:external command 'git'|toolchain |failed to (?:fetch|download|clone))|git: 'remote-https' is not a git command)/u.test(result.stderr))
-      return blocked('Lean verification environment could not initialize; retry the same frozen candidate after restoring dependencies.');
+    const output = [
+      result.stdout,
+      result.stderr,
+      ...Object.values(result.sourceDiagnostics ?? {}).flatMap(message =>
+        message ? [renderLeanDiagnosticMessage(message)] : [],
+      ),
+    ].join('\n');
+    if (
+      /(?:^|\n)(?:error: (?:external command 'git'|toolchain |failed to (?:fetch|download|clone))|git: 'remote-https' is not a git command)/u.test(
+        result.stderr,
+      )
+    )
+      return blocked(
+        'Lean verification environment could not initialize; retry the same frozen candidate after restoring dependencies.',
+      );
     if (hasUnavailablePinnedLeanModule(output, context.projectRoot, context.packagesPath))
-      return blocked('Lean verification cannot load a module supplied by the pinned dependencies; restore the compiled cache or search path and retry the same frozen candidate.');
+      return blocked(
+        'Lean verification cannot load a module supplied by the pinned dependencies; restore the compiled cache or search path and retry the same frozen candidate.',
+      );
     // Lean's own panics under the sandbox's fixed limits; an external kill has no such message.
     const resourceLimit = leanResourceLimitError(output);
     if (resourceLimit) return { status: 'failed', verifier: 'lean-kernel', error: resourceLimit };
-    return { status: 'failed', verifier: 'lean-kernel', error: `Lean exited with status ${result.exitCode ?? 'unknown'}.` };
+    return {
+      status: 'failed',
+      verifier: 'lean-kernel',
+      error: `Lean exited with status ${result.exitCode ?? 'unknown'}.`,
+    };
   }
   return context.exportError ? blocked(context.exportError) : { status: 'kernel_verified', verifier: 'lean-kernel' };
 }
@@ -2224,23 +2547,53 @@ function classifyLeanCheck(result: ProcessResult, context: {
 type FormalFileVerificationContext = {
   request: MathematicsVerifierBatchRequest;
   options: MathematicsVerifierExecutionOptions;
-  command: 'lake' | 'lean'; verifierCommand: string; lakeFile?: string;
-  requiresPackages: boolean; toolUnavailable: boolean; batchDeadlineAt: number;
-  verificationProjectRoot: string; relativeProjectRoot: string; checkoutRoot: string;
-  runtimeEnvironment: NodeJS.ProcessEnv; lakePackagesPath?: string;
+  command: 'lake' | 'lean';
+  verifierCommand: string;
+  lakeFile?: string;
+  requiresPackages: boolean;
+  toolUnavailable: boolean;
+  batchDeadlineAt: number;
+  verificationProjectRoot: string;
+  relativeProjectRoot: string;
+  checkoutRoot: string;
+  runtimeEnvironment: NodeJS.ProcessEnv;
+  lakePackagesPath?: string;
   sandboxCapability: ReturnType<typeof inspectMathematicsSandboxBackends>;
   moduleBuilder: ReturnType<typeof createLeanModuleBuilder<ProcessResult>>;
   blobIdsByPath: ReadonlyMap<string, { committed?: string; working?: string }>;
-  emit: <Kind extends MathematicsVerificationEventKind>(kind: Kind, payload: MathematicsVerificationEventPayloadMap[Kind]) => void;
-  publishResults: (file: PreparedFile, status: MathematicsVerifierStatus, verifier: MathematicsVerifierResult['verifier'],
-    error?: string, output?: { stdoutPreview?: string; stderrPreview?: string }, selectedItems?: PreparedItem[]) => void;
+  emit: <Kind extends MathematicsVerificationEventKind>(
+    kind: Kind,
+    payload: MathematicsVerificationEventPayloadMap[Kind],
+  ) => void;
+  publishResults: (
+    file: PreparedFile,
+    status: MathematicsVerifierStatus,
+    verifier: MathematicsVerifierResult['verifier'],
+    error?: string,
+    output?: { stdoutPreview?: string; stderrPreview?: string },
+    selectedItems?: PreparedItem[],
+  ) => void;
 };
 
 /** Consume one prepared checkout; preparation, ordering and cleanup belong to the batch. */
 async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificationContext): Promise<void> {
-  const { request, options, command, verifierCommand, lakeFile, requiresPackages, batchDeadlineAt,
-    verificationProjectRoot, relativeProjectRoot, checkoutRoot, runtimeEnvironment, lakePackagesPath, blobIdsByPath,
-    emit, publishResults } = context;
+  const {
+    request,
+    options,
+    command,
+    verifierCommand,
+    lakeFile,
+    requiresPackages,
+    batchDeadlineAt,
+    verificationProjectRoot,
+    relativeProjectRoot,
+    checkoutRoot,
+    runtimeEnvironment,
+    lakePackagesPath,
+    blobIdsByPath,
+    emit,
+    publishResults,
+  } = context;
   type Diagnostic = MathematicsVerificationEventPayloadMap['diagnostic.emitted'];
   const diagnostic = (source: Diagnostic['source'], severity: Diagnostic['severity'], message: string) =>
     emit('diagnostic.emitted', { source, severity, message, proofPath: file.relativeProofPath });
@@ -2253,8 +2606,12 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     return;
   }
   if (requiresPackages) {
-    publishResults(file, 'blocked', 'lean-kernel',
-      'Lean verification blocked: no manifest-compatible Lake package cache is configured; sandboxed verification never downloads dependencies.');
+    publishResults(
+      file,
+      'blocked',
+      'lean-kernel',
+      'Lean verification blocked: no manifest-compatible Lake package cache is configured; sandboxed verification never downloads dependencies.',
+    );
     return;
   }
   const remainingBatchMs = batchDeadlineAt - Date.now();
@@ -2265,12 +2622,7 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     return;
   }
   if (context.toolUnavailable) {
-    publishResults(
-      file,
-      'unavailable',
-      'unavailable',
-      `${command} is not installed or could not be started.`
-    );
+    publishResults(file, 'unavailable', 'unavailable', `${command} is not installed or could not be started.`);
     return;
   }
 
@@ -2287,27 +2639,43 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     return;
   }
 
-  const missingDeclarationItems = file.items.filter(({ theoremName: name }) =>
-    name && !file.declarationHashes.has(name) && !file.declarationHashes.has(localDeclarationName(name)));
-  const declarationMismatchItems = file.items.filter(item => item.theoremName && item.expectedSourceDeclarationHash &&
-    declarationNamed(file.sourceDeclarationHashes, item.theoremName) !== item.expectedSourceDeclarationHash);
-  let verifiableItems = file.items.filter(item =>
-    !missingDeclarationItems.includes(item) && !declarationMismatchItems.includes(item));
+  const missingDeclarationItems = file.items.filter(
+    ({ theoremName: name }) =>
+      name && !file.declarationHashes.has(name) && !file.declarationHashes.has(localDeclarationName(name)),
+  );
+  const declarationMismatchItems = file.items.filter(
+    item =>
+      item.theoremName &&
+      item.expectedSourceDeclarationHash &&
+      declarationNamed(file.sourceDeclarationHashes, item.theoremName) !== item.expectedSourceDeclarationHash,
+  );
+  let verifiableItems = file.items.filter(
+    item => !missingDeclarationItems.includes(item) && !declarationMismatchItems.includes(item),
+  );
   for (const item of missingDeclarationItems)
     reject(`The requested theorem declaration was not found in ${file.relativeProofPath}: ${item.theoremName}`, [item]);
   for (const item of declarationMismatchItems)
-    reject(`The theorem declaration in ${file.relativeProofPath} does not match the immutable formal statement: ${item.theoremName}`, [item]);
+    reject(
+      `The theorem declaration in ${file.relativeProofPath} does not match the immutable formal statement: ${item.theoremName}`,
+      [item],
+    );
   if (verifiableItems.length === 0) return;
 
   const checkDraft = (inspection: PreparedFile['inspection']) => {
     const accepted = !inspection.sorryCount && !inspection.admitCount && !inspection.axioms.length;
-    emit('check.draft_checked', { proofPath: file.relativeProofPath, status: accepted ? 'accepted' : 'rejected', ...inspection });
+    emit('check.draft_checked', {
+      proofPath: file.relativeProofPath,
+      status: accepted ? 'accepted' : 'rejected',
+      ...inspection,
+    });
     return accepted;
   };
   if (options.checkDeclarationsInDraft && !file.inspection.axioms.length) {
-    const positions = new Map(inspectScopedLeanDeclarations(file.source).map(item => [item.qualifiedName, item.startOffset]));
+    const positions = new Map(
+      inspectScopedLeanDeclarations(file.source).map(item => [item.qualifiedName, item.startOffset]),
+    );
     const regions = new Map(inspectLeanDeclarationRegions(file.source).map(region => [region.startOffset, region]));
-    const inspections = file.declarationInspections = new Map();
+    const inspections = (file.declarationInspections = new Map());
     verifiableItems = verifiableItems.filter(item => {
       const start = item.theoremName ? positions.get(leanNameWithoutRoot(item.theoremName)) : undefined;
       const region = start === undefined ? undefined : regions.get(start);
@@ -2325,8 +2693,10 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     });
     if (verifiableItems.length === 0) return;
   } else if (!checkDraft(file.inspection)) {
-    const error = file.inspection.sorryCount || file.inspection.admitCount ? 'Proof source contains sorry or admit.'
-      : `Proof source declares explicit axioms: ${file.inspection.axioms.join(', ')}.`;
+    const error =
+      file.inspection.sorryCount || file.inspection.admitCount
+        ? 'Proof source contains sorry or admit.'
+        : `Proof source declares explicit axioms: ${file.inspection.axioms.join(', ')}.`;
     reject(error, verifiableItems);
     return;
   }
@@ -2334,11 +2704,18 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
   // The temporary query is the exact committed proof plus #check markers,
   // so one Lean kernel run both compiles the proof and exports declaration types.
   // eslint-disable-next-line no-await-in-loop
-  const localModules = (options.prepareLocalDependencies || options.collectDeclarationReferences) && lakeFile
-    ? mathLocalModuleGraph(verificationProjectRoot, file.relativeProofPath) : undefined;
+  const localModules =
+    (options.prepareLocalDependencies || options.collectDeclarationReferences) && lakeFile
+      ? mathLocalModuleGraph(verificationProjectRoot, file.relativeProofPath)
+      : undefined;
   const helperModule =
-    localModules && (options.checkDeclarationsInDraft || options.expectedDeclarationType || options.expectedDeclarationTypes ||
-      options.forbiddenImportModules || options.dependencyCandidates || options.collectDeclarationReferences)
+    localModules &&
+    (options.checkDeclarationsInDraft ||
+      options.expectedDeclarationType ||
+      options.expectedDeclarationTypes ||
+      options.forbiddenImportModules ||
+      options.dependencyCandidates ||
+      options.collectDeclarationReferences)
       ? localModules!.at(-1)!.module
       : undefined;
   if (helperModule && !/^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/u.test(helperModule))
@@ -2349,7 +2726,10 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
     verificationProjectRoot,
     file,
     verifiableItems,
-    helperModule || options.expectedDeclarationType || options.expectedDeclarationTypes || options.collectDeclarationReferences
+    helperModule ||
+      options.expectedDeclarationType ||
+      options.expectedDeclarationTypes ||
+      options.collectDeclarationReferences
       ? {
           moduleName: helperModule,
           expectedDeclarationType: options.expectedDeclarationType,
@@ -2357,34 +2737,37 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
           forbiddenImportModules: options.forbiddenImportModules,
           dependencyCandidates: options.dependencyCandidates,
           referenceModules: options.collectDeclarationReferences
-            ? localModules ?? [{ module: '', file: file.relativeProofPath }] : undefined,
+            ? (localModules ?? [{ module: '', file: file.relativeProofPath }])
+            : undefined,
           directProof: options.collectDirectProofReferences,
         }
       : undefined,
-    options.checkDeclarationsInDraft
+    options.checkDeclarationsInDraft,
   );
   const verificationPath = declarationQuery?.relativePath || file.relativeProofPath;
   let processResult: ProcessResult;
   const requestedTimeoutMs = clampTimeout(request.timeoutMs);
   const modulesToBuild = helperModule ? localModules : localModules?.slice(0, -1);
-  const runFinal = (root: string) => withLeanProcessSlot(async () => {
-    const availableMs = batchDeadlineAt - Date.now();
-    if (availableMs < MIN_TIMEOUT_MS) throw new FormalVerificationBatchDeadlineError();
-    return runLeanSandboxed({
-      checkoutRoot: root,
-      projectRelative: relativeProjectRoot,
-      command: verifierCommand,
-      args: lakeFile ? ['env', 'lean', '-j', '1', verificationPath] : ['-j', '1', verificationPath],
-      env: runtimeEnvironment,
-      sandboxCapability: context.sandboxCapability,
-      signal: options.signal,
-      timeoutMs: Math.min(requestedTimeoutMs, availableMs),
-      outputLimit: (declarationQuery ? LEAN_DECLARATION_QUERY_OUTPUT_LIMIT : MATH_PROCESS_OUTPUT_LIMIT) *
-        Math.min(64, verifiableItems.length),
-      captureSourceDiagnostics: true,
-      lakePackagesPath,
-    });
-  }, options.signal);
+  const runFinal = (root: string) =>
+    withLeanProcessSlot(async () => {
+      const availableMs = batchDeadlineAt - Date.now();
+      if (availableMs < MIN_TIMEOUT_MS) throw new FormalVerificationBatchDeadlineError();
+      return runLeanSandboxed({
+        checkoutRoot: root,
+        projectRelative: relativeProjectRoot,
+        command: verifierCommand,
+        args: lakeFile ? ['env', 'lean', '-j', '1', verificationPath] : ['-j', '1', verificationPath],
+        env: runtimeEnvironment,
+        sandboxCapability: context.sandboxCapability,
+        signal: options.signal,
+        timeoutMs: Math.min(requestedTimeoutMs, availableMs),
+        outputLimit:
+          (declarationQuery ? LEAN_DECLARATION_QUERY_OUTPUT_LIMIT : MATH_PROCESS_OUTPUT_LIMIT) *
+          Math.min(64, verifiableItems.length),
+        captureSourceDiagnostics: true,
+        lakePackagesPath,
+      });
+    }, options.signal);
   try {
     if (!modulesToBuild?.length) processResult = await runFinal(checkoutRoot);
     else {
@@ -2396,9 +2779,17 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
       else {
         const closure = leanModuleClosure(built.modules);
         const compiled = closure.filter(module => module.origin === 'compiled').length;
-        diagnostic('process', 'info', `Local modules: ${compiled} compiled, ${closure.length - compiled} restored from the module cache.`);
+        diagnostic(
+          'process',
+          'info',
+          `Local modules: ${compiled} compiled, ${closure.length - compiled} restored from the module cache.`,
+        );
         const target = readMathFile(path.join(verificationProjectRoot, ...verificationPath.split('/'))).bytes;
-        processResult = await context.moduleBuilder.withProject(built.modules, new Map([[verificationPath, target]]), runFinal);
+        processResult = await context.moduleBuilder.withProject(
+          built.modules,
+          new Map([[verificationPath, target]]),
+          runFinal,
+        );
       }
       processResult = { ...processResult, durationMs: Date.now() - startedAt };
     }
@@ -2420,14 +2811,11 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
   if (stderrPreview) diagnostic('stderr', processResult.exitCode === 0 ? 'warning' : 'error', stderrPreview);
 
   const declarationExport =
-    processResult.exitCode === 0 && declarationQuery
-      ? declarationQuery.parse(processResult.stdout)
-      : undefined;
+    processResult.exitCode === 0 && declarationQuery ? declarationQuery.parse(processResult.stdout) : undefined;
   if (declarationExport?.hashes) file.declarationHashes = declarationExport.hashes;
   if (declarationExport?.types) file.elaboratedDeclarationTypes = declarationExport.types;
   if (declarationExport?.axioms) file.axiomDependencies = declarationExport.axioms;
-  if (declarationExport?.usedDependencies)
-    file.usedDeclarationDependencies = declarationExport.usedDependencies;
+  if (declarationExport?.usedDependencies) file.usedDeclarationDependencies = declarationExport.usedDependencies;
   if (declarationExport?.references) file.declarationReferences = declarationExport.references;
   if (declarationExport?.direct) file.directProofReferences = declarationExport.direct;
 
@@ -2444,8 +2832,11 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
   if (axiomSafeItems.length === 0) return;
 
   const { status, verifier, error } = classifyLeanCheck(processResult, {
-    command, batchDeadlineAt, projectRoot: verificationProjectRoot,
-    packagesPath: lakePackagesPath, exportError: declarationExport?.error,
+    command,
+    batchDeadlineAt,
+    projectRoot: verificationProjectRoot,
+    packagesPath: lakePackagesPath,
+    exportError: declarationExport?.error,
   });
   context.toolUnavailable ||= status === 'unavailable';
   emit('check.kernel_checked', {
@@ -2464,7 +2855,7 @@ async function verifyFormalFile(file: PreparedFile, context: FormalFileVerificat
 async function checkManyFormalVerificationsUnbounded(
   request: MathematicsVerifierBatchRequest,
   options: MathematicsVerifierExecutionOptions & { env: NodeJS.ProcessEnv },
-  cachePreparation?: FormalVerificationCachePreparation
+  cachePreparation?: FormalVerificationCachePreparation,
 ): Promise<MathematicsVerifierBatchResult> {
   if (!Array.isArray(request.items) || request.items.length === 0) {
     throw new Error('formal_verifier requires at least one verification item.');
@@ -2496,13 +2887,19 @@ async function checkManyFormalVerificationsUnbounded(
   if (duplicateIds.length > 0) throw new Error(`Verification item ids must be unique: ${duplicateIds.join(', ')}`);
 
   const startedAt = Date.now();
-  const batchDeadlineAt = startedAt +
-    clampTimeout(request.batchTimeoutMs, DEFAULT_BATCH_TIMEOUT_MS, MAX_BATCH_TIMEOUT_MS, 'formal_verifier batchTimeoutMs');
+  const batchDeadlineAt =
+    startedAt +
+    clampTimeout(
+      request.batchTimeoutMs,
+      DEFAULT_BATCH_TIMEOUT_MS,
+      MAX_BATCH_TIMEOUT_MS,
+      'formal_verifier batchTimeoutMs',
+    );
   const sessionId = crypto.randomUUID();
   const events: MathematicsVerificationEvent[] = [];
   const emit = <Kind extends MathematicsVerificationEventKind>(
     kind: Kind,
-    payload: MathematicsVerificationEventPayloadMap[Kind]
+    payload: MathematicsVerificationEventPayloadMap[Kind],
   ): void => {
     const event = sessionEvent(sessionId, Date.now(), kind, payload);
     events.push(event);
@@ -2523,7 +2920,7 @@ async function checkManyFormalVerificationsUnbounded(
   if (options.constructionSourcesOnly)
     assertMathConstructionSources(
       projectRoot,
-      request.items.map((item) => item.proofPath)
+      request.items.map(item => item.proofPath),
     );
   const preparedItems = cachePreparation?.preparedItems ?? normalizeItems(projectRoot, request.items);
   const preparedFiles = await prepareFiles(preparedItems, cachePreparation);
@@ -2532,7 +2929,7 @@ async function checkManyFormalVerificationsUnbounded(
     itemCount: preparedItems.length,
     uniqueFileCount: preparedFiles.length,
   });
-  preparedFiles.forEach((file) => {
+  preparedFiles.forEach(file => {
     emit('file.opened', {
       proofPath: file.relativeProofPath,
       proofHash: file.proofHash,
@@ -2541,7 +2938,7 @@ async function checkManyFormalVerificationsUnbounded(
     });
   });
 
-  const lakeFile = ['lakefile.toml', 'lakefile.lean'].find((file) => fs.existsSync(path.join(projectRoot, file)));
+  const lakeFile = ['lakefile.toml', 'lakefile.lean'].find(file => fs.existsSync(path.join(projectRoot, file)));
   const command: 'lake' | 'lean' = lakeFile ? 'lake' : 'lean';
   const verifierCommand = options.verifierCommandPath || command;
   const toolchain: MathematicsVerificationToolchain = {
@@ -2570,7 +2967,7 @@ async function checkManyFormalVerificationsUnbounded(
     verifier: MathematicsVerifierResult['verifier'],
     error?: string,
     output?: { stdoutPreview?: string; stderrPreview?: string },
-    selectedItems: PreparedItem[] = file.items
+    selectedItems: PreparedItem[] = file.items,
   ): void => {
     const checkedAt = Date.now();
     for (const item of selectedItems) {
@@ -2593,9 +2990,11 @@ async function checkManyFormalVerificationsUnbounded(
                 ? { usedDeclarationDependencies: file.usedDeclarationDependencies.get(theoremName) }
                 : {}),
               ...(file.declarationReferences?.has(theoremName)
-                ? { declarationReferences: file.declarationReferences.get(theoremName) } : {}),
+                ? { declarationReferences: file.declarationReferences.get(theoremName) }
+                : {}),
               ...(file.directProofReferences?.has(theoremName)
-                ? { directProofReferences: file.directProofReferences.get(theoremName) } : {}),
+                ? { directProofReferences: file.directProofReferences.get(theoremName) }
+                : {}),
             }
           : {}),
         statementBinding: 'caller-bound-to-committed-declaration',
@@ -2633,10 +3032,10 @@ async function checkManyFormalVerificationsUnbounded(
     status: MathematicsVerifierStatus,
     verifier: MathematicsVerifierResult['verifier'],
     error: string,
-    diagnosticSource: MathematicsVerificationEventPayloadMap['diagnostic.emitted']['source']
+    diagnosticSource: MathematicsVerificationEventPayloadMap['diagnostic.emitted']['source'],
   ): void => {
     emit('diagnostic.emitted', { source: diagnosticSource, severity: 'error', message: error });
-    preparedFiles.forEach((file) => publishResults(file, status, verifier, error));
+    preparedFiles.forEach(file => publishResults(file, status, verifier, error));
   };
 
   const verifyCommittedBatch = async (): Promise<void> => {
@@ -2645,16 +3044,30 @@ async function checkManyFormalVerificationsUnbounded(
       return;
     }
     if (!currentHead) {
-      publishAll('blocked', 'lean-kernel', 'Formal verification requires a Git repository with a committed HEAD.', 'git');
+      publishAll(
+        'blocked',
+        'lean-kernel',
+        'Formal verification requires a Git repository with a committed HEAD.',
+        'git',
+      );
       return;
     }
     if (requestedCommit && !resolvedRequestedCommit) {
-      publishAll('blocked', 'lean-kernel', `The requested target commit could not be resolved: ${requestedCommit}`, 'git');
+      publishAll(
+        'blocked',
+        'lean-kernel',
+        `The requested target commit could not be resolved: ${requestedCommit}`,
+        'git',
+      );
       return;
     }
     if (resolvedRequestedCommit && resolvedRequestedCommit !== currentHead) {
-      publishAll('blocked', 'lean-kernel',
-        `The verifier reads the current checkout, but targetCommit ${resolvedRequestedCommit} does not match HEAD ${currentHead}.`, 'git');
+      publishAll(
+        'blocked',
+        'lean-kernel',
+        `The verifier reads the current checkout, but targetCommit ${resolvedRequestedCommit} does not match HEAD ${currentHead}.`,
+        'git',
+      );
       return;
     }
     const gitStatus = await readGitStatus(projectRoot, options);
@@ -2667,8 +3080,12 @@ async function checkManyFormalVerificationsUnbounded(
       return;
     }
     if (gitStatus.output) {
-      publishAll('blocked', 'lean-kernel',
-        `Formal verification requires a clean committed checkout. Dirty entries: ${gitStatus.output}`, 'git');
+      publishAll(
+        'blocked',
+        'lean-kernel',
+        `Formal verification requires a clean committed checkout. Dirty entries: ${gitStatus.output}`,
+        'git',
+      );
       return;
     }
     const repoRootResult = await runGit(projectRoot, ['rev-parse', '--show-toplevel'], options);
@@ -2680,10 +3097,15 @@ async function checkManyFormalVerificationsUnbounded(
       return;
     }
     const onCleanupFailure = (failure: VerifierCheckoutCleanupFailure): void => {
-      const message = failure.stage === 'worktree'
-        ? `Formal verification cleanup incomplete: ${failure.message}`
-        : `Formal verification temporary directory cleanup failed: ${failure.message}`;
-      emit('diagnostic.emitted', { source: failure.stage === 'worktree' ? 'git' : 'process', severity: 'error', message });
+      const message =
+        failure.stage === 'worktree'
+          ? `Formal verification cleanup incomplete: ${failure.message}`
+          : `Formal verification temporary directory cleanup failed: ${failure.message}`;
+      emit('diagnostic.emitted', {
+        source: failure.stage === 'worktree' ? 'git' : 'process',
+        severity: 'error',
+        message,
+      });
       console.warn(`[MathematicsVerifier] ${message}`);
       for (const result of results) {
         if (result.status !== 'kernel_verified') continue;
@@ -2692,43 +3114,96 @@ async function checkManyFormalVerificationsUnbounded(
         result.error = message;
       }
     };
-    const checkout = await withVerifierCheckout({ repositoryRoot: repoRoot, targetCommit,
-      temporaryPrefix: 'deepscientist-lean-', env: options.env, signal: options.signal, onCleanupFailure },
-    async ({ checkoutRoot, temporaryRoot }) => {
-      const verificationProjectRoot = path.join(checkoutRoot, relativeProjectRoot);
-      if (options.prepareLocalDependencies) {
-        const buildPath = path.join(verificationProjectRoot, '.lake', 'build');
-        const lakePath = path.dirname(buildPath);
-        if (fs.existsSync(lakePath)) assertNoSymlinkTraversal(checkoutRoot, lakePath, 'Helper Lake directory');
-        if (fs.existsSync(buildPath)) {
-          assertNoSymlinkTraversal(checkoutRoot, buildPath, 'Helper build output');
-          fs.rmSync(buildPath, { recursive: true, force: true });
+    const checkout = await withVerifierCheckout(
+      {
+        repositoryRoot: repoRoot,
+        targetCommit,
+        temporaryPrefix: 'deepscientist-lean-',
+        env: options.env,
+        signal: options.signal,
+        onCleanupFailure,
+      },
+      async ({ checkoutRoot, temporaryRoot }) => {
+        const verificationProjectRoot = path.join(checkoutRoot, relativeProjectRoot);
+        if (options.prepareLocalDependencies) {
+          const buildPath = path.join(verificationProjectRoot, '.lake', 'build');
+          const lakePath = path.dirname(buildPath);
+          if (fs.existsSync(lakePath)) assertNoSymlinkTraversal(checkoutRoot, lakePath, 'Helper Lake directory');
+          if (fs.existsSync(buildPath)) {
+            assertNoSymlinkTraversal(checkoutRoot, buildPath, 'Helper build output');
+            fs.rmSync(buildPath, { recursive: true, force: true });
+          }
         }
-      }
-      const lakePackagesPath = seedDetachedLakeCache(projectRoot, verificationProjectRoot, runtimeEnvironment,
-        options.prepareLocalDependencies);
-      if (options.constructionSourcesOnly) {
-        pruneMathConstructionCheckout(checkoutRoot, verificationProjectRoot);
-        assertMathConstructionSources(verificationProjectRoot, preparedFiles.map((file) => file.relativeProofPath));
-      }
-      const blobIdsByPath = await readGitBlobIds(
-        projectRoot, currentHead, preparedFiles.map((file) => file.relativeProofPath), options);
-      let requiresPackages = false;
-      if (lakeFile && !lakePackagesPath) {
-        try {
-          const manifest = JSON.parse(fs.readFileSync(path.join(verificationProjectRoot, 'lake-manifest.json'), 'utf8'));
-          requiresPackages = Array.isArray(manifest.packages) && manifest.packages.length > 0;
-        } catch { /* Lake reports malformed configuration; do not infer a proof failure from startup errors. */ }
-      }
-      const sandboxCapability = inspectMathematicsSandboxBackends(runtimeEnvironment);
-      const moduleBuilder = createVerifierModuleBuilder({ temporaryRoot, checkoutRoot, verificationProjectRoot,
-        relativeProjectRoot, verifierCommand, runtimeEnvironment, lakePackagesPath, sandboxCapability, request, options, batchDeadlineAt });
-      const context: FormalFileVerificationContext = { request, options, command, verifierCommand, lakeFile,
-        requiresPackages, toolUnavailable: false, batchDeadlineAt, verificationProjectRoot, relativeProjectRoot,
-        checkoutRoot, runtimeEnvironment, lakePackagesPath, blobIdsByPath, emit, publishResults, sandboxCapability, moduleBuilder };
-      // The outer semaphore limits batches; independent files share the host's compiler capacity.
-      await forEachWithConcurrency(preparedFiles, configuredVerificationConcurrency(), file => verifyFormalFile(file, context));
-    });
+        const lakePackagesPath = seedDetachedLakeCache(
+          projectRoot,
+          verificationProjectRoot,
+          runtimeEnvironment,
+          options.prepareLocalDependencies,
+        );
+        if (options.constructionSourcesOnly) {
+          pruneMathConstructionCheckout(checkoutRoot, verificationProjectRoot);
+          assertMathConstructionSources(
+            verificationProjectRoot,
+            preparedFiles.map(file => file.relativeProofPath),
+          );
+        }
+        const blobIdsByPath = await readGitBlobIds(
+          projectRoot,
+          currentHead,
+          preparedFiles.map(file => file.relativeProofPath),
+          options,
+        );
+        let requiresPackages = false;
+        if (lakeFile && !lakePackagesPath) {
+          try {
+            const manifest = JSON.parse(
+              fs.readFileSync(path.join(verificationProjectRoot, 'lake-manifest.json'), 'utf8'),
+            );
+            requiresPackages = Array.isArray(manifest.packages) && manifest.packages.length > 0;
+          } catch {
+            /* Lake reports malformed configuration; do not infer a proof failure from startup errors. */
+          }
+        }
+        const sandboxCapability = inspectMathematicsSandboxBackends(runtimeEnvironment);
+        const moduleBuilder = createVerifierModuleBuilder({
+          temporaryRoot,
+          checkoutRoot,
+          verificationProjectRoot,
+          relativeProjectRoot,
+          verifierCommand,
+          runtimeEnvironment,
+          lakePackagesPath,
+          sandboxCapability,
+          request,
+          options,
+          batchDeadlineAt,
+        });
+        const context: FormalFileVerificationContext = {
+          request,
+          options,
+          command,
+          verifierCommand,
+          lakeFile,
+          requiresPackages,
+          toolUnavailable: false,
+          batchDeadlineAt,
+          verificationProjectRoot,
+          relativeProjectRoot,
+          checkoutRoot,
+          runtimeEnvironment,
+          lakePackagesPath,
+          blobIdsByPath,
+          emit,
+          publishResults,
+          sandboxCapability,
+          moduleBuilder,
+        };
+        // The outer semaphore limits batches; independent files share the host's compiler capacity.
+        await forEachWithConcurrency(preparedFiles, configuredVerificationConcurrency(), file =>
+          verifyFormalFile(file, context),
+        );
+      },
+    );
     if (!checkout.ok) publishAll('blocked', 'lean-kernel', creationError, 'git');
   };
   await verifyCommittedBatch();
@@ -2739,7 +3214,7 @@ async function checkManyFormalVerificationsUnbounded(
   results.sort(
     (left, right) =>
       (resultOrder.get(left.checkId) ?? Number.MAX_SAFE_INTEGER) -
-      (resultOrder.get(right.checkId) ?? Number.MAX_SAFE_INTEGER)
+      (resultOrder.get(right.checkId) ?? Number.MAX_SAFE_INTEGER),
   );
   const status = aggregateStatus(results);
   const checkedAt = Date.now();
@@ -2787,7 +3262,7 @@ const durableCachePayload = (cached: Omit<CachedFormalVerification, 'attestation
 
 const attestDurableCache = (
   cached: Omit<CachedFormalVerification, 'attestation'>,
-  secret = readMathematicsReceiptSecret()
+  secret = readMathematicsReceiptSecret(),
 ): CachedFormalVerification['attestation'] | undefined => {
   if (!secret) return undefined;
   return {
@@ -2815,8 +3290,7 @@ const isDurableCacheAttested = (cached: CachedFormalVerification, secret?: strin
 const readDurableFormalVerificationCache = (cacheKey: string): CachedFormalVerification | undefined => {
   try {
     const parsed = JSON.parse(readMathText(durableFormalVerificationCachePath(cacheKey), 64 * 1024 * 1024)) as
-      | CachedFormalVerification
-      | undefined;
+      CachedFormalVerification | undefined;
     if (
       !parsed ||
       !Number.isFinite(parsed.expiresAt) ||
@@ -2826,7 +3300,7 @@ const readDurableFormalVerificationCache = (cacheKey: string): CachedFormalVerif
       parsed.result?.schema !== 'deepscientist.mathematics.verification-batch/v1' ||
       parsed.result.status !== 'kernel_verified' ||
       !Array.isArray(parsed.result.results) ||
-      parsed.result.results.some((item) => item.status !== 'kernel_verified')
+      parsed.result.results.some(item => item.status !== 'kernel_verified')
     ) {
       return undefined;
     }
@@ -2849,7 +3323,7 @@ const writeDurableFormalVerificationCache = (cacheKey: string, cached: CachedFor
     if (entry.isFile() && /^[0-9a-f]{64}\.json$/u.test(entry.name)) cacheEntries.push(entry);
   }
   if (cacheEntries.length <= 256) return;
-  const entries = cacheEntries.map((entry) => ({
+  const entries = cacheEntries.map(entry => ({
     name: entry.name,
     mtimeMs: fs.statSync(path.join(directory, entry.name)).mtimeMs,
   }));
@@ -2861,20 +3335,37 @@ const writeDurableFormalVerificationCache = (cacheKey: string, cached: CachedFor
 
 function cloneCachedVerification(
   cached: MathematicsVerifierBatchResult,
-  onEvent?: (event: MathematicsVerificationEvent) => void
+  onEvent?: (event: MathematicsVerificationEvent) => void,
 ): MathematicsVerifierBatchResult {
   const sessionId = crypto.randomUUID();
   const checkedAt = Date.now();
-  const events = [sessionEvent(sessionId, checkedAt, 'diagnostic.emitted',
-    { source: 'process', severity: 'info', message: 'Formal verification cache hit.' })];
+  const events = [
+    sessionEvent(sessionId, checkedAt, 'diagnostic.emitted', {
+      source: 'process',
+      severity: 'info',
+      message: 'Formal verification cache hit.',
+    }),
+  ];
   const results: MathematicsVerifierResult[] = [];
   for (const item of cached.results) {
-    events.push(sessionEvent(sessionId, checkedAt, 'receipt.published', { receiptId: item.receiptId, checkId: item.checkId,
-      proofPath: item.proofPath, ...(item.theoremName ? { theoremName: item.theoremName } : {}), status: item.status }));
+    events.push(
+      sessionEvent(sessionId, checkedAt, 'receipt.published', {
+        receiptId: item.receiptId,
+        checkId: item.checkId,
+        proofPath: item.proofPath,
+        ...(item.theoremName ? { theoremName: item.theoremName } : {}),
+        status: item.status,
+      }),
+    );
     results.push({ ...item });
   }
-  events.push(sessionEvent(sessionId, checkedAt, 'session.closed',
-    { status: cached.status, resultCount: cached.results.length, durationMs: 0 }));
+  events.push(
+    sessionEvent(sessionId, checkedAt, 'session.closed', {
+      status: cached.status,
+      resultCount: cached.results.length,
+      durationMs: 0,
+    }),
+  );
   // Cache observers have the same non-authoritative semantics as live observers.
   for (const event of events) observe(() => onEvent?.(event));
   return {
@@ -2892,7 +3383,7 @@ function cloneCachedVerification(
 
 const subscribeToFormalVerification = (
   flight: FormalVerificationInFlight,
-  options: MathematicsVerifierExecutionOptions
+  options: MathematicsVerifierExecutionOptions,
 ): Promise<MathematicsVerifierBatchResult> =>
   new Promise((resolve, reject) => {
     if (options.signal?.aborted) {
@@ -2915,25 +3406,25 @@ const subscribeToFormalVerification = (
     };
     options.signal?.addEventListener('abort', onAbort, { once: true });
     flight.promise.then(
-      (result) => {
+      result => {
         if (finished) return;
         finish();
         // Preserve the full live event trace for the first/subsequent
         // subscribers; only the observer callback is caller-local.
         for (const event of result.events) observe(() => options.onEvent?.(event));
-        resolve({ ...result, results: result.results.map((item) => ({ ...item })), events: [...result.events] });
+        resolve({ ...result, results: result.results.map(item => ({ ...item })), events: [...result.events] });
       },
-      (error) => {
+      error => {
         if (finished) return;
         finish();
         reject(error);
-      }
+      },
     );
   });
 
 async function buildFormalVerificationCacheKey(
   request: MathematicsVerifierBatchRequest,
-  options: MathematicsVerifierExecutionOptions
+  options: MathematicsVerifierExecutionOptions,
 ): Promise<FormalVerificationCachePreparation | undefined> {
   let projectRoot: string;
   try {
@@ -2944,7 +3435,7 @@ async function buildFormalVerificationCacheKey(
   if (options.constructionSourcesOnly)
     assertMathConstructionSources(
       projectRoot,
-      request.items.map((item) => item.proofPath)
+      request.items.map(item => item.proofPath),
     );
   const head = await readGitHead(projectRoot, options);
   if (!head) return undefined;
@@ -2959,14 +3450,18 @@ async function buildFormalVerificationCacheKey(
   try {
     preparedItems = normalizeItems(projectRoot, request.items);
     const paths = new Map(preparedItems.map(item => [item.relativeProofPath, item.absoluteProofPath]));
-    proofSources = new Map(await Promise.all([...paths].map(async ([relativePath, absolutePath]) => {
-      const metadata = await proofFileMetadataAsync(absolutePath);
-      const source = await fs.promises.readFile(absolutePath, 'utf8');
-      // A snapshot can be reused only when its identity belongs to the bytes read.
-      if (!metadata || (await proofFileMetadataAsync(absolutePath)) !== metadata)
-        throw new Error('formal_verifier_source_changed');
-      return [relativePath, { source, hash: mathDigest(source), metadata }] as const;
-    })));
+    proofSources = new Map(
+      await Promise.all(
+        [...paths].map(async ([relativePath, absolutePath]) => {
+          const metadata = await proofFileMetadataAsync(absolutePath);
+          const source = await fs.promises.readFile(absolutePath, 'utf8');
+          // A snapshot can be reused only when its identity belongs to the bytes read.
+          if (!metadata || (await proofFileMetadataAsync(absolutePath)) !== metadata)
+            throw new Error('formal_verifier_source_changed');
+          return [relativePath, { source, hash: mathDigest(source), metadata }] as const;
+        }),
+      ),
+    );
   } catch {
     return undefined;
   }
@@ -2981,7 +3476,7 @@ async function buildFormalVerificationCacheKey(
     id: item.id,
   }));
   const toolchainFiles = ['lean-toolchain', 'lakefile.toml', 'lakefile.lean', 'lake-manifest.json']
-    .map((name) => {
+    .map(name => {
       try {
         return [name, mathDigest(fs.readFileSync(path.join(projectRoot, name)))];
       } catch {
@@ -2998,14 +3493,17 @@ async function buildFormalVerificationCacheKey(
     return undefined;
   }
   const dependencyPaths = [
-    ['.lake/packages', sealedEnvironment ? { sealed: sealedEnvironment.identity } : fingerprintLakePackages(projectRoot)],
+    [
+      '.lake/packages',
+      sealedEnvironment ? { sealed: sealedEnvironment.identity } : fingerprintLakePackages(projectRoot),
+    ],
     // Lake build output is generated and is deliberately excluded from the
     // sandbox; it cannot affect the cache key for a clean target commit.
     ['.lake/build', 'generated-output-excluded'],
   ];
   const verifierCommand =
     options.verifierCommandPath ||
-    (['lakefile.toml', 'lakefile.lean'].some((name) => fs.existsSync(path.join(projectRoot, name))) ? 'lake' : 'lean');
+    (['lakefile.toml', 'lakefile.lean'].some(name => fs.existsSync(path.join(projectRoot, name))) ? 'lake' : 'lean');
   const verifierExecutablePath = resolveCommandForFingerprint(verifierCommand, options.env);
   const verifierExecutable = [
     verifierCommand,
@@ -3055,12 +3553,12 @@ async function buildFormalVerificationCacheKey(
       dependencyPaths,
       // A verified immutable snapshot supplies all packages. Mutable source
       // caches are used only when no sealed environment is bound.
-      trustedLakePackages: sealedEnvironment ? [] : (options.trustedLakePackagesRoots ?? []).map((root) => [
-        root,
-        fingerprintLakePackages(projectRoot, root),
-      ]),
+      trustedLakePackages: sealedEnvironment
+        ? []
+        : (options.trustedLakePackagesRoots ?? []).map(root => [root, fingerprintLakePackages(projectRoot, root)]),
       items: fileInputs,
-    }));
+    }),
+  );
   return {
     cacheKey,
     resolvedTargetCommit: resolvedTarget,
@@ -3071,7 +3569,7 @@ async function buildFormalVerificationCacheKey(
 
 export async function checkManyFormalVerifications(
   request: MathematicsVerifierBatchRequest,
-  options: MathematicsVerifierExecutionOptions = {}
+  options: MathematicsVerifierExecutionOptions = {},
 ): Promise<MathematicsVerifierBatchResult> {
   // Resolve the pinned mathematics environment once at the public boundary so
   // cache identity, capability checks, and the actual Lean process agree.
@@ -3089,7 +3587,7 @@ export async function checkManyFormalVerifications(
   // burst of Git queries and proof reads cannot starve actual verification.
   const cachePreparation = await withVerificationSlot(
     () => buildFormalVerificationCacheKey(request, runtimeOptions),
-    runtimeOptions.signal
+    runtimeOptions.signal,
   );
   const cacheKey = cachePreparation?.cacheKey;
   if (cacheKey) {
@@ -3114,12 +3612,12 @@ export async function checkManyFormalVerifications(
             // shared callback.
             onEvent: undefined,
           },
-          cachePreparation
+          cachePreparation,
         ),
-      controller.signal
+      controller.signal,
     )
-      .then((result) => {
-        if (result.status === 'kernel_verified' && result.results.every((item) => item.status === 'kernel_verified')) {
+      .then(result => {
+        if (result.status === 'kernel_verified' && result.results.every(item => item.status === 'kernel_verified')) {
           const cachedResult = {
             expiresAt: Date.now() + 30 * 60_000,
             projectRootHash: mathDigest(canonicalProjectRoot(request.projectRoot)),
@@ -3156,7 +3654,7 @@ export async function checkManyFormalVerifications(
 }
 
 export const canonicalMathOfficialManifestPayload = (
-  manifest: Omit<MathOfficialProblemManifest, 'manifestHash'> | MathOfficialProblemManifest
+  manifest: Omit<MathOfficialProblemManifest, 'manifestHash'> | MathOfficialProblemManifest,
 ): string =>
   JSON.stringify({
     schema: manifest.schema,
@@ -3180,13 +3678,18 @@ export const canonicalMathOfficialManifestPayload = (
 
 const relativeOfficialManifestPath = (value: string): string => {
   const normalized = repositoryRelativePath(value.trim(), true);
-  if (!normalized) throw new Error('Official problem manifest path must be relative to the committed project checkout.');
+  if (!normalized)
+    throw new Error('Official problem manifest path must be relative to the committed project checkout.');
   return normalized;
 };
 
 /** Compare repository identities without case, trailing slashes or a `.git` suffix. */
 export const normalizedRepositoryUrl = (value: string): string =>
-  value.trim().replace(/\/+$/u, '').replace(/\.git$/u, '').toLowerCase();
+  value
+    .trim()
+    .replace(/\/+$/u, '')
+    .replace(/\.git$/u, '')
+    .toLowerCase();
 
 const validateOfficialManifestSource = async (
   repoRoot: string,
@@ -3194,7 +3697,7 @@ const validateOfficialManifestSource = async (
   targetCommit: string,
   manifest: MathOfficialProblemManifest,
   options: MathematicsVerifierExecutionOptions,
-  manifestPath?: string
+  manifestPath?: string,
 ): Promise<void> => {
   const [origin, baseline, ancestry] = await Promise.all([
     runGit(repoRoot, ['config', '--get', 'remote.origin.url'], options),
@@ -3234,7 +3737,7 @@ const validateOfficialManifestSource = async (
     } catch (error) {
       throw new Error(
         `Official manifest authority file is invalid: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error }
+        { cause: error },
       );
     }
     const authorityHash = typeof authority.manifestHash === 'string' ? authority.manifestHash.trim().toLowerCase() : '';
@@ -3297,14 +3800,14 @@ const validateOfficialManifestSource = async (
   }
   if (!hasExternalAnchor) {
     throw new Error(
-      'Official comparison requires an external manifest anchor: a pinned hash, a complete authority file, or an immutable baseline manifest.'
+      'Official comparison requires an external manifest anchor: a pinned hash, a complete authority file, or an immutable baseline manifest.',
     );
   }
   const verifyTrackedFile = async (file: MathOfficialProblemManifest['trackedFiles'][number]): Promise<void> => {
     const absolute = assertNoSymlinkTraversal(
       worktreeRoot,
       path.join(worktreeRoot, file.path),
-      `official tracked file ${file.path}`
+      `official tracked file ${file.path}`,
     );
     let stat: fs.Stats;
     try {
@@ -3324,13 +3827,15 @@ const validateOfficialManifestSource = async (
   await forEachWithConcurrency(manifest.trackedFiles, configuredVerificationConcurrency(), verifyTrackedFile);
 };
 
-type OfficialManifestExpectation = Pick<MathematicsOfficialComparatorRequest,
-  'targetCommit' | 'command' | 'problemId' | 'statementHash' | 'expectedContract'>;
+type OfficialManifestExpectation = Pick<
+  MathematicsOfficialComparatorRequest,
+  'targetCommit' | 'command' | 'problemId' | 'statementHash' | 'expectedContract'
+>;
 
 const validateOfficialManifest = (
   input: MathOfficialProblemManifest,
   expected: OfficialManifestExpectation,
-  source: 'committed' | 'supplied'
+  source: 'committed' | 'supplied',
 ): MathOfficialProblemManifest => {
   const manifest = normalizeMathOfficialProblemManifest(input);
   const expectedHash = mathDigest(canonicalMathOfficialManifestPayload(manifest));
@@ -3339,9 +3844,11 @@ const validateOfficialManifest = (
   }
   const assertCommand = (): void => {
     if (manifest.officialVerificationCommand.trim() !== expected.command.trim()) {
-      throw new Error(source === 'committed'
-        ? 'Official comparator command does not match the command frozen in the official problem manifest.'
-        : 'Official comparator command does not match the supplied official problem manifest.');
+      throw new Error(
+        source === 'committed'
+          ? 'Official comparator command does not match the command frozen in the official problem manifest.'
+          : 'Official comparator command does not match the supplied official problem manifest.',
+      );
     }
   };
   // Preserve the diagnostic precedence of the two public input paths.
@@ -3365,7 +3872,7 @@ const validateOfficialManifest = (
 const resolveOfficialManifest = (
   request: MathematicsOfficialComparatorRequest,
   worktreeRoot: string,
-  expected: OfficialManifestExpectation
+  expected: OfficialManifestExpectation,
 ): MathOfficialProblemManifest => {
   if (!request.officialManifestPath) {
     if (!request.officialManifest) {
@@ -3377,7 +3884,7 @@ const resolveOfficialManifest = (
   const manifestPath = assertNoSymlinkTraversal(
     worktreeRoot,
     path.join(worktreeRoot, relativeOfficialManifestPath(request.officialManifestPath)),
-    'official manifest path'
+    'official manifest path',
   );
   let parsed: unknown;
   try {
@@ -3389,7 +3896,7 @@ const resolveOfficialManifest = (
   } catch (error) {
     throw new Error(
       `Official problem manifest could not be read: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
+      { cause: error },
     );
   }
   const manifest = validateOfficialManifest(parsed as MathOfficialProblemManifest, expected, 'committed');
@@ -3407,7 +3914,7 @@ const resolveOfficialManifest = (
 
 async function runOfficialComparatorUnbounded(
   request: MathematicsOfficialComparatorRequest,
-  options: MathematicsVerifierExecutionOptions & { env: NodeJS.ProcessEnv }
+  options: MathematicsVerifierExecutionOptions & { env: NodeJS.ProcessEnv },
 ): Promise<MathematicsOfficialComparatorResult> {
   const runtimeEnvironment = { ...options.env };
   const projectRoot = canonicalProjectRoot(request.projectRoot);
@@ -3434,66 +3941,86 @@ async function runOfficialComparatorUnbounded(
     throw new Error('Official comparator projectRoot must remain inside its Git repository.');
   }
   const cleanupFailures: string[] = [];
-  const checkout = await withVerifierCheckout({ repositoryRoot: repoRoot, targetCommit: requestedCommit,
-    temporaryPrefix: 'deepscientist-official-', env: options.env, signal: options.signal,
-    onCleanupFailure: failure => {
-      cleanupFailures.push(failure.stage === 'worktree'
-        ? failure.message : `temporary directory cleanup failed: ${failure.message}`);
-      if (failure.stage === 'worktree') {
-        console.warn(`[MathematicsVerifier] Official comparator cleanup incomplete: ${cleanupFailures.join('; ')}`);
-      }
-    },
-  }, async ({ checkoutRoot: worktreeRoot, temporaryRoot }) => {
-    const executionRoot = path.join(temporaryRoot, 'execution');
-    const validatedManifest = resolveOfficialManifest(request, worktreeRoot,
-      { ...request, targetCommit: requestedCommit, command });
-    await validateOfficialManifestSource(
-      repoRoot,
-      worktreeRoot,
-      requestedCommit,
-      validatedManifest,
-      { ...options, env: runtimeEnvironment },
-      request.officialManifestPath ? relativeOfficialManifestPath(request.officialManifestPath) : undefined
-    );
-    // Validate every immutable identity before checking host capabilities. A
-    // malformed manifest or authority anchor must remain diagnosable even on
-    // a host where the secure execution backend is unavailable; no command is
-    // run until both checks pass.
-    if (resolveSandboxBackends(runtimeEnvironment).length === 0) {
-      throw new Error('Secure official comparator execution requires a supported Linux sandbox backend.');
-    }
-    // Execute a disposable copy so an official command can write build
-    // artifacts without mutating the detached Git worktree being validated.
-    // Symlinks remain symlinks and are still confined by the chroot below.
-    fs.cpSync(worktreeRoot, executionRoot, { recursive: true, dereference: false });
-    const executionGitMetadataPath = path.join(executionRoot, '.git');
-    if (fs.existsSync(executionGitMetadataPath)) fs.rmSync(executionGitMetadataPath, { recursive: true, force: true });
-    // The official comparator must never execute a build or package cache from
-    // the caller's current workspace.  It may create fresh outputs below its
-    // disposable checkout, but all pre-existing Lake caches are removed.
-    const executionCommandRoot = path.join(executionRoot, relativeProjectRoot);
-    for (const relativePath of ['.lake/build', '.lake/packages']) {
-      const staleCache = path.join(executionCommandRoot, relativePath);
-      if (fs.existsSync(staleCache)) fs.rmSync(staleCache, { recursive: true, force: true });
-    }
-    const lakePackagesPath = seedDetachedLakeCache(projectRoot, executionCommandRoot, runtimeEnvironment,
-      options.prepareLocalDependencies);
-    const processResult = await runLeanSandboxed({
-      checkoutRoot: executionRoot,
-      projectRelative: relativeProjectRoot.replaceAll(path.sep, '/'),
-      command: parsedCommand.executable,
-      args: parsedCommand.argv,
-      timeoutMs: clampTimeout(request.timeoutMs, DEFAULT_OFFICIAL_TIMEOUT_MS, MAX_OFFICIAL_TIMEOUT_MS,
-        'Official comparator timeoutMs'),
+  const checkout = await withVerifierCheckout(
+    {
+      repositoryRoot: repoRoot,
+      targetCommit: requestedCommit,
+      temporaryPrefix: 'deepscientist-official-',
+      env: options.env,
       signal: options.signal,
-      env: runtimeEnvironment,
-      ...(lakePackagesPath ? { lakePackagesPath } : {}),
-    });
-    return { processResult, validatedManifest };
-  });
+      onCleanupFailure: failure => {
+        cleanupFailures.push(
+          failure.stage === 'worktree' ? failure.message : `temporary directory cleanup failed: ${failure.message}`,
+        );
+        if (failure.stage === 'worktree') {
+          console.warn(`[MathematicsVerifier] Official comparator cleanup incomplete: ${cleanupFailures.join('; ')}`);
+        }
+      },
+    },
+    async ({ checkoutRoot: worktreeRoot, temporaryRoot }) => {
+      const executionRoot = path.join(temporaryRoot, 'execution');
+      const validatedManifest = resolveOfficialManifest(request, worktreeRoot, {
+        ...request,
+        targetCommit: requestedCommit,
+        command,
+      });
+      await validateOfficialManifestSource(
+        repoRoot,
+        worktreeRoot,
+        requestedCommit,
+        validatedManifest,
+        { ...options, env: runtimeEnvironment },
+        request.officialManifestPath ? relativeOfficialManifestPath(request.officialManifestPath) : undefined,
+      );
+      // Validate every immutable identity before checking host capabilities. A
+      // malformed manifest or authority anchor must remain diagnosable even on
+      // a host where the secure execution backend is unavailable; no command is
+      // run until both checks pass.
+      if (resolveSandboxBackends(runtimeEnvironment).length === 0) {
+        throw new Error('Secure official comparator execution requires a supported Linux sandbox backend.');
+      }
+      // Execute a disposable copy so an official command can write build
+      // artifacts without mutating the detached Git worktree being validated.
+      // Symlinks remain symlinks and are still confined by the chroot below.
+      fs.cpSync(worktreeRoot, executionRoot, { recursive: true, dereference: false });
+      const executionGitMetadataPath = path.join(executionRoot, '.git');
+      if (fs.existsSync(executionGitMetadataPath))
+        fs.rmSync(executionGitMetadataPath, { recursive: true, force: true });
+      // The official comparator must never execute a build or package cache from
+      // the caller's current workspace.  It may create fresh outputs below its
+      // disposable checkout, but all pre-existing Lake caches are removed.
+      const executionCommandRoot = path.join(executionRoot, relativeProjectRoot);
+      for (const relativePath of ['.lake/build', '.lake/packages']) {
+        const staleCache = path.join(executionCommandRoot, relativePath);
+        if (fs.existsSync(staleCache)) fs.rmSync(staleCache, { recursive: true, force: true });
+      }
+      const lakePackagesPath = seedDetachedLakeCache(
+        projectRoot,
+        executionCommandRoot,
+        runtimeEnvironment,
+        options.prepareLocalDependencies,
+      );
+      const processResult = await runLeanSandboxed({
+        checkoutRoot: executionRoot,
+        projectRelative: relativeProjectRoot.replaceAll(path.sep, '/'),
+        command: parsedCommand.executable,
+        args: parsedCommand.argv,
+        timeoutMs: clampTimeout(
+          request.timeoutMs,
+          DEFAULT_OFFICIAL_TIMEOUT_MS,
+          MAX_OFFICIAL_TIMEOUT_MS,
+          'Official comparator timeoutMs',
+        ),
+        signal: options.signal,
+        env: runtimeEnvironment,
+        ...(lakePackagesPath ? { lakePackagesPath } : {}),
+      });
+      return { processResult, validatedManifest };
+    },
+  );
   if (checkout.ok === false) {
     throw new Error(
-      `Official comparator could not create its detached worktree: ${preview(checkout.result.stderr) || 'git failed'}`
+      `Official comparator could not create its detached worktree: ${preview(checkout.result.stderr) || 'git failed'}`,
     );
   }
   const { processResult, validatedManifest } = checkout.value;
@@ -3545,7 +4072,8 @@ async function runOfficialComparatorUnbounded(
     officialManifestProblemId: validatedManifest.problemId,
     officialManifestLeanStatementHash: validatedManifest.leanStatementHash,
     ...(validatedManifest.leanNegationHash
-      ? { officialManifestLeanNegationHash: validatedManifest.leanNegationHash } : {}),
+      ? { officialManifestLeanNegationHash: validatedManifest.leanNegationHash }
+      : {}),
     officialRepositoryUrl: validatedManifest.repositoryUrl,
     officialBaselineCommit: validatedManifest.baselineCommit,
     benchmarkAdapterId: validatedManifest.benchmarkAdapterId,
@@ -3557,7 +4085,7 @@ async function runOfficialComparatorUnbounded(
 
 export async function runOfficialComparator(
   request: MathematicsOfficialComparatorRequest,
-  options: MathematicsVerifierExecutionOptions = {}
+  options: MathematicsVerifierExecutionOptions = {},
 ): Promise<MathematicsOfficialComparatorResult> {
   const runtimeOptions: MathematicsVerifierExecutionOptions & { env: NodeJS.ProcessEnv } = {
     ...options,

@@ -7,30 +7,85 @@ import { readSolverRunState, writeSolverRunState, type SolverRunState } from '..
 import { captureResearchBasis, settleResearch } from '../src/solver/researchRecords';
 import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 
-const task: CooperativeTask = { id: 'route', kind: 'research', objective: 'Investigate an exact estimate', dependsOn: [], revision: 0 };
+const task: CooperativeTask = {
+  id: 'route',
+  kind: 'research',
+  objective: 'Investigate an exact estimate',
+  dependsOn: [],
+  revision: 0,
+};
 const finding = 'A diagonal family refutes the scoped estimate.';
 
 describe('research completion archive schema', () => {
   let root: string, state: SolverRunState;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-archive-'));
-    const basis = captureResearchBasis(task, { problemReceiptDigest: 'fixture-receipt', environmentDigest: 'fixture-environment',
-      sourceDigest: 'fixture-source', tasks: [] });
-    const assignment = { taskId: task.id, taskDigest: taskVersion(task), seedCommit: 'fixture-seed',
-      workerId: 'researcher', assignmentId: 'fixture-assignment', researchBasis: basis };
-    const completion = settleResearch({ id: 'publication', assignment, basis, commit: 'fixture-delivery', finding, complete: true })!;
-    state = { schema: 'deepscientist.math.solver.v1', runId: 'fixture', worktree: root, phase: 'running', turns: 0,
-      model: 'fixture', effort: 'fixture', taskDigest: 'task', buildDigest: 'build', environmentDigest: 'fixture-environment',
-      evaluatorDigest: 'fixture-evaluator', problem: { workspace: root, receiptDigest: 'fixture-receipt' },
-      cooperation: { tasks: [{ task, status: 'completed', attempts: 1, assignment, finding, researchCompletion: completion }],
-        deliveries: [{ id: completion.id, producer: 'researcher', taskId: task.id, taskDigest: taskVersion(task),
-          kind: 'research', status: 'advisory', statement: task.objective, premises: [], dependencies: [], remainingObligations: [],
-          summary: finding, evidenceRefs: [], createdAt: 1, finding, findingDigest: completion.findingDigest, researchRecord: structuredClone(completion) }],
-        history: [{ task, status: 'completed', finding, researchCompletion: structuredClone(completion) }] } } as unknown as SolverRunState;
+    const basis = captureResearchBasis(task, {
+      problemReceiptDigest: 'fixture-receipt',
+      environmentDigest: 'fixture-environment',
+      sourceDigest: 'fixture-source',
+      tasks: [],
+    });
+    const assignment = {
+      taskId: task.id,
+      taskDigest: taskVersion(task),
+      seedCommit: 'fixture-seed',
+      workerId: 'researcher',
+      assignmentId: 'fixture-assignment',
+      researchBasis: basis,
+    };
+    const completion = settleResearch({
+      id: 'publication',
+      assignment,
+      basis,
+      commit: 'fixture-delivery',
+      finding,
+      complete: true,
+    })!;
+    state = {
+      schema: 'deepscientist.math.solver.v1',
+      runId: 'fixture',
+      worktree: root,
+      phase: 'running',
+      turns: 0,
+      model: 'fixture',
+      effort: 'fixture',
+      taskDigest: 'task',
+      buildDigest: 'build',
+      environmentDigest: 'fixture-environment',
+      evaluatorDigest: 'fixture-evaluator',
+      problem: { workspace: root, receiptDigest: 'fixture-receipt' },
+      cooperation: {
+        tasks: [{ task, status: 'completed', attempts: 1, assignment, finding, researchCompletion: completion }],
+        deliveries: [
+          {
+            id: completion.id,
+            producer: 'researcher',
+            taskId: task.id,
+            taskDigest: taskVersion(task),
+            kind: 'research',
+            status: 'advisory',
+            statement: task.objective,
+            premises: [],
+            dependencies: [],
+            remainingObligations: [],
+            summary: finding,
+            evidenceRefs: [],
+            createdAt: 1,
+            finding,
+            findingDigest: completion.findingDigest,
+            researchRecord: structuredClone(completion),
+          },
+        ],
+        history: [{ task, status: 'completed', finding, researchCompletion: structuredClone(completion) }],
+      },
+    } as unknown as SolverRunState;
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
   const read = () => {
-    const file = path.join(root, 'state.json'); writeSolverRunState(file, state); return readSolverRunState(file);
+    const file = path.join(root, 'state.json');
+    writeSolverRunState(file, state);
+    return readSolverRunState(file);
   };
 
   it('keeps canonical checkpoint bytes across no-op saves, in-place edits and file replacement', () => {
@@ -57,7 +112,8 @@ describe('research completion archive schema', () => {
   });
 
   it('persists deleted and truncated array slots without losing later entries or accepting undefined', () => {
-    const file = path.join(root, 'checkpoint.json'), write = createMathJsonCheckpointWriter();
+    const file = path.join(root, 'checkpoint.json'),
+      write = createMathJsonCheckpointWriter();
     const entries: (string | undefined)[] = ['first', 'removed', 'last'];
     write(file, entries);
     delete entries[1];
@@ -71,22 +127,40 @@ describe('research completion archive schema', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('["first",null]');
   });
 
-  it.each([undefined, [], ['relevant-candidate']])('preserves the automatic candidate filter independently of the raw pool: %j', relevant => {
-    state.knowledgeRetrievals = { dropped: 0, observations: [{
-      sectionId: 'knowledge:route', catalogDigest: 'fixture-catalog', searchInputDigest: 'fixture-search',
-      consumer: { taskId: task.id, taskDigest: taskVersion(task) }, candidateIds: [], routeFindingIds: [],
-      searchCandidateIds: ['weak-candidate', 'relevant-candidate'],
-      ...(relevant === undefined ? {} : { relevantCandidateIds: relevant }),
-      included: true, workerId: 'researcher', workerTurn: 1, runTurn: 1, contextDigest: 'fixture-context', at: 1,
-    }] };
-    const restored = read();
-    expect(restored.knowledgeRetrievals).toEqual(state.knowledgeRetrievals);
-    expect(restored.knowledgeRetrievals!.observations[0]!.relevantCandidateIds).toEqual(relevant);
-    expect(restored.cooperation!.tasks[0]!.proof).toBeUndefined();
-  });
+  it.each([undefined, [], ['relevant-candidate']])(
+    'preserves the automatic candidate filter independently of the raw pool: %j',
+    relevant => {
+      state.knowledgeRetrievals = {
+        dropped: 0,
+        observations: [
+          {
+            sectionId: 'knowledge:route',
+            catalogDigest: 'fixture-catalog',
+            searchInputDigest: 'fixture-search',
+            consumer: { taskId: task.id, taskDigest: taskVersion(task) },
+            candidateIds: [],
+            routeFindingIds: [],
+            searchCandidateIds: ['weak-candidate', 'relevant-candidate'],
+            ...(relevant === undefined ? {} : { relevantCandidateIds: relevant }),
+            included: true,
+            workerId: 'researcher',
+            workerTurn: 1,
+            runTurn: 1,
+            contextDigest: 'fixture-context',
+            at: 1,
+          },
+        ],
+      };
+      const restored = read();
+      expect(restored.knowledgeRetrievals).toEqual(state.knowledgeRetrievals);
+      expect(restored.knowledgeRetrievals!.observations[0]!.relevantCandidateIds).toEqual(relevant);
+      expect(restored.cooperation!.tasks[0]!.proof).toBeUndefined();
+    },
+  );
 
   it('preserves the same immutable record in the node, delivery and history without creating proof evidence', () => {
-    const restored = read(), node = restored.cooperation!.tasks[0]!;
+    const restored = read(),
+      node = restored.cooperation!.tasks[0]!;
     expect(node.assignment?.researchBasis).toEqual(state.cooperation!.tasks[0]!.assignment?.researchBasis);
     expect(node.researchCompletion).toEqual(state.cooperation!.tasks[0]!.researchCompletion);
     expect(restored.cooperation!.deliveries).toEqual(state.cooperation!.deliveries);
@@ -120,9 +194,12 @@ describe('research completion archive schema', () => {
   });
 
   it('preserves saved per-peer idle episodes when reading a continuation source', () => {
-    state.cooperation!.idlePeerWake = { at: 2000, workerIds: ['researcher'], count: 2,
-      episodes: { researcher: { since: 1000, at: 2000, count: 2 },
-        engineer: { since: 500, at: 1500, count: 1 } } };
+    state.cooperation!.idlePeerWake = {
+      at: 2000,
+      workerIds: ['researcher'],
+      count: 2,
+      episodes: { researcher: { since: 1000, at: 2000, count: 2 }, engineer: { since: 500, at: 1500, count: 1 } },
+    };
 
     const restored = read();
 
@@ -131,15 +208,20 @@ describe('research completion archive schema', () => {
     expect(restored.cooperation!.deliveries).toEqual(state.cooperation!.deliveries);
   });
 
-  it.each([
-    { since: -1 }, { at: 'not-a-timestamp' }, { count: 1.5 }, { unexpected: true },
-  ])('rejects an invalid saved idle episode %j', invalid => {
-    state.cooperation!.idlePeerWake = { at: 2000, workerIds: ['researcher'], count: 2,
-      episodes: { researcher: { since: 1000, at: 2000, count: 2 } } };
-    Object.assign(state.cooperation!.idlePeerWake.episodes!.researcher, invalid);
+  it.each([{ since: -1 }, { at: 'not-a-timestamp' }, { count: 1.5 }, { unexpected: true }])(
+    'rejects an invalid saved idle episode %j',
+    invalid => {
+      state.cooperation!.idlePeerWake = {
+        at: 2000,
+        workerIds: ['researcher'],
+        count: 2,
+        episodes: { researcher: { since: 1000, at: 2000, count: 2 } },
+      };
+      Object.assign(state.cooperation!.idlePeerWake.episodes!.researcher, invalid);
 
-    expect(read).toThrow('math_resume_state_invalid:cooperation.idlePeerWake.episodes.researcher');
-  });
+      expect(read).toThrow('math_resume_state_invalid:cooperation.idlePeerWake.episodes.researcher');
+    },
+  );
 
   it('rejects a malformed assignment basis instead of treating it as a legacy checkpoint', () => {
     state = structuredClone(state);

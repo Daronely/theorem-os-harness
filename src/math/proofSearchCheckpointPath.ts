@@ -5,7 +5,13 @@ export function proofSearchDirectory(project: string, basis: string, history?: s
   return history ? path.join(root, history) : root;
 }
 
-export function projectedProofSearchPath(project: string, basis: string, generation: number, digest: string, history?: string) {
+export function projectedProofSearchPath(
+  project: string,
+  basis: string,
+  generation: number,
+  digest: string,
+  history?: string,
+) {
   return path.join(proofSearchDirectory(project, basis, history), `retained-${generation}-${digest}.json`);
 }
 

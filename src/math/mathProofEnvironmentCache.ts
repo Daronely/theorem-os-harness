@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { canonicalMathJson, mathFileIdentity, readMathFile } from "./mathRuntimeIo";
-import { assertMathCanonicalPath } from "./paths";
+import { canonicalMathJson, mathFileIdentity, readMathFile } from './mathRuntimeIo';
+import { assertMathCanonicalPath } from './paths';
 
 export const DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT = `/var/tmp/theoremos-proof-environments-${process.getuid?.() ?? process.pid}`;
 
@@ -25,8 +25,11 @@ export type MathProofEnvironmentCacheEntry = z.infer<typeof entrySchema>;
 
 function readPrivateFile(file: string, maxBytes: number): Buffer {
   const stat = fs.lstatSync(file, { bigint: true });
-  if (!stat.isFile() || (stat.mode & BigInt(0o077)) !== BigInt(0) ||
-      (process.getuid && stat.uid !== BigInt(process.getuid())))
+  if (
+    !stat.isFile() ||
+    (stat.mode & BigInt(0o077)) !== BigInt(0) ||
+    (process.getuid && stat.uid !== BigInt(process.getuid()))
+  )
     throw new Error('Invalid private proof environment cache file.');
   const value = readMathFile(file, maxBytes);
   if (value.identity !== mathFileIdentity(stat)) throw new Error('Private proof environment cache file changed.');

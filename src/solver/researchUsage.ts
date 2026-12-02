@@ -1,15 +1,29 @@
 import type { MathAgentOptions, MathAgentSession } from '../runtime/agentSession';
 import type { ModelRequestAdmission, ModelRequestIdentity, ModelRequestStopReason } from '../runtime/modelRequest';
 import type { SolverRunState } from './archive';
-import { attributeTaskUsage, beginRequestUsage, initializeRequestUsageAccounting, modelDispatchAllowed,
-  recordThreadUsage, recordTurnUsage, reportedTotalTokens } from './usageBudget';
+import {
+  attributeTaskUsage,
+  beginRequestUsage,
+  initializeRequestUsageAccounting,
+  modelDispatchAllowed,
+  recordThreadUsage,
+  recordTurnUsage,
+  reportedTotalTokens,
+} from './usageBudget';
 import { normalizeModelRequestUsage, type ModelRequestUsage } from '../runtime/modelRequest';
 
 type UsageCallbacks = Pick<MathAgentOptions, 'onUsage' | 'onUsageIncomplete' | 'requestGate'>;
 
-type TurnUsageScope = { reported: boolean; incomplete: boolean;
-  taskId?: string; turnId?: string; upstreamRequests: boolean; nativeTurnTotals: boolean; finished: boolean;
-  reportedUsage?: ModelRequestUsage };
+type TurnUsageScope = {
+  reported: boolean;
+  incomplete: boolean;
+  taskId?: string;
+  turnId?: string;
+  upstreamRequests: boolean;
+  nativeTurnTotals: boolean;
+  finished: boolean;
+  reportedUsage?: ModelRequestUsage;
+};
 
 /** Owns session-scoped usage and request admission; proof and scheduling decisions stay in research. */
 export class ResearchUsage {
@@ -20,44 +34,71 @@ export class ResearchUsage {
   sessionId?: string;
   stopReason?: ModelRequestStopReason;
 
-  constructor(private input: {
-    state: SolverRunState; research: Pick<SolverRunState, 'turns' | 'lastInputTokens' | 'usageBeforeThread' | 'usage' |
-      'usageAccounting' | 'requestUsageAccounting'>;
-    signal: AbortSignal; remainingMs: () => number;
-    changed: () => void; emit: (event: string, details: Record<string, unknown>) => void;
-  }) {}
+  constructor(
+    private input: {
+      state: SolverRunState;
+      research: Pick<
+        SolverRunState,
+        'turns' | 'lastInputTokens' | 'usageBeforeThread' | 'usage' | 'usageAccounting' | 'requestUsageAccounting'
+      >;
+      signal: AbortSignal;
+      remainingMs: () => number;
+      changed: () => void;
+      emit: (event: string, details: Record<string, unknown>) => void;
+    },
+  ) {}
 
-  resetTurn() { this.stopReason = undefined; }
+  resetTurn() {
+    this.stopReason = undefined;
+  }
 
   /** Native compaction can make model requests between proof turns. It is maintenance, not a solver turn. */
   beginMaintenance() {
     if (this.active) throw new Error('math_model_maintenance_during_turn');
-    this.active = { reported: false, incomplete: false,
+    this.active = {
+      reported: false,
+      incomplete: false,
       upstreamRequests: this.requestSessionId === this.sessionId && this.sessionId !== undefined,
-      nativeTurnTotals: Boolean(this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals),
-      finished: false };
+      nativeTurnTotals: Boolean(
+        this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals,
+      ),
+      finished: false,
+    };
     if (!this.active.upstreamRequests) this.nativeTurns.push(this.active);
     this.input.research.usageAccounting!.pending = true;
-    this.resetTurn(); this.input.changed();
+    this.resetTurn();
+    this.input.changed();
   }
 
   finishMaintenance() {
     const maintenance = this.active!;
     const accounting = this.input.research.usageAccounting!;
     accounting.pending = false;
-    if (maintenance.incomplete || !maintenance.upstreamRequests && !maintenance.reported ||
-        this.input.research.requestUsageAccounting?.pendingRequests) accounting.incomplete = true;
-    maintenance.finished = true; this.active = undefined; this.input.changed();
+    if (
+      maintenance.incomplete ||
+      (!maintenance.upstreamRequests && !maintenance.reported) ||
+      this.input.research.requestUsageAccounting?.pendingRequests
+    )
+      accounting.incomplete = true;
+    maintenance.finished = true;
+    this.active = undefined;
+    this.input.changed();
   }
 
   begin(taskId?: string) {
     const { research } = this.input;
     research.usageAccounting!.startedTurns++;
     research.usageAccounting!.pending = true;
-    this.active = { reported: false, incomplete: false,
-      taskId, upstreamRequests: this.requestSessionId === this.sessionId && this.sessionId !== undefined,
-      nativeTurnTotals: Boolean(this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals),
-      finished: false };
+    this.active = {
+      reported: false,
+      incomplete: false,
+      taskId,
+      upstreamRequests: this.requestSessionId === this.sessionId && this.sessionId !== undefined,
+      nativeTurnTotals: Boolean(
+        this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals,
+      ),
+      finished: false,
+    };
     if (!this.active.upstreamRequests) {
       this.nativeTurns.push(this.active);
       if (research.requestUsageAccounting) {
@@ -69,19 +110,28 @@ export class ResearchUsage {
     this.input.changed();
   }
 
-  turnStarted(turnId: string) { if (this.active) this.active.turnId = turnId; }
+  turnStarted(turnId: string) {
+    if (this.active) this.active.turnId = turnId;
+  }
 
   finish(completed: boolean) {
     const { research } = this.input;
     const turn = this.active!;
-    const accounting = research.usageAccounting!, requests = research.requestUsageAccounting;
+    const accounting = research.usageAccounting!,
+      requests = research.requestUsageAccounting;
     accounting.pending = false;
     // Request receipts cover failed turns; native thread totals require a completed turn.
-    if ((turn.upstreamRequests ? requests!.pendingRequests === 0 : turn.reported && (completed || turn.nativeTurnTotals)) && !turn.incomplete)
+    if (
+      (turn.upstreamRequests
+        ? requests!.pendingRequests === 0
+        : turn.reported && (completed || turn.nativeTurnTotals)) &&
+      !turn.incomplete
+    )
       accounting.reportedTurns++;
     else accounting.incomplete = true;
     // A pending request is not a missing receipt until cancellation/recovery settles it.
-    turn.finished = true; this.active = undefined;
+    turn.finished = true;
+    this.active = undefined;
     this.input.changed();
   }
 
@@ -103,7 +153,7 @@ export class ResearchUsage {
   bindSession(sessionId: string, inputTokens: () => number | undefined): UsageCallbacks {
     this.sessionId = sessionId;
     // Late callbacks retain the source of their own session after a replacement has opened.
-    const session = this.boundSession = { id: sessionId, upstreamRequests: false, nativeTurnTotals: false };
+    const session = (this.boundSession = { id: sessionId, upstreamRequests: false, nativeTurnTotals: false });
     const nativeTurns: TurnUsageScope[] = [];
     this.nativeTurns = nativeTurns;
     const { research, emit, changed } = this.input;
@@ -117,12 +167,14 @@ export class ResearchUsage {
           // A closed session's cumulative total has no safe baseline in the current thread.
           research.usageAccounting!.incomplete = true;
           emit('worker_usage_unscoped', { sessionId, reportedTotalTokens: reportedTotalTokens(usage) });
-          changed(); return;
+          changed();
+          return;
         }
         research.lastInputTokens = inputTokens() ?? research.lastInputTokens;
         let scope = context?.turnId ? nativeTurns.find(turn => turn.turnId === context.turnId) : undefined;
         if (!scope && context?.turnId && this.active && this.active.turnId === undefined) {
-          this.active.turnId = context.turnId; scope = this.active;
+          this.active.turnId = context.turnId;
+          scope = this.active;
         }
         // Without a turn identity, totals across different tasks cannot be assigned by arrival order.
         if (!context?.turnId && new Set(nativeTurns.map(turn => turn.taskId)).size <= 1)
@@ -131,37 +183,58 @@ export class ResearchUsage {
           // Invocation totals need the actual dispatch identity, not cumulative-thread baselines.
           if (!context?.turnId || !scope) {
             research.usageAccounting!.incomplete = true;
-            emit('worker_usage_unscoped', { sessionId, reason: 'native-turn-identity-unavailable',
-              reportedTotalTokens: reportedTotalTokens(usage) });
-            changed(); return;
+            emit('worker_usage_unscoped', {
+              sessionId,
+              reason: 'native-turn-identity-unavailable',
+              reportedTotalTokens: reportedTotalTokens(usage),
+            });
+            changed();
+            return;
           }
           const normalized = normalizeModelRequestUsage(usage);
           if (scope.reported) {
             if (JSON.stringify(scope.reportedUsage) !== JSON.stringify(normalized)) {
-              scope.incomplete = true; research.usageAccounting!.incomplete = true; changed();
+              scope.incomplete = true;
+              research.usageAccounting!.incomplete = true;
+              changed();
             }
             return;
           }
           const before = research.usage;
           if (!normalized || !recordTurnUsage(research, normalized)) {
-            scope.incomplete = true; research.usageAccounting!.incomplete = true;
+            scope.incomplete = true;
+            research.usageAccounting!.incomplete = true;
           } else {
-            scope.reported = true; scope.reportedUsage = normalized;
+            scope.reported = true;
+            scope.reportedUsage = normalized;
             if (scope.taskId) attributeTaskUsage(this.input.state, scope.taskId, before, research.usage);
           }
-          changed(); return;
+          changed();
+          return;
         }
         const before = research.usage;
-        const priorTotal = reportedTotalTokens(before), total = reportedTotalTokens(usage), baseline = reportedTotalTokens(research.usageBeforeThread) ?? 0;
+        const priorTotal = reportedTotalTokens(before),
+          total = reportedTotalTokens(usage),
+          baseline = reportedTotalTokens(research.usageBeforeThread) ?? 0;
         // A resumed thread may replay its prior cumulative total before the next turn exists.
-        if (((!scope && !this.active) || scope?.finished) && total !== null && priorTotal !== null && total + baseline <= priorTotal) return;
+        if (
+          ((!scope && !this.active) || scope?.finished) &&
+          total !== null &&
+          priorTotal !== null &&
+          total + baseline <= priorTotal
+        )
+          return;
         const reported = recordThreadUsage(research, usage);
         const index = scope ? nativeTurns.indexOf(scope) : -1;
         const previousUnreported = index > 0 && nativeTurns.slice(0, index).some(turn => !turn.reported);
-        if (scope?.taskId && !previousUnreported) attributeTaskUsage(this.input.state, scope.taskId, before, research.usage);
-        if (!scope || previousUnreported) emit('worker_usage_unscoped', { sessionId,
-          reason: !scope ? 'native-turn-identity-unavailable' : 'native-cumulative-crossed-unreported-turn',
-          reportedTotalTokens: reportedTotalTokens(usage) });
+        if (scope?.taskId && !previousUnreported)
+          attributeTaskUsage(this.input.state, scope.taskId, before, research.usage);
+        if (!scope || previousUnreported)
+          emit('worker_usage_unscoped', {
+            sessionId,
+            reason: !scope ? 'native-turn-identity-unavailable' : 'native-cumulative-crossed-unreported-turn',
+            reportedTotalTokens: reportedTotalTokens(usage),
+          });
         if (scope && reported) scope.reported = true;
         changed();
       },
@@ -186,18 +259,22 @@ export class ResearchUsage {
     if (this.sessionId !== sessionId || !this.active || signal.aborted || remainingMs() <= 0)
       return this.rejectRequest(sessionId, 'math_model_request_stopped');
     initializeRequestUsageAccounting(research);
-    const turn = this.active, taskId = turn.taskId;
+    const turn = this.active,
+      taskId = turn.taskId;
     const settle = beginRequestUsage(research, { ...identity, runId: state.runId, sessionId, taskId });
     let settled = false;
     changed();
-    return { allowed: true, settle: receipt => {
-      if (settled) return;
-      settled = true;
-      const before = research.usage;
-      const status = settle(receipt);
-      if (taskId) attributeTaskUsage(state, taskId, before, research.usage);
-      if (status !== 'reported') turn.incomplete = true;
-      changed();
-    } };
+    return {
+      allowed: true,
+      settle: receipt => {
+        if (settled) return;
+        settled = true;
+        const before = research.usage;
+        const status = settle(receipt);
+        if (taskId) attributeTaskUsage(state, taskId, before, research.usage);
+        if (status !== 'reported') turn.incomplete = true;
+        changed();
+      },
+    };
   }
 }

@@ -67,23 +67,42 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
 describe('Codex checkpoint turn settlement', () => {
   let root: string, options: MathAgentOptions, session: MathAgentSession | undefined;
-  const calls = () => fs.existsSync(path.join(root, 'calls.jsonl'))
-    ? fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+  const calls = () =>
+    fs.existsSync(path.join(root, 'calls.jsonl'))
+      ? fs
+          .readFileSync(path.join(root, 'calls.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line))
+      : [];
   const control = (value: string) => fs.writeFileSync(path.join(root, 'control'), value);
   const alive = () => {
-    try { process.kill(Number(fs.readFileSync(path.join(root, 'pid'), 'utf8')), 0); return true; }
-    catch { return false; }
+    try {
+      process.kill(Number(fs.readFileSync(path.join(root, 'pid'), 'utf8')), 0);
+      return true;
+    } catch {
+      return false;
+    }
   };
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-checkpoint-'));
     const executable = path.join(root, 'fake-codex');
     fs.writeFileSync(executable, '#!' + process.execPath + '\n' + nativeFileWatchFixture + appServer, { mode: 0o700 });
     fs.writeFileSync(path.join(root, 'proof.lean'), '-- Mutable proof\n');
-    options = { executable, profile: root, workspace: root, model: 'fixture-model', effort: 'high',
-      instructions: 'Offline checkpoint fixture.', environment: { PATH: process.env.PATH }, onUsage: vi.fn() };
+    options = {
+      executable,
+      profile: root,
+      workspace: root,
+      model: 'fixture-model',
+      effort: 'high',
+      instructions: 'Offline checkpoint fixture.',
+      environment: { PATH: process.env.PATH },
+      onUsage: vi.fn(),
+    };
   });
   afterEach(async () => {
-    await session?.close(); session = undefined;
+    await session?.close();
+    session = undefined;
     vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -91,124 +110,196 @@ describe('Codex checkpoint turn settlement', () => {
   it('delivers an explicit stop requested before turn/start acknowledgement to the confirmed remote turn', async () => {
     session = await createCodexMathSession({ ...options, environment: { ...options.environment, HOLD_START: '1' } });
     const started = vi.fn();
-    const running = session.run('wait', 'pending-start', root, started); void running.catch(() => {});
+    const running = session.run('wait', 'pending-start', root, started);
+    void running.catch(() => {});
     await expect.poll(() => calls().some(call => call.method === 'turn/start')).toBe(true);
     await session.interrupt();
-    await expect(session.notify!('Late reminder', { waitForRequest: false })).rejects.toThrow('math_codex_notification_turn_settled');
+    await expect(session.notify!('Late reminder', { waitForRequest: false })).rejects.toThrow(
+      'math_codex_notification_turn_settled',
+    );
     expect(await session.stopForFreeze!()).toEqual({ status: 'unconfirmed', reason: 'turn-not-settled' });
     control('ack-start');
-    await expect.poll(() => calls().filter(call => call.method === 'turn/interrupt'), { timeout: 1000 }).toEqual([
-      expect.objectContaining({ params: { threadId: 'checkpoint-thread', turnId: 'remote-pending-start' } }),
-    ]);
+    await expect
+      .poll(() => calls().filter(call => call.method === 'turn/interrupt'), { timeout: 1000 })
+      .toEqual([
+        expect.objectContaining({ params: { threadId: 'checkpoint-thread', turnId: 'remote-pending-start' } }),
+      ]);
     expect(await running).toBe('interrupted');
     expect(started).toHaveBeenCalledExactlyOnceWith('remote-pending-start');
     expect(calls().some(call => call.method === 'turn/steer')).toBe(false);
   });
 
   it.each(['completed', 'interrupted'] as const)(
-    'settles an early %s turn before replaying a pending stop', async status => {
+    'settles an early %s turn before replaying a pending stop',
+    async status => {
       session = await createCodexMathSession({ ...options, environment: { ...options.environment, HOLD_START: '1' } });
       let stop: Promise<void> | undefined;
       const running = session.run('wait', 'already-terminal', root, () => {
-        stop = session!.interrupt(); void stop.catch(() => {});
-      }); void running.catch(() => {});
+        stop = session!.interrupt();
+        void stop.catch(() => {});
+      });
+      void running.catch(() => {});
       await expect.poll(() => calls().some(call => call.method === 'turn/start')).toBe(true);
       await session.interrupt();
       control('terminal-ack:' + status);
       expect(await running).toBe(status);
       await stop;
       expect(calls().some(call => call.method === 'turn/interrupt')).toBe(false);
-      await expect(session.notify!('Stale notice', { waitForRequest: false })).rejects.toThrow('math_codex_notification_turn_settled');
-    });
+      await expect(session.notify!('Stale notice', { waitForRequest: false })).rejects.toThrow(
+        'math_codex_notification_turn_settled',
+      );
+    },
+  );
 
   it('interrupts once when onStarted cancels the confirmed turn', async () => {
     session = await createCodexMathSession(options);
-    expect(await session.run('wait', 'cancel-at-start', root, () => {
-      void session!.interrupt().catch(() => {});
-    })).toBe('interrupted');
+    expect(
+      await session.run('wait', 'cancel-at-start', root, () => {
+        void session!.interrupt().catch(() => {});
+      }),
+    ).toBe('interrupted');
     expect(calls().filter(call => call.method === 'turn/interrupt')).toHaveLength(1);
   });
 
   it.each(['before-ack', 'after-ack'] as const)(
-    'keeps a nonterminal completion %s unsettled until the writer actually completes', async timing => {
-      session = await createCodexMathSession({ ...options,
-        environment: { ...options.environment, ...(timing === 'before-ack' ? { HOLD_START: '1' } : {}) } });
-      const started = vi.fn(); let result: unknown;
-      const running = session.run('wait', 'nonterminal', root, started).then(value => { result = value; }, error => { result = error; });
+    'keeps a nonterminal completion %s unsettled until the writer actually completes',
+    async timing => {
+      session = await createCodexMathSession({
+        ...options,
+        environment: { ...options.environment, ...(timing === 'before-ack' ? { HOLD_START: '1' } : {}) },
+      });
+      const started = vi.fn();
+      let result: unknown;
+      const running = session.run('wait', 'nonterminal', root, started).then(
+        value => {
+          result = value;
+        },
+        error => {
+          result = error;
+        },
+      );
       await expect.poll(() => calls().some(call => call.method === 'turn/start')).toBe(true);
       if (timing === 'after-ack') await expect.poll(() => started.mock.calls.length).toBe(1);
       control('nonterminal');
       await expect.poll(() => (options.onUsage as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
-      if (timing === 'before-ack') { control('ack-start'); await expect.poll(() => started.mock.calls.length).toBe(1); }
+      if (timing === 'before-ack') {
+        control('ack-start');
+        await expect.poll(() => started.mock.calls.length).toBe(1);
+      }
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(result).toBeUndefined();
       expect(await session.stopForFreeze!()).toEqual({ status: 'unconfirmed', reason: 'turn-not-settled' });
       expect(alive()).toBe(true);
       control('complete');
-      await running; expect(result).toBe('completed');
+      await running;
+      expect(result).toBe('completed');
       expect(fs.readFileSync(path.join(root, 'proof.lean'), 'utf8')).toBe('-- Terminal proof\n');
-    });
+    },
+  );
 
   it('cancels an unacknowledged notice and keeps an acknowledged interrupt unsettled through close', async () => {
-    session = await createCodexMathSession({ ...options,
-      environment: { ...options.environment, HOLD_STEER: '1', HOLD_COMPLETION: '1' } });
-    const started = vi.fn(); let result: unknown;
-    const running = session.run('wait', 'closing', root, started).then(value => { result = value; }, error => { result = error; });
+    session = await createCodexMathSession({
+      ...options,
+      environment: { ...options.environment, HOLD_STEER: '1', HOLD_COMPLETION: '1' },
+    });
+    const started = vi.fn();
+    let result: unknown;
+    const running = session.run('wait', 'closing', root, started).then(
+      value => {
+        result = value;
+      },
+      error => {
+        result = error;
+      },
+    );
     await expect.poll(() => started.mock.calls.length).toBe(1);
-    const notice = session.notify!('Save proof notes'); void notice.catch(() => {});
+    const notice = session.notify!('Save proof notes');
+    void notice.catch(() => {});
     await expect.poll(() => calls().some(call => call.method === 'turn/steer')).toBe(true);
     await session.interrupt();
     await expect(notice).rejects.toThrow('math_codex_notification_turn_settled');
     expect(result).toBeUndefined();
     expect(await session.stopForFreeze!()).toEqual({ status: 'unconfirmed', reason: 'turn-not-settled' });
-    await session.close(); await running;
+    await session.close();
+    await running;
     expect(result).toBeInstanceOf(Error);
     expect(alive()).toBe(false);
     expect(calls().filter(call => call.method === 'turn/steer')).toHaveLength(1);
   });
 
   it.each(['checkpoint', 'submission'] as const)(
-    'keeps the next turn alive when an old %s interrupt is rejected after its terminal event', async trigger => {
+    'keeps the next turn alive when an old %s interrupt is rejected after its terminal event',
+    async trigger => {
       const file = path.join(root, 'OUTPUT.json');
       if (trigger === 'submission') fs.writeFileSync(file, '{"approved":true}');
-      session = await createCodexMathSession({ ...options,
+      session = await createCodexMathSession({
+        ...options,
         environment: { ...options.environment, REJECT_INTERRUPT: 'after-terminal' },
-        ...(trigger === 'checkpoint' ? { turnTimeoutMs: 1000 } : {
-          completedOutput: { file, validate: () => {} },
-        }),
+        ...(trigger === 'checkpoint'
+          ? { turnTimeoutMs: 1000 }
+          : {
+              completedOutput: { file, validate: () => {} },
+            }),
       });
-      expect(await session.run('wait', 'old-' + trigger, root, () => {}))
-        .toBe(trigger === 'checkpoint' ? 'checkpoint' : 'submitted');
+      expect(await session.run('wait', 'old-' + trigger, root, () => {})).toBe(
+        trigger === 'checkpoint' ? 'checkpoint' : 'submitted',
+      );
       fs.rmSync(file, { force: true });
-      const started = vi.fn(); let result: unknown;
-      const running = session.run('continue proof', 'after-' + trigger, root, started)
-        .then(value => { result = value; }, error => { result = error; });
+      const started = vi.fn();
+      let result: unknown;
+      const running = session.run('continue proof', 'after-' + trigger, root, started).then(
+        value => {
+          result = value;
+        },
+        error => {
+          result = error;
+        },
+      );
       await expect.poll(() => started.mock.calls.length).toBe(1);
       control('interrupt-error');
       await expect.poll(() => (options.onUsage as ReturnType<typeof vi.fn>).mock.calls.length).toBe(1);
       expect(result).toBeUndefined();
-      expect(alive()).toBe(true); expect(session.lastError).toBeUndefined();
+      expect(alive()).toBe(true);
+      expect(session.lastError).toBeUndefined();
       await session.notify!('Continue the current proof', { waitForRequest: false });
-      control('complete'); await running;
+      control('complete');
+      await running;
       expect(result).toBe('completed');
       expect(calls().filter(call => call.method === 'turn/interrupt')).toHaveLength(1);
-      expect(calls().filter(call => call.method === 'turn/steer').map(call => call.params.expectedTurnId))
-        .toEqual(['remote-after-' + trigger]);
-    });
+      expect(
+        calls()
+          .filter(call => call.method === 'turn/steer')
+          .map(call => call.params.expectedTurnId),
+      ).toEqual(['remote-after-' + trigger]);
+    },
+  );
 
   it('stops the current writer when its submission interrupt fails without a terminal event', async () => {
-    const file = path.join(root, 'OUTPUT.json'); fs.writeFileSync(file, '{"approved":true}');
-    session = await createCodexMathSession({ ...options,
+    const file = path.join(root, 'OUTPUT.json');
+    fs.writeFileSync(file, '{"approved":true}');
+    session = await createCodexMathSession({
+      ...options,
       environment: { ...options.environment, REJECT_INTERRUPT: 'before-terminal' },
       completedOutput: { file, validate: () => {} },
     });
     let result: unknown;
-    const running = session.run('submit', 'unsettled-error', root, () => {})
-      .then(value => { result = value; }, error => { result = error; });
+    const running = session
+      .run('submit', 'unsettled-error', root, () => {})
+      .then(
+        value => {
+          result = value;
+        },
+        error => {
+          result = error;
+        },
+      );
     await expect.poll(() => calls().some(call => call.method === 'turn/interrupt')).toBe(true);
     control('interrupt-error');
     await running;
-    expect(result).toBeInstanceOf(Error); expect(alive()).toBe(false);
-    await expect(session.run('retry', 'after-unsettled-error', root, () => {})).rejects.toThrow('math_codex_transport_closed');
+    expect(result).toBeInstanceOf(Error);
+    expect(alive()).toBe(false);
+    await expect(session.run('retry', 'after-unsettled-error', root, () => {})).rejects.toThrow(
+      'math_codex_transport_closed',
+    );
   });
 });

@@ -10,14 +10,21 @@ type Entry = {
 // aliases only nominate declarations. Retrieval still resolves them in the pinned corpus.
 const entries: readonly Entry[] = [
   {
-    names: ['Cayley–Hamilton theorem', '凯莱–哈密顿定理', '哈密顿–凯莱定理',
-      'a matrix satisfies its own characteristic polynomial'],
+    names: [
+      'Cayley–Hamilton theorem',
+      '凯莱–哈密顿定理',
+      '哈密顿–凯莱定理',
+      'a matrix satisfies its own characteristic polynomial',
+    ],
     chineseDescription: [['矩阵', '方阵'], ['特征多项式'], ['满足', '代入', '零化']],
     declarations: [{ name: 'Matrix.aeval_self_charpoly', module: 'Mathlib.LinearAlgebra.Matrix.Charpoly.Basic' }],
   },
   {
     names: ['Fundamental theorem of algebra', '代数基本定理', '代数学基本定理'],
-    chineseDescription: [['复多项式', '复系数多项式'], ['有根', '存在根', '有零点', '存在零点']],
+    chineseDescription: [
+      ['复多项式', '复系数多项式'],
+      ['有根', '存在根', '有零点', '存在零点'],
+    ],
     declarations: [
       { name: 'Complex.exists_root', module: 'Mathlib.Analysis.Complex.Polynomial.Basic' },
       { name: 'Complex.isAlgClosed', module: 'Mathlib.Analysis.Complex.Polynomial.Basic' },
@@ -25,7 +32,10 @@ const entries: readonly Entry[] = [
   },
   {
     names: ['Banach fixed-point theorem', 'Banach contraction principle', '巴拿赫不动点定理', '压缩映射原理'],
-    chineseDescription: [['压缩映射', '压缩自映射'], ['不动点', '固定点']],
+    chineseDescription: [
+      ['压缩映射', '压缩自映射'],
+      ['不动点', '固定点'],
+    ],
     declarations: [
       { name: 'ContractingWith.exists_fixedPoint', module: 'Mathlib.Topology.MetricSpace.Contracting' },
       { name: 'ContractingWith.fixedPoint_unique', module: 'Mathlib.Topology.MetricSpace.Contracting' },
@@ -42,13 +52,27 @@ const entries: readonly Entry[] = [
   {
     names: ['Lebesgue dominated convergence theorem', 'dominated convergence theorem', '支配收敛定理', '控制收敛定理'],
     chineseDescription: [['可积函数'], ['控制', '支配'], ['极限', '收敛'], ['积分']],
-    declarations: [{ name: 'MeasureTheory.tendsto_integral_of_dominated_convergence',
-      module: 'Mathlib.MeasureTheory.Integral.DominatedConvergence' }],
+    declarations: [
+      {
+        name: 'MeasureTheory.tendsto_integral_of_dominated_convergence',
+        module: 'Mathlib.MeasureTheory.Integral.DominatedConvergence',
+      },
+    ],
   },
   {
-    names: ['Schröder–Bernstein theorem', 'Cantor–Schröder–Bernstein theorem', '施罗德–伯恩斯坦定理', '康托尔–伯恩斯坦定理'],
-    chineseDescription: [['双向单射', '互相单射', '相互单射'], ['双射', '等势']],
-    declarations: [{ name: 'Function.Embedding.schroeder_bernstein', module: 'Mathlib.SetTheory.Cardinal.SchroederBernstein' }],
+    names: [
+      'Schröder–Bernstein theorem',
+      'Cantor–Schröder–Bernstein theorem',
+      '施罗德–伯恩斯坦定理',
+      '康托尔–伯恩斯坦定理',
+    ],
+    chineseDescription: [
+      ['双向单射', '互相单射', '相互单射'],
+      ['双射', '等势'],
+    ],
+    declarations: [
+      { name: 'Function.Embedding.schroeder_bernstein', module: 'Mathlib.SetTheory.Cardinal.SchroederBernstein' },
+    ],
   },
   {
     names: ['Cantor’s theorem on the power set', 'Cantor’s theorem', '康托尔幂集定理', '康托尔定理'],
@@ -63,7 +87,9 @@ const entries: readonly Entry[] = [
   {
     names: ['Rank–nullity theorem', '秩–零化度定理', '秩–零度定理', '秩–零化度公式'],
     chineseDescription: [['维数'], ['像空间', '秩'], ['核空间', '零化度', '核的']],
-    declarations: [{ name: 'LinearMap.finrank_range_add_finrank_ker', module: 'Mathlib.LinearAlgebra.FiniteDimensional.Lemmas' }],
+    declarations: [
+      { name: 'LinearMap.finrank_range_add_finrank_ker', module: 'Mathlib.LinearAlgebra.FiniteDimensional.Lemmas' },
+    ],
   },
   {
     names: ['Fermat’s little theorem', '费马小定理'],
@@ -82,8 +108,17 @@ const entries: readonly Entry[] = [
     ],
   },
   {
-    names: ['Euclid’s theorem on primes', 'infinitude of primes', '欧几里得无穷素数定理', '素数有无穷多个', '质数有无限多个'],
-    chineseDescription: [['素数', '质数'], ['无限', '无穷']],
+    names: [
+      'Euclid’s theorem on primes',
+      'infinitude of primes',
+      '欧几里得无穷素数定理',
+      '素数有无穷多个',
+      '质数有无限多个',
+    ],
+    chineseDescription: [
+      ['素数', '质数'],
+      ['无限', '无穷'],
+    ],
     declarations: [
       { name: 'Nat.infinite_setOfPred_prime', module: 'Mathlib.Data.Nat.PrimeFin' },
       { name: 'Nat.exists_infinite_primes', module: 'Mathlib.Data.Nat.Prime.Infinite' },
@@ -96,8 +131,12 @@ const entries: readonly Entry[] = [
   {
     names: ['Pythagorean theorem', '勾股定理', '毕达哥拉斯定理'],
     chineseDescription: [['直角三角形', '勾股'], ['斜边'], ['平方']],
-    declarations: [{ name: 'EuclideanGeometry.dist_sq_eq_dist_sq_add_dist_sq_iff_angle_eq_pi_div_two',
-      module: 'Mathlib.Geometry.Euclidean.Angle.Unoriented.RightAngle' }],
+    declarations: [
+      {
+        name: 'EuclideanGeometry.dist_sq_eq_dist_sq_add_dist_sq_iff_angle_eq_pi_div_two',
+        module: 'Mathlib.Geometry.Euclidean.Angle.Unoriented.RightAngle',
+      },
+    ],
   },
   {
     names: ['Intermediate value theorem', '介值定理', '中间值定理'],
@@ -117,8 +156,14 @@ const entries: readonly Entry[] = [
     declarations: [{ name: 'tendsto_subseq_of_bounded', module: 'Mathlib.Topology.MetricSpace.Sequences' }],
   },
   {
-    names: ['Parseval’s identity', 'Parseval identity', 'Parseval’s identity for Fourier series',
-      '帕塞瓦尔恒等式', '帕塞瓦尔定理', '傅里叶级数帕塞瓦尔恒等式'],
+    names: [
+      'Parseval’s identity',
+      'Parseval identity',
+      'Parseval’s identity for Fourier series',
+      '帕塞瓦尔恒等式',
+      '帕塞瓦尔定理',
+      '傅里叶级数帕塞瓦尔恒等式',
+    ],
     declarations: [
       { name: 'tsum_sq_fourierCoeff', module: 'Mathlib.Analysis.Fourier.AddCircle' },
       { name: 'hasSum_sq_fourierCoeff', module: 'Mathlib.Analysis.Fourier.AddCircle' },
@@ -127,9 +172,12 @@ const entries: readonly Entry[] = [
 ];
 
 function normalizeName(text: string): string {
-  return text.normalize('NFKD').toLowerCase()
+  return text
+    .normalize('NFKD')
+    .toLowerCase()
     .replace(/\p{M}|['’]/gu, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
     .replace(/ (?:theorem|principle|lemma)$/u, '')
     .replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, '');
 }
@@ -141,6 +189,7 @@ export function mathlibTheoremAliases(query: string): readonly Declaration[] {
   const exact = indexedNames.get(normalized);
   if (exact) return exact.declarations;
   if (!/\p{Script=Han}/u.test(normalized)) return [];
-  return entries.filter(entry => entry.chineseDescription?.every(group =>
-    group.some(phrase => normalized.includes(phrase)))).flatMap(entry => entry.declarations);
+  return entries
+    .filter(entry => entry.chineseDescription?.every(group => group.some(phrase => normalized.includes(phrase))))
+    .flatMap(entry => entry.declarations);
 }

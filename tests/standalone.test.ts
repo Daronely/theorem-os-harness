@@ -5,7 +5,13 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeMathJsonDurable } from '../src/math/mathRuntimeIo';
-import { mathBuildFile, mathBuildSource, readMathBuildManifest, MATH_BUILD_INPUTS, MATH_RUNTIME_BUNDLES } from '../src/math/mathBuildManifest';
+import {
+  mathBuildFile,
+  mathBuildSource,
+  readMathBuildManifest,
+  MATH_BUILD_INPUTS,
+  MATH_RUNTIME_BUNDLES,
+} from '../src/math/mathBuildManifest';
 
 const roots: string[] = [];
 const temp = () => {
@@ -20,9 +26,11 @@ afterEach(() => {
 
 describe('standalone build identity', () => {
   it('reuses unchanged file hashes and detects edits with restored modification times', () => {
-    const root = temp(), file = path.join(root, 'input.txt');
+    const root = temp(),
+      file = path.join(root, 'input.txt');
     fs.writeFileSync(file, 'original');
-    const before = mathBuildFile(file), stat = fs.statSync(file);
+    const before = mathBuildFile(file),
+      stat = fs.statSync(file);
     const read = vi.spyOn(fs, 'readSync');
     expect(mathBuildFile(file)).toEqual(before);
     expect(read).not.toHaveBeenCalled();
@@ -36,7 +44,9 @@ describe('standalone build identity', () => {
   });
 
   it('avoids identical durable writes while repairing modified or missing outputs', () => {
-    const root = temp(), file = path.join(root, 'state.json'), value = { turns: 1 };
+    const root = temp(),
+      file = path.join(root, 'state.json'),
+      value = { turns: 1 };
     writeMathJsonDurable(file, value);
     const rename = vi.spyOn(fs, 'renameSync');
     writeMathJsonDurable(file, value);
@@ -59,7 +69,10 @@ describe('standalone build identity', () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, 'fixture');
     }
-    fs.writeFileSync(path.join(root, 'extraction.json'), JSON.stringify({ schema: 'deepscientist.math.extraction.v1', sourceCommit: 'a'.repeat(40) }));
+    fs.writeFileSync(
+      path.join(root, 'extraction.json'),
+      JSON.stringify({ schema: 'deepscientist.math.extraction.v1', sourceCommit: 'a'.repeat(40) }),
+    );
     const source = path.join(root, 'src', 'Proof.ts');
     fs.mkdirSync(path.dirname(source));
     fs.writeFileSync(source, 'export const originalTarget = true;');
@@ -67,9 +80,12 @@ describe('standalone build identity', () => {
     fs.mkdirSync(bundleRoot);
     for (const name of MATH_RUNTIME_BUNDLES) fs.writeFileSync(path.join(bundleRoot, name), 'bundle');
     const manifest = {
-      schema: 'deepscientist.math.build-manifest.v1', buildId: crypto.randomUUID(),
-      startedAt: new Date(100).toISOString(), finishedAt: new Date(200).toISOString(),
-      source: mathBuildSource(root), bundleRoot,
+      schema: 'deepscientist.math.build-manifest.v1',
+      buildId: crypto.randomUUID(),
+      startedAt: new Date(100).toISOString(),
+      finishedAt: new Date(200).toISOString(),
+      source: mathBuildSource(root),
+      bundleRoot,
       bundles: MATH_RUNTIME_BUNDLES.map(name => mathBuildFile(path.join(bundleRoot, name))),
     };
     const file = path.join(directory, 'manifest.json');
@@ -97,7 +113,10 @@ describe('standalone build identity', () => {
     const f = fixture();
     fs.chmodSync(f.file, 0o600);
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_manifest_not_frozen');
-    fs.writeFileSync(f.file, JSON.stringify({ ...f.manifest, bundles: [...f.manifest.bundles, f.manifest.bundles[0]] }));
+    fs.writeFileSync(
+      f.file,
+      JSON.stringify({ ...f.manifest, bundles: [...f.manifest.bundles, f.manifest.bundles[0]] }),
+    );
     fs.chmodSync(f.file, 0o400);
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_manifest_invalid');
   });
@@ -106,8 +125,11 @@ describe('standalone build identity', () => {
 describe('standalone CLI', () => {
   const cli = path.resolve('bin/math.ts');
   it('supports the search subcommand in an isolated direct-script wrapper', () => {
-    const result = spawnSync('bun', ['scripts/mathematics/searchLean.ts', 'search-lean', '--help'],
-      { encoding: 'utf8', timeout: 10_000, maxBuffer: 16384 });
+    const result = spawnSync('bun', ['scripts/mathematics/searchLean.ts', 'search-lean', '--help'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      maxBuffer: 16384,
+    });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('Usage: theorem-os search-lean');
   });
@@ -117,7 +139,11 @@ describe('standalone CLI', () => {
     expect(help.stdout).toContain('bootstrap-imo');
     for (const command of ['doctor', 'example', 'component']) {
       expect(help.stdout).toContain(command);
-      const commandHelp = spawnSync('bun', [cli, command, '--help'], { encoding: 'utf8', timeout: 10_000, maxBuffer: 16_384 });
+      const commandHelp = spawnSync('bun', [cli, command, '--help'], {
+        encoding: 'utf8',
+        timeout: 10_000,
+        maxBuffer: 16_384,
+      });
       expect(commandHelp.status, commandHelp.stderr).toBe(0);
       expect(commandHelp.stdout).toContain(`theorem-os ${command}`);
     }
@@ -127,7 +153,11 @@ describe('standalone CLI', () => {
   });
   it('rejects invalid solver arguments without starting a background service', () => {
     const output = path.join(temp(), 'run.json');
-    const result = spawnSync('bun', ['scripts/mathematics/runMathProof.ts', '--output', output], { encoding: 'utf8', timeout: 10_000, maxBuffer: 16_384 });
+    const result = spawnSync('bun', ['scripts/mathematics/runMathProof.ts', '--output', output], {
+      encoding: 'utf8',
+      timeout: 10_000,
+      maxBuffer: 16_384,
+    });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--workspace is required');
     expect(fs.existsSync(output + '.runtime')).toBe(false);

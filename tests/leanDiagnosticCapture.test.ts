@@ -1,32 +1,48 @@
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
-import { createLeanDiagnosticCapture, leanDiagnosticPreview, parseLeanDiagnosticOutput } from '../src/math/leanDiagnosticMessages';
+import {
+  createLeanDiagnosticCapture,
+  leanDiagnosticPreview,
+  parseLeanDiagnosticOutput,
+} from '../src/math/leanDiagnosticMessages';
 import { MATH_PROCESS_OUTPUT_LIMIT, runMathProcess } from '../src/math/mathProcess';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 
 describe('located Lean diagnostics across bounded process output', () => {
-  it.each(['stdout', 'stderr'] as const)('retains a late source error before %s loses its giant body to tail capture', async stream => {
-    const capture = createLeanDiagnosticCapture();
-    const script = `const stream = process.${stream};
+  it.each(['stdout', 'stderr'] as const)(
+    'retains a late source error before %s loses its giant body to tail capture',
+    async stream => {
+      const capture = createLeanDiagnosticCapture();
+      const script = `const stream = process.${stream};
       stream.write('build progress\\n'.repeat(2000));
       stream.write('Submission.lean:293:17: error(lean.typeMismatch): Type mismatch\\n');
       stream.write('  huge proof expression 数😀\\n'.repeat(4000));
       stream.write('compiler output end');
       process.exitCode = 1;`;
-    const result = await runMathProcess(process.execPath, ['-e', script], {
-      cwd: os.tmpdir(), timeoutMs: 5000, onOutput: (channel, chunk) => { if (channel === stream) capture.append(chunk); },
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result[stream]).not.toContain('Submission.lean:293:17: error');
-    expect(mathDigest(result[stream])).not.toBe(result[`${stream}Sha256`]);
-    const preview = leanDiagnosticPreview(result[stream], capture.finish())!;
-    expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(MATH_PROCESS_OUTPUT_LIMIT);
-    expect(preview).not.toContain('�');
-    expect(preview).toContain('Submission.lean:293:17: error(lean.typeMismatch): Type mismatch');
-    expect(preview).toContain('compiler output end');
-    expect(parseLeanDiagnosticOutput(preview).messages[0]).toMatchObject({ severity: 'error',
-      file: 'Submission.lean', line: 293, column: 16, code: 'lean.typeMismatch' });
-  });
+      const result = await runMathProcess(process.execPath, ['-e', script], {
+        cwd: os.tmpdir(),
+        timeoutMs: 5000,
+        onOutput: (channel, chunk) => {
+          if (channel === stream) capture.append(chunk);
+        },
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result[stream]).not.toContain('Submission.lean:293:17: error');
+      expect(mathDigest(result[stream])).not.toBe(result[`${stream}Sha256`]);
+      const preview = leanDiagnosticPreview(result[stream], capture.finish())!;
+      expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(MATH_PROCESS_OUTPUT_LIMIT);
+      expect(preview).not.toContain('�');
+      expect(preview).toContain('Submission.lean:293:17: error(lean.typeMismatch): Type mismatch');
+      expect(preview).toContain('compiler output end');
+      expect(parseLeanDiagnosticOutput(preview).messages[0]).toMatchObject({
+        severity: 'error',
+        file: 'Submission.lean',
+        line: 293,
+        column: 16,
+        code: 'lean.typeMismatch',
+      });
+    },
+  );
 
   it('handles headers and Unicode split across chunks, an oversized first line and an unterminated error line', () => {
     const capture = createLeanDiagnosticCapture();
@@ -45,11 +61,19 @@ describe('located Lean diagnostics across bounded process output', () => {
     expect(warning.finish()).toBeUndefined();
     expect(leanDiagnosticPreview('fatal invocation failed', warning.finish())).toBe('fatal invocation failed');
     const error = createLeanDiagnosticCapture();
-    error.append(JSON.stringify({ fileName: 'Submission.lean', pos: { line: 20, column: 7 },
-      severity: 'error', data: 'Application type mismatch' }) + '\n');
+    error.append(
+      JSON.stringify({
+        fileName: 'Submission.lean',
+        pos: { line: 20, column: 7 },
+        severity: 'error',
+        data: 'Application type mismatch',
+      }) + '\n',
+    );
     error.append('suffix'.repeat(4000));
     expect(error.finish()).toMatchObject({ format: 'lean-json', file: 'Submission.lean', line: 20, column: 7 });
-    expect(leanDiagnosticPreview('suffix'.repeat(4000), error.finish())).toContain('Submission.lean:20:8: error: Application type mismatch');
+    expect(leanDiagnosticPreview('suffix'.repeat(4000), error.finish())).toContain(
+      'Submission.lean:20:8: error: Application type mismatch',
+    );
   });
 
   it('bounds a one-line source error and keeps the location through a smaller final preview', () => {
@@ -60,6 +84,10 @@ describe('located Lean diagnostics across bounded process output', () => {
     const preview = leanDiagnosticPreview('tail'.repeat(5000), diagnostic, 1024)!;
     expect(Buffer.byteLength(preview)).toBeLessThanOrEqual(1024);
     expect(preview).not.toContain('�');
-    expect(parseLeanDiagnosticOutput(preview).messages[0]).toMatchObject({ file: 'Submission.lean', line: 11, column: 3 });
+    expect(parseLeanDiagnosticOutput(preview).messages[0]).toMatchObject({
+      file: 'Submission.lean',
+      line: 11,
+      column: 3,
+    });
   });
 });

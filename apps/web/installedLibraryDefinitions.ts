@@ -1,12 +1,17 @@
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from '../../src/math/leanSource';
 import { leanScopeCommands, maskLeanCommentsAndStrings } from '../../src/math/leanSyntax';
-import type { InstalledLibraryDeclarationContext, InstalledLibraryDefinition, InstalledLibraryEntry } from './installedLibraryTypes';
+import type {
+  InstalledLibraryDeclarationContext,
+  InstalledLibraryDefinition,
+  InstalledLibraryEntry,
+} from './installedLibraryTypes';
 
 /** Project source scopes and definition text from the digest-checked module; the catalog stays unchanged. */
 export function installedLibraryDeclarations(source: string, entries: readonly InstalledLibraryEntry[]) {
   const definitions: Record<string, InstalledLibraryDefinition> = {};
   const contexts: Record<string, InstalledLibraryDeclarationContext> = {};
-  const regions = inspectLeanDeclarationRegions(source), scoped = inspectScopedLeanDeclarations(source);
+  const regions = inspectLeanDeclarationRegions(source),
+    scoped = inspectScopedLeanDeclarations(source);
   const masked = maskLeanCommentsAndStrings(source);
   const commands = [...leanScopeCommands(masked)];
   for (const entry of entries) {
@@ -20,8 +25,9 @@ export function installedLibraryDeclarations(source: string, entries: readonly I
       if (regions.some(item => command.index >= item.startOffset && command.index < item.endOffset)) continue;
       const kind = command[1];
       if (kind === 'namespace' || kind === 'section' || kind === 'mutual') frames.push([]);
-      else if (kind === 'end') { if (frames.length > 1) frames.pop(); }
-      else if (kind === 'variable') {
+      else if (kind === 'end') {
+        if (frames.length > 1) frames.pop();
+      } else if (kind === 'variable') {
         let end = command.index + command[0].length;
         // Lean permits a variable command to continue on indented binder lines.
         let continuation: RegExpExecArray | null;
@@ -32,9 +38,14 @@ export function installedLibraryDeclarations(source: string, entries: readonly I
         frames.at(-1)!.push(source.slice(command.index, end).trim());
       }
     }
-    const before = source.slice(0, start).trimEnd(), docStart = before.lastIndexOf('/--');
+    const before = source.slice(0, start).trimEnd(),
+      docStart = before.lastIndexOf('/--');
     const doc = docStart < 0 ? undefined : /^\/--([\s\S]*?)-\/$/u.exec(before.slice(docStart));
-    const context = { documentation: doc?.[1].trim() ?? '', context: frames.flat(), line: source.slice(0, start).split('\n').length };
+    const context = {
+      documentation: doc?.[1].trim() ?? '',
+      context: frames.flat(),
+      line: source.slice(0, start).split('\n').length,
+    };
     contexts[entry.name] = context;
     if (entry.kind !== 'definition') continue;
     let bodyStart = region.bodyOffset;
@@ -43,13 +54,22 @@ export function installedLibraryDeclarations(source: string, entries: readonly I
     const header = masked.slice(region.startOffset, bodyStart);
     const where = /\bwhere\b/u.exec(header);
     if (where) bodyStart = region.startOffset + where.index;
-    definitions[entry.name] = { source: source.slice(start, region.endOffset).trimEnd(),
-      body: source.slice(bodyStart, region.endOffset).trim(), ...context };
+    definitions[entry.name] = {
+      source: source.slice(start, region.endOffset).trimEnd(),
+      body: source.slice(bodyStart, region.endOffset).trim(),
+      ...context,
+    };
   }
   return { definitions, contexts };
 }
 
 /** Definition-only view retained for callers that need bodies. */
-export function installedLibraryDefinitions(source: string, entries: readonly InstalledLibraryEntry[]): Record<string, InstalledLibraryDefinition> {
-  return installedLibraryDeclarations(source, entries.filter(entry => entry.kind === 'definition')).definitions;
+export function installedLibraryDefinitions(
+  source: string,
+  entries: readonly InstalledLibraryEntry[],
+): Record<string, InstalledLibraryDefinition> {
+  return installedLibraryDeclarations(
+    source,
+    entries.filter(entry => entry.kind === 'definition'),
+  ).definitions;
 }

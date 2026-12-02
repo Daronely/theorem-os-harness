@@ -15,25 +15,69 @@ const browser = typeof window !== 'undefined' && typeof document !== 'undefined'
  * English counts in the dictionary are written plural; a count of exactly 1 takes the singular noun, also after a word
  * such as "more" or "original", and a sentence it starts takes "is". A denominator counts too: "0 / 1 statement review".
  */
-const singulars: Record<string, string> = { agents: 'agent', Agents: 'Agent', lines: 'line', theorems: 'theorem', tasks: 'task',
-  tokens: 'token', findings: 'finding', strategies: 'strategy', runs: 'run', records: 'record', minutes: 'minute', hours: 'hour',
-  entries: 'entry', bytes: 'byte', times: 'time', matches: 'match', characters: 'character', goals: 'goal', subgoals: 'subgoal',
-  targets: 'target', declarations: 'declaration', auditors: 'auditor', actions: 'action', attempts: 'attempt', steps: 'step',
-  changes: 'change', errors: 'error', warnings: 'warning', results: 'result', messages: 'message', files: 'file',
-  catalogs: 'catalog', turns: 'turn', reviews: 'review', reviewers: 'reviewer', slots: 'slot', modules: 'module' };
-const modifiers = 'more|research|original|helper|open|unchanged|new|custom|platform|route|knowledge|model|run|statement';
-const countedPlural = new RegExp(`(?<![\\w.,])1 ((?:(?:${modifiers}) ){0,2})(${Object.keys(singulars).join('|')})\\b( are\\b)?`, 'gu');
-const singular = (text: string) => text.replace(countedPlural, (_match, middle: string, noun: string, are: string | undefined, offset: number) =>
-  `1 ${middle}${singulars[noun]}${are ? /^$|[.;:!?]\s*$/u.test(text.slice(0, offset)) ? ' is' : are : ''}`)
-  // "Lines {0}" names one line unless a range or a list follows.
-  .replace(/\bLines (\d+)(?![\d–,-])/gu, 'Line $1');
+const singulars: Record<string, string> = {
+  agents: 'agent',
+  Agents: 'Agent',
+  lines: 'line',
+  theorems: 'theorem',
+  tasks: 'task',
+  tokens: 'token',
+  findings: 'finding',
+  strategies: 'strategy',
+  runs: 'run',
+  records: 'record',
+  minutes: 'minute',
+  hours: 'hour',
+  entries: 'entry',
+  bytes: 'byte',
+  times: 'time',
+  matches: 'match',
+  characters: 'character',
+  goals: 'goal',
+  subgoals: 'subgoal',
+  targets: 'target',
+  declarations: 'declaration',
+  auditors: 'auditor',
+  actions: 'action',
+  attempts: 'attempt',
+  steps: 'step',
+  changes: 'change',
+  errors: 'error',
+  warnings: 'warning',
+  results: 'result',
+  messages: 'message',
+  files: 'file',
+  catalogs: 'catalog',
+  turns: 'turn',
+  reviews: 'review',
+  reviewers: 'reviewer',
+  slots: 'slot',
+  modules: 'module',
+};
+const modifiers =
+  'more|research|original|helper|open|unchanged|new|custom|platform|route|knowledge|model|run|statement';
+const countedPlural = new RegExp(
+  `(?<![\\w.,])1 ((?:(?:${modifiers}) ){0,2})(${Object.keys(singulars).join('|')})\\b( are\\b)?`,
+  'gu',
+);
+const singular = (text: string) =>
+  text
+    .replace(
+      countedPlural,
+      (_match, middle: string, noun: string, are: string | undefined, offset: number) =>
+        `1 ${middle}${singulars[noun]}${are ? (/^$|[.;:!?]\s*$/u.test(text.slice(0, offset)) ? ' is' : are) : ''}`,
+    )
+    // "Lines {0}" names one line unless a range or a list follows.
+    .replace(/\bLines (\d+)(?![\d–,-])/gu, 'Line $1');
 
 /** Translates labels for content whose language can differ from the interface, such as a saved explanation. */
 export function translator(language: Locale) {
   return (key: string, ...values: unknown[]): string => {
-    const text = language === 'en' ? en[key] ?? key : key;
+    const text = language === 'en' ? (en[key] ?? key) : key;
     if (!values.length) return text;
-    const filled = text.replace(/\{(\d+)\}/gu, (match, index: string) => index in values ? String(values[Number(index)]) : match);
+    const filled = text.replace(/\{(\d+)\}/gu, (match, index: string) =>
+      index in values ? String(values[Number(index)]) : match,
+    );
     return language === 'en' ? singular(filled) : filled;
   };
 }
@@ -66,8 +110,18 @@ let templates: Array<[RegExp, string]> | undefined;
  */
 export function localizeMessage(text: string): string {
   if (locale === 'zh' || !text || en[text]) return localizeText(text);
-  templates ??= Object.keys({ ...errors, ...libraryTrials }).filter(key => /\{\d+\}/u.test(key)).map(key => [new RegExp(`^${key.split(/\{\d+\}/u)
-    .map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')).join('(.+?)')}$`, 'u'), key]);
+  templates ??= Object.keys({ ...errors, ...libraryTrials })
+    .filter(key => /\{\d+\}/u.test(key))
+    .map(key => [
+      new RegExp(
+        `^${key
+          .split(/\{\d+\}/u)
+          .map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+          .join('(.+?)')}$`,
+        'u',
+      ),
+      key,
+    ]);
   // Error keys come from template literals, so their slots are numbered in order (scripts/web-i18n.ts errorKeys).
   for (const [pattern, key] of templates) {
     const match = pattern.exec(text);
@@ -79,9 +133,17 @@ export function localizeMessage(text: string): string {
 /** Saves the choice and reloads; callers save drafts first. */
 export function switchLocale(next: Locale) {
   let saved = false;
-  try { localStorage.setItem(localeStorageKey, next); saved = true; } catch { /* The address can keep the choice. */ }
+  try {
+    localStorage.setItem(localeStorageKey, next);
+    saved = true;
+  } catch {
+    /* The address can keep the choice. */
+  }
   const url = new URL(location.href);
-  if (url.searchParams.has('lang') || !saved) { url.searchParams.set('lang', next); history.replaceState(null, '', url); }
+  if (url.searchParams.has('lang') || !saved) {
+    url.searchParams.set('lang', next);
+    history.replaceState(null, '', url);
+  }
   location.reload();
 }
 
@@ -97,9 +159,15 @@ export const otherLocale = {
 };
 /** Wires a static switch button on the login and share pages. */
 export function mountLocaleSwitch(button: HTMLButtonElement, beforeSwitch?: () => void) {
-  button.textContent = otherLocale.label; button.lang = otherLocale.lang; button.title = otherLocale.title;
-  button.setAttribute('translate', 'no'); button.hidden = false;
-  button.addEventListener('click', () => { beforeSwitch?.(); switchLocale(otherLocale.locale); });
+  button.textContent = otherLocale.label;
+  button.lang = otherLocale.lang;
+  button.title = otherLocale.title;
+  button.setAttribute('translate', 'no');
+  button.hidden = false;
+  button.addEventListener('click', () => {
+    beforeSwitch?.();
+    switchLocale(otherLocale.locale);
+  });
 }
 
 const attributes = ['aria-label', 'title', 'placeholder', 'alt', 'content', 'aria-description', 'data-label'];
@@ -108,7 +176,8 @@ export function localizeDocument(root: ParentNode = document) {
   if (locale === 'zh') return;
   const walker = document.createTreeWalker(root as Node, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const value = node.nodeValue ?? '', key = value.trim().replace(/\s+/gu, ' ');
+    const value = node.nodeValue ?? '',
+      key = value.trim().replace(/\s+/gu, ' ');
     if (key && en[key]) node.nodeValue = `${/^\s*/u.exec(value)![0]}${en[key]}${/\s*$/u.exec(value)![0]}`;
   }
   root.querySelectorAll<HTMLElement>(attributes.map(name => `[${name}]`).join(',')).forEach(element => {

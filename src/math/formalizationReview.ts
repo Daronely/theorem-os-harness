@@ -1,27 +1,49 @@
 import { z } from 'zod';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
-import { formalizationEvaluationInputDigest, type FormalizationEvaluationReviewerInput } from './formalizationEvaluation';
+import {
+  formalizationEvaluationInputDigest,
+  type FormalizationEvaluationReviewerInput,
+} from './formalizationEvaluation';
 import { structuredReviewConfigurationSchema } from './formalizationReviewV2';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const caseId = z.string().regex(/^case_[a-f0-9]{64}$/u);
-const text = z.string().min(1).max(16_000).refine(value => value.trim().length > 0);
+const text = z
+  .string()
+  .min(1)
+  .max(16_000)
+  .refine(value => value.trim().length > 0);
 const check = z.enum(['faithful', 'mismatch', 'uncertain']);
 const checks = z.object({ domains: check, assumptions: check, conclusions: check, definitions: check }).strict();
 
 /** Direct semantic review, independent of elaboration, gold correspondence and proof acceptance. */
-export const formalizationSemanticReviewSchema = z.object({
-  schema: z.literal('theorem-os.formalization-semantic-review.v1'), caseId, inputDigest: hash,
-  verdict: z.enum(['approved', 'changes_requested', 'unknown']), summary: text, checks,
-}).strict().superRefine((value, context) => {
-  const values = Object.values(value.checks);
-  if (value.verdict === 'approved' && values.some(item => item !== 'faithful') ||
-      value.verdict === 'changes_requested' && !values.includes('mismatch'))
-    context.addIssue({ code: 'custom', message: 'Approval requires all faithful checks; rejection requires a concrete mismatch.' });
-});
+export const formalizationSemanticReviewSchema = z
+  .object({
+    schema: z.literal('theorem-os.formalization-semantic-review.v1'),
+    caseId,
+    inputDigest: hash,
+    verdict: z.enum(['approved', 'changes_requested', 'unknown']),
+    summary: text,
+    checks,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const values = Object.values(value.checks);
+    if (
+      (value.verdict === 'approved' && values.some(item => item !== 'faithful')) ||
+      (value.verdict === 'changes_requested' && !values.includes('mismatch'))
+    )
+      context.addIssue({
+        code: 'custom',
+        message: 'Approval requires all faithful checks; rejection requires a concrete mismatch.',
+      });
+  });
 export type FormalizationSemanticReview = z.infer<typeof formalizationSemanticReviewSchema>;
 
-export function assertFormalizationSemanticReview(input: FormalizationEvaluationReviewerInput, value: unknown): FormalizationSemanticReview {
+export function assertFormalizationSemanticReview(
+  input: FormalizationEvaluationReviewerInput,
+  value: unknown,
+): FormalizationSemanticReview {
   const output = formalizationSemanticReviewSchema.parse(value);
   if (output.caseId !== input.caseId || output.inputDigest !== formalizationEvaluationInputDigest(input))
     throw new Error('formalization_review_output_identity_mismatch');
@@ -29,20 +51,40 @@ export function assertFormalizationSemanticReview(input: FormalizationEvaluation
 }
 
 /** Saved offline outputs are presets. They never establish model or reviewer accuracy. */
-export const formalizationReviewReplaySchema = z.object({
-  schema: z.literal('theorem-os.formalization-review-replay.v1'), bundleDigest: hash,
-  outputs: z.array(formalizationSemanticReviewSchema).max(50_000),
-}).strict();
+export const formalizationReviewReplaySchema = z
+  .object({
+    schema: z.literal('theorem-os.formalization-review-replay.v1'),
+    bundleDigest: hash,
+    outputs: z.array(formalizationSemanticReviewSchema).max(50_000),
+  })
+  .strict();
 
 const legacyReviewConfigurationSchema = z.discriminatedUnion('execution', [
-  z.object({ execution: z.literal('replay'), replayFile: z.string().min(1),
-    environment: z.enum(['standard', 'mathlib']) }).strict(),
-  z.object({ execution: z.literal('model'), model: text, effort: text, profile: z.string().min(1),
-    executable: z.string().min(1), agentHarness: agentHarnessIdentitySchema.optional(), buildManifestRef: z.string().min(1),
-    environment: z.enum(['standard', 'mathlib']) }).strict(),
+  z
+    .object({
+      execution: z.literal('replay'),
+      replayFile: z.string().min(1),
+      environment: z.enum(['standard', 'mathlib']),
+    })
+    .strict(),
+  z
+    .object({
+      execution: z.literal('model'),
+      model: text,
+      effort: text,
+      profile: z.string().min(1),
+      executable: z.string().min(1),
+      agentHarness: agentHarnessIdentitySchema.optional(),
+      buildManifestRef: z.string().min(1),
+      environment: z.enum(['standard', 'mathlib']),
+    })
+    .strict(),
 ]);
 export type LegacyFormalizationReviewConfiguration = z.infer<typeof legacyReviewConfigurationSchema>;
-export const formalizationReviewConfigurationSchema = z.union([legacyReviewConfigurationSchema, structuredReviewConfigurationSchema]);
+export const formalizationReviewConfigurationSchema = z.union([
+  legacyReviewConfigurationSchema,
+  structuredReviewConfigurationSchema,
+]);
 export type FormalizationReviewConfiguration = z.infer<typeof formalizationReviewConfigurationSchema>;
 
 export const FORMALIZATION_SEMANTIC_REVIEW_INSTRUCTIONS = [
@@ -61,21 +103,37 @@ export const FORMALIZATION_SEMANTIC_REVIEW_INSTRUCTIONS = [
 
 // Kept explicit so a role need not inspect the runtime or installed schema libraries.
 export const FORMALIZATION_SEMANTIC_REVIEW_OUTPUT_SCHEMA = {
-  $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', additionalProperties: false,
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  type: 'object',
+  additionalProperties: false,
   required: ['schema', 'caseId', 'inputDigest', 'verdict', 'summary', 'checks'],
-  properties: { schema: { const: 'theorem-os.formalization-semantic-review.v1' },
+  properties: {
+    schema: { const: 'theorem-os.formalization-semantic-review.v1' },
     caseId: { type: 'string', pattern: '^case_[a-f0-9]{64}$' },
     inputDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
     verdict: { enum: ['approved', 'changes_requested', 'unknown'] },
     summary: { type: 'string', minLength: 1, maxLength: 16000 },
-    checks: { type: 'object', additionalProperties: false,
+    checks: {
+      type: 'object',
+      additionalProperties: false,
       required: ['domains', 'assumptions', 'conclusions', 'definitions'],
-      properties: Object.fromEntries(['domains', 'assumptions', 'conclusions', 'definitions'].map(key =>
-        [key, { enum: ['faithful', 'mismatch', 'uncertain'] }])) } },
+      properties: Object.fromEntries(
+        ['domains', 'assumptions', 'conclusions', 'definitions'].map(key => [
+          key,
+          { enum: ['faithful', 'mismatch', 'uncertain'] },
+        ]),
+      ),
+    },
+  },
 };
 
 export function formalizationSemanticReviewOutputSchema(input: FormalizationEvaluationReviewerInput) {
-  return { ...FORMALIZATION_SEMANTIC_REVIEW_OUTPUT_SCHEMA,
-    properties: { ...FORMALIZATION_SEMANTIC_REVIEW_OUTPUT_SCHEMA.properties,
-      caseId: { const: input.caseId }, inputDigest: { const: formalizationEvaluationInputDigest(input) } } };
+  return {
+    ...FORMALIZATION_SEMANTIC_REVIEW_OUTPUT_SCHEMA,
+    properties: {
+      ...FORMALIZATION_SEMANTIC_REVIEW_OUTPUT_SCHEMA.properties,
+      caseId: { const: input.caseId },
+      inputDigest: { const: formalizationEvaluationInputDigest(input) },
+    },
+  };
 }

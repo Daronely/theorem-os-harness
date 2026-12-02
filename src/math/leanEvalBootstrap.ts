@@ -9,27 +9,72 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { canonicalMathProblemNegationPayload, canonicalMathProblemStatementPayloads, isMathFoundationalLeanAxiom, normalizeMathProblemContract, type MathProblemContract } from "./contracts";
-import { fetchLeanEvalLeaderboardCredits, parseLeanEvalLeaderboardCredits, findLeanEvalCatalogProblem, readLeanEvalCatalog, LEAN_EVAL_LEADERBOARD_URL, LEAN_EVAL_REPOSITORY_URL, type LeanEvalCatalog, type LeanEvalCatalogProblem } from "./leanEvalCatalogAdapter";
-import { collectLeanEvalSubmissionFiles, materializeLeanEvalProblemBinding, prepareLeanEvalProblemBinding, type LeanEvalProblemBinding } from "./leanEvalAdapter";
-import { checkManyFormalVerifications, resolveMathematicsLakePackagesCache, runOfficialComparator, type MathematicsVerifierBatchResult, type MathematicsVerifierResult, type MathematicsOfficialComparatorResult, type MathematicsVerifierExecutionOptions } from "./verifier";
-import { inspectLeanDeclarations } from "./leanSource";
-import { resolveMathematicsRuntimeEnvironment } from "./mathRuntimeEnvironment";
-import { readMathematicsReceiptSecret, signMathOfficialGateReceipt } from "./receiptAttestation";
-import type { MathOfficialGateReceipt } from "./contracts";
-import { assertMathCanonicalPath, repositoryRelativePath } from "./paths";
-import { mathDigest as sha256, readMathFile, readMathJson, writeMathJsonDurable } from "./mathRuntimeIo";
+import {
+  canonicalMathProblemNegationPayload,
+  canonicalMathProblemStatementPayloads,
+  isMathFoundationalLeanAxiom,
+  normalizeMathProblemContract,
+  type MathProblemContract,
+} from './contracts';
+import {
+  fetchLeanEvalLeaderboardCredits,
+  parseLeanEvalLeaderboardCredits,
+  findLeanEvalCatalogProblem,
+  readLeanEvalCatalog,
+  LEAN_EVAL_LEADERBOARD_URL,
+  LEAN_EVAL_REPOSITORY_URL,
+  type LeanEvalCatalog,
+  type LeanEvalCatalogProblem,
+} from './leanEvalCatalogAdapter';
+import {
+  collectLeanEvalSubmissionFiles,
+  materializeLeanEvalProblemBinding,
+  prepareLeanEvalProblemBinding,
+  type LeanEvalProblemBinding,
+} from './leanEvalAdapter';
+import {
+  checkManyFormalVerifications,
+  resolveMathematicsLakePackagesCache,
+  runOfficialComparator,
+  type MathematicsVerifierBatchResult,
+  type MathematicsVerifierResult,
+  type MathematicsOfficialComparatorResult,
+  type MathematicsVerifierExecutionOptions,
+} from './verifier';
+import { inspectLeanDeclarations } from './leanSource';
+import { resolveMathematicsRuntimeEnvironment } from './mathRuntimeEnvironment';
+import { readMathematicsReceiptSecret, signMathOfficialGateReceipt } from './receiptAttestation';
+import type { MathOfficialGateReceipt } from './contracts';
+import { assertMathCanonicalPath, repositoryRelativePath } from './paths';
+import { mathDigest as sha256, readMathFile, readMathJson, writeMathJsonDurable } from './mathRuntimeIo';
 import { mathGitBytes, mathGitText } from './mathGit';
-import { resolveLeanEvalSubmissionName } from "./leanEvalSubmission";
+import { resolveLeanEvalSubmissionName } from './leanEvalSubmission';
 import { certificateSlotFiles, certificateSlotSource, MAX_CERTIFICATE_SLOTS } from './certificateSlots';
 import { MAX_THEORY_MODULES, theoryModuleFiles, theoryModuleSource } from './theoryModules';
-import { installLibraryPack, isLibraryPackFile, libraryPackDigest, MAX_LIBRARY_MODULE_BYTES, parseLibraryPack, type LibraryPack } from './libraryPacks';
+import {
+  installLibraryPack,
+  isLibraryPackFile,
+  libraryPackDigest,
+  MAX_LIBRARY_MODULE_BYTES,
+  parseLibraryPack,
+  type LibraryPack,
+} from './libraryPacks';
 import { z } from 'zod';
 import { canonicalLibraryJson, libraryUnicodeCompare } from './libraryRelease';
 import { effectiveLibraryBindingSchema, type EffectiveLibraryBinding } from './libraryEffectivePack';
-import { assertHostLibraryCurrent, libraryDependencyLockDigest, libraryHostConfigPath, resolveHostLibrary } from './libraryHostConfig';
+import {
+  assertHostLibraryCurrent,
+  libraryDependencyLockDigest,
+  libraryHostConfigPath,
+  resolveHostLibrary,
+} from './libraryHostConfig';
 
-import { leanEvalBenchmarkCommit, readHistoricalLeanEvalInputs, LEAN_EVAL_HISTORICAL_CREDITS, LEAN_EVAL_4341_PROFILE } from './leanEvalBenchmark';
+import {
+  leanEvalBenchmarkCommit,
+  readHistoricalLeanEvalInputs,
+  LEAN_EVAL_HISTORICAL_CREDITS,
+  LEAN_EVAL_4341_PROFILE,
+} from './leanEvalBenchmark';
 
 export type LeanEvalBootstrapReceipt = Readonly<{
   schema: 'deepscientist.mathematics.lean-eval-bootstrap-receipt.v1';
@@ -79,8 +124,10 @@ export type LeanEvalSubmissionCommit = Readonly<{
   files: readonly string[];
 }>;
 
-type LeanEvalLeaderboardSnapshot =
-  Readonly<{ credits: readonly { problemId: string; statementRevision: number }[]; generatedAt: number }>;
+type LeanEvalLeaderboardSnapshot = Readonly<{
+  credits: readonly { problemId: string; statementRevision: number }[];
+  generatedAt: number;
+}>;
 export type LeanEvalOfficialGateOptions = Readonly<{
   commit?: LeanEvalSubmissionCommit;
   commitMessage?: string;
@@ -120,7 +167,7 @@ export type LeanEvalLocalGateExpectedItem = Readonly<{
 export const isLeanEvalLocalGateResultBound = (
   item: LeanEvalLocalGateExpectedItem,
   result: MathematicsVerifierResult,
-  targetCommit: string
+  targetCommit: string,
 ): boolean => {
   let expectedPath: string;
   let resultPath: string;
@@ -152,7 +199,7 @@ export const isLeanEvalLocalGateResultBound = (
 export const hasCompleteLeanEvalLocalGateResults = (
   items: readonly LeanEvalLocalGateExpectedItem[],
   batch: MathematicsVerifierBatchResult,
-  targetCommit: string
+  targetCommit: string,
 ): boolean => {
   if (
     batch.status !== 'kernel_verified' ||
@@ -162,9 +209,9 @@ export const hasCompleteLeanEvalLocalGateResults = (
     return false;
   const consumed = new Set<number>();
   const receiptIds = new Set<string>();
-  const complete = items.every((item) => {
+  const complete = items.every(item => {
     const index = batch.results.findIndex(
-      (result, resultIndex) => !consumed.has(resultIndex) && isLeanEvalLocalGateResultBound(item, result, targetCommit)
+      (result, resultIndex) => !consumed.has(resultIndex) && isLeanEvalLocalGateResultBound(item, result, targetCommit),
     );
     if (index < 0) return false;
     consumed.add(index);
@@ -180,7 +227,7 @@ export const hasCompleteLeanEvalLocalGateResults = (
 export const assertLeanEvalBootstrapProjectPath = (
   workspaceRoot: string,
   projectRoot: string,
-  generatedPath: string
+  generatedPath: string,
 ): void => {
   const relative = repositoryRelativePath(generatedPath.trim());
   if (!relative) throw new Error('Persisted Lean-Eval bootstrap generated path is unsafe');
@@ -221,8 +268,8 @@ export async function runPersistedLeanEvalOfficialGate(options: {
     const persistedLeaderboard = receipt.benchmarkProfile
       ? { credits: [], generatedAt: receipt.createdAt }
       : fs.existsSync(snapshotFile)
-      ? parseLeanEvalLeaderboardCredits(readMathJson(snapshotFile))
-      : await freshLeaderboardCredits(options);
+        ? parseLeanEvalLeaderboardCredits(readMathJson(snapshotFile))
+        : await freshLeaderboardCredits(options);
     if (receipt.leaderboardHash && sha256(JSON.stringify(persistedLeaderboard.credits)) !== receipt.leaderboardHash) {
       throw new Error('Persisted Lean-Eval bootstrap leaderboard provenance no longer matches the receipt');
     }
@@ -271,11 +318,19 @@ export async function runPersistedLeanEvalOfficialGate(options: {
     ) {
       throw new Error('Persisted Lean-Eval bootstrap official binding identity no longer matches the receipt');
     }
-    const slottedExpectation = slottedOwnership(pinnedOwnership(sourceRoot, problem, receipt.benchmarkCommit),
-      receipt.certificateSlots ?? 0, receipt.theoryModules ?? 0);
+    const slottedExpectation = slottedOwnership(
+      pinnedOwnership(sourceRoot, problem, receipt.benchmarkCommit),
+      receipt.certificateSlots ?? 0,
+      receipt.theoryModules ?? 0,
+    );
     // Library-pack modules are extra solver-owned files; the reader already checked their paths.
-    const expectedOwnership = { trustedFiles: slottedExpectation.trustedFiles, solverOwnedFiles:
-      [...slottedExpectation.solverOwnedFiles, ...Object.keys(receipt.libraryPack?.files ?? {})].toSorted() };
+    const expectedOwnership = {
+      trustedFiles: slottedExpectation.trustedFiles,
+      solverOwnedFiles: [
+        ...slottedExpectation.solverOwnedFiles,
+        ...Object.keys(receipt.libraryPack?.files ?? {}),
+      ].toSorted(),
+    };
     if (
       !sameStringList(receipt.trustedFiles, expectedOwnership.trustedFiles) ||
       !sameStringList(receipt.solverOwnedFiles, expectedOwnership.solverOwnedFiles)
@@ -319,22 +374,28 @@ export type LeanEvalBootstrapOptions = Readonly<{
 
 export function assertLeanEvalBootstrapEligibility(
   problem: Pick<LeanEvalCatalogProblem, 'eligible' | 'eligibilityReasons'>,
-  evaluationMode: 'official' | 'benchmark' = 'official'
+  evaluationMode: 'official' | 'benchmark' = 'official',
 ): void {
   if (!['official', 'benchmark'].includes(evaluationMode)) throw new Error('Invalid LeanEval evaluation mode');
-  const reasons = problem.eligibilityReasons.filter((reason) => evaluationMode !== 'benchmark' ||
-    !['accepted_credit_exists', 'not_in_v1', 'inactive', 'hidden'].includes(reason));
+  const reasons = problem.eligibilityReasons.filter(
+    reason =>
+      evaluationMode !== 'benchmark' || !['accepted_credit_exists', 'not_in_v1', 'inactive', 'hidden'].includes(reason),
+  );
   if (reasons.length || (!problem.eligible && !problem.eligibilityReasons.length))
     throw new Error(`LeanEval problem is not eligible: ${reasons.join(', ') || 'unknown'}`);
 }
 
 export function assertLeanEvalPublicObligations(
   persisted: LeanEvalBootstrapReceipt['publicObligations'],
-  expected: LeanEvalProblemBinding['publicObligations']
+  expected: LeanEvalProblemBinding['publicObligations'],
 ): void {
   if (persisted === undefined) return;
-  if (persisted.length !== expected.length || persisted.some((item, index) =>
-    item.name !== expected[index]!.name || item.declarationHash !== expected[index]!.declarationHash)) {
+  if (
+    persisted.length !== expected.length ||
+    persisted.some(
+      (item, index) => item.name !== expected[index]!.name || item.declarationHash !== expected[index]!.declarationHash,
+    )
+  ) {
     throw new Error('Persisted Lean-Eval public obligations no longer match the pinned problem');
   }
 }
@@ -357,10 +418,10 @@ const assertRegisteredWorktree = (repositoryRoot: string, worktreeRoot: string, 
   const canonical = fs.realpathSync(path.resolve(worktreeRoot));
   const registered = git(repositoryRoot, ['worktree', 'list', '--porcelain'])
     .split(/\r?\n/u)
-    .filter((line) => line.startsWith('worktree '))
-    .map((line) => line.slice('worktree '.length).trim())
+    .filter(line => line.startsWith('worktree '))
+    .map(line => line.slice('worktree '.length).trim())
     .filter(Boolean)
-    .flatMap((candidate) => {
+    .flatMap(candidate => {
       try {
         return [fs.realpathSync(candidate)];
       } catch {
@@ -389,7 +450,7 @@ const writeGitFile = (
   repositoryRoot: string,
   baselineCommit: string,
   relativePath: string,
-  destination: string
+  destination: string,
 ): void => {
   const parent = path.dirname(destination);
   ensureDirectoryNoSymlink(parent);
@@ -399,7 +460,8 @@ const writeGitFile = (
       throw new Error(`LeanEval destination is not a regular file: ${destination}`);
   }
   const bytes = mathGitBytes(repositoryRoot, ['show', `${baselineCommit}:${relativePath}`], {
-    maxBuffer: 16 * 1024 * 1024, errorMessage: `Unable to materialize LeanEval file ${relativePath}`,
+    maxBuffer: 16 * 1024 * 1024,
+    errorMessage: `Unable to materialize LeanEval file ${relativePath}`,
   });
   fs.writeFileSync(destination, bytes, { mode: 0o600 });
 };
@@ -421,8 +483,8 @@ const writeSolverLakePackageOverrides = (projectRoot: string, manifest: LeanEval
     const entry = item as LeanEvalLakeManifestRecord;
     const name = typeof entry.name === 'string' ? entry.name : '';
     if (!name) return;
-    const packageDirectory = [name, name.replace(/^«(.+)»$/u, '$1')].find((candidate) =>
-      fs.existsSync(path.join(packagesRoot, candidate))
+    const packageDirectory = [name, name.replace(/^«(.+)»$/u, '$1')].find(candidate =>
+      fs.existsSync(path.join(packagesRoot, candidate)),
     );
     if (!packageDirectory) return;
     const override: LeanEvalLakeManifestRecord = {
@@ -438,8 +500,10 @@ const writeSolverLakePackageOverrides = (projectRoot: string, manifest: LeanEval
   }
   const lakeDirectory = path.join(projectRoot, '.lake');
   ensureDirectoryNoSymlink(lakeDirectory);
-  writeMathJsonDurable(path.join(lakeDirectory, 'package-overrides.json'),
-    { schemaVersion: '1.2.0', packages: overrides });
+  writeMathJsonDurable(path.join(lakeDirectory, 'package-overrides.json'), {
+    schemaVersion: '1.2.0',
+    packages: overrides,
+  });
 };
 
 /** Materialize only public/trusted files and solver-owned files. Solution.lean is deliberately excluded. */
@@ -451,18 +515,25 @@ const materializeSolverWorkspace = (
   certificateSlots = 0,
   theoryModules = 0,
   libraryPack?: LibraryPack,
-  benchmarkProfile?: string
-): Readonly<{ projectRoot: string; trustedFiles: readonly string[]; solverOwnedFiles: readonly string[];
-  libraryFiles?: Readonly<Record<string, string>> }> => {
+  benchmarkProfile?: string,
+): Readonly<{
+  projectRoot: string;
+  trustedFiles: readonly string[];
+  solverOwnedFiles: readonly string[];
+  libraryFiles?: Readonly<Record<string, string>>;
+}> => {
   const projectRoot = path.join(workspaceRoot, problem.generatedPath);
   ensureDirectoryNoSymlink(projectRoot);
   const pinned = pinnedOwnership(repositoryRoot, problem, baselineCommit);
   for (const file of [...pinned.trustedFiles, ...pinned.solverOwnedFiles]) {
-    const source = file === 'lake-manifest.json' &&
-      !fs.existsSync(path.join(repositoryRoot, problem.generatedPath, file)) ? file : `${problem.generatedPath}/${file}`;
+    const source =
+      file === 'lake-manifest.json' && !fs.existsSync(path.join(repositoryRoot, problem.generatedPath, file))
+        ? file
+        : `${problem.generatedPath}/${file}`;
     writeGitFile(repositoryRoot, baselineCommit, source, path.join(projectRoot, file));
   }
-  if (!pinned.solverOwnedFiles.includes('Submission.lean')) throw new Error(`LeanEval ${problem.id} has no Submission.lean`);
+  if (!pinned.solverOwnedFiles.includes('Submission.lean'))
+    throw new Error(`LeanEval ${problem.id} has no Submission.lean`);
   const slotted = slottedOwnership(pinned, certificateSlots, theoryModules);
   for (const [file, source] of slotSources(certificateSlots, theoryModules)) {
     const destination = path.join(projectRoot, file);
@@ -471,18 +542,29 @@ const materializeSolverWorkspace = (
   }
   // Library modules are new owned files after the slots; installation rejects collisions and unrecorded local imports.
   const libraryFiles = libraryPack && installLibraryPack(projectRoot, libraryPack, slotted);
-  const ownership = libraryFiles ? Object.freeze({ trustedFiles: slotted.trustedFiles,
-    solverOwnedFiles: Object.freeze([...slotted.solverOwnedFiles, ...Object.keys(libraryFiles)].toSorted()) }) : slotted;
+  const ownership = libraryFiles
+    ? Object.freeze({
+        trustedFiles: slotted.trustedFiles,
+        solverOwnedFiles: Object.freeze([...slotted.solverOwnedFiles, ...Object.keys(libraryFiles)].toSorted()),
+      })
+    : slotted;
   const manifestPath = path.join(projectRoot, 'lake-manifest.json');
   if (fs.existsSync(manifestPath)) {
-    const manifest = (benchmarkProfile
-      ? JSON.parse(readHistoricalLeanEvalInputs(repositoryRoot, baselineCommit, problem.generatedPath).manifest)
-      : readMathJson(manifestPath)) as LeanEvalLakeManifestRecord;
+    const manifest = (
+      benchmarkProfile
+        ? JSON.parse(readHistoricalLeanEvalInputs(repositoryRoot, baselineCommit, problem.generatedPath).manifest)
+        : readMathJson(manifestPath)
+    ) as LeanEvalLakeManifestRecord;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
       throw new Error(`LeanEval Lake manifest must be a JSON object: ${manifestPath}`);
     // Keep pinned dependency revisions while making this an independent package.
-    const normalized = { ...manifest, version: manifest.version ?? manifest.schemaVersion ?? '1.2.0',
-      name: problem.id, lakeDir: '.lake', packagesDir: '.lake/packages' };
+    const normalized = {
+      ...manifest,
+      version: manifest.version ?? manifest.schemaVersion ?? '1.2.0',
+      name: problem.id,
+      lakeDir: '.lake',
+      packagesDir: '.lake/packages',
+    };
     writeMathJsonDurable(manifestPath, normalized);
     writeSolverLakePackageOverrides(projectRoot, normalized);
   }
@@ -496,7 +578,7 @@ const materializeSolverWorkspace = (
 const pinnedOwnership = (
   repositoryRoot: string,
   problem: LeanEvalCatalogProblem,
-  baselineCommit: string
+  baselineCommit: string,
 ): Readonly<{ trustedFiles: readonly string[]; solverOwnedFiles: readonly string[] }> => {
   const prefix = `${safeRelative(problem.generatedPath)}/`;
   const trustedFiles: string[] = [];
@@ -510,7 +592,7 @@ const pinnedOwnership = (
     problem.generatedPath,
   ])
     .split('\n')
-    .map((item) => item.trim())
+    .map(item => item.trim())
     .filter(Boolean)) {
     if (!absoluteRelative.startsWith(prefix)) continue;
     const relative = safeRelative(absoluteRelative.slice(prefix.length));
@@ -518,7 +600,7 @@ const pinnedOwnership = (
     if (
       !relative.endsWith('.lean') &&
       !['config.json', 'holes.json', 'lakefile.toml', 'lakefile.lean', 'lake-manifest.json', 'lean-toolchain'].includes(
-        relative
+        relative,
       )
     )
       continue;
@@ -540,19 +622,24 @@ const sameStringList = (left: readonly string[], right: readonly string[]): bool
 /** Baseline bytes of the certificate and theory slot modules. */
 const slotSources = (certificateSlots: number, theoryModules: number): (readonly [string, string])[] => [
   ...certificateSlotFiles(certificateSlots).map(file => [file, certificateSlotSource(file)] as const),
-  ...theoryModuleFiles(theoryModules).map(file => [file, theoryModuleSource()] as const)];
+  ...theoryModuleFiles(theoryModules).map(file => [file, theoryModuleSource()] as const),
+];
 
 /** Certificate and theory slots extend the pinned solver ownership with new files only; they never shadow benchmark files. */
 const slottedOwnership = (
   pinned: Readonly<{ trustedFiles: readonly string[]; solverOwnedFiles: readonly string[] }>,
   certificateSlots: number,
-  theoryModules = 0
+  theoryModules = 0,
 ): Readonly<{ trustedFiles: readonly string[]; solverOwnedFiles: readonly string[] }> => {
   const slots = slotSources(certificateSlots, theoryModules).map(([file]) => file);
   if (slots.some(file => pinned.solverOwnedFiles.includes(file) || pinned.trustedFiles.includes(file)))
     throw new Error('LeanEval certificate or theory slots collide with pinned benchmark files');
-  return slots.length ? Object.freeze({ trustedFiles: pinned.trustedFiles,
-    solverOwnedFiles: Object.freeze([...pinned.solverOwnedFiles, ...slots].toSorted()) }) : pinned;
+  return slots.length
+    ? Object.freeze({
+        trustedFiles: pinned.trustedFiles,
+        solverOwnedFiles: Object.freeze([...pinned.solverOwnedFiles, ...slots].toSorted()),
+      })
+    : pinned;
 };
 
 export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions): Promise<LeanEvalBootstrapResult> {
@@ -561,7 +648,8 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
   const baselineCommit = leanEvalBenchmarkCommit(options.benchmarkProfile, options.evaluationMode);
   if (options.benchmarkProfile && (options.useOfficialCredits === true || (options.credits?.length ?? 0) > 0))
     throw new Error('lean_eval_historical_credits_override');
-  const certificateSlots = options.certificateSlots ?? 0, theoryModules = options.theoryModules ?? 0;
+  const certificateSlots = options.certificateSlots ?? 0,
+    theoryModules = options.theoryModules ?? 0;
   slotSources(certificateSlots, theoryModules);
   let libraryPack = options.libraryPack && parseLibraryPack(options.libraryPack);
   // The caller checkout may be dirty or on another branch.  Require only that
@@ -582,7 +670,9 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
   const sourceWorktree = `${workspaceRoot}.source`;
   // Explicit credits are reserved for deterministic tests.  In production,
   // callers leave credits undefined and the official leaderboard is fetched.
-  const useOfficialCredits = options.benchmarkProfile ? false : options.useOfficialCredits ?? options.credits === undefined;
+  const useOfficialCredits = options.benchmarkProfile
+    ? false
+    : (options.useOfficialCredits ?? options.credits === undefined);
   const official = useOfficialCredits ? await fetchLeanEvalLeaderboardCredits() : undefined;
   let sourceWorktreeCreated = false;
   try {
@@ -596,7 +686,7 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
     if (sourceWorktreeCreated) removeWorktree(repositoryRoot, sourceWorktree);
     throw new Error(
       `Unable to create pinned LeanEval source worktree: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error }
+      { cause: error },
     );
   }
   let catalog: LeanEvalCatalog;
@@ -606,7 +696,7 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
       repositoryRoot: sourceWorktree,
       benchmarkCommit: baselineCommit,
       setId: options.setId,
-      credits: options.benchmarkProfile ? [] : official?.credits ?? options.credits,
+      credits: options.benchmarkProfile ? [] : (official?.credits ?? options.credits),
       generatedAt: official?.generatedAt ?? Date.now(),
       verifyGitCommit: true,
     });
@@ -621,9 +711,21 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
   const verifierProjectRoot = `${workspaceRoot}.git`;
   let verifierWorktreeCreated = false;
   try {
-    if (options.benchmarkProfile) readHistoricalLeanEvalInputs(sourceWorktree, baselineCommit, selectedProblem.generatedPath);
-    const effective = libraryHostConfigPath() ? resolveHostLibrary({ taskId: selectedProblem.id, benchmarkCommit: baselineCommit },
-      heldOutLibraryTarget(sourceWorktree, baselineCommit, selectedProblem.generatedPath, true, options.benchmarkProfile), workspaceRoot) : undefined;
+    if (options.benchmarkProfile)
+      readHistoricalLeanEvalInputs(sourceWorktree, baselineCommit, selectedProblem.generatedPath);
+    const effective = libraryHostConfigPath()
+      ? resolveHostLibrary(
+          { taskId: selectedProblem.id, benchmarkCommit: baselineCommit },
+          heldOutLibraryTarget(
+            sourceWorktree,
+            baselineCommit,
+            selectedProblem.generatedPath,
+            true,
+            options.benchmarkProfile,
+          ),
+          workspaceRoot,
+        )
+      : undefined;
     if (effective) libraryPack = effective.pack ?? undefined;
     const workspaceRelation = path.relative(repositoryRoot, workspaceRoot);
     if (!workspaceRelation || (!workspaceRelation.startsWith(`..${path.sep}`) && workspaceRelation !== '..')) {
@@ -645,8 +747,16 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
     // The solver view is deliberately separate from the Git worktree.  The
     // latter retains protected evaluator files for official comparison while
     // the former never materializes Solution.lean into a solver workspace.
-    const materialized = materializeSolverWorkspace(sourceWorktree, selectedProblem, baselineCommit, workspaceRoot,
-      certificateSlots, theoryModules, libraryPack, options.benchmarkProfile);
+    const materialized = materializeSolverWorkspace(
+      sourceWorktree,
+      selectedProblem,
+      baselineCommit,
+      workspaceRoot,
+      certificateSlots,
+      theoryModules,
+      libraryPack,
+      options.benchmarkProfile,
+    );
     const binding = prepareLeanEvalProblemBinding({
       projectRoot: path.join(verifierProjectRoot, selectedProblem.generatedPath),
       problemId: selectedProblem.id,
@@ -668,11 +778,13 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
       benchmarkCommit: baselineCommit,
       ...(options.benchmarkProfile ? { benchmarkProfile: LEAN_EVAL_4341_PROFILE } : {}),
       catalogHash: catalog.catalogHash,
-      leaderboardSource: options.benchmarkProfile ? LEAN_EVAL_HISTORICAL_CREDITS : official
-        ? LEAN_EVAL_LEADERBOARD_URL
-        : options.credits
-          ? 'caller-supplied:test-only'
-          : 'disabled',
+      leaderboardSource: options.benchmarkProfile
+        ? LEAN_EVAL_HISTORICAL_CREDITS
+        : official
+          ? LEAN_EVAL_LEADERBOARD_URL
+          : options.credits
+            ? 'caller-supplied:test-only'
+            : 'disabled',
       evaluationMode: options.evaluationMode ?? 'official',
       ...(official
         ? {
@@ -681,8 +793,9 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
           }
         : {}),
       contract: binding.problemContract,
-      publicObligations: Object.freeze(binding.publicObligations.map(({ name, declarationHash }) =>
-        Object.freeze({ name, declarationHash }))),
+      publicObligations: Object.freeze(
+        binding.publicObligations.map(({ name, declarationHash }) => Object.freeze({ name, declarationHash })),
+      ),
       workspaceRoot,
       projectRoot: materialized.projectRoot,
       verifierProjectRoot,
@@ -692,7 +805,8 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
       ...(certificateSlots ? { certificateSlots } : {}),
       ...(theoryModules ? { theoryModules } : {}),
       ...(libraryPack && materialized.libraryFiles
-        ? { libraryPack: Object.freeze({ digest: libraryPackDigest(libraryPack), files: materialized.libraryFiles }) } : {}),
+        ? { libraryPack: Object.freeze({ digest: libraryPackDigest(libraryPack), files: materialized.libraryFiles }) }
+        : {}),
       ...(effective ? { libraryBinding: effective.binding } : {}),
       activeProblemPath: path.join(workspaceRoot, 'active-problem.json'),
       createdAt: Date.now(),
@@ -700,21 +814,43 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
     if (official) {
       const snapshotFile = leaderboardSnapshotPath(receipt.activeProblemPath);
       ensureDirectoryNoSymlink(path.dirname(snapshotFile));
-      writeMathJsonDurable(snapshotFile, {
-        credits: official.credits,
-        generated_at: new Date(official.generatedAt).toISOString(),
-      }, 0o400);
+      writeMathJsonDurable(
+        snapshotFile,
+        {
+          credits: official.credits,
+          generated_at: new Date(official.generatedAt).toISOString(),
+        },
+        0o400,
+      );
     }
     writeMathJsonDurable(receipt.activeProblemPath, receipt);
     // This repository contains only the public solver view, never reference proofs.
     git(workspaceRoot, ['init', '--quiet']);
-    git(workspaceRoot, ['add', '-f', '--', ...[...receipt.trustedFiles, ...receipt.solverOwnedFiles]
-      .map(file => path.join(selectedProblem.generatedPath, file))]);
-    git(workspaceRoot, ['-c', 'user.name=DeepScientist Math', '-c', 'user.email=math@localhost',
-      '-c', 'core.hooksPath=/dev/null', 'commit', '--no-gpg-sign', '--quiet', '-m',
-      leanEvalLibrarySeedPrefix + canonicalLibraryJson(leanEvalLibrarySeed(receipt))]);
-    fs.appendFileSync(path.join(workspaceRoot, '.git', 'info', 'exclude'),
-      '\n/active-problem.json\n/bootstrap-result.json\n/.deepscientist/\n**/.lake/\n');
+    git(workspaceRoot, [
+      'add',
+      '-f',
+      '--',
+      ...[...receipt.trustedFiles, ...receipt.solverOwnedFiles].map(file =>
+        path.join(selectedProblem.generatedPath, file),
+      ),
+    ]);
+    git(workspaceRoot, [
+      '-c',
+      'user.name=DeepScientist Math',
+      '-c',
+      'user.email=math@localhost',
+      '-c',
+      'core.hooksPath=/dev/null',
+      'commit',
+      '--no-gpg-sign',
+      '--quiet',
+      '-m',
+      leanEvalLibrarySeedPrefix + canonicalLibraryJson(leanEvalLibrarySeed(receipt)),
+    ]);
+    fs.appendFileSync(
+      path.join(workspaceRoot, '.git', 'info', 'exclude'),
+      '\n/active-problem.json\n/bootstrap-result.json\n/.deepscientist/\n**/.lake/\n',
+    );
     return Object.freeze({ catalog, problem: selectedProblem, binding, receipt });
   } catch (error) {
     if (verifierWorktreeCreated) removeWorktree(repositoryRoot, verifierProjectRoot);
@@ -725,23 +861,40 @@ export async function bootstrapLeanEvalProblem(options: LeanEvalBootstrapOptions
   }
 }
 
-const receiptHash = z.string().regex(/^[0-9a-f]{64}$/iu), positiveTime = z.number().finite().positive();
+const receiptHash = z.string().regex(/^[0-9a-f]{64}$/iu),
+  positiveTime = z.number().finite().positive();
 const leanEvalLibrarySeedPrefix = 'Public Lean-Eval solver baseline\n\n';
-const leanEvalLibrarySeed = (receipt: LeanEvalBootstrapReceipt) => ({ problemId: receipt.problemId,
-  benchmarkCommit: receipt.benchmarkCommit, ...(receipt.benchmarkProfile ? { benchmarkProfile: receipt.benchmarkProfile } : {}), libraryPack: receipt.libraryPack ?? null, libraryBinding: receipt.libraryBinding ?? null });
+const leanEvalLibrarySeed = (receipt: LeanEvalBootstrapReceipt) => ({
+  problemId: receipt.problemId,
+  benchmarkCommit: receipt.benchmarkCommit,
+  ...(receipt.benchmarkProfile ? { benchmarkProfile: receipt.benchmarkProfile } : {}),
+  libraryPack: receipt.libraryPack ?? null,
+  libraryBinding: receipt.libraryBinding ?? null,
+});
 
-function heldOutLibraryTarget(root: string, commit: string, project: string, rootManifestFallback = false, benchmarkProfile?: string) {
-  const blob = (file: string) => mathGitBytes(root, ['--no-replace-objects', 'show', `${commit}:${file}`],
-    { maxBuffer: 2 * 1024 * 1024, timeout: 30_000 }).toString('utf8');
+function heldOutLibraryTarget(
+  root: string,
+  commit: string,
+  project: string,
+  rootManifestFallback = false,
+  benchmarkProfile?: string,
+) {
+  const blob = (file: string) =>
+    mathGitBytes(root, ['--no-replace-objects', 'show', `${commit}:${file}`], {
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: 30_000,
+    }).toString('utf8');
   let lakeManifest: string;
   // Match materializeSolverWorkspace's pinned root-lock fallback, without reading mutable destination files.
   if (benchmarkProfile) lakeManifest = readHistoricalLeanEvalInputs(root, commit, project).manifest;
-  else if (rootManifestFallback && !fs.existsSync(path.join(root, project, 'lake-manifest.json'))) lakeManifest = blob('lake-manifest.json');
+  else if (rootManifestFallback && !fs.existsSync(path.join(root, project, 'lake-manifest.json')))
+    lakeManifest = blob('lake-manifest.json');
   else lakeManifest = blob(`${project}/lake-manifest.json`);
   const toolchain = blob(`${project}/lean-toolchain`).trim();
   // Solver materialization renames the root package. The package identity digest is invariant under that rename.
-  const runtimeEnvironmentDigest = sha256(canonicalLibraryJson({ toolchain,
-    dependencyLockSha256: libraryDependencyLockDigest(Buffer.from(lakeManifest)) }));
+  const runtimeEnvironmentDigest = sha256(
+    canonicalLibraryJson({ toolchain, dependencyLockSha256: libraryDependencyLockDigest(Buffer.from(lakeManifest)) }),
+  );
   return { toolchain, lakeManifest, runtimeEnvironmentDigest };
 }
 
@@ -753,9 +906,13 @@ function assertLeanEvalLibraryBinding(receipt: LeanEvalBootstrapReceipt): void {
       throw new Error('lean_eval_historical_receipt_invalid');
     const project = path.relative(receipt.workspaceRoot, receipt.projectRoot).split(path.sep).join('/');
     const expected = readHistoricalLeanEvalInputs(receipt.verifierProjectRoot, receipt.benchmarkCommit, project);
-    for (const [file, bytes] of Object.entries({ 'lakefile.toml': expected.lakefile, 'lean-toolchain': expected.toolchain,
-      'lake-manifest.json': expected.manifest })) {
-      const installed = path.join(receipt.projectRoot, file); assertMathCanonicalPath(installed);
+    for (const [file, bytes] of Object.entries({
+      'lakefile.toml': expected.lakefile,
+      'lean-toolchain': expected.toolchain,
+      'lake-manifest.json': expected.manifest,
+    })) {
+      const installed = path.join(receipt.projectRoot, file);
+      assertMathCanonicalPath(installed);
       if (readMathFile(installed, 2 * 1024 * 1024).bytes.toString('utf8') !== bytes)
         throw new Error('lean_eval_historical_configuration_changed');
     }
@@ -772,57 +929,98 @@ function assertLeanEvalLibraryBinding(receipt: LeanEvalBootstrapReceipt): void {
   const project = path.relative(root, receipt.projectRoot).split(path.sep).join('/');
   const target = heldOutLibraryTarget(root, base, project);
   const installedInput = (file: string) => {
-    const absolute = path.join(receipt.projectRoot, file); assertMathCanonicalPath(absolute);
+    const absolute = path.join(receipt.projectRoot, file);
+    assertMathCanonicalPath(absolute);
     return readMathFile(absolute, 2 * 1024 * 1024).bytes;
   };
-  if (installedInput('lean-toolchain').toString('utf8').trim() !== target.toolchain ||
-      libraryDependencyLockDigest(installedInput('lake-manifest.json')) !==
-      libraryDependencyLockDigest(Buffer.from(target.lakeManifest))) throw new Error('library_host_dependency_mismatch');
+  if (
+    installedInput('lean-toolchain').toString('utf8').trim() !== target.toolchain ||
+    libraryDependencyLockDigest(installedInput('lake-manifest.json')) !==
+      libraryDependencyLockDigest(Buffer.from(target.lakeManifest))
+  )
+    throw new Error('library_host_dependency_mismatch');
   // Configuration is exported as knowledge context: authenticate its complete bytes,
   // including comments and lockfile fields outside the dependency identity.
   for (const file of ['lean-toolchain', 'lake-manifest.json', 'lakefile.toml', 'lakefile.lean']) {
     if (!receipt.trustedFiles.includes(file)) continue;
-    const frozen = mathGitBytes(root, ['--no-replace-objects', 'show', `${base}:${project}/${file}`],
-      { maxBuffer: 2 * 1024 * 1024 + 1, timeout: 30_000 });
+    const frozen = mathGitBytes(root, ['--no-replace-objects', 'show', `${base}:${project}/${file}`], {
+      maxBuffer: 2 * 1024 * 1024 + 1,
+      timeout: 30_000,
+    });
     if (!installedInput(file).equals(frozen)) throw new Error('library_knowledge_configuration_changed');
   }
-  assertHostLibraryCurrent(receipt.libraryBinding, { taskId: receipt.problemId, benchmarkCommit: receipt.benchmarkCommit },
-    target, root);
+  assertHostLibraryCurrent(
+    receipt.libraryBinding,
+    { taskId: receipt.problemId, benchmarkCommit: receipt.benchmarkCommit },
+    target,
+    root,
+  );
   if (receipt.libraryBinding!.effectivePackDigest !== (receipt.libraryPack?.digest ?? sha256('null')))
     throw new Error('lean_eval_library_binding_changed');
-  const modules = Object.keys(receipt.libraryPack?.files ?? {}).sort(libraryUnicodeCompare).map(file => ({
-    file, module: file.slice(0, -5).replaceAll('/', '.'), sha256: receipt.libraryPack!.files[file] }));
+  const modules = Object.keys(receipt.libraryPack?.files ?? {})
+    .sort(libraryUnicodeCompare)
+    .map(file => ({
+      file,
+      module: file.slice(0, -5).replaceAll('/', '.'),
+      sha256: receipt.libraryPack!.files[file],
+    }));
   if (sha256(canonicalLibraryJson(modules)) !== receipt.libraryBinding!.moduleSetSha256)
     throw new Error('lean_eval_library_module_set_changed');
-  if (canonicalLibraryJson(receipt.solverOwnedFiles.filter(isLibraryPackFile).toSorted()) !==
-      canonicalLibraryJson(Object.keys(receipt.libraryPack?.files ?? {}).sort()))
+  if (
+    canonicalLibraryJson(receipt.solverOwnedFiles.filter(isLibraryPackFile).toSorted()) !==
+    canonicalLibraryJson(Object.keys(receipt.libraryPack?.files ?? {}).sort())
+  )
     throw new Error('lean_eval_library_binding_changed');
   for (const [file, digest] of Object.entries(receipt.libraryPack?.files ?? {})) {
     const installed = path.join(receipt.projectRoot, file);
     assertMathCanonicalPath(installed);
-    const bytes = mathGitBytes(root, ['--no-replace-objects', 'show', `${base}:${project}/${file}`],
-      { maxBuffer: MAX_LIBRARY_MODULE_BYTES + 1, timeout: 30_000 });
+    const bytes = mathGitBytes(root, ['--no-replace-objects', 'show', `${base}:${project}/${file}`], {
+      maxBuffer: MAX_LIBRARY_MODULE_BYTES + 1,
+      timeout: 30_000,
+    });
     if (sha256(bytes) !== digest || sha256(readMathFile(installed, MAX_LIBRARY_MODULE_BYTES).bytes) !== digest)
       throw new Error('lean_eval_library_binding_changed');
   }
 }
 const nonBlank = (value: string) => !!value.trim();
 // benchmarkCommit is compared at read time: the pinned commit is not a load-time constant under test hosts.
-const bootstrapReceiptSchema = z.object({
-  schema: z.literal('deepscientist.mathematics.lean-eval-bootstrap-receipt.v1'), receiptId: z.string().refine(nonBlank),
-  problemId: z.string().regex(/^[A-Za-z0-9_.-]+$/u), evaluationMode: z.enum(['official', 'benchmark']).optional(),
-  benchmarkProfile: z.literal(LEAN_EVAL_4341_PROFILE).optional(),
-  catalogHash: receiptHash, leaderboardSource: z.string().refine(nonBlank), leaderboardHash: receiptHash.optional(),
-  leaderboardGeneratedAt: positiveTime.optional(), workspaceRoot: z.string(), projectRoot: z.string(),
-  verifierProjectRoot: z.string().optional(), sourceProjectRoot: z.string().optional(), activeProblemPath: z.string(),
-  contract: z.object({}).passthrough(), solverOwnedFiles: z.array(z.unknown()), trustedFiles: z.array(z.unknown()),
-  certificateSlots: z.number().int().min(1).max(MAX_CERTIFICATE_SLOTS).optional(),
-  theoryModules: z.number().int().min(1).max(MAX_THEORY_MODULES).optional(),
-  libraryBinding: effectiveLibraryBindingSchema.optional(),
-  libraryPack: z.object({ digest: receiptHash, files: z.record(z.string(), receiptHash) }).strict().optional(), createdAt: positiveTime,
-}).passthrough().refine(receipt => receipt.leaderboardSource !== LEAN_EVAL_LEADERBOARD_URL
-  || (receipt.leaderboardHash !== undefined && receipt.leaderboardGeneratedAt !== undefined));
-const publicObligationsSchema = z.array(z.object({ name: z.string().refine(nonBlank), declarationHash: z.string().regex(/^[a-f0-9]{64}$/u) }));
+const bootstrapReceiptSchema = z
+  .object({
+    schema: z.literal('deepscientist.mathematics.lean-eval-bootstrap-receipt.v1'),
+    receiptId: z.string().refine(nonBlank),
+    problemId: z.string().regex(/^[A-Za-z0-9_.-]+$/u),
+    evaluationMode: z.enum(['official', 'benchmark']).optional(),
+    benchmarkProfile: z.literal(LEAN_EVAL_4341_PROFILE).optional(),
+    catalogHash: receiptHash,
+    leaderboardSource: z.string().refine(nonBlank),
+    leaderboardHash: receiptHash.optional(),
+    leaderboardGeneratedAt: positiveTime.optional(),
+    workspaceRoot: z.string(),
+    projectRoot: z.string(),
+    verifierProjectRoot: z.string().optional(),
+    sourceProjectRoot: z.string().optional(),
+    activeProblemPath: z.string(),
+    contract: z.object({}).passthrough(),
+    solverOwnedFiles: z.array(z.unknown()),
+    trustedFiles: z.array(z.unknown()),
+    certificateSlots: z.number().int().min(1).max(MAX_CERTIFICATE_SLOTS).optional(),
+    theoryModules: z.number().int().min(1).max(MAX_THEORY_MODULES).optional(),
+    libraryBinding: effectiveLibraryBindingSchema.optional(),
+    libraryPack: z
+      .object({ digest: receiptHash, files: z.record(z.string(), receiptHash) })
+      .strict()
+      .optional(),
+    createdAt: positiveTime,
+  })
+  .passthrough()
+  .refine(
+    receipt =>
+      receipt.leaderboardSource !== LEAN_EVAL_LEADERBOARD_URL ||
+      (receipt.leaderboardHash !== undefined && receipt.leaderboardGeneratedAt !== undefined),
+  );
+const publicObligationsSchema = z.array(
+  z.object({ name: z.string().refine(nonBlank), declarationHash: z.string().regex(/^[a-f0-9]{64}$/u) }),
+);
 
 /** Reload a bootstrap receipt after a process restart without trusting mutable
  * workspace metadata. The caller must still rebuild catalog/binding before
@@ -830,12 +1028,18 @@ const publicObligationsSchema = z.array(z.object({ name: z.string().refine(nonBl
 export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEvalBootstrapReceipt {
   const absolute = path.resolve(activeProblemPath);
   const parsed = readMathJson(absolute) as LeanEvalBootstrapReceipt;
-  if (!bootstrapReceiptSchema.safeParse(parsed).success || parsed.benchmarkCommit !== leanEvalBenchmarkCommit(parsed.benchmarkProfile, parsed.evaluationMode)) {
+  if (
+    !bootstrapReceiptSchema.safeParse(parsed).success ||
+    parsed.benchmarkCommit !== leanEvalBenchmarkCommit(parsed.benchmarkProfile, parsed.evaluationMode)
+  ) {
     throw new Error('LeanEval bootstrap receipt is invalid or not pinned');
   }
   let contract: MathProblemContract;
-  if (parsed.publicObligations !== undefined && (!publicObligationsSchema.safeParse(parsed.publicObligations).success
-    || new Set(parsed.publicObligations.map(item => item.name)).size !== parsed.publicObligations.length)) {
+  if (
+    parsed.publicObligations !== undefined &&
+    (!publicObligationsSchema.safeParse(parsed.publicObligations).success ||
+      new Set(parsed.publicObligations.map(item => item.name)).size !== parsed.publicObligations.length)
+  ) {
     throw new Error('LeanEval public obligations are invalid');
   }
   try {
@@ -845,7 +1049,7 @@ export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEva
       `LeanEval bootstrap receipt contract is invalid: ${error instanceof Error ? error.message : String(error)}`,
       {
         cause: error,
-      }
+      },
     );
   }
   const statementPayloads = canonicalMathProblemStatementPayloads(contract);
@@ -879,8 +1083,12 @@ export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEva
   assertMathCanonicalPath(absolute);
   const ownership = new Set<string>();
   for (const file of [...parsed.solverOwnedFiles, ...parsed.trustedFiles]) {
-    if (typeof file !== 'string' || !repositoryRelativePath(file) ||
-      ['Solution.lean', 'WorkspaceTest.lean', 'README.md'].includes(path.posix.basename(file)) || ownership.has(file)) {
+    if (
+      typeof file !== 'string' ||
+      !repositoryRelativePath(file) ||
+      ['Solution.lean', 'WorkspaceTest.lean', 'README.md'].includes(path.posix.basename(file)) ||
+      ownership.has(file)
+    ) {
       throw new Error('LeanEval bootstrap receipt contains an unsafe file ownership path');
     }
     ownership.add(file);
@@ -894,8 +1102,13 @@ export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEva
   if (theoryModuleFiles(parsed.theoryModules ?? 0).some(file => !parsed.solverOwnedFiles.includes(file))) {
     throw new Error('LeanEval bootstrap receipt does not own its theory modules');
   }
-  if (parsed.libraryPack && (!Object.keys(parsed.libraryPack.files).length || Object.keys(parsed.libraryPack.files)
-    .some(file => !isLibraryPackFile(file) || !parsed.solverOwnedFiles.includes(file)))) {
+  if (
+    parsed.libraryPack &&
+    (!Object.keys(parsed.libraryPack.files).length ||
+      Object.keys(parsed.libraryPack.files).some(
+        file => !isLibraryPackFile(file) || !parsed.solverOwnedFiles.includes(file),
+      ))
+  ) {
     throw new Error('LeanEval bootstrap receipt does not own its library modules');
   }
   for (const candidate of [parsed.verifierProjectRoot, parsed.sourceProjectRoot]) {
@@ -928,7 +1141,7 @@ export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEva
  */
 export function commitLeanEvalSubmission(
   bootstrapped: LeanEvalBootstrapResult,
-  message = `Lean-Eval submission: ${bootstrapped.problem.id}`
+  message = `Lean-Eval submission: ${bootstrapped.problem.id}`,
 ): LeanEvalSubmissionCommit {
   const verifierRoot = bootstrapped.receipt.verifierProjectRoot;
   if (!verifierRoot) throw new Error('LeanEval bootstrap has no verifier worktree');
@@ -982,8 +1195,8 @@ export function commitLeanEvalSubmission(
     fs.copyFileSync(source, destination);
     touched.push(path.join(bootstrapped.problem.generatedPath, relative).replaceAll(path.sep, '/'));
   }
-  const bindingFiles = [bootstrapped.binding.officialManifestPath, bootstrapped.binding.authorityPath].map((file) =>
-    safeRelative(file)
+  const bindingFiles = [bootstrapped.binding.officialManifestPath, bootstrapped.binding.authorityPath].map(file =>
+    safeRelative(file),
   );
   const commitFiles = [...new Set([...touched, ...bindingFiles])].toSorted();
   for (const relative of bindingFiles) {
@@ -997,9 +1210,9 @@ export function commitLeanEvalSubmission(
   if (
     status
       .split('\n')
-      .map((line) => line.trim())
+      .map(line => line.trim())
       .filter(Boolean)
-      .some((line) => !commitFiles.some((file) => line.endsWith(` ${file}`) || line.endsWith(`M  ${file}`)))
+      .some(line => !commitFiles.some(file => line.endsWith(` ${file}`) || line.endsWith(`M  ${file}`)))
   ) {
     throw new Error('LeanEval verifier worktree contains unexpected changes');
   }
@@ -1020,8 +1233,20 @@ export function commitLeanEvalSubmission(
   // Project templates commonly ignore `.deepscientist/`; force-add only the
   // two generated binding files (the solver paths remain ordinary `git add`).
   git(verifierRoot, ['add', '-f', '--', ...commitFiles]);
-  mathGitText(verifierRoot, ['-c', 'user.name=DeepScientist Lean-Eval', '-c', 'user.email=lean-eval@deepscientist.invalid',
-    'commit', '--no-gpg-sign', '-m', message.slice(0, 200)], { maxBuffer: 8 * 1024 * 1024 });
+  mathGitText(
+    verifierRoot,
+    [
+      '-c',
+      'user.name=DeepScientist Lean-Eval',
+      '-c',
+      'user.email=lean-eval@deepscientist.invalid',
+      'commit',
+      '--no-gpg-sign',
+      '-m',
+      message.slice(0, 200),
+    ],
+    { maxBuffer: 8 * 1024 * 1024 },
+  );
   const targetCommit = git(verifierRoot, ['rev-parse', 'HEAD']).toLowerCase();
   return Object.freeze({ projectRoot: verifierRoot, targetCommit, files: Object.freeze(commitFiles) });
 }
@@ -1029,7 +1254,7 @@ export function commitLeanEvalSubmission(
 const collectSolverFilesForCommit = (solverRoot: string, expected: readonly string[]): readonly string[] => {
   const actual = collectLeanEvalSubmissionFiles(solverRoot);
   const expectedSet = new Set(expected);
-  if (actual.some((file) => !expectedSet.has(file)) || expected.some((file) => !actual.includes(file))) {
+  if (actual.some(file => !expectedSet.has(file)) || expected.some(file => !actual.includes(file))) {
     throw new Error('LeanEval solver files do not match the bootstrap ownership manifest');
   }
   return actual;
@@ -1045,46 +1270,52 @@ const assertSubmissionCommitDelta = (bootstrapped: LeanEvalBootstrapResult, targ
   }
   const generatedPrefix = `${safeRelative(bootstrapped.problem.generatedPath)}/`;
   const allowed = new Set<string>([
-    ...bootstrapped.receipt.solverOwnedFiles.map((file) => `${generatedPrefix}${safeRelative(file)}`),
+    ...bootstrapped.receipt.solverOwnedFiles.map(file => `${generatedPrefix}${safeRelative(file)}`),
     safeRelative(bootstrapped.binding.officialManifestPath),
     safeRelative(bootstrapped.binding.authorityPath),
   ]);
   const lines = git(verifierRoot, ['diff', '--name-status', bootstrapped.receipt.benchmarkCommit, targetCommit])
     .split(/\r?\n/u)
-    .map((line) => line.trim())
+    .map(line => line.trim())
     .filter(Boolean);
   if (lines.length === 0) throw new Error('LeanEval submission commit contains no changes');
   let solverChange = false;
   for (const line of lines) {
     const fields = line.split(/\t/u);
     const status = fields[0]?.trim() || '';
-    const paths = fields.slice(1).map((value) => safeRelative(value));
-    if (!status || status.startsWith('D') || paths.length === 0 || paths.some((file) => !allowed.has(file))) {
+    const paths = fields.slice(1).map(value => safeRelative(value));
+    if (!status || status.startsWith('D') || paths.length === 0 || paths.some(file => !allowed.has(file))) {
       throw new Error('LeanEval submission commit contains changes outside solver-owned and official binding files');
     }
-    if (paths.some((file) => file.startsWith(generatedPrefix))) solverChange = true;
+    if (paths.some(file => file.startsWith(generatedPrefix))) solverChange = true;
   }
   if (!solverChange) throw new Error('LeanEval submission commit does not contain a solver-owned proof change');
-  if (bootstrapped.receipt.libraryBinding) for (const [file, digest] of Object.entries(bootstrapped.receipt.libraryPack?.files ?? {})) {
-    const relative = `${generatedPrefix}${file}`;
-    const entry = git(verifierRoot, ['--no-replace-objects', 'ls-tree', targetCommit, '--', relative]);
-    const bytes = mathGitBytes(verifierRoot, ['--no-replace-objects', 'show', `${targetCommit}:${relative}`],
-      { maxBuffer: MAX_LIBRARY_MODULE_BYTES + 1, timeout: 30_000 });
-    if (!entry.startsWith('100644 blob ') || sha256(bytes) !== digest) throw new Error('lean_eval_library_submission_changed');
-  }
+  if (bootstrapped.receipt.libraryBinding)
+    for (const [file, digest] of Object.entries(bootstrapped.receipt.libraryPack?.files ?? {})) {
+      const relative = `${generatedPrefix}${file}`;
+      const entry = git(verifierRoot, ['--no-replace-objects', 'ls-tree', targetCommit, '--', relative]);
+      const bytes = mathGitBytes(verifierRoot, ['--no-replace-objects', 'show', `${targetCommit}:${relative}`], {
+        maxBuffer: MAX_LIBRARY_MODULE_BYTES + 1,
+        timeout: 30_000,
+      });
+      if (!entry.startsWith('100644 blob ') || sha256(bytes) !== digest)
+        throw new Error('lean_eval_library_submission_changed');
+    }
 };
 
 /** Commit the solver output and run the pinned official comparator as one gate. */
 export async function runLeanEvalOfficialGate(
   bootstrapped: LeanEvalBootstrapResult,
-  options: LeanEvalOfficialGateOptions = {}
+  options: LeanEvalOfficialGateOptions = {},
 ): Promise<LeanEvalOfficialGateResult> {
   assertLeanEvalLibraryBinding(bootstrapped.receipt);
   // Eligibility is an authority decision, so a cached intake snapshot is not
   // sufficient. Refresh immediately before any submission commit/gate and
   // fail closed if the leaderboard cannot be reached.
-  if (bootstrapped.receipt.evaluationMode !== 'benchmark' &&
-      bootstrapped.receipt.leaderboardSource === LEAN_EVAL_LEADERBOARD_URL) {
+  if (
+    bootstrapped.receipt.evaluationMode !== 'benchmark' &&
+    bootstrapped.receipt.leaderboardSource === LEAN_EVAL_LEADERBOARD_URL
+  ) {
     let freshLeaderboard: LeanEvalLeaderboardSnapshot;
     try {
       freshLeaderboard = await freshLeaderboardCredits(options);
@@ -1093,18 +1324,18 @@ export async function runLeanEvalOfficialGate(
         `Lean-Eval official gate is blocked because leaderboard freshness could not be verified: ${
           error instanceof Error ? error.message : String(error)
         }`,
-        { cause: error }
+        { cause: error },
       );
     }
     if (
       freshLeaderboard.credits.some(
-        (credit) =>
+        credit =>
           credit.problemId === bootstrapped.problem.id &&
-          credit.statementRevision === bootstrapped.problem.statementRevision
+          credit.statementRevision === bootstrapped.problem.statementRevision,
       )
     ) {
       throw new Error(
-        'Lean-Eval official gate refuses a problem that gained an accepted leaderboard credit after bootstrap'
+        'Lean-Eval official gate refuses a problem that gained an accepted leaderboard credit after bootstrap',
       );
     }
   }
@@ -1124,16 +1355,27 @@ export async function runLeanEvalOfficialGate(
   const verifierProject = path.join(verifierRoot, bootstrapped.problem.generatedPath);
   const verifierManifest = path.join(verifierProject, 'lake-manifest.json');
   if (bootstrapped.receipt.benchmarkProfile) {
-    const expected = readHistoricalLeanEvalInputs(verifierRoot, bootstrapped.receipt.benchmarkCommit, bootstrapped.problem.generatedPath).manifest;
+    const expected = readHistoricalLeanEvalInputs(
+      verifierRoot,
+      bootstrapped.receipt.benchmarkCommit,
+      bootstrapped.problem.generatedPath,
+    ).manifest;
     if (fs.existsSync(verifierManifest) && fs.readFileSync(verifierManifest, 'utf8') !== expected)
       throw new Error('lean_eval_historical_verifier_lock_changed');
     fs.writeFileSync(verifierManifest, expected);
   } else if (!fs.existsSync(verifierManifest) && fs.existsSync(path.join(verifierRoot, 'lake-manifest.json'))) {
-    const pinned = JSON.parse(git(verifierRoot, ['show', `${bootstrapped.receipt.benchmarkCommit}:lake-manifest.json`]));
-    writeMathJsonDurable(verifierManifest, { ...pinned, version: pinned.version ?? pinned.schemaVersion ?? '1.2.0',
-      name: bootstrapped.problem.id, lakeDir: '.lake', packagesDir: '.lake/packages' });
+    const pinned = JSON.parse(
+      git(verifierRoot, ['show', `${bootstrapped.receipt.benchmarkCommit}:lake-manifest.json`]),
+    );
+    writeMathJsonDurable(verifierManifest, {
+      ...pinned,
+      version: pinned.version ?? pinned.schemaVersion ?? '1.2.0',
+      name: bootstrapped.problem.id,
+      lakeDir: '.lake',
+      packagesDir: '.lake/packages',
+    });
   }
-  const proofFiles = bootstrapped.receipt.solverOwnedFiles.filter((file) => file.endsWith('.lean'));
+  const proofFiles = bootstrapped.receipt.solverOwnedFiles.filter(file => file.endsWith('.lean'));
   const declarationFile = new Map<string, string>();
   for (const relative of proofFiles) {
     const absolute = path.join(solverProjectRoot, relative);
@@ -1145,13 +1387,19 @@ export async function runLeanEvalOfficialGate(
       if (local && !declarationFile.has(local)) declarationFile.set(local, relative);
     }
   }
-  const localItems = bootstrapped.binding.publicObligations.map((hole) => {
-    const relative = declarationFile.get(hole.name.replace(/^LeanEval\./u, 'Submission.')) ||
-      declarationFile.get(hole.name) || declarationFile.get(hole.name.split('.').at(-1)!) || 'Submission.lean';
+  const localItems = bootstrapped.binding.publicObligations.map(hole => {
+    const relative =
+      declarationFile.get(hole.name.replace(/^LeanEval\./u, 'Submission.')) ||
+      declarationFile.get(hole.name) ||
+      declarationFile.get(hole.name.split('.').at(-1)!) ||
+      'Submission.lean';
     return {
       id: hole.name,
       proofPath: relative,
-      theoremName: resolveLeanEvalSubmissionName(hole.name, fs.readFileSync(path.join(solverProjectRoot, relative), 'utf8')),
+      theoremName: resolveLeanEvalSubmissionName(
+        hole.name,
+        fs.readFileSync(path.join(solverProjectRoot, relative), 'utf8'),
+      ),
       statementHash: bootstrapped.binding.problemContract.statementHash,
       leanStatementHash: bootstrapped.binding.problemContract.leanStatementHash,
       expectedSourceDeclarationHash: hole.declarationHash,
@@ -1164,10 +1412,11 @@ export async function runLeanEvalOfficialGate(
       timeoutMs: options.timeoutMs,
       items: localItems,
     },
-    { signal: options.signal, env: options.env, prepareLocalDependencies: true }
+    { signal: options.signal, env: options.env, prepareLocalDependencies: true },
   );
-  const decisive = bootstrapped.binding.publicObligations.toReversed().find(hole => hole.kind === 'theorem')
-    ?? bootstrapped.binding.publicObligations.at(-1);
+  const decisive =
+    bootstrapped.binding.publicObligations.toReversed().find(hole => hole.kind === 'theorem') ??
+    bootstrapped.binding.publicObligations.at(-1);
   const hasAllKernelReceipts =
     decisive !== undefined && hasCompleteLeanEvalLocalGateResults(localItems, localGate, submission.targetCommit);
   if (!hasAllKernelReceipts) {
@@ -1209,15 +1458,13 @@ export async function runLeanEvalOfficialGate(
       statementHash: bootstrapped.binding.problemContract.statementHash,
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     },
-    execution
+    execution,
   );
   let officialGateReceipt: MathOfficialGateReceipt | undefined;
   if (comparison.status === 'official_verified') {
-    const decisiveItem = decisive ? localItems.find((item) => item.id === decisive.name) : undefined;
+    const decisiveItem = decisive ? localItems.find(item => item.id === decisive.name) : undefined;
     const local = decisiveItem
-      ? localGate.results.find((result) =>
-          isLeanEvalLocalGateResultBound(decisiveItem, result, submission.targetCommit)
-        )
+      ? localGate.results.find(result => isLeanEvalLocalGateResultBound(decisiveItem, result, submission.targetCommit))
       : undefined;
     const secret = readMathematicsReceiptSecret();
     if (!local || !secret || !local.theoremName || !local.theoremDeclarationHash) {
@@ -1254,13 +1501,13 @@ export async function runLeanEvalOfficialGate(
         benchmarkAdapterId: comparison.benchmarkAdapterId!,
         benchmarkAdapterVersion: comparison.benchmarkAdapterVersion!,
       },
-      secret
+      secret,
     );
     const receiptPath = path.join(
       bootstrapped.receipt.workspaceRoot,
       '.deepscientist',
       'math',
-      'official-gate-receipt.json'
+      'official-gate-receipt.json',
     );
     ensureDirectoryNoSymlink(path.dirname(receiptPath));
     writeMathJsonDurable(receiptPath, officialGateReceipt);

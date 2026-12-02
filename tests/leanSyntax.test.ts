@@ -8,29 +8,58 @@ import {
   resolveLeanEvalSubmissionName,
 } from '../src/math/leanEvalSubmission';
 import { inspectLeanSource } from '../src/math/verifier';
-import { hashMathFormalSourceDeclaration, inspectLeanDeclarationRegions, leanDeclarationContextCommands } from '../src/math/leanSource';
+import {
+  hashMathFormalSourceDeclaration,
+  inspectLeanDeclarationRegions,
+  leanDeclarationContextCommands,
+} from '../src/math/leanSource';
 
 describe('ordinary Lean declaration names', () => {
-  it.each(['goal', '_helper', "Submission.helper'", 'Submission.ErdosSupersingularPrimes.k₀',
-    'Submission.桥梁₂', "Submission.α'", 'Submission.e\u0301', 'Submission.𝒜₁',
-    'Submission.helper?', 'Submission.helper!', "Submission.α'?!"])(
-    'accepts ASCII and Unicode name components without changing their spelling: %s', name => {
-      expect(isSimpleLeanName(name)).toBe(true);
-    }
-  );
+  it.each([
+    'goal',
+    '_helper',
+    "Submission.helper'",
+    'Submission.ErdosSupersingularPrimes.k₀',
+    'Submission.桥梁₂',
+    "Submission.α'",
+    'Submission.e\u0301',
+    'Submission.𝒜₁',
+    'Submission.helper?',
+    'Submission.helper!',
+    "Submission.α'?!",
+  ])('accepts ASCII and Unicode name components without changing their spelling: %s', name => {
+    expect(isSimpleLeanName(name)).toBe(true);
+  });
 
-  it.each([undefined, null, 12, {}, '', ' goal', 'goal ', '.goal', 'Submission.', 'Submission..goal',
-    '1goal', 'Submission.1goal', '?goal', 'Submission.!goal', 'Submission.goal; theorem injected', 'Submission.goal\n#eval 0',
-    'Submission.goal/name', 'Submission.\u0301goal', 'Submission.\u200bgoal'])(
-    'rejects malformed or non-name input: %j', name => {
-      expect(isSimpleLeanName(name)).toBe(false);
-    }
-  );
+  it.each([
+    undefined,
+    null,
+    12,
+    {},
+    '',
+    ' goal',
+    'goal ',
+    '.goal',
+    'Submission.',
+    'Submission..goal',
+    '1goal',
+    'Submission.1goal',
+    '?goal',
+    'Submission.!goal',
+    'Submission.goal; theorem injected',
+    'Submission.goal\n#eval 0',
+    'Submission.goal/name',
+    'Submission.\u0301goal',
+    'Submission.\u200bgoal',
+  ])('rejects malformed or non-name input: %j', name => {
+    expect(isSimpleLeanName(name)).toBe(false);
+  });
 });
 
 describe('declaration type bindings', () => {
   it('keeps nested let and letI assignments inside the full protected return type', () => {
-    const source = 'theorem target (n : Nat) :\n' +
+    const source =
+      'theorem target (n : Nat) :\n' +
       '  let k := let j := n + 1; j + 1\n' +
       '  letI : Inhabited Nat := ⟨k⟩\n' +
       '  k = n + 2 := by\n  rfl\n';
@@ -38,9 +67,11 @@ describe('declaration type bindings', () => {
     expect(source.slice(region.bodyOffset)).toBe(' by\n  rfl\n');
     expect(region.declarationType).toContain('k = n + 2');
     expect(hashMathFormalSourceDeclaration(source, 'target')).not.toBe(
-      hashMathFormalSourceDeclaration(source.replace('k = n + 2', 'k = n + 3'), 'target'));
+      hashMathFormalSourceDeclaration(source.replace('k = n + 2', 'k = n + 3'), 'target'),
+    );
     expect(hashMathFormalSourceDeclaration(source, 'target')).toBe(
-      hashMathFormalSourceDeclaration(source.replace('by\n  rfl', 'by\n  simp'), 'target'));
+      hashMathFormalSourceDeclaration(source.replace('by\n  rfl', 'by\n  simp'), 'target'),
+    );
   });
 });
 
@@ -63,7 +94,8 @@ end Submission
 open scoped Later
 `;
     expect(leanDeclarationContextCommands(source, 'Submission.target')).toEqual({
-      before: ['open Nat', 'namespace Submission', 'section Active', 'open scoped ENNReal'], after: ['end Active', 'end Submission'],
+      before: ['open Nat', 'namespace Submission', 'section Active', 'open scoped ENNReal'],
+      after: ['end Active', 'end Submission'],
     });
   });
 });
@@ -85,7 +117,7 @@ describe('Lean comment and string masking', () => {
     const source = `def \u03b1 := ${literal} ${block} ${line}\r\naxiom real : True`;
     const masked = maskLeanCommentsAndStrings(source);
     expect(masked).toBe(
-      `def \u03b1 := ${' '.repeat(literal.length)} ${' '.repeat(8)}\n${' '.repeat(18)} ${' '.repeat(line.length)}\r\naxiom real : True`
+      `def \u03b1 := ${' '.repeat(literal.length)} ${' '.repeat(8)}\n${' '.repeat(18)} ${' '.repeat(line.length)}\r\naxiom real : True`,
     );
     expect(masked.length).toBe(source.length);
     expect(masked.indexOf('axiom real')).toBe(source.indexOf('axiom real'));
@@ -95,7 +127,7 @@ describe('Lean comment and string masking', () => {
     'masks an unterminated hidden region through EOF: %s',
     hidden => {
       expect(maskLeanCommentsAndStrings(`by trivial ${hidden}`)).toBe(`by trivial ${' '.repeat(hidden.length)}`);
-    }
+    },
   );
 
   it('counts only proof holes and axioms in visible code', () => {
@@ -112,11 +144,14 @@ describe('Lean comment and string masking', () => {
 });
 
 describe('Lean-Eval submission checks', () => {
-  it.each(['section', 'section Local', 'noncomputable section', 'public section'])('preserves namespaces after %s ends', section => {
-    const source = `namespace Submission\n${section}\ntheorem first : True := by trivial\nend${section === 'section Local' ? ' Local' : ''}\ntheorem second : True := by trivial\nend Submission`;
-    expect(resolveLeanEvalSubmissionName('LeanEval.second', source)).toBe('Submission.second');
-    expect(() => assertLeanEvalSubmissionComplete(['first', 'second'], source)).not.toThrow();
-  });
+  it.each(['section', 'section Local', 'noncomputable section', 'public section'])(
+    'preserves namespaces after %s ends',
+    section => {
+      const source = `namespace Submission\n${section}\ntheorem first : True := by trivial\nend${section === 'section Local' ? ' Local' : ''}\ntheorem second : True := by trivial\nend Submission`;
+      expect(resolveLeanEvalSubmissionName('LeanEval.second', source)).toBe('Submission.second');
+      expect(() => assertLeanEvalSubmissionComplete(['first', 'second'], source)).not.toThrow();
+    },
+  );
   const valid = [
     'namespace Submission -- end Submission',
     'def message : String := "theorem missing : True := by sorry"',
@@ -150,7 +185,9 @@ describe('Lean-Eval submission checks', () => {
   it('rejects declarations outside Submission even when all holes exist', () => {
     const source = `namespace Other\ndef forbidden : Nat := 0\nend Other\n${valid}`;
     expect(() => assertLeanEvalSubmissionOwned(source)).toThrow('outside the allowed Submission namespace: forbidden');
-    expect(() => assertLeanEvalSubmissionComplete(['first'], source)).toThrow('outside the allowed Submission namespace');
+    expect(() => assertLeanEvalSubmissionComplete(['first'], source)).toThrow(
+      'outside the allowed Submission namespace',
+    );
   });
 
   it('requires a visible Submission namespace and configured holes', () => {

@@ -90,20 +90,37 @@ export interface ArchiveKnowledgeApplication {
   id: string;
   consumer: { taskId: string; taskDigest: string };
   declaration: { name: string; file: string };
-  check: { status: string; reason?: string; authority?: string; proofAcceptance?: string;
-    consumerCoverage?: string; commit?: string; selectedDeclarationUsed?: boolean } | null;
+  check: {
+    status: string;
+    reason?: string;
+    authority?: string;
+    proofAcceptance?: string;
+    consumerCoverage?: string;
+    commit?: string;
+    selectedDeclarationUsed?: boolean;
+  } | null;
 }
 
 export interface ArchiveLibraryUsage {
   evidence: 'saved-imports-and-lexical-mentions';
   observedAt?: string;
   installed?: { name: string; file?: string }[];
-  drafts?: { workerId: string; sourceDigest: string; checked: false;
-    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[] }[];
-  canonical?: { commit: string; checked: false;
-    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[] } | null;
-  checked?: { commit: string; checked: true;
-    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[] } | null;
+  drafts?: {
+    workerId: string;
+    sourceDigest: string;
+    checked: false;
+    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[];
+  }[];
+  canonical?: {
+    commit: string;
+    checked: false;
+    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[];
+  } | null;
+  checked?: {
+    commit: string;
+    checked: true;
+    modules: { name: string; file: string; direct: boolean; mentioned: string[] }[];
+  } | null;
 }
 
 /** A build-time index of archived source bytes. References are lexical, not proof dependencies. */
@@ -145,17 +162,52 @@ export interface ArchiveProcess {
     reason?: string;
     turns: number;
     workers: number;
-    tasks: { id: string; theorem?: string; objective: string; status: string; attempts: number;
-      dependencies: string[]; proofCommit?: string; checkStatus?: string; receiptIds: string[] }[];
+    tasks: {
+      id: string;
+      theorem?: string;
+      objective: string;
+      status: string;
+      attempts: number;
+      dependencies: string[];
+      proofCommit?: string;
+      checkStatus?: string;
+      receiptIds: string[];
+    }[];
     review?: { status: string; summary?: string };
     events: { at: string; kind: string; taskId?: string; status?: string; message?: string }[];
-    checks?: { id: string; at: string; scope: 'task' | 'original'; taskId?: string; commit?: string;
-      status: string; receiptIds: string[]; diagnostics?: string; sourceDigest?: string }[];
-    deliveries?: { id: string; at: string; kind: string; status: string; taskId?: string; workerId?: string;
-      role?: string; commit?: string; summary: string }[];
+    checks?: {
+      id: string;
+      at: string;
+      scope: 'task' | 'original';
+      taskId?: string;
+      commit?: string;
+      status: string;
+      receiptIds: string[];
+      diagnostics?: string;
+      sourceDigest?: string;
+    }[];
+    deliveries?: {
+      id: string;
+      at: string;
+      kind: string;
+      status: string;
+      taskId?: string;
+      workerId?: string;
+      role?: string;
+      commit?: string;
+      summary: string;
+    }[];
     sourceUses?: ArchiveSourceUse[];
-    lemmaRequests?: { deliveryId: string; deliveryStatus: string; id: string; objective: string;
-      theorem?: string; type?: string; proofPath?: string; dependencies: string[] }[];
+    lemmaRequests?: {
+      deliveryId: string;
+      deliveryStatus: string;
+      id: string;
+      objective: string;
+      theorem?: string;
+      type?: string;
+      proofPath?: string;
+      dependencies: string[];
+    }[];
     knowledgeApplications?: ArchiveKnowledgeApplication[];
     libraryUsage?: ArchiveLibraryUsage;
   }[];

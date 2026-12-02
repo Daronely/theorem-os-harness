@@ -19,14 +19,25 @@ export function runPlanCommand(args: string[]): void {
   const usage = 'theorem-os plan-validate [--file FILE] [--workspace DIR]';
   let field = 'arguments';
   try {
-    const { values } = parseArgs({ args, options: {
-      file: { type: 'string' }, workspace: { type: 'string' }, worktree: { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
-    } });
+    const { values } = parseArgs({
+      args,
+      options: {
+        file: { type: 'string' },
+        workspace: { type: 'string' },
+        worktree: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+    });
     if (values.help) {
-      console.log(JSON.stringify({ usage, description: 'Read a complete plan or revision from --file or stdin. ' +
-        'Use the Lead workspace with COOPERATION.json, or a prepared workspace with active-problem.json. ' +
-        'Report validation issues.' }));
+      console.log(
+        JSON.stringify({
+          usage,
+          description:
+            'Read a complete plan or revision from --file or stdin. ' +
+            'Use the Lead workspace with COOPERATION.json, or a prepared workspace with active-problem.json. ' +
+            'Report validation issues.',
+        }),
+      );
       return;
     }
     if (values.worktree && values.workspace) throw new Error('Choose --workspace or --worktree.');
@@ -40,8 +51,13 @@ export function runPlanCommand(args: string[]): void {
     console.log(JSON.stringify(result));
     if (!result.ok) process.exitCode = 1;
   } catch (error) {
-    console.log(JSON.stringify({ ok: false, error: 'math_plan_cli_input_invalid',
-      issues: [{ path: field, message: error instanceof Error ? error.message : usage }] }));
+    console.log(
+      JSON.stringify({
+        ok: false,
+        error: 'math_plan_cli_input_invalid',
+        issues: [{ path: field, message: error instanceof Error ? error.message : usage }],
+      }),
+    );
     process.exitCode = 1;
   }
 }

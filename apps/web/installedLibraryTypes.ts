@@ -51,9 +51,12 @@ export type InstalledLibraryDefinition = InstalledLibraryDeclarationContext & {
   source: string;
   body: string;
 };
-export type InstalledLibraryDetail = { library: InstalledLibraryInfo; module: InstalledLibraryModule;
+export type InstalledLibraryDetail = {
+  library: InstalledLibraryInfo;
+  module: InstalledLibraryModule;
   definitions: Record<string, InstalledLibraryDefinition>;
-  contexts: Record<string, InstalledLibraryDeclarationContext> };
+  contexts: Record<string, InstalledLibraryDeclarationContext>;
+};
 export type InstalledLibrarySource = {
   library: InstalledLibraryInfo;
   file: string;

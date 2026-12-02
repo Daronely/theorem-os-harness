@@ -1,9 +1,171 @@
-.research-start-guide{margin:24px auto 0;text-align:left;max-width:640px;padding:20px 0;border-top:1px solid var(--gray-200)}
-body[data-chat-empty=true] #research-conversation-panel:has([data-start-guide]){justify-content:flex-start}.research-returning-guide{text-align:left;margin:18px auto 0;max-width:640px;font-size:13px}.research-returning-guide summary{cursor:pointer}.research-returning-guide .research-start-guide{margin-top:10px}
-.research-intents{display:flex;flex-wrap:wrap;gap:8px}.research-intents button{border:1px solid var(--gray-200);background:transparent;color:var(--gray-800);padding:9px 12px;border-radius:var(--radius-sm);font:inherit;cursor:pointer}.research-intents button[aria-pressed=true]{background:var(--gray-900);color:var(--bg,#fff)}
-.research-start-guide p{line-height:1.75;margin:14px 0}.research-start-guide .research-start-delivery,.research-setup-state{color:var(--gray-600);font-size:13px}.research-start-guide>.button{display:inline-flex;align-items:center;gap:8px}.research-start-guide svg{width:16px;height:16px}
-.research-recovery-choices{margin:20px 0;display:grid;gap:12px;text-align:left}.research-recovery-choices h4{margin:0;font-size:15px;font-weight:600}.research-recovery-choice{padding:10px 0;border-top:1px solid var(--gray-150)}.research-recovery-choice p{margin:8px 0 0;font-size:13px;line-height:1.75;color:var(--gray-600)}
-.research-run-comparison{padding:16px 0}.research-run-comparison h3{font-size:17px;margin:0 0 14px}.research-run-comparison p,.research-run-comparison li{line-height:1.7}.research-run-comparison details{margin:16px 0}.research-comparison-scroll{overflow:auto;max-width:100%}.research-run-comparison table{border-collapse:collapse;table-layout:fixed;width:100%;min-width:480px;font-size:13px;line-height:1.7}.research-run-comparison th,.research-run-comparison td{vertical-align:top;text-align:left;padding:10px 12px;white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid var(--gray-150)}.research-run-comparison th:first-child{width:100px}.research-run-comparison thead th{background:var(--gray-50)}
-.research-continuation-preview{margin:12px 0 18px;padding:16px;background:var(--gray-50);border-radius:var(--radius-md);font-size:13px;line-height:1.7}.research-continuation-preview h3{font-size:15px;margin:0 0 8px}.research-continuation-preview dl{display:grid;grid-template-columns:90px minmax(0,1fr);gap:8px 12px}.research-continuation-preview dt{font-weight:500}.research-continuation-preview dd{margin:0;overflow-wrap:anywhere}.research-continuation-preview code{display:block;font-size:11px;overflow-wrap:anywhere}
-@media(max-width:640px){.research-start-guide{margin-top:18px}.research-intents{display:grid}.research-continuation-preview dl{grid-template-columns:1fr;gap:3px}.research-continuation-preview dd{margin-bottom:8px}}
-.classic-preparation-source { max-height: 19rem; overflow: auto; white-space: pre; font-size: .78rem; line-height: 1.6; }
+.research-start-guide {
+  margin: 24px auto 0;
+  text-align: left;
+  max-width: 640px;
+  padding: 20px 0;
+  border-top: 1px solid var(--gray-200);
+}
+body[data-chat-empty='true'] #research-conversation-panel:has([data-start-guide]) {
+  justify-content: flex-start;
+}
+.research-returning-guide {
+  text-align: left;
+  margin: 18px auto 0;
+  max-width: 640px;
+  font-size: 13px;
+}
+.research-returning-guide summary {
+  cursor: pointer;
+}
+.research-returning-guide .research-start-guide {
+  margin-top: 10px;
+}
+.research-intents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.research-intents button {
+  border: 1px solid var(--gray-200);
+  background: transparent;
+  color: var(--gray-800);
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  cursor: pointer;
+}
+.research-intents button[aria-pressed='true'] {
+  background: var(--gray-900);
+  color: var(--bg, #fff);
+}
+.research-start-guide p {
+  line-height: 1.75;
+  margin: 14px 0;
+}
+.research-start-guide .research-start-delivery,
+.research-setup-state {
+  color: var(--gray-600);
+  font-size: 13px;
+}
+.research-start-guide > .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.research-start-guide svg {
+  width: 16px;
+  height: 16px;
+}
+.research-recovery-choices {
+  margin: 20px 0;
+  display: grid;
+  gap: 12px;
+  text-align: left;
+}
+.research-recovery-choices h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.research-recovery-choice {
+  padding: 10px 0;
+  border-top: 1px solid var(--gray-150);
+}
+.research-recovery-choice p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--gray-600);
+}
+.research-run-comparison {
+  padding: 16px 0;
+}
+.research-run-comparison h3 {
+  font-size: 17px;
+  margin: 0 0 14px;
+}
+.research-run-comparison p,
+.research-run-comparison li {
+  line-height: 1.7;
+}
+.research-run-comparison details {
+  margin: 16px 0;
+}
+.research-comparison-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+.research-run-comparison table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  min-width: 480px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.research-run-comparison th,
+.research-run-comparison td {
+  vertical-align: top;
+  text-align: left;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--gray-150);
+}
+.research-run-comparison th:first-child {
+  width: 100px;
+}
+.research-run-comparison thead th {
+  background: var(--gray-50);
+}
+.research-continuation-preview {
+  margin: 12px 0 18px;
+  padding: 16px;
+  background: var(--gray-50);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  line-height: 1.7;
+}
+.research-continuation-preview h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+.research-continuation-preview dl {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 8px 12px;
+}
+.research-continuation-preview dt {
+  font-weight: 500;
+}
+.research-continuation-preview dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.research-continuation-preview code {
+  display: block;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .research-start-guide {
+    margin-top: 18px;
+  }
+  .research-intents {
+    display: grid;
+  }
+  .research-continuation-preview dl {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+  .research-continuation-preview dd {
+    margin-bottom: 8px;
+  }
+}
+.classic-preparation-source {
+  max-height: 19rem;
+  overflow: auto;
+  white-space: pre;
+  font-size: 0.78rem;
+  line-height: 1.6;
+}

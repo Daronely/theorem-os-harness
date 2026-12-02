@@ -12,7 +12,10 @@ export function budgetAttemptState(run: WebRun, project: ResearchProjectDetail) 
     return { kind: 'different-statement' as const };
   if (version.environmentDigest && !run.observation && ['queued', 'running'].includes(run.status))
     return { kind: 'checking-environment' as const };
-  if (version.environmentDigest && run.observation?.inspection.configuration.environmentDigest !== version.environmentDigest)
+  if (
+    version.environmentDigest &&
+    run.observation?.inspection.configuration.environmentDigest !== version.environmentDigest
+  )
     return { kind: 'different-statement' as const };
   if (!project.permissions.edit) return { kind: 'read-only' as const };
   return { kind: 'ready' as const, versionId: version.id };

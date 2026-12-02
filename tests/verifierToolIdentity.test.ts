@@ -13,13 +13,16 @@ describe('formal verification tool identity', () => {
   };
   function fakeElan(name: string) {
     const home = path.join(root, name);
-    executable(path.join(home, 'bin', 'elan'), '#!/bin/sh\n' +
-      'if [ "$1" != "which" ] || [ "$2" != "lean" ]; then exit 99; fi\n' +
-      'printf "which lean\\n" >> "$ELAN_HOME/probes"\n' +
-      'IFS= read -r selected < "$ELAN_HOME/selected-toolchain" || exit 98\n' +
-      'printf "%s/toolchains/%s/bin/lean\\n" "$ELAN_HOME" "$selected"\n');
-    for (const version of ['first', 'second']) for (const command of ['lean', 'lake'])
-      executable(path.join(home, 'toolchains', version, 'bin', command));
+    executable(
+      path.join(home, 'bin', 'elan'),
+      '#!/bin/sh\n' +
+        'if [ "$1" != "which" ] || [ "$2" != "lean" ]; then exit 99; fi\n' +
+        'printf "which lean\\n" >> "$ELAN_HOME/probes"\n' +
+        'IFS= read -r selected < "$ELAN_HOME/selected-toolchain" || exit 98\n' +
+        'printf "%s/toolchains/%s/bin/lean\\n" "$ELAN_HOME" "$selected"\n',
+    );
+    for (const version of ['first', 'second'])
+      for (const command of ['lean', 'lake']) executable(path.join(home, 'toolchains', version, 'bin', command));
     fs.writeFileSync(path.join(home, 'selected-toolchain'), 'first\n');
     return home;
   }
@@ -31,8 +34,11 @@ describe('formal verification tool identity', () => {
     project = path.join(root, 'project');
     fs.mkdirSync(project);
     for (const command of ['lean', 'lake']) executable(path.join(tools, command));
-    env = { PATH: tools, ELAN_HOME: path.join(root, 'no-elan-home'),
-      DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS: path.join(root, 'no-trusted-elan-home') };
+    env = {
+      PATH: tools,
+      ELAN_HOME: path.join(root, 'no-elan-home'),
+      DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS: path.join(root, 'no-trusted-elan-home'),
+    };
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -42,19 +48,26 @@ describe('formal verification tool identity', () => {
     expect(identity()).toBe(first);
   });
 
-  it.each(['lean', 'lake'] as const)('invalidates an in-place %s rewrite with the same size and restored mtime', command => {
-    const first = identity(), file = path.join(tools, command), before = fs.statSync(file);
-    fs.writeFileSync(file, '#!/bin/sh\nexit 72\n');
-    fs.utimesSync(file, before.atimeMs / 1000, before.mtimeMs / 1000);
-    expect(fs.statSync(file).size).toBe(before.size);
-    const changed = identity();
-    expect(changed).toBeDefined();
-    expect(changed).not.toBe(first);
-    expect(identity()).toBe(changed);
-  });
+  it.each(['lean', 'lake'] as const)(
+    'invalidates an in-place %s rewrite with the same size and restored mtime',
+    command => {
+      const first = identity(),
+        file = path.join(tools, command),
+        before = fs.statSync(file);
+      fs.writeFileSync(file, '#!/bin/sh\nexit 72\n');
+      fs.utimesSync(file, before.atimeMs / 1000, before.mtimeMs / 1000);
+      expect(fs.statSync(file).size).toBe(before.size);
+      const changed = identity();
+      expect(changed).toBeDefined();
+      expect(changed).not.toBe(first);
+      expect(identity()).toBe(changed);
+    },
+  );
 
   it.each(['lean', 'lake'] as const)('invalidates an atomic %s replacement at the unchanged path', command => {
-    const first = identity(), file = path.join(tools, command), before = fs.statSync(file);
+    const first = identity(),
+      file = path.join(tools, command),
+      before = fs.statSync(file);
     const replacement = executable(file + '.replacement', '#!/bin/sh\nexit 72\n');
     fs.utimesSync(replacement, before.atimeMs / 1000, before.mtimeMs / 1000);
     fs.renameSync(replacement, file);
@@ -82,7 +95,8 @@ describe('formal verification tool identity', () => {
   });
 
   it('tracks a PATH symlink retargeting to a different real executable', () => {
-    const first = identity(), file = path.join(tools, 'lean');
+    const first = identity(),
+      file = path.join(tools, 'lean');
     const replacement = executable(path.join(root, 'another-toolchain', 'lean'));
     fs.rmSync(file);
     fs.symlinkSync(replacement, file);
@@ -92,7 +106,8 @@ describe('formal verification tool identity', () => {
   });
 
   it('tracks the toolchain selected by fake elan while PATH and ELAN_HOME remain unchanged', () => {
-    const home = fakeElan('elan-home'), environment = { ...env, ELAN_HOME: home };
+    const home = fakeElan('elan-home'),
+      environment = { ...env, ELAN_HOME: home };
     const first = identity(environment);
     expect(first).toBeDefined();
     expect(identity(environment)).toBe(first);
@@ -107,7 +122,8 @@ describe('formal verification tool identity', () => {
   });
 
   it('tracks ELAN_HOME selection even when the PATH wrappers have identical bytes', () => {
-    const firstHome = fakeElan('first-elan-home'), secondHome = fakeElan('second-elan-home');
+    const firstHome = fakeElan('first-elan-home'),
+      secondHome = fakeElan('second-elan-home');
     const first = identity({ ...env, ELAN_HOME: firstHome });
     const second = identity({ ...env, ELAN_HOME: secondHome });
     expect(first).toBeDefined();
@@ -116,7 +132,8 @@ describe('formal verification tool identity', () => {
   });
 
   it('disables reuse when fake elan cannot identify a complete selected toolchain', () => {
-    const home = fakeElan('elan-home'), environment = { ...env, ELAN_HOME: home };
+    const home = fakeElan('elan-home'),
+      environment = { ...env, ELAN_HOME: home };
     expect(identity(environment)).toBeDefined();
     fs.rmSync(path.join(home, 'toolchains', 'first', 'bin', 'lake'));
     expect(identity(environment)).toBeUndefined();

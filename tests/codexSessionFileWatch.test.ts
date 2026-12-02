@@ -54,8 +54,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
 describe('native output watch lifecycle', () => {
   let root: string, file: string, options: MathAgentOptions, session: MathAgentSession | undefined;
-  const calls = () => fs.existsSync(path.join(root, 'calls.jsonl'))
-    ? fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+  const calls = () =>
+    fs.existsSync(path.join(root, 'calls.jsonl'))
+      ? fs
+          .readFileSync(path.join(root, 'calls.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line))
+      : [];
   const methods = (method: string) => calls().filter(call => call.method === method);
   const notify = (command: unknown) => session!.notify!(JSON.stringify(command), { waitForRequest: false });
   const validate = vi.fn((value: unknown) => {
@@ -68,21 +74,40 @@ describe('native output watch lifecycle', () => {
     file = path.join(root, '.lake', 'OUTPUT.json');
     const executable = path.join(root, 'fake-codex');
     fs.writeFileSync(executable, '#!' + process.execPath + '\n' + nativeFileWatchFixture + peer, { mode: 0o700 });
-    options = { executable, profile: root, workspace: root, model: 'fixture-model', effort: 'high',
-      instructions: 'Offline file watch fixture.', onUsage: () => {}, completedOutput: { file, validate },
-      environment: { PATH: process.env.PATH, FIXTURE_OUTPUT: file, FIXTURE_ROOT: root, FIXTURE_NOOP_WATCH: '1' } };
+    options = {
+      executable,
+      profile: root,
+      workspace: root,
+      model: 'fixture-model',
+      effort: 'high',
+      instructions: 'Offline file watch fixture.',
+      onUsage: () => {},
+      completedOutput: { file, validate },
+      environment: { PATH: process.env.PATH, FIXTURE_OUTPUT: file, FIXTURE_ROOT: root, FIXTURE_NOOP_WATCH: '1' },
+    };
     validate.mockClear();
-    host.sandbox.mockReset().mockResolvedValue({ command: process.execPath, args: [executable],
-      profile: root, workspace: '/workspace', providerId: 'web_provider', providerBaseUrl: 'http://127.0.0.1:9/v1',
-      receipt: { fixture: 'namespace-mapping-only' }, env: options.environment, close: async () => {} });
+    host.sandbox.mockReset().mockResolvedValue({
+      command: process.execPath,
+      args: [executable],
+      profile: root,
+      workspace: '/workspace',
+      providerId: 'web_provider',
+      providerBaseUrl: 'http://127.0.0.1:9/v1',
+      receipt: { fixture: 'namespace-mapping-only' },
+      env: options.environment,
+      close: async () => {},
+    });
   });
   afterEach(async () => {
-    await session?.close(); session = undefined;
+    await session?.close();
+    session = undefined;
     fs.rmSync(root, { recursive: true, force: true });
   });
   const run = async (message = 'work', id = 'watch-turn') => {
     session ??= await createCodexMathSession(options);
-    const started = vi.fn(), running = session.run(message, id, root, started); void running.catch(() => {});
+    const started = vi.fn(),
+      running = session.run(message, id, root, started);
+    void running.catch(() => {});
     await expect.poll(() => started.mock.calls.length).toBe(1);
     return { running };
   };
@@ -91,12 +116,17 @@ describe('native output watch lifecycle', () => {
     options.environment!.FIXTURE_NOOP_WATCH = '0';
     const { running } = await run();
     expect(fs.statSync(path.dirname(file)).isDirectory()).toBe(true);
-    fs.writeFileSync(file + '.tmp', '{"approved":true}'); fs.renameSync(file + '.tmp', file);
+    fs.writeFileSync(file + '.tmp', '{"approved":true}');
+    fs.renameSync(file + '.tmp', file);
     expect(await running).toBe('submitted');
     const trace = calls();
-    expect(trace.findIndex(call => call.method === 'fs/watch')).toBeLessThan(trace.findIndex(call => call.method === 'turn/start'));
+    expect(trace.findIndex(call => call.method === 'fs/watch')).toBeLessThan(
+      trace.findIndex(call => call.method === 'turn/start'),
+    );
     expect(methods('fs/watch')[0].params.path).toBe(path.dirname(file));
-    expect(methods('fs/unwatch').map(call => call.params.watchId)).toEqual(methods('fs/watch').map(call => call.params.watchId));
+    expect(methods('fs/unwatch').map(call => call.params.watchId)).toEqual(
+      methods('fs/watch').map(call => call.params.watchId),
+    );
     expect(validate).toHaveBeenCalledTimes(1);
   });
 
@@ -106,10 +136,13 @@ describe('native output watch lifecycle', () => {
     fs.writeFileSync(file, '{"approved":true}');
     await notify({ action: 'change', watchId: 'another-watch' });
     await notify({ action: 'change', paths: [file + '.tmp'] });
-    expect(validate).not.toHaveBeenCalled(); expect(methods('turn/interrupt')).toEqual([]);
+    expect(validate).not.toHaveBeenCalled();
+    expect(methods('turn/interrupt')).toEqual([]);
     await notify({ action: 'change', duplicate: true }).catch(() => {});
-    expect(await running).toBe('submitted'); expect(validate).toHaveBeenCalledTimes(1);
-    fs.rmSync(file); validate.mockClear();
+    expect(await running).toBe('submitted');
+    expect(validate).toHaveBeenCalledTimes(1);
+    fs.rmSync(file);
+    validate.mockClear();
     const next = await run('work', 'next-watch-turn');
     expect(methods('fs/watch')[1].params.watchId).not.toBe(first);
     fs.writeFileSync(file, '{"approved":true}');
@@ -122,31 +155,39 @@ describe('native output watch lifecycle', () => {
 
   it('checks early events after binding the acknowledged turn', async () => {
     const { running } = await run('early-output');
-    expect(await running).toBe('submitted'); expect(validate).toHaveBeenCalledTimes(1);
+    expect(await running).toBe('submitted');
+    expect(validate).toHaveBeenCalledTimes(1);
   });
 
   it('discovers a valid terminal output even when native watch registration succeeds without events', async () => {
     const { running } = await run();
     await notify({ action: 'complete' }).catch(() => {});
     expect(await running).toBe('completed');
-    expect(validate).toHaveBeenCalledTimes(1); expect(methods('turn/interrupt')).toEqual([]);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(methods('turn/interrupt')).toEqual([]);
     expect(methods('fs/unwatch')).toHaveLength(1);
   });
 
   it('checks final checkpoint writes before classifying an interrupted turn', async () => {
-    options.turnTimeoutMs = 40; options.environment!.FIXTURE_TERMINAL_OUTPUT = 'valid';
+    options.turnTimeoutMs = 40;
+    options.environment!.FIXTURE_TERMINAL_OUTPUT = 'valid';
     const { running } = await run();
-    expect(await running).toBe('submitted'); expect(validate).toHaveBeenCalledTimes(1);
+    expect(await running).toBe('submitted');
+    expect(validate).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['changed', 'missing'])('does not submit when accepted output is %s before the writer stops', async mutation => {
-    options.environment!.FIXTURE_TERMINAL_OUTPUT = mutation;
-    const { running } = await run();
-    fs.writeFileSync(file, '{"approved":true}');
-    await notify({ action: 'change' }).catch(() => {});
-    expect(await running).toBe('interrupted'); expect(validate).toHaveBeenCalledTimes(1);
-    expect(methods('fs/unwatch')).toHaveLength(1);
-  });
+  it.each(['changed', 'missing'])(
+    'does not submit when accepted output is %s before the writer stops',
+    async mutation => {
+      options.environment!.FIXTURE_TERMINAL_OUTPUT = mutation;
+      const { running } = await run();
+      fs.writeFileSync(file, '{"approved":true}');
+      await notify({ action: 'change' }).catch(() => {});
+      expect(await running).toBe('interrupted');
+      expect(validate).toHaveBeenCalledTimes(1);
+      expect(methods('fs/unwatch')).toHaveLength(1);
+    },
+  );
 
   it('maps watched paths and events into the formalization namespace while reading the host file', async () => {
     options.readIsolation = { environment: 'standard' };
@@ -156,12 +197,15 @@ describe('native output watch lifecycle', () => {
     await notify({ action: 'change', paths: [file] });
     expect(validate).not.toHaveBeenCalled();
     await notify({ action: 'change', paths: ['/workspace/.lake/OUTPUT.json'] }).catch(() => {});
-    expect(await running).toBe('submitted'); expect(validate).toHaveBeenCalledTimes(1);
+    expect(await running).toBe('submitted');
+    expect(validate).toHaveBeenCalledTimes(1);
   });
 
   it('closes the watched connection if turn/start fails before binding a writer', async () => {
     session = await createCodexMathSession(options);
-    await expect(session.run('start-error', 'broken-start', root, () => {})).rejects.toThrow('math_codex_rpc_failed:-32603:turn/start');
+    await expect(session.run('start-error', 'broken-start', root, () => {})).rejects.toThrow(
+      'math_codex_rpc_failed:-32603:turn/start',
+    );
     expect(methods('fs/watch')).toHaveLength(1);
     const pid = Number(fs.readFileSync(path.join(root, 'pid'), 'utf8'));
     expect(() => process.kill(pid, 0)).toThrow();
@@ -174,6 +218,8 @@ describe('native output watch lifecycle', () => {
     expect(await running).toBe('submitted');
     const pid = Number(fs.readFileSync(path.join(root, 'pid'), 'utf8'));
     expect(() => process.kill(pid, 0)).toThrow();
-    await expect(session!.run('work', 'after-failed-unwatch', root, () => {})).rejects.toThrow('math_codex_transport_closed');
+    await expect(session!.run('work', 'after-failed-unwatch', root, () => {})).rejects.toThrow(
+      'math_codex_transport_closed',
+    );
   });
 });

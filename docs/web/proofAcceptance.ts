@@ -1,14 +1,18 @@
 import type { ArchiveIndexRecord } from './types';
 import type { Locale } from './site';
 
-const html = (value: string) => value.replace(/[&<>"']/gu, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]!));
+const html = (value: string) =>
+  value.replace(
+    /[&<>"']/gu,
+    character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!,
+  );
 
 /** Describe the original-target acceptance before its technical receipts. */
 export function renderAcceptedTargets(record: ArchiveIndexRecord, locale: Locale): string {
   const campaign = record.campaign;
   if (!campaign) return '';
-  const text = (zh: string, en: string) => locale === 'en' ? en : zh;
-  const summary = locale === 'en' ? record.en?.summary ?? record.summary : record.summary;
+  const text = (zh: string, en: string) => (locale === 'en' ? en : zh);
+  const summary = locale === 'en' ? (record.en?.summary ?? record.summary) : record.summary;
   return `<section class="acceptance-mathematics" data-acceptance-mathematics data-accepted-proof="${campaign.proofSha256}">
     <h4>${text('原题与验收结论', 'Original problem and accepted conclusions')}</h4><p class="workflow-prose">${html(summary)}</p>
     <div class="process-detail-actions"><button type="button" class="button" data-action="view-statement">${text('查看完整原题', 'View the complete problem')}</button><button type="button" class="button" data-tab="reading">${text('阅读已验收证明', 'Read the accepted proof')}</button></div>

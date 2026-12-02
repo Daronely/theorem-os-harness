@@ -40,16 +40,16 @@ export const leanRepositoryIdentity = (value: string): string | undefined => {
 };
 
 export async function readLeanProjectPackageInventory(
-  projectRoot: string
+  projectRoot: string,
 ): Promise<readonly LeanProjectPackageDependency[]> {
   return fs.promises
     .readFile(path.join(projectRoot, 'lake-manifest.json'), 'utf8')
-    .then((value) => {
+    .then(value => {
       if (Buffer.byteLength(value, 'utf8') > MAX_RESPONSE_BYTES) return Object.freeze([]);
       const manifest = objectValue(JSON.parse(value) as unknown);
       const packages = Array.isArray(manifest?.packages) ? manifest.packages.map(objectValue).filter(Boolean) : [];
       return Object.freeze(
-        packages.flatMap((candidate) => {
+        packages.flatMap(candidate => {
           const name = stringValue(candidate?.name);
           const revision = stringValue(candidate?.rev);
           if (!name || !revision) return [];
@@ -62,7 +62,7 @@ export async function readLeanProjectPackageInventory(
               ...(stringValue(candidate?.subDir) ? { subdirectory: stringValue(candidate?.subDir) } : {}),
             }),
           ];
-        })
+        }),
       );
     })
     .catch(() => Object.freeze([]));

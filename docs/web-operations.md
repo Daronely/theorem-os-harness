@@ -175,9 +175,9 @@ bun scripts/web-operations.ts capacity --research-concurrency 1
 发布演练可分别运行真实 Docker 与 Lean 检查，以及原生团队的浏览器回归。两项测试均使用离线夹具。
 
 ```bash
-bun scripts/test-web-runtime.ts --case mathlib-valid
+bun scripts/e2e/test-web-runtime.ts --case mathlib-valid
 bun run build:web
-bun scripts/test-web-native-team.ts
+bun scripts/e2e/test-web-native-team.ts
 ```
 
 默认模型的首次流程另用隔离、匿名的本地工作台验收；先构建同一源码的 web / worker 镜像并启动独立数据目录，然后显式允许真实调用：
@@ -196,7 +196,7 @@ bun scripts/smoke-web-first-use.ts --allow-model \
 默认五槽混合队列可用独立演练验证。它运行真实 Docker / Lean，用本地假模型暂时占用研究、形式化和讲解槽，同时运行两个预检查并验证排队；自动清理测试容器、卷与账号数据。选择一个尚无结果的新目录：
 
 ```bash
-bun scripts/test-web-capacity.ts --image theorem-os-worker:local \
+bun scripts/e2e/test-web-capacity.ts --image theorem-os-worker:local \
   --output /private/theoremos-capacity-fixture-20261107
 ```
 

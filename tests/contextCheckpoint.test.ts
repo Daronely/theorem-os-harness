@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from '../src/solver/archive';
 
-import { acceptContextCheckpoint, readCheckpointNotesDigest, savedContextCheckpoint } from '../src/solver/contextCheckpoint';
+import {
+  acceptContextCheckpoint,
+  readCheckpointNotesDigest,
+  savedContextCheckpoint,
+} from '../src/solver/contextCheckpoint';
 import { MAX_RESEARCH_NOTES_BYTES } from '../src/solver/deliveries';
 import { git } from '../src/solver/problem';
 import { assignmentDeliveryFile, taskVersion, type CooperativeAction, type CooperativeTask } from '../src/solver/tasks';
@@ -22,11 +26,20 @@ beforeEach(() => {
   directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'context-checkpoint-')));
   notes = path.join(directory, 'RESEARCH.md');
   fs.writeFileSync(notes, text);
-  research = { threadId: 'current-thread', contextCheckpoint: {
-    threadId: 'current-thread', requestedAt: 1, requestId: event.requestId, notesDigest: digest,
-  } };
+  research = {
+    threadId: 'current-thread',
+    contextCheckpoint: {
+      threadId: 'current-thread',
+      requestedAt: 1,
+      requestId: event.requestId,
+      notesDigest: digest,
+    },
+  };
 });
-afterEach(() => { vi.restoreAllMocks(); fs.rmSync(directory, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(directory, { recursive: true, force: true });
+});
 
 describe('explicit context checkpoint publication', () => {
   it('waits for publication even after notes change, then accepts unchanged accurate notes for the current request', () => {
@@ -42,13 +55,19 @@ describe('explicit context checkpoint publication', () => {
     expect(savedContextCheckpoint(research, directory)).toBeUndefined();
   });
 
-  it.each([null, [], {}, { ...event, kind: 'research' }, { ...event, requestId: 'old-request' },
-    { ...event, notesDigest: 'not-a-digest' }, { ...event, notesDigest: '0'.repeat(64) }])(
-    'rejects an invalid or stale publication without acknowledging it: %j', value => {
-      const previous = structuredClone(research);
-      expect(() => acceptContextCheckpoint(research, directory, value)).toThrow('math_delivery_invalid');
-      expect(research).toEqual(previous);
-    });
+  it.each([
+    null,
+    [],
+    {},
+    { ...event, kind: 'research' },
+    { ...event, requestId: 'old-request' },
+    { ...event, notesDigest: 'not-a-digest' },
+    { ...event, notesDigest: '0'.repeat(64) },
+  ])('rejects an invalid or stale publication without acknowledging it: %j', value => {
+    const previous = structuredClone(research);
+    expect(() => acceptContextCheckpoint(research, directory, value)).toThrow('math_delivery_invalid');
+    expect(research).toEqual(previous);
+  });
 
   it.each(['missing-request', 'legacy-request', 'previous-thread'] as const)('does not acknowledge %s', state => {
     if (state === 'missing-request') research.contextCheckpoint = undefined;
@@ -79,8 +98,12 @@ describe('explicit context checkpoint publication', () => {
     const example = localExample('context-checkpoint-state-');
     try {
       acceptContextCheckpoint(research, directory, event);
-      const state = solverState(example.problem, example.workspace, { runId: 'checkpoint-state', phase: 'running',
-        ...research, workers: [{ id: 'peer', role: 'prover', worktree: directory, phase: 'running', turns: 1, ...research }] });
+      const state = solverState(example.problem, example.workspace, {
+        runId: 'checkpoint-state',
+        phase: 'running',
+        ...research,
+        workers: [{ id: 'peer', role: 'prover', worktree: directory, phase: 'running', turns: 1, ...research }],
+      });
       const file = path.join(directory, 'state.json');
       writeSolverRunState(file, state);
       const restored = readSolverRunState(file);
@@ -89,6 +112,8 @@ describe('explicit context checkpoint publication', () => {
       state.contextCheckpoint = { threadId: 'legacy-thread', requestedAt: 1, notesDigest: digest };
       writeSolverRunState(file, state);
       expect(readSolverRunState(file).contextCheckpoint).toEqual(state.contextCheckpoint);
-    } finally { fs.rmSync(example.directory, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(example.directory, { recursive: true, force: true });
+    }
   });
 });

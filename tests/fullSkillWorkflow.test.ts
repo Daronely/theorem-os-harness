@@ -11,41 +11,108 @@ import { assignmentDeliveryFile, parseCooperationPlan, taskVersion } from '../sr
 import { leadWorker, localExample, peerWorker, solverState } from './helpers/solver';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 
 function fixture(parallel = true) {
-  const base = localExample('full-skill-workflow-'); roots.push(base.directory);
-  const workers = [leadWorker(base.problem, base.workspace), ...(parallel ? [peerWorker(base, 'engineer', { role: 'engineer' })] : [])];
+  const base = localExample('full-skill-workflow-');
+  roots.push(base.directory);
+  const workers = [
+    leadWorker(base.problem, base.workspace),
+    ...(parallel ? [peerWorker(base, 'engineer', { role: 'engineer' })] : []),
+  ];
   const identity = researchSkillIdentity(readMathAgentSkill(path.resolve('skills/theoremos-research/SKILL.md')));
   const skill = prepareResearchSkill(path.resolve('.'), base.workspace, identity, base.problem);
-  const plan = parseCooperationPlan(base.problem, { tasks: [
-    ...base.problem.targets.map((target, index) => ({ id: 'goal' + index, kind: 'goal', objective: 'Prove the frozen target.', ...target })),
-    { id: 'helper', kind: 'lemma', objective: 'Establish the helper for its exact consumer.', type: '∀ n : Nat, n = n',
-      proofPath: 'Submission.lean', theoremName: 'Tutorial.helper', dependsOn: [] },
-  ] });
-  const state = solverState(base.problem, base.workspace, { runId: 'full-skill', phase: 'prepared', researchMode: 'skill',
-    researchSkillWorkflow: 'full', researchSkill: identity, workerCount: workers.length,
+  const plan = parseCooperationPlan(base.problem, {
+    tasks: [
+      ...base.problem.targets.map((target, index) => ({
+        id: 'goal' + index,
+        kind: 'goal',
+        objective: 'Prove the frozen target.',
+        ...target,
+      })),
+      {
+        id: 'helper',
+        kind: 'lemma',
+        objective: 'Establish the helper for its exact consumer.',
+        type: '∀ n : Nat, n = n',
+        proofPath: 'Submission.lean',
+        theoremName: 'Tutorial.helper',
+        dependsOn: [],
+      },
+    ],
+  });
+  const state = solverState(base.problem, base.workspace, {
+    runId: 'full-skill',
+    phase: 'prepared',
+    researchMode: 'skill',
+    researchSkillWorkflow: 'full',
+    researchSkill: identity,
+    workerCount: workers.length,
     coordination: parallel ? 'cooperative' : 'independent',
-    ...(parallel ? { workers: workers.map(worker => ({ ...worker, phase: 'prepared', turns: 0 })),
-      cooperation: { tasks: plan.tasks.map(task => ({ task, status: 'pending', attempts: 0 })),
-        groups: plan.groups.map(group => ({ group, turns: 0 })) } } : {}) });
-  const access = { root: path.resolve('.'), worktree: base.workspace, environment: {},
-    taskText: 'Prove the frozen original targets.', retrievalRoot: base.workspace, researchSkill: skill };
+    ...(parallel
+      ? {
+          workers: workers.map(worker => ({ ...worker, phase: 'prepared', turns: 0 })),
+          cooperation: {
+            tasks: plan.tasks.map(task => ({ task, status: 'pending', attempts: 0 })),
+            groups: plan.groups.map(group => ({ group, turns: 0 })),
+          },
+        }
+      : {}),
+  });
+  const access = {
+    root: path.resolve('.'),
+    worktree: base.workspace,
+    environment: {},
+    taskText: 'Prove the frozen original targets.',
+    retrievalRoot: base.workspace,
+    researchSkill: skill,
+  };
   return { ...base, state, workers, access, skill };
 }
 
 describe('Skill methods with complete host workflows', () => {
   it('preserves complete planning protocols, custom module advice and current Lead decisions', () => {
     const f = fixture();
-    const action = { kind: 'lead' as const, seedCommit: f.problem.baseCommit, planVersion: 'current', initialPlanNonce: 'publication-nonce' };
+    const action = {
+      kind: 'lead' as const,
+      seedCommit: f.problem.baseCommit,
+      planVersion: 'current',
+      initialPlanNonce: 'publication-nonce',
+    };
     f.state.cooperation!.leadDecisionInstruction = 'Answer the current researchDecisions and nextCheckDecisions.';
-    f.state.cooperation!.leadInbox = { since: 1, planChanged: false, deliveries: [{ id: 'NEW_FINDING', kind: 'research',
-      status: 'advisory', producer: 'engineer', summary: 'CURRENT_ROUTE_EVIDENCE' }], omittedDeliveries: 0,
-      statusChanges: [], omittedStatusChanges: 0, idleWorkers: [{ workerId: 'engineer', role: 'engineer',
-        idleMs: 600_000, stage: 'm3-no-ready' }] };
-    const context = buildResearchContext(f.problem, f.state, { ...f.access, assignment: action, customModuleRules: [
-      { id: 'method', name: 'Chosen method', slot: 'M4', mode: 'append', enabled: true, instructions: 'Keep the user-selected method available.' },
-    ] });
+    f.state.cooperation!.leadInbox = {
+      since: 1,
+      planChanged: false,
+      deliveries: [
+        {
+          id: 'NEW_FINDING',
+          kind: 'research',
+          status: 'advisory',
+          producer: 'engineer',
+          summary: 'CURRENT_ROUTE_EVIDENCE',
+        },
+      ],
+      omittedDeliveries: 0,
+      statusChanges: [],
+      omittedStatusChanges: 0,
+      idleWorkers: [{ workerId: 'engineer', role: 'engineer', idleMs: 600_000, stage: 'm3-no-ready' }],
+    };
+    const context = buildResearchContext(f.problem, f.state, {
+      ...f.access,
+      assignment: action,
+      customModuleRules: [
+        {
+          id: 'method',
+          name: 'Chosen method',
+          slot: 'M4',
+          mode: 'append',
+          enabled: true,
+          instructions: 'Keep the user-selected method available.',
+        },
+      ],
+    });
     expect(context.instructions).toContain('pinned theoremos-research skill');
     expect(context.instructions).not.toContain('comparison arms');
     expect(context.instructions).toContain('Keep the user-selected method available.');
@@ -60,8 +127,18 @@ describe('Skill methods with complete host workflows', () => {
     expect(context.instructions).toContain(reference);
     const protocol = fs.readFileSync(reference, 'utf8');
     expect(protocol).toContain('Omit `progressReview` on the initial plan');
-    for (const field of ['proofRoutes', 'conditional', 'definition', 'family', 'statementReview', 'researchDecisions',
-      'nextCheckDecisions', 'guidanceDecisions', 'replacesReceipt']) expect(protocol).toContain(field);
+    for (const field of [
+      'proofRoutes',
+      'conditional',
+      'definition',
+      'family',
+      'statementReview',
+      'researchDecisions',
+      'nextCheckDecisions',
+      'guidanceDecisions',
+      'replacesReceipt',
+    ])
+      expect(protocol).toContain(field);
     expect(context.workContract?.stage).toBe('route-planning');
     expect(context.workContract).not.toHaveProperty('deliveryGuidance');
     for (const method of ['singular integral construction', 'a uniformly bounded sequence', 'normed space alone'])
@@ -80,10 +157,18 @@ describe('Skill methods with complete host workflows', () => {
 
   it('materializes bundled plan commands for a cooperative Lead without the full Skill workflow', () => {
     const f = fixture();
-    const action = { kind: 'lead' as const, seedCommit: f.problem.baseCommit, planVersion: 'initial', initialPlanNonce: 'start' };
+    const action = {
+      kind: 'lead' as const,
+      seedCommit: f.problem.baseCommit,
+      planVersion: 'initial',
+      initialPlanNonce: 'start',
+    };
     const tools = path.join(f.directory, 'agent-tools', 'math.mjs');
-    const context = buildResearchContext(f.problem, { ...f.state, researchSkillWorkflow: undefined },
-      { ...f.access, assignment: action, tools });
+    const context = buildResearchContext(
+      f.problem,
+      { ...f.state, researchSkillWorkflow: undefined },
+      { ...f.access, assignment: action, tools },
+    );
     materializeResearchToolHelp(context, f.workspace);
     const help = fs.readFileSync(path.join(f.workspace, '.scratch/theoremos-help.md'), 'utf8');
     expect(help.split(/^## /mu)[1]).toContain(`bun '${tools}' plan-apply --publish --file .scratch/plan.json`);
@@ -94,12 +179,23 @@ describe('Skill methods with complete host workflows', () => {
   it('keeps exact proof inputs, consumer context and mandatory failure feedback on task continuation', () => {
     const f = fixture();
     const node = f.state.cooperation!.tasks.find(item => item.task.id === 'helper')!;
-    const assignment = { taskId: node.task.id, taskDigest: taskVersion(node.task), workerId: 'engineer', seedCommit: f.problem.baseCommit };
-    node.assignment = assignment; node.status = 'running'; node.feedback = 'CURRENT_EXACT_TYPE_ERROR';
+    const assignment = {
+      taskId: node.task.id,
+      taskDigest: taskVersion(node.task),
+      workerId: 'engineer',
+      seedCommit: f.problem.baseCommit,
+    };
+    node.assignment = assignment;
+    node.status = 'running';
+    node.feedback = 'CURRENT_EXACT_TYPE_ERROR';
     f.state.cooperation!.tasks[0]!.task.dependsOn = [node.task.id];
     const tools = path.join(f.directory, "agent tools'", 'math.mjs');
-    const context = buildResearchContext(f.problem, f.state, { ...f.access, tools,
-      assignment: { kind: 'task', task: node.task, assignment }, maxOptionalContextBytes: 0 });
+    const context = buildResearchContext(f.problem, f.state, {
+      ...f.access,
+      tools,
+      assignment: { kind: 'task', task: node.task, assignment },
+      maxOptionalContextBytes: 0,
+    });
     expect(context.message).toContain(node.task.type);
     expect(context.message).toContain(assignment.taskDigest);
     expect(context.message).toContain('CURRENT_EXACT_TYPE_ERROR');
@@ -116,31 +212,69 @@ describe('Skill methods with complete host workflows', () => {
   });
 
   it('refreshes current feedback and all correction obligations without repeating the workflow', () => {
-    const f = fixture(), cooperation = f.state.cooperation!;
+    const f = fixture(),
+      cooperation = f.state.cooperation!;
     const node = cooperation.tasks.find(item => item.task.id === 'helper')!;
-    const assignment = { taskId: node.task.id, taskDigest: taskVersion(node.task), workerId: 'engineer',
-      seedCommit: f.problem.baseCommit };
+    const assignment = {
+      taskId: node.task.id,
+      taskDigest: taskVersion(node.task),
+      workerId: 'engineer',
+      seedCommit: f.problem.baseCommit,
+    };
     const action = { kind: 'task' as const, task: node.task, assignment };
-    node.assignment = assignment; node.status = 'running'; node.feedback = 'OLD_PROOF_ERROR';
+    node.assignment = assignment;
+    node.status = 'running';
+    node.feedback = 'OLD_PROOF_ERROR';
     const access = { ...f.access, assignment: action, maxOptionalContextBytes: 0 };
     const prior = buildResearchContext(f.problem, f.state, access);
     node.feedback = 'CURRENT_PROOF_ERROR';
-    cooperation.deliveryReceipts = [0, 1].map(index => rejectedDeliveryReceipt({ assignment, workerId: 'engineer',
-      environmentDigest: f.state.environmentDigest, submission: 'invalid-event-' + index,
-      error: new Error('math_delivery_invalid_json'), now: index }));
+    cooperation.deliveryReceipts = [0, 1].map(index =>
+      rejectedDeliveryReceipt({
+        assignment,
+        workerId: 'engineer',
+        environmentDigest: f.state.environmentDigest,
+        submission: 'invalid-event-' + index,
+        error: new Error('math_delivery_invalid_json'),
+        now: index,
+      }),
+    );
     const context = buildResearchContext(f.problem, f.state, { ...access, sourceFeedback: 'CURRENT_SOURCE_FEEDBACK' });
-    const dispatch = finalizeResearchDispatch(context, { continuation: true, checkpointInstruction: 'SAVE_CURRENT_WORK' });
+    const dispatch = finalizeResearchDispatch(context, {
+      continuation: true,
+      checkpointInstruction: 'SAVE_CURRENT_WORK',
+    });
     expect(dispatch.instructions).toBe(prior.instructions);
-    for (const current of ['CURRENT_PROOF_ERROR', 'CURRENT_SOURCE_FEEDBACK', 'SAVE_CURRENT_WORK', assignment.taskDigest,
-      assignmentDeliveryFile(assignment)]) expect(dispatch.message).toContain(current);
+    for (const current of [
+      'CURRENT_PROOF_ERROR',
+      'CURRENT_SOURCE_FEEDBACK',
+      'SAVE_CURRENT_WORK',
+      assignment.taskDigest,
+      assignmentDeliveryFile(assignment),
+    ])
+      expect(dispatch.message).toContain(current);
     expect(dispatch.message).not.toContain('OLD_PROOF_ERROR');
-    const index = JSON.parse(dispatch.message.split('Pending assignment correction receipts (retrieve all before correcting deliveries):\n')[1]!.split('\n')[0]!);
-    expect(index).toMatchObject({ count: 2, file: 'COOPERATION.json', field: 'deliveryReceipts', status: 'needs-correction' });
+    const index = JSON.parse(
+      dispatch.message
+        .split('Pending assignment correction receipts (retrieve all before correcting deliveries):\n')[1]!
+        .split('\n')[0]!,
+    );
+    expect(index).toMatchObject({
+      count: 2,
+      file: 'COOPERATION.json',
+      field: 'deliveryReceipts',
+      status: 'needs-correction',
+    });
     expect(index.retrieval).toContain('replacesReceipt set to its id');
-    expect(dispatch.manifest!.included).toContainEqual(expect.objectContaining({ id: 'assignment-receipt-index', required: true }));
-    expect(dispatch.manifest!.omitted).toContainEqual(expect.objectContaining({ id: 'assignment-receipts', reason: 'optional-budget' }));
+    expect(dispatch.manifest!.included).toContainEqual(
+      expect.objectContaining({ id: 'assignment-receipt-index', required: true }),
+    );
+    expect(dispatch.manifest!.omitted).toContainEqual(
+      expect.objectContaining({ id: 'assignment-receipts', reason: 'optional-budget' }),
+    );
     expect(dispatch.manifest!.optionalBytes).toBe(0);
-    expect(dispatch.manifest!.usedBytes).toBe(Buffer.byteLength(dispatch.instructions) + Buffer.byteLength(dispatch.message));
+    expect(dispatch.manifest!.usedBytes).toBe(
+      Buffer.byteLength(dispatch.instructions) + Buffer.byteLength(dispatch.message),
+    );
     expect(dispatch.message).not.toContain('theorem-os research-observe --worktree');
   });
 

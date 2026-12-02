@@ -369,7 +369,7 @@ bun run build:web
 bun run build
 bun run test:web-task-source
 bun run test:web-knowledge-context
-bun scripts/test-web-round8-approval.ts
+bun scripts/e2e/test-web-round8-approval.ts
 bun run test:web-guidance-recovery
 bun run test:web-research-progress
 bun run test:web-mathematical-changes
@@ -411,14 +411,14 @@ bun run test:web-modules
 bun run test:web-performance
 bun run test:web-motion
 bun run test:web-solve-process
-bun scripts/test-web-native-team.ts
+bun scripts/e2e/test-web-native-team.ts
 bun run test:web-plan-approval
-bun scripts/test-web-runtime.ts
+bun scripts/e2e/test-web-runtime.ts
 ```
 
 `test:web-ui` 使用 Playwright Chromium 与真实本地 HTTP 服务，通过可控 worker fixture 检查进度计时、日志轮转、刷新、取消、配置复用、源码切换、复制下载、本地文件导入、展开编辑、历史筛选，以及 320–1440 像素布局。`test:web-recovery` 检查离线、401 / CSRF 403、请求超时、POST 响应丢失、过时响应和页面恢复。`test:web-results` 检查可读报告、候选与最终验收的区别、诊断转义、JSON 导出，以及删除确认、失败和响应丢失。`test-web-native-team.ts` 检查旧草稿迁移、导入预览及未确认提交的恢复。`test:web-source-diff` 检查逐行差异、上下文与更改导航、换行、原文复制下载和大输入边界。这些浏览器验证均不调用 Docker、Lean 或模型，报告和截图写入 `out/web-ui-smoke/`。首次使用需安装 Playwright Chromium：`bunx playwright install chromium`。
 
-`test:web-a11y` 以中英文界面检查欢迎页、示例运行的每个标签页、研究配置 / 术语 / 研究记录对话框、命令面板和 375 像素布局：控件都有可读名称，label 与 ARIA 引用指向真实元素，id 不重复，无正 tabindex、嵌套控件或 aria-hidden 内的可聚焦元素；第一个 Tab 落在跳转链接，后续焦点都有可见焦点环；详情标签页支持方向键、Home 和 End；对话框（包括顶栏搜索按钮打开的命令面板）按 Esc 关闭并把焦点还给打开它的按钮；强制颜色模式下当前对话、输入框焦点、命令面板当前项和选中的标签页都有 Highlight 描边，Lean 源码不做语法着色，退出后恢复。同一套规则（`scripts/web-a11y.ts`）也用于 `test:web-login` 的登录页与账号对话框和 `test:web-share` 的分享对话框与分享页。
+`test:web-a11y` 以中英文界面检查欢迎页、示例运行的每个标签页、研究配置 / 术语 / 研究记录对话框、命令面板和 375 像素布局：控件都有可读名称，label 与 ARIA 引用指向真实元素，id 不重复，无正 tabindex、嵌套控件或 aria-hidden 内的可聚焦元素；第一个 Tab 落在跳转链接，后续焦点都有可见焦点环；详情标签页支持方向键、Home 和 End；对话框（包括顶栏搜索按钮打开的命令面板）按 Esc 关闭并把焦点还给打开它的按钮；强制颜色模式下当前对话、输入框焦点、命令面板当前项和选中的标签页都有 Highlight 描边，Lean 源码不做语法着色，退出后恢复。同一套规则（`scripts/e2e/web-a11y.ts`）也用于 `test:web-login` 的登录页与账号对话框和 `test:web-share` 的分享对话框与分享页。
 
 `test:web-precheck` 使用不启动 Docker 的编译夹具，在中英文下检查：编辑后自动检查；Lean 错误按行列出、点击及提交时在编辑器中选中原范围（含宽字符前的列）；有错误时不创建运行，忽略后可提交；结构检查不调用编译且不可忽略；新编辑取代并停止慢检查；检查不可用时不阻止提交；375 / 320 像素下不溢出并通过无障碍规则。`bun run smoke:web-precheck` 需本机 Docker 和 `theorem-os-worker:local`，用真实 Lean 编译几道标准库与 Mathlib 题目，并验证取消后容器被删除。
 `test:web-readable-results` 用不调用模型和 Lean 的运行夹具检查：通过的运行列出目标、辅助声明、引用与公理（只标出含非标准公理的目标），下载的复核包可解压且证明逐字一致，结构只读取一次；结构读取失败后可重试，未记录引用时不推断用法；卡住的运行列出前沿子目标、转义模型文本，并在研究协作中聚焦该任务；英文界面；375 / 320 像素下不溢出。
@@ -426,7 +426,7 @@ bun scripts/test-web-runtime.ts
 
 `test:web-saved-key` 检查保存到账号：Lean「保存到我的账号」默认不勾选，默认提交及刷新都不产生账号 Key；主动保存后输入框清空、只显示末四位、浏览器存储和页面都不含 Key；自然语言独立保存、替换、删除不启动 worker；刷新和另一台设备留空即可提交并用上保存的 Key；另一个账号看不到且仍须填写；删除后恢复必填、服务器上的文件删除；英文和深色主题下无中文、对比度达标。
 `test:web-load` 在约 Fast 3G（150 ms 往返、1.6 Mbit/s 下行）下打开工作台两次并执行预算：文本资源必须压缩；首次访问 HTML+JS+CSS ≤ 380 KB（KaTeX 单独打包为 `math.js`，对话第一次出现公式时才加载）、总传输 ≤ 1800 KB、首次内容绘制 ≤ 1.5 s、对话输入框可输入 ≤ 5 s；重复访问传输 ≤ 50 KB、可输入 ≤ 2 s。`--report` 只打印各资源字节数与编码，报告写到 `out/web-load/report.json`。
-`test:web-theme` 检查外观：未选择时首帧即为系统主题、不写存储并跟随系统变化；命令面板与账号对话框的选择优先于系统、刷新后保留、同步到其他标签页，“跟随系统”会清除选择；两种主题下欢迎页、各对话框、命令面板、示例运行全部标签页（中英文）、手机宽度、登录页与分享页的可见文字都满足 WCAG AA 对比度（`scripts/web-contrast.ts`），输入框获得焦点后的 2 像素边框与静止边框、页面和底色的对比度不低于 3:1，截图写到 `out/web-theme/`。
+`test:web-theme` 检查外观：未选择时首帧即为系统主题、不写存储并跟随系统变化；命令面板与账号对话框的选择优先于系统、刷新后保留、同步到其他标签页，“跟随系统”会清除选择；两种主题下欢迎页、各对话框、命令面板、示例运行全部标签页（中英文）、手机宽度、登录页与分享页的可见文字都满足 WCAG AA 对比度（`scripts/e2e/web-contrast.ts`），输入框获得焦点后的 2 像素边框与静止边框、页面和底色的对比度不低于 3:1，截图写到 `out/web-theme/`。
 
 `test:web-explain` 用假的 runner（预设证明与预设的已审核证据，不调用模型、不启动容器）检查证明讲解页：验收证明、源码工具栏和报告中的原题目标都能打开讲解，切换原始报告不隐藏直接入口，未验收候选不显示入口；示例入口可打开并返回示例，保持只读且不会启动生成；未生成时显示估算与按钮，生成需要 Key，Key 不出现在页面上，运行中显示阶段并可确认后停止、再生成；通过后不刷新即显示讲解，每个声明一节、主定理有标记；公式、加粗和代码画成元素，未闭合的公式按原文显示；点步骤与点 Lean 行互相标亮并滚到对方，引理名跳到对应一节；行号旁的窄栏与 `leanGutter` 一致（步骤号、陈述竖线、未讲解行的圈），有图例，审阅详情中讲到的证明行为 72/73；陈述与签名行互相标亮；没有步骤引用的行打开所在声明并显示说明；展开审核说明不改变当前选中；在主定理一节内依次选整个声明、陈述和两步，每次都重画这一节（说明消失，只标亮当前一项及其 Lean 行）；主定理两步各有折叠的 Lean 目标，行号范围、之前/之后的目标与预设一致，展开不改变选中，手机宽度展开后不横向溢出，英文界面标签为英文；库名标出它在 Lean 中写出的 5 处，指针离开后仍保留，点 Lean 行后清除，没写出的名字是纯文本，本地引理即使写在别的行也能跳转，“返回阅读位置”、浏览器的后退与前进、键盘（Enter 跳转后焦点落在该节标题）都回到原来的两侧滚动位置、选中的一步和引理名上的焦点，连跳两次时一次退回一处，手机上从 Lean 一侧后退也回到讲解，跳转后切换讲解语言再后退会回到原来的语言；两侧同步滚动双向生效，关闭后不再跟随；Markdown 下载可用；页面通过可访问性规则和两种主题的 WCAG AA 对比度，深色主题下打印也是浅色的一份文档、不打印返回、语言、同步、下载和删除；390 宽度一次显示一侧，长 Lean 行折行而不横向滚动、折下部分按行的缩进悬挂，长的行内公式不超出宽度、只在运算符后折行且每段不拆开，行号按钮和库名都会切到 Lean 并定位；英文界面没有残留中文，英文讲解与中文讲解分开；删除需要确认；其他会话看不到这次运行，残缺链接给出说明。截图写到 `out/web-explain/`。
 
@@ -485,7 +485,7 @@ bun scripts/test-web-runtime.ts
 
 最后一项派生带明确 fixture 标记的测试镜像，用模拟 Codex app-server 生成候选，执行真实 Lean 检查。共 7 个场景：标准库正确 / 错误候选、运行中取消、创建时取消，以及 Mathlib 正确 / 错误候选和运行中取消；Mathlib 取消场景还核对设备权限、匿名卷和删除结果。不会调用模型或使用真实 Key。可用 `--case mathlib-valid` 单独排查；Mathlib 冷准备可能持续数分钟。报告写入 `out/web-runtime-smoke/report.json`，测试镜像默认自动删除。
 
-新版工作台用 `bun scripts/test-web-native-team.ts` 检查原生团队提交、请求重试、知识设置和旧草稿导入。历史 `test:web-cooperative-runtime` 用 Docker 和 Lean 检查旧任务图的派工、指导和修改。复现这份测试或重新生成原始示例档案时，使用迁移前的提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546`。
+新版工作台用 `bun scripts/e2e/test-web-native-team.ts` 检查原生团队提交、请求重试、知识设置和旧草稿导入。历史 `test:web-cooperative-runtime` 用 Docker 和 Lean 检查旧任务图的派工、指导和修改。复现这份测试或重新生成原始示例档案时，使用迁移前的提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546`。
 
 已验证标准库和 Mathlib 的正确 / 错误证明、取消及容器清理；浏览器到 HTTP、Docker 和真实 Mathlib/Lean 的完整流程也通过验收，并检查了下载和 320–1440 像素布局。实际运行结果写入各次测试报告。不同服务商的 Responses API 兼容性与付费模型行为需要使用者通过自己的账户验证。
 

@@ -24,7 +24,9 @@ const STALE_CACHE_TEMPORARY_MS = 60 * 60 * 1000;
 
 export type LeanModuleArtifact = { suffix: string; sha256: string; bytes: number };
 export type BuiltLeanModule = {
-  key: string; module: MathLocalModule; artifacts: LeanModuleArtifact[];
+  key: string;
+  module: MathLocalModule;
+  artifacts: LeanModuleArtifact[];
   /** Transitive imports, dependency-first, excluding the module itself. */
   closure: BuiltLeanModule[];
   origin: 'compiled' | 'cache';
@@ -32,8 +34,7 @@ export type BuiltLeanModule = {
 /** Persistent cache binding; `environmentDigest` covers everything other than local sources that can change an output. */
 export type LeanModuleHostCache = { directory: string; secret: string; environmentDigest: string };
 export type LeanModuleBuildResult<F> =
-  | { ok: true; modules: BuiltLeanModule[] }
-  | { ok: false; module: MathLocalModule; failure: F };
+  { ok: true; modules: BuiltLeanModule[] } | { ok: false; module: MathLocalModule; failure: F };
 
 export type LeanModuleBuilderOptions<F> = {
   /** Disposable checkout whose project-local sources are compiled. */
@@ -69,23 +70,37 @@ export const leanModuleClosure = (modules: readonly BuiltLeanModule[]): BuiltLea
 };
 
 /** Copy a regular, unlinked file without following links; returns the digest of the bytes written. */
-function copyHashed(source: string, target: string, limit = MAX_ARTIFACT_BYTES): { sha256: string; bytes: number } | undefined {
+function copyHashed(
+  source: string,
+  target: string,
+  limit = MAX_ARTIFACT_BYTES,
+): { sha256: string; bytes: number } | undefined {
   const input = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
     const stat = fs.fstatSync(input);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) return undefined;
-    const output = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    const output = fs.openSync(
+      target,
+      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW,
+      0o600,
+    );
     try {
-      const digest = crypto.createHash('sha256'), buffer = Buffer.allocUnsafe(1024 * 1024);
-      let bytes = 0, read: number;
+      const digest = crypto.createHash('sha256'),
+        buffer = Buffer.allocUnsafe(1024 * 1024);
+      let bytes = 0,
+        read: number;
       while ((read = fs.readSync(input, buffer, 0, buffer.length, null)) > 0) {
         if ((bytes += read) > limit) return undefined;
         digest.update(buffer.subarray(0, read));
         for (let offset = 0; offset < read;) offset += fs.writeSync(output, buffer, offset, read - offset);
       }
       return { sha256: digest.digest('hex'), bytes };
-    } finally { fs.closeSync(output); }
-  } finally { fs.closeSync(input); }
+    } finally {
+      fs.closeSync(output);
+    }
+  } finally {
+    fs.closeSync(input);
+  }
 }
 
 /** Whether `relative` is missing, a regular file under real directories of `root`, or something Lean does not write. */
@@ -106,12 +121,22 @@ function install(store: string, project: string, modules: readonly BuiltLeanModu
     const stem = path.join(project, ...stemOf(built.module).split('/'));
     fs.mkdirSync(path.dirname(stem), { recursive: true });
     for (const artifact of built.artifacts)
-      fs.copyFileSync(storedPath(store, built.key, artifact.suffix), stem + artifact.suffix, fs.constants.COPYFILE_FICLONE);
+      fs.copyFileSync(
+        storedPath(store, built.key, artifact.suffix),
+        stem + artifact.suffix,
+        fs.constants.COPYFILE_FICLONE,
+      );
   }
 }
 
 /** Move Lean's outputs into the store; undefined when the sandbox left something Lean does not write. */
-function harvest(store: string, key: string, root: string, relativeProjectRoot: string, module: MathLocalModule): LeanModuleArtifact[] | undefined {
+function harvest(
+  store: string,
+  key: string,
+  root: string,
+  relativeProjectRoot: string,
+  module: MathLocalModule,
+): LeanModuleArtifact[] | undefined {
   const artifacts: LeanModuleArtifact[] = [];
   for (const suffix of SUFFIXES) {
     const relative = path.posix.join(relativeProjectRoot, stemOf(module) + suffix);
@@ -126,28 +151,60 @@ function harvest(store: string, key: string, root: string, relativeProjectRoot: 
   return artifacts.some(artifact => artifact.suffix === '.olean') ? artifacts : [];
 }
 
-const entryName = (cache: LeanModuleHostCache, key: string) => mathDigest(`${mathDigest(cache.secret).slice(0, 16)}\0${key}`);
+const entryName = (cache: LeanModuleHostCache, key: string) =>
+  mathDigest(`${mathDigest(cache.secret).slice(0, 16)}\0${key}`);
 const attest = (cache: LeanModuleHostCache, key: string, files: readonly LeanModuleArtifact[]) =>
-  crypto.createHmac('sha256', cache.secret).update(canonicalMathJson({ schema: SCHEMA, key, files })).digest('hex');
+  crypto
+    .createHmac('sha256', cache.secret)
+    .update(canonicalMathJson({ schema: SCHEMA, key, files }))
+    .digest('hex');
 
 /** Restore an attested entry into the store, re-hashing every byte; any mismatch is a miss. */
 function restoreCached(cache: LeanModuleHostCache, store: string, key: string): LeanModuleArtifact[] | undefined {
   const entry = path.join(cache.directory, entryName(cache, key));
   let manifest: { schema?: unknown; key?: unknown; files?: unknown; attestation?: unknown };
-  try { manifest = JSON.parse(readMathText(path.join(entry, 'manifest.json'), 64 * 1024)); }
-  catch { return undefined; }
   try {
-    const files = Array.isArray(manifest.files) ? manifest.files as LeanModuleArtifact[] : [];
-    const valid = manifest.schema === SCHEMA && manifest.key === key && typeof manifest.attestation === 'string' &&
-      files.length <= SUFFIXES.length && files.some(file => file?.suffix === '.olean') &&
-      files.every((file, index) => SUFFIXES.includes(file?.suffix) && files.findIndex(other => other?.suffix === file.suffix) === index &&
-        /^[0-9a-f]{64}$/u.test(file.sha256) && Number.isSafeInteger(file.bytes) && file.bytes >= 0 && file.bytes <= MAX_CACHED_MODULE_BYTES);
-    const expected = Buffer.from(valid ? attest(cache, key, files.map(({ suffix, sha256, bytes }) => ({ suffix, sha256, bytes }))) : '', 'hex');
-    const actual = Buffer.from(valid ? manifest.attestation as string : '', 'hex');
-    if (!valid || actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) throw new Error('invalid');
+    manifest = JSON.parse(readMathText(path.join(entry, 'manifest.json'), 64 * 1024));
+  } catch {
+    return undefined;
+  }
+  try {
+    const files = Array.isArray(manifest.files) ? (manifest.files as LeanModuleArtifact[]) : [];
+    const valid =
+      manifest.schema === SCHEMA &&
+      manifest.key === key &&
+      typeof manifest.attestation === 'string' &&
+      files.length <= SUFFIXES.length &&
+      files.some(file => file?.suffix === '.olean') &&
+      files.every(
+        (file, index) =>
+          SUFFIXES.includes(file?.suffix) &&
+          files.findIndex(other => other?.suffix === file.suffix) === index &&
+          /^[0-9a-f]{64}$/u.test(file.sha256) &&
+          Number.isSafeInteger(file.bytes) &&
+          file.bytes >= 0 &&
+          file.bytes <= MAX_CACHED_MODULE_BYTES,
+      );
+    const expected = Buffer.from(
+      valid
+        ? attest(
+            cache,
+            key,
+            files.map(({ suffix, sha256, bytes }) => ({ suffix, sha256, bytes })),
+          )
+        : '',
+      'hex',
+    );
+    const actual = Buffer.from(valid ? (manifest.attestation as string) : '', 'hex');
+    if (!valid || actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected))
+      throw new Error('invalid');
     const artifacts = files.map(({ suffix, sha256, bytes }) => ({ suffix, sha256, bytes }));
     for (const artifact of artifacts) {
-      const copied = copyHashed(path.join(entry, `artifact${artifact.suffix}`), storedPath(store, key, artifact.suffix), artifact.bytes);
+      const copied = copyHashed(
+        path.join(entry, `artifact${artifact.suffix}`),
+        storedPath(store, key, artifact.suffix),
+        artifact.bytes,
+      );
       if (copied?.sha256 !== artifact.sha256 || copied.bytes !== artifact.bytes) throw new Error('invalid');
     }
     const now = new Date();
@@ -170,14 +227,28 @@ function persistCached(cache: LeanModuleHostCache, store: string, built: BuiltLe
     if (fs.existsSync(entry)) return;
     temporary = fs.mkdtempSync(`${entry}.tmp-`);
     for (const artifact of built.artifacts)
-      fs.copyFileSync(storedPath(store, built.key, artifact.suffix), path.join(temporary, `artifact${artifact.suffix}`),
-        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
-    fs.writeFileSync(path.join(temporary, 'manifest.json'), `${JSON.stringify({ schema: SCHEMA, key: built.key,
-      files: built.artifacts, attestation: attest(cache, built.key, built.artifacts), createdAt: Date.now() })}\n`, { flag: 'wx', mode: 0o600 });
+      fs.copyFileSync(
+        storedPath(store, built.key, artifact.suffix),
+        path.join(temporary, `artifact${artifact.suffix}`),
+        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+      );
+    fs.writeFileSync(
+      path.join(temporary, 'manifest.json'),
+      `${JSON.stringify({
+        schema: SCHEMA,
+        key: built.key,
+        files: built.artifacts,
+        attestation: attest(cache, built.key, built.artifacts),
+        createdAt: Date.now(),
+      })}\n`,
+      { flag: 'wx', mode: 0o600 },
+    );
     fs.renameSync(temporary, entry);
     temporary = undefined;
     evictCached(cache.directory);
-  } catch { /* A concurrent writer won, or the cache is unwritable. */ } finally {
+  } catch {
+    /* A concurrent writer won, or the cache is unwritable. */
+  } finally {
     if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
   }
 }
@@ -196,31 +267,46 @@ function evictCached(directory: string): void {
       if (!stat.isDirectory() || !/^[0-9a-f]{64}$/u.test(item.name)) continue;
       const bytes = fs.readdirSync(entry).reduce((total, file) => total + fs.lstatSync(path.join(entry, file)).size, 0);
       entries.push({ entry, used: stat.mtimeMs, bytes });
-    } catch { /* Removed concurrently. */ }
+    } catch {
+      /* Removed concurrently. */
+    }
   }
   entries.sort((left, right) => right.used - left.used);
-  let kept = 0, bytes = 0;
+  let kept = 0,
+    bytes = 0;
   for (const item of entries) {
-    if (kept < MAX_CACHE_ENTRIES && bytes + item.bytes <= MAX_CACHE_BYTES) { kept++; bytes += item.bytes; continue; }
+    if (kept < MAX_CACHE_ENTRIES && bytes + item.bytes <= MAX_CACHE_BYTES) {
+      kept++;
+      bytes += item.bytes;
+      continue;
+    }
     fs.rmSync(item.entry, { recursive: true, force: true });
   }
 }
 export function createLeanModuleBuilder<F>(options: LeanModuleBuilderOptions<F>) {
-  const store = path.join(options.scratchRoot, 'artifacts'), roots = path.join(options.scratchRoot, 'roots');
+  const store = path.join(options.scratchRoot, 'artifacts'),
+    roots = path.join(options.scratchRoot, 'roots');
   fs.mkdirSync(store, { recursive: true, mode: 0o700 });
   fs.mkdirSync(roots, { recursive: true, mode: 0o700 });
   const tasks = new Map<string, Promise<Outcome<F>>>();
   let resolvedCache: LeanModuleHostCache | undefined | null = null;
   const hostCache = (): LeanModuleHostCache | undefined => {
     if (resolvedCache === null) {
-      try { resolvedCache = options.hostCache?.(); } catch { resolvedCache = undefined; }
+      try {
+        resolvedCache = options.hostCache?.();
+      } catch {
+        resolvedCache = undefined;
+      }
     }
     return resolvedCache;
   };
 
   /** Run `work` in a fresh root holding `files` and the artifacts of `modules` and their imports. */
-  const withRoot = async <T>(modules: readonly BuiltLeanModule[], files: ReadonlyMap<string, Uint8Array>,
-    work: (root: string) => Promise<T>): Promise<T> => {
+  const withRoot = async <T>(
+    modules: readonly BuiltLeanModule[],
+    files: ReadonlyMap<string, Uint8Array>,
+    work: (root: string) => Promise<T>,
+  ): Promise<T> => {
     const root = fs.mkdtempSync(path.join(roots, 'root-'));
     try {
       const project = path.join(root, ...options.relativeProjectRoot.split('/').filter(Boolean));
@@ -233,31 +319,53 @@ export function createLeanModuleBuilder<F>(options: LeanModuleBuilderOptions<F>)
         fs.writeFileSync(target, bytes, { mode: 0o600 });
       }
       return await work(root);
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   };
 
   const buildModule = (module: MathLocalModule, imports: readonly BuiltLeanModule[]): Promise<Outcome<F>> => {
-    const key = mathDigest(canonicalMathJson({ schema: SCHEMA, environment: hostCache()?.environmentDigest ?? null,
-      file: module.file, sourceRoot: module.sourceRoot, module: module.module, sourceDigest: module.sourceDigest,
-      imports: imports.map(built => built.key) }));
+    const key = mathDigest(
+      canonicalMathJson({
+        schema: SCHEMA,
+        environment: hostCache()?.environmentDigest ?? null,
+        file: module.file,
+        sourceRoot: module.sourceRoot,
+        module: module.module,
+        sourceDigest: module.sourceDigest,
+        imports: imports.map(built => built.key),
+      }),
+    );
     let task = tasks.get(key);
     if (task) return task;
     task = (async (): Promise<Outcome<F>> => {
-      const closure = leanModuleClosure(imports), cache = hostCache();
+      const closure = leanModuleClosure(imports),
+        cache = hostCache();
       const restored = cache && restoreCached(cache, store, key);
       if (restored) return { ok: true, built: { key, module, artifacts: restored, closure, origin: 'cache' } };
       let source: Uint8Array;
-      try { source = readMathFile(path.join(options.sourceProjectRoot, ...module.file.split('/'))).bytes; }
-      catch { source = new Uint8Array(); }
+      try {
+        source = readMathFile(path.join(options.sourceProjectRoot, ...module.file.split('/'))).bytes;
+      } catch {
+        source = new Uint8Array();
+      }
       if (mathDigest(source) !== module.sourceDigest)
-        return { ok: false, module, failure: options.invalid(`Local module ${module.file} changed during verification.`) };
+        return {
+          ok: false,
+          module,
+          failure: options.invalid(`Local module ${module.file} changed during verification.`),
+        };
       return withRoot(closure, new Map([[module.file, source]]), async root => {
         const compiled = await options.compile(module, root);
         if ('failure' in compiled) return { ok: false, module, failure: compiled.failure };
         const artifacts = harvest(store, key, root, options.relativeProjectRoot, module);
         if (!artifacts?.length) removeStored(store, key);
         if (!artifacts)
-          return { ok: false, module, failure: options.invalid(`Lean outputs for ${module.file} are not regular files.`) };
+          return {
+            ok: false,
+            module,
+            failure: options.invalid(`Lean outputs for ${module.file} are not regular files.`),
+          };
         const built: BuiltLeanModule = { key, module, artifacts, closure, origin: 'compiled' };
         if (cache && artifacts.length) persistCached(cache, store, built);
         return { ok: true, built };
@@ -274,14 +382,19 @@ export function createLeanModuleBuilder<F>(options: LeanModuleBuilderOptions<F>)
       let visited = visits.get(module.file);
       if (!visited) {
         visited = (async () => {
-          const imports = await Promise.all(module.imports.map(file => {
-            const imported = byFile.get(file);
-            if (!imported) throw new Error('math_local_module_graph_incomplete');
-            return visit(imported);
-          }));
+          const imports = await Promise.all(
+            module.imports.map(file => {
+              const imported = byFile.get(file);
+              if (!imported) throw new Error('math_local_module_graph_incomplete');
+              return visit(imported);
+            }),
+          );
           const failed = imports.find(outcome => !outcome.ok);
           if (failed) return failed;
-          return buildModule(module, imports.map(outcome => (outcome as Extract<Outcome<F>, { ok: true }>).built));
+          return buildModule(
+            module,
+            imports.map(outcome => (outcome as Extract<Outcome<F>, { ok: true }>).built),
+          );
         })();
         visits.set(module.file, visited);
       }

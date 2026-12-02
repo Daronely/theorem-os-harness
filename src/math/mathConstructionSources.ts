@@ -1,12 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { isAllowedMathProofSource } from "./mathProofSourcePolicy";
+import { isAllowedMathProofSource } from './mathProofSourcePolicy';
 import { mathDigest } from './mathRuntimeIo';
 
 /** Lake project configuration, in the order recorded by every environment digest. */
-export const LAKE_CONFIGURATION_FILES: readonly string[] = ['lean-toolchain', 'lakefile.toml', 'lakefile.lean', 'lake-manifest.json',
-  '.lake/package-overrides.json'];
+export const LAKE_CONFIGURATION_FILES: readonly string[] = [
+  'lean-toolchain',
+  'lakefile.toml',
+  'lakefile.lean',
+  'lake-manifest.json',
+  '.lake/package-overrides.json',
+];
 
 /** Read the Lean header only: comments nest and quoted identifiers are single tokens. */
 export function mathConstructionImports(source: string): string[] {
@@ -19,8 +24,12 @@ export function mathConstructionImportSpans(source: string): { name: string; sta
 }
 
 /** Read the optional module/prelude directives and imports at the beginning of a file. */
-export function mathConstructionHeader(source: string): { directivesEnd: number; imports: { name: string; start: number; end: number }[] } {
-  let offset = 0, tokenStart = 0;
+export function mathConstructionHeader(source: string): {
+  directivesEnd: number;
+  imports: { name: string; start: number; end: number }[];
+} {
+  let offset = 0,
+    tokenStart = 0;
   const next = (sameLine = false): string | undefined => {
     for (;;) {
       while (offset < source.length && (sameLine ? /[^\S\r\n]/u : /\s/u).test(source[offset]!)) offset++;
@@ -91,7 +100,8 @@ export function mathConstructionHeader(source: string): { directivesEnd: number;
     'initialize',
     'builtin_initialize',
   ]);
-  let token = next(), directivesEnd = 0;
+  let token = next(),
+    directivesEnd = 0;
   while (token === 'prelude' || token === 'module') {
     const nextToken = next(true);
     // Retain inline comments, stopping before later comments such as declaration documentation.
@@ -132,7 +142,7 @@ function localSourceDirectories(root: string): Set<string> {
         if (directory === '.') directories.add('');
         else if (
           !path.isAbsolute(directory) &&
-          directory.split(/[\\/]/u).every((part) => part && part !== '..' && part !== '.')
+          directory.split(/[\\/]/u).every(part => part && part !== '..' && part !== '.')
         )
           directories.add(directory);
         else throw new Error('math_construction_source_directory_invalid');
@@ -149,7 +159,8 @@ export const localModuleFile = (name: string): string => {
   return `${parts.join('/')}.lean`;
 };
 const localImportFiles = (root: string, directories: Iterable<string>, moduleFile: string) => {
-  return [...directories].map(directory => ({ file: directory ? `${directory}/${moduleFile}` : moduleFile, sourceRoot: directory }))
+  return [...directories]
+    .map(directory => ({ file: directory ? `${directory}/${moduleFile}` : moduleFile, sourceRoot: directory }))
     .filter(candidate => fs.existsSync(path.join(root, candidate.file)));
 };
 
@@ -176,7 +187,13 @@ export function assertMathConstructionSources(rootInput: string, files: readonly
 }
 
 /** A project-local module with the local files it imports and the digest of the bytes they were read from. */
-export type MathLocalModule = { file: string; sourceRoot: string; module: string; imports: string[]; sourceDigest: string };
+export type MathLocalModule = {
+  file: string;
+  sourceRoot: string;
+  module: string;
+  imports: string[];
+  sourceDigest: string;
+};
 
 /** Dependency-first project-local import closure; package imports stay with the frozen package artifacts. */
 export function mathLocalModuleGraph(rootInput: string, input: string | readonly string[]): MathLocalModule[] {
@@ -189,11 +206,16 @@ export function mathLocalModuleGraph(rootInput: string, input: string | readonly
     if (visited.has(file)) return;
     if (visiting.has(file)) throw new Error('math_local_module_import_cycle');
     const absolute = path.resolve(root, file);
-    if (path.relative(root, absolute).startsWith('..') || !file.endsWith('.lean') ||
-        fs.realpathSync(absolute) !== absolute || !fs.lstatSync(absolute).isFile())
+    if (
+      path.relative(root, absolute).startsWith('..') ||
+      !file.endsWith('.lean') ||
+      fs.realpathSync(absolute) !== absolute ||
+      !fs.lstatSync(absolute).isFile()
+    )
       throw new Error('math_local_module_source_invalid');
     visiting.add(file);
-    const bytes = fs.readFileSync(absolute), imports: string[] = [];
+    const bytes = fs.readFileSync(absolute),
+      imports: string[] = [];
     for (const name of mathConstructionImports(bytes.toString('utf8'))) {
       const candidate = localImportFiles(root, directories, localModuleFile(name))[0];
       if (!candidate) continue;
@@ -202,19 +224,32 @@ export function mathLocalModuleGraph(rootInput: string, input: string | readonly
     }
     visiting.delete(file);
     visited.add(file);
-    ordered.push({ file, sourceRoot: sourceRoot || '.', imports, sourceDigest: mathDigest(bytes),
-      module: path.posix.relative(sourceRoot || '.', file).replace(/\.lean$/u, '').replaceAll('/', '.') });
+    ordered.push({
+      file,
+      sourceRoot: sourceRoot || '.',
+      imports,
+      sourceDigest: mathDigest(bytes),
+      module: path.posix
+        .relative(sourceRoot || '.', file)
+        .replace(/\.lean$/u, '')
+        .replaceAll('/', '.'),
+    });
   };
   for (const relative of typeof input === 'string' ? [input] : input) {
-    const sourceRoot = directories.filter(directory => directory && relative.startsWith(`${directory}/`))
-      .sort((a, b) => b.length - a.length)[0] || '';
+    const sourceRoot =
+      directories
+        .filter(directory => directory && relative.startsWith(`${directory}/`))
+        .sort((a, b) => b.length - a.length)[0] || '';
     visit(relative, sourceRoot);
   }
   return ordered;
 }
 
 /** Compile only the project-local import closure, reusing frozen package artifacts. */
-export function mathLocalModuleBuildOrder(rootInput: string, input: string | readonly string[]): { file: string; sourceRoot: string; module: string }[] {
+export function mathLocalModuleBuildOrder(
+  rootInput: string,
+  input: string | readonly string[],
+): { file: string; sourceRoot: string; module: string }[] {
   return mathLocalModuleGraph(rootInput, input).map(({ file, sourceRoot, module }) => ({ file, sourceRoot, module }));
 }
 

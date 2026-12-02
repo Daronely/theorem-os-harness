@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { createMathRetrievalCorpus } from "../../src/math/mathRetrievalCorpus";
-import { canonicalMathJson, mathDigest, syncMathDirectory } from "../../src/math/mathRuntimeIo";
+import { createMathRetrievalCorpus } from '../../src/math/mathRetrievalCorpus';
+import { canonicalMathJson, mathDigest, syncMathDirectory } from '../../src/math/mathRuntimeIo';
 
 export async function freezeMathRetrievalCorpus(args: readonly string[]) {
   const { values } = parseArgs({
@@ -17,7 +17,7 @@ export async function freezeMathRetrievalCorpus(args: readonly string[]) {
   });
   if (!values.workspace || !values.output || !values.scope?.length) {
     throw new Error(
-      'Usage: bun scripts/mathematics/freezeMathRetrievalCorpus.ts --workspace DIR --scope PACKAGE --output NEW_FILE'
+      'Usage: bun scripts/mathematics/freezeMathRetrievalCorpus.ts --workspace DIR --scope PACKAGE --output NEW_FILE',
     );
   }
   const root = fs.realpathSync(values.workspace);
@@ -28,7 +28,7 @@ export async function freezeMathRetrievalCorpus(args: readonly string[]) {
   const fd = fs.openSync(
     output,
     fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY | fs.constants.O_NOFOLLOW,
-    0o600
+    0o600,
   );
   try {
     fs.writeFileSync(fd, content, 'utf8');
@@ -43,10 +43,10 @@ export async function freezeMathRetrievalCorpus(args: readonly string[]) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   freezeMathRetrievalCorpus(process.argv.slice(2)).then(
-    (result) => console.log(JSON.stringify(result)),
+    result => console.log(JSON.stringify(result)),
     (error: unknown) => {
       console.error(error instanceof Error ? error.message : String(error));
       process.exitCode = 1;
-    }
+    },
   );
 }

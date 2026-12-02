@@ -11,14 +11,20 @@ describe('login session admission', () => {
   });
 
   it('replaces only the oldest anonymous session when abandoned login pages fill the pool', () => {
-    const sessions = [{ id: 'signed-in', touchedAt: 0, account: { id: 'owner' } },
-      ...Array.from({ length: 200 }, (_, i) => ({ id: `visitor-${i}`, touchedAt: i + 1 }))];
+    const sessions = [
+      { id: 'signed-in', touchedAt: 0, account: { id: 'owner' } },
+      ...Array.from({ length: 200 }, (_, i) => ({ id: `visitor-${i}`, touchedAt: i + 1 })),
+    ];
     expect(new WebSessionAdmission().admit('new-visitor', sessions)).toBe('visitor-0');
     expect(sessions).toHaveLength(201);
   });
 
   it('never evicts an account session when authenticated capacity is full', () => {
-    const sessions = Array.from({ length: 2_000 }, (_, i) => ({ id: `account-${i}`, touchedAt: i, account: { id: `owner-${i}` } }));
+    const sessions = Array.from({ length: 2_000 }, (_, i) => ({
+      id: `account-${i}`,
+      touchedAt: i,
+      account: { id: `owner-${i}` },
+    }));
     expect(() => new WebSessionAdmission().admit('new-visitor', sessions)).toThrow(/会话数已满/u);
   });
 

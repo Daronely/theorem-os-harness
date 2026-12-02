@@ -8,8 +8,12 @@ import { readCliConfiguration } from '../../src/runtime/cliConfiguration';
 export const workflowHarnessFlags = ['harness', 'harness-profile', 'harness-executable'] as const;
 
 /** Only explicit new selections add a binding; historical default request bytes remain unchanged. */
-export function withWorkflowHarness(flags: ReadonlyMap<string, string>, configuration: FormalizationModelConfiguration,
-  readIsolation?: MathAgentOptions['readIsolation'], prefix = ''): FormalizationModelConfiguration {
+export function withWorkflowHarness(
+  flags: ReadonlyMap<string, string>,
+  configuration: FormalizationModelConfiguration,
+  readIsolation?: MathAgentOptions['readIsolation'],
+  prefix = '',
+): FormalizationModelConfiguration {
   if (!workflowHarnessFlags.some(name => flags.has(prefix + name))) return configuration;
   const id = researchHarness(flags.get(prefix + 'harness') ?? 'codex').id;
   const codex = prefix ? undefined : flags.get('codex');
@@ -25,8 +29,15 @@ export function withWorkflowHarness(flags: ReadonlyMap<string, string>, configur
   const cli = id === 'cli' ? readCliConfiguration(profile) : undefined;
   // Native provider/runtime configuration is validated before creating a request directory.
   planMathAgentSession(id, { readIsolation }, cli);
-  const executable = selectedExecutable ?? (id === 'cli' ? cli!.executable :
-    id === 'claude-code' ? 'claude' : id === 'opencode' ? 'opencode' : configuration.executable);
+  const executable =
+    selectedExecutable ??
+    (id === 'cli'
+      ? cli!.executable
+      : id === 'claude-code'
+        ? 'claude'
+        : id === 'opencode'
+          ? 'opencode'
+          : configuration.executable);
   const binding = bindResearchHarness(id, executable, profile, process.env, configuration.model);
   return { ...configuration, profile: binding.profile, executable: binding.executable, agentHarness: binding };
 }

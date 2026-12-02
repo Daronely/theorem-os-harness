@@ -20,13 +20,17 @@ type VerifierCheckoutOptions = Readonly<{
 /** Own the detached checkout through creation, execution and uncancellable cleanup. */
 export async function withVerifierCheckout<T>(
   options: VerifierCheckoutOptions,
-  run: (checkout: Readonly<{ checkoutRoot: string; temporaryRoot: string }>) => Promise<T>
+  run: (checkout: Readonly<{ checkoutRoot: string; temporaryRoot: string }>) => Promise<T>,
 ): Promise<{ ok: true; value: T } | { ok: false; result: MathProcessResult }> {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), options.temporaryPrefix));
   const checkoutRoot = path.join(temporaryRoot, 'checkout');
-  const git = (args: string[], signal?: AbortSignal) => runMathProcess('git', args, {
-    cwd: options.repositoryRoot, timeoutMs: 10_000, env: options.env, signal,
-  });
+  const git = (args: string[], signal?: AbortSignal) =>
+    runMathProcess('git', args, {
+      cwd: options.repositoryRoot,
+      timeoutMs: 10_000,
+      env: options.env,
+      signal,
+    });
   let created = false;
   try {
     const added = await git(['worktree', 'add', '--detach', checkoutRoot, options.targetCommit], options.signal);
@@ -38,15 +42,21 @@ export async function withVerifierCheckout<T>(
     const worktreeFailures: string[] = [];
     const cleanGit = async (operation: 'remove' | 'prune'): Promise<void> => {
       try {
-        const result = await git(operation === 'remove'
-          ? ['worktree', 'remove', '--force', checkoutRoot] : ['worktree', 'prune']);
+        const result = await git(
+          operation === 'remove' ? ['worktree', 'remove', '--force', checkoutRoot] : ['worktree', 'prune'],
+        );
         if (result.exitCode !== 0 && (operation === 'prune' || fs.existsSync(checkoutRoot))) {
           const detail = result.stderr.trim();
-          worktreeFailures.push(`git worktree ${operation} failed: ${detail
-            ? limitMathOutput(detail) : `exit ${result.exitCode ?? 'unknown'}`}`);
+          worktreeFailures.push(
+            `git worktree ${operation} failed: ${
+              detail ? limitMathOutput(detail) : `exit ${result.exitCode ?? 'unknown'}`
+            }`,
+          );
         }
       } catch (error) {
-        worktreeFailures.push(`git worktree ${operation} failed: ${error instanceof Error ? error.message : String(error)}`);
+        worktreeFailures.push(
+          `git worktree ${operation} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
     };
     // Git can leave a partial checkout when creation fails or is cancelled.

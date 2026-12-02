@@ -2,7 +2,8 @@ import { StringDecoder } from 'node:string_decoder';
 import { limitMathOutput, MATH_PROCESS_OUTPUT_LIMIT } from './mathProcess';
 import type { LeanDiagnosticMessage } from './leanTypes';
 
-const position = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const position = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const goalText = (message: string) => /(?:^|\n)unsolved goals\n([\s\S]+)/u.exec(message)?.[1];
 
 function rawMessages(output: string): LeanDiagnosticMessage[] {
@@ -10,31 +11,68 @@ function rawMessages(output: string): LeanDiagnosticMessage[] {
     const header = /^(.+):(\d+):(\d+):\s*(error|warning|info)(?:\(([^\n)]*)\))?:\s*([\s\S]*)/u.exec(block);
     if (!header) return [];
     const message = header[6].trimEnd();
-    return [{ format: 'raw' as const, file: header[1], line: Number(header[2]), column: Math.max(0, Number(header[3]) - 1),
-      severity: header[4] as LeanDiagnosticMessage['severity'], message, ...(header[5] ? { code: header[5] } : {}),
-      ...(goalText(message) ? { goalText: goalText(message) } : {}) }];
+    return [
+      {
+        format: 'raw' as const,
+        file: header[1],
+        line: Number(header[2]),
+        column: Math.max(0, Number(header[3]) - 1),
+        severity: header[4] as LeanDiagnosticMessage['severity'],
+        message,
+        ...(header[5] ? { code: header[5] } : {}),
+        ...(goalText(message) ? { goalText: goalText(message) } : {}),
+      },
+    ];
   });
 }
 
 /** Read Lean's --json messages, retaining unsupported output as raw fallback. */
 export function parseLeanDiagnosticOutput(output: string) {
-  const messages: LeanDiagnosticMessage[] = [], raw: string[] = [];
+  const messages: LeanDiagnosticMessage[] = [],
+    raw: string[] = [];
   let pending: string[] = [];
-  const flush = () => { messages.push(...rawMessages(pending.join('\n'))); pending = []; };
+  const flush = () => {
+    messages.push(...rawMessages(pending.join('\n')));
+    pending = [];
+  };
   for (const line of output.split('\n')) {
-    if (!line.trim()) { raw.push(line); pending.push(line); continue; }
+    if (!line.trim()) {
+      raw.push(line);
+      pending.push(line);
+      continue;
+    }
     let value: any;
-    try { value = JSON.parse(line); } catch { /* Older Lean or non-message process output. */ }
-    if (value && typeof value === 'object' && !Array.isArray(value) && typeof value.data === 'string' &&
-        ['error', 'warning', 'info'].includes(value.severity)) {
+    try {
+      value = JSON.parse(line);
+    } catch {
+      /* Older Lean or non-message process output. */
+    }
+    if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof value.data === 'string' &&
+      ['error', 'warning', 'info'].includes(value.severity)
+    ) {
       flush();
-      messages.push({ format: 'lean-json', severity: value.severity, message: value.data,
+      messages.push({
+        format: 'lean-json',
+        severity: value.severity,
+        message: value.data,
         ...(typeof value.fileName === 'string' ? { file: value.fileName } : {}),
-        ...(position(value.pos?.line) && position(value.pos?.column) ? { line: value.pos.line, column: value.pos.column } : {}),
-        ...(position(value.endPos?.line) && position(value.endPos?.column) ? { endLine: value.endPos.line, endColumn: value.endPos.column } : {}),
+        ...(position(value.pos?.line) && position(value.pos?.column)
+          ? { line: value.pos.line, column: value.pos.column }
+          : {}),
+        ...(position(value.endPos?.line) && position(value.endPos?.column)
+          ? { endLine: value.endPos.line, endColumn: value.endPos.column }
+          : {}),
         ...(typeof value.kind === 'string' && value.kind !== '[anonymous]' ? { code: value.kind } : {}),
-        ...(goalText(value.data) ? { goalText: goalText(value.data) } : {}) });
-    } else { raw.push(line); pending.push(line); }
+        ...(goalText(value.data) ? { goalText: goalText(value.data) } : {}),
+      });
+    } else {
+      raw.push(line);
+      pending.push(line);
+    }
   }
   flush();
   const fallback = raw.join('\n');
@@ -42,31 +80,49 @@ export function parseLeanDiagnosticOutput(output: string) {
 }
 
 export function renderLeanDiagnosticMessage(message: LeanDiagnosticMessage) {
-  const location = message.file ? `${message.file}${message.line === undefined ? '' : `:${message.line}:${(message.column ?? 0) + 1}`}: ` : '';
+  const location = message.file
+    ? `${message.file}${message.line === undefined ? '' : `:${message.line}:${(message.column ?? 0) + 1}`}: `
+    : '';
   return `${location}${message.severity}${message.code ? `(${message.code})` : ''}: ${message.message}`;
 }
 
 export function renderLeanDiagnosticOutput(output: string) {
   const parsed = parseLeanDiagnosticOutput(output);
-  const json = parsed.messages.filter(message => message.format === 'lean-json').map(renderLeanDiagnosticMessage).join('\n');
+  const json = parsed.messages
+    .filter(message => message.format === 'lean-json')
+    .map(renderLeanDiagnosticMessage)
+    .join('\n');
   return [json, parsed.raw].filter(Boolean).join('\n');
 }
 
 /** Retain the first located source error even when its body exceeds the process output budget. */
 export function createLeanDiagnosticCapture(maxBytes = 4096) {
   const decoder = new StringDecoder('utf8');
-  let line = '', diagnostic: LeanDiagnosticMessage | undefined, finished = false;
+  let line = '',
+    diagnostic: LeanDiagnosticMessage | undefined,
+    finished = false;
   const observe = () => {
-    diagnostic ??= parseLeanDiagnosticOutput(line).messages.find(message => message.severity === 'error' &&
-      message.file?.endsWith('.lean') && message.line !== undefined && message.column !== undefined);
+    diagnostic ??= parseLeanDiagnosticOutput(line).messages.find(
+      message =>
+        message.severity === 'error' &&
+        message.file?.endsWith('.lean') &&
+        message.line !== undefined &&
+        message.column !== undefined,
+    );
   };
   const appendText = (text: string) => {
     let begin = 0;
     while (begin < text.length && !diagnostic) {
-      const newline = text.indexOf('\n', begin), end = newline < 0 ? text.length : newline;
+      const newline = text.indexOf('\n', begin),
+        end = newline < 0 ? text.length : newline;
       line = limitMathOutput(line + text.slice(begin, end), maxBytes, 'head');
-      if (newline < 0) { if (Buffer.byteLength(line) >= maxBytes - 3) observe(); break; }
-      observe(); line = ''; begin = end + 1;
+      if (newline < 0) {
+        if (Buffer.byteLength(line) >= maxBytes - 3) observe();
+        break;
+      }
+      observe();
+      line = '';
+      begin = end + 1;
     }
   };
   return {
@@ -74,15 +130,22 @@ export function createLeanDiagnosticCapture(maxBytes = 4096) {
       if (!diagnostic && !finished) appendText(decoder.write(typeof chunk === 'string' ? Buffer.from(chunk) : chunk));
     },
     finish() {
-      if (!finished) { appendText(decoder.end()); observe(); finished = true; }
+      if (!finished) {
+        appendText(decoder.end());
+        observe();
+        finished = true;
+      }
       return diagnostic;
     },
   };
 }
 
 /** A failure preview keeps both the located error and the ordinary bounded output tail. */
-export function leanDiagnosticPreview(output: string, diagnostic?: LeanDiagnosticMessage,
-  maxBytes = MATH_PROCESS_OUTPUT_LIMIT): string | undefined {
+export function leanDiagnosticPreview(
+  output: string,
+  diagnostic?: LeanDiagnosticMessage,
+  maxBytes = MATH_PROCESS_OUTPUT_LIMIT,
+): string | undefined {
   const tail = limitMathOutput(output.trim(), maxBytes);
   if (!diagnostic) return tail || undefined;
   const retained = limitMathOutput(renderLeanDiagnosticMessage(diagnostic), Math.min(4096, maxBytes), 'head');

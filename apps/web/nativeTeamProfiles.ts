@@ -15,9 +15,12 @@ export function normalizeWebTeamPreferences(input: WebRunInput): WebRunInput {
   const { nativeTeamPreferredProfiles: names, ...rest } = input;
   if (!names.length) return rest;
   const profiles = webTeamProfiles();
-  try { return { ...rest, nativeTeamPreferredProfiles: normalizeTeamProfilePreferences(profiles, names) }; }
-  catch {
-    const unknown = names.find(value => !profiles.some(profile => profile.id === value.trim() || profile.alias === value.trim()));
+  try {
+    return { ...rest, nativeTeamPreferredProfiles: normalizeTeamProfilePreferences(profiles, names) };
+  } catch {
+    const unknown = names.find(
+      value => !profiles.some(profile => profile.id === value.trim() || profile.alias === value.trim()),
+    );
     throw new WebStorageError(400, `无法选择角色偏好：${unknown}。请从当前角色目录中选择。`);
   }
 }

@@ -22,26 +22,36 @@ const limits = { maxUnits: 2000, maxExternal: 4000, maxLibrary: 2000, maxSignatu
 const leanString = (value: string) => JSON.stringify(value);
 
 /** One command reading the environment; the proof modules must already compile. */
-export function informalizationExtractionQuery(input: { nonce: string; rootModule: string; modules: readonly string[]; target: string }) {
+export function informalizationExtractionQuery(input: {
+  nonce: string;
+  rootModule: string;
+  modules: readonly string[];
+  target: string;
+}) {
   const { nonce, rootModule, modules, target } = input;
   if (!/^[a-f0-9]{32}$/u.test(nonce)) throw new Error('informalization_extraction_nonce_invalid');
   if (![rootModule, target, ...modules].every(name => isSimpleLeanName(name)) || !modules.includes(rootModule))
     throw new Error('informalization_extraction_name_invalid');
   const output = `.lake/informalization-${nonce}.json`;
   const query = [
-    'import Lean', `import ${rootModule}`, '',
+    'import Lean',
+    `import ${rootModule}`,
+    '',
     `namespace TheoremOSInformalization_${nonce}`,
-    'open Lean Elab Command Meta', '',
+    'open Lean Elab Command Meta',
+    '',
     'def tosUnitCandidate (env : Environment) (n : Name) : ConstantInfo → Bool',
     '  | .thmInfo _ | .defnInfo _ | .inductInfo _ | .opaqueInfo _ | .axiomInfo _ =>',
     '    !(privateToUserName n).isInternal && !isReservedName env n && !isAuxRecursor env n && !isNoConfusion env n &&',
     '      !isMatcherCore env n && !env.isProjectionFn n',
-    '  | _ => false', '',
+    '  | _ => false',
+    '',
     'def tosCitable (env : Environment) (n : Name) : ConstantInfo → Bool',
     '  | .thmInfo _ | .defnInfo _ | .inductInfo _ | .ctorInfo _ | .opaqueInfo _ | .axiomInfo _ =>',
     '    !isPrivateName n && !n.isInternal && !isReservedName env n && !isAuxRecursor env n && !isNoConfusion env n &&',
     '      !isMatcherCore env n && !isInstanceCore env n',
-    '  | _ => false', '',
+    '  | _ => false',
+    '',
     'def tosKind (env : Environment) (n : Name) : ConstantInfo → String',
     '  | .thmInfo _ => if isInstanceCore env n then "instance" else "theorem"',
     '  | .defnInfo _ => if isInstanceCore env n then "instance" else "definition"',
@@ -49,26 +59,31 @@ export function informalizationExtractionQuery(input: { nonce: string; rootModul
     '  | .axiomInfo _ => "axiom"',
     '  | .inductInfo _ => if isClass env n then "class" else if isStructure env n then "structure" else "inductive"',
     '  | .ctorInfo _ => "constructor"',
-    '  | _ => "other"', '',
+    '  | _ => "other"',
+    '',
     'def tosStatementConstants (env : Environment) : ConstantInfo → Array Name',
     '  | info@(.inductInfo v) => v.ctors.foldl (init := info.type.getUsedConstants) fun acc ctor =>',
     '      match env.find? ctor with',
     '      | some ctorInfo => acc ++ ctorInfo.type.getUsedConstants',
     '      | none => acc',
-    '  | info => info.type.getUsedConstants', '',
+    '  | info => info.type.getUsedConstants',
+    '',
     'def tosValueConstants (info : ConstantInfo) : Array Name :=',
     '  match info.value? (allowOpaque := true) with',
     '  | some value => value.getUsedConstants',
-    '  | none => #[]', '',
+    '  | none => #[]',
+    '',
     'def tosContains (outer inner : DeclarationRange) : Bool :=',
     '  (outer.pos.line < inner.pos.line || outer.pos.line == inner.pos.line && outer.pos.column ≤ inner.pos.column) &&',
-    '    (inner.endPos.line < outer.endPos.line || inner.endPos.line == outer.endPos.line && inner.endPos.column ≤ outer.endPos.column)', '',
+    '    (inner.endPos.line < outer.endPos.line || inner.endPos.line == outer.endPos.line && inner.endPos.column ≤ outer.endPos.column)',
+    '',
     'def tosPrefixIn (set : NameSet) (n : Name) : Option Name := Id.run do',
     '  let mut current := n.getPrefix',
     '  while !current.isAnonymous do',
     '    if set.contains current then return some current',
     '    current := current.getPrefix',
-    '  return none', '',
+    '  return none',
+    '',
     '/-- Owned units used by `start`, expanding compiler auxiliaries inline, and the external constants. -/',
     'def tosExpand (env : Environment) (owned : Name → Bool) (units candidates : NameSet) (owner : Name → Option Name)',
     '    (self : Name) (start : Array Name) : NameSet × NameSet := Id.run do',
@@ -92,16 +107,20 @@ export function informalizationExtractionQuery(input: { nonce: string; rootModul
     '          deps := deps.insert unit',
     '          continue',
     '      if let some info := env.find? c then stack := stack ++ info.type.getUsedConstants ++ tosValueConstants info',
-    '  return (deps, external)', '',
+    '  return (deps, external)',
+    '',
     'def tosNames (set : NameSet) : Array String :=',
-    '  (set.foldl (init := #[]) fun acc n => acc.push n.toString).qsort (· < ·)', '',
+    '  (set.foldl (init := #[]) fun acc n => acc.push n.toString).qsort (· < ·)',
+    '',
     'def tosTruncate (text : String) (limit : Nat) : String :=',
-    '  if text.length ≤ limit then text else (text.take limit).toString ++ " …"', '',
+    '  if text.length ≤ limit then text else (text.take limit).toString ++ " …"',
+    '',
     'def tosSignature (n : Name) (limit : Nat) : CommandElabM String := do',
     '  try',
     '    let signature ← liftTermElabM <| PrettyPrinter.ppSignature n',
     '    return tosTruncate (signature.fmt.pretty 100) limit',
-    '  catch _ => return n.toString', '',
+    '  catch _ => return n.toString',
+    '',
     'set_option maxHeartbeats 0 in',
     'run_cmd do',
     '  let env ← getEnv',
@@ -175,18 +194,36 @@ export function informalizationExtractionQuery(input: { nonce: string; rootModul
     `  let report := Json.mkObj [("nonce", toJson ${leanString(nonce)}), ("target", toJson target.toString),`,
     '    ("axioms", toJson ((axioms.map Name.toString).qsort (· < ·))), ("units", Json.arr records),',
     `    ("library", Json.arr libraryRecords), ("libraryTruncated", toJson (decide (libraryNames.size > ${limits.maxLibrary})))]`,
-    `  liftCoreM <| Core.liftIOCore <| IO.FS.writeFile ${leanString(output)} report.compress`, '',
-    `end TheoremOSInformalization_${nonce}`, '',
+    `  liftCoreM <| Core.liftIOCore <| IO.FS.writeFile ${leanString(output)} report.compress`,
+    '',
+    `end TheoremOSInformalization_${nonce}`,
+    '',
   ].join('\n');
   return { query, resultFile: output };
 }
 
 export const INFORMALIZATION_GOALS_PROTOCOL = 'lean-tactic-goals-v1';
-const goalLimits = { maxGoals: 4, maxGoalText: 3000, maxRecords: 20_000, maxFileText: 16_000_000, maxUnitBytes: 48_000, maxTactic: 200 };
+const goalLimits = {
+  maxGoals: 4,
+  maxGoalText: 3000,
+  maxRecords: 20_000,
+  maxFileText: 16_000_000,
+  maxUnitBytes: 48_000,
+  maxTactic: 200,
+};
 // Nodes that group or focus tactics (sequences, `by`, `·`, `case`, rewrite rules); their goals repeat those of the
 // tactics inside them, and a bullet's goals list the cases it does not focus.
-const GOAL_WRAPPERS = ['null', 'Lean.Parser.Term.byTactic', 'Lean.Parser.Tactic.tacticSeq', 'Lean.Parser.Tactic.tacticSeq1Indented',
-  'Lean.Parser.Tactic.tacticSeqBracketed', 'Lean.cdot', 'Lean.cdotTk', 'Lean.Parser.Tactic.case', 'Lean.calcSteps'];
+const GOAL_WRAPPERS = [
+  'null',
+  'Lean.Parser.Term.byTactic',
+  'Lean.Parser.Tactic.tacticSeq',
+  'Lean.Parser.Tactic.tacticSeq1Indented',
+  'Lean.Parser.Tactic.tacticSeqBracketed',
+  'Lean.cdot',
+  'Lean.cdotTk',
+  'Lean.Parser.Tactic.case',
+  'Lean.calcSteps',
+];
 
 /**
  * One command that elaborates a proof file again, with info trees on, and records the goals before and after each
@@ -196,29 +233,40 @@ const GOAL_WRAPPERS = ['null', 'Lean.Parser.Term.byTactic', 'Lean.Parser.Tactic.
 export function informalizationGoalsQuery(input: { nonce: string; module: string; file: string; index: number }) {
   const { nonce, module, file, index } = input;
   if (!/^[a-f0-9]{32}$/u.test(nonce)) throw new Error('informalization_extraction_nonce_invalid');
-  if (!isSimpleLeanName(module) || !/^[^/\0"\\][^\0"\\]*\.lean$/u.test(file) || file.split('/').includes('..') ||
-      !Number.isSafeInteger(index) || index < 0)
+  if (
+    !isSimpleLeanName(module) ||
+    !/^[^/\0"\\][^\0"\\]*\.lean$/u.test(file) ||
+    file.split('/').includes('..') ||
+    !Number.isSafeInteger(index) ||
+    index < 0
+  )
     throw new Error('informalization_extraction_name_invalid');
   const output = `.lake/informalization-goals-${nonce}-${index}.json`;
   const query = [
-    'import Lean', '',
+    'import Lean',
+    '',
     `namespace TheoremOSInformalizationGoals_${nonce}`,
-    'open Lean Elab Meta', '',
+    'open Lean Elab Meta',
+    '',
     'def tosClip (text : String) (limit : Nat) : String :=',
-    '  if text.length ≤ limit then text else (text.take limit).toString ++ " …"', '',
+    '  if text.length ≤ limit then text else (text.take limit).toString ++ " …"',
+    '',
     'def tosGoals (ci : ContextInfo) (mctx : MetavarContext) (goals : List MVarId) : IO (Array String) := do',
     '  let ci := { ci with mctx }',
     '  let mut out := #[]',
     `  for goal in goals.take ${goalLimits.maxGoals} do`,
     '    let text ← try ci.runMetaM {} (do return (← ppGoal goal).pretty 100) catch _ => pure "<unprintable goal>"',
     `    out := out.push (tosClip text ${goalLimits.maxGoalText})`,
-    '  return out', '',
-    `def tosWrappers : List Name := [${GOAL_WRAPPERS.map(kind => '`' + kind).join(', ')}]`, '',
+    '  return out',
+    '',
+    `def tosWrappers : List Name := [${GOAL_WRAPPERS.map(kind => '`' + kind).join(', ')}]`,
+    '',
     'def tosTactics (trees : Array InfoTree) : Array (ContextInfo × TacticInfo) :=',
     '  trees.foldl (init := #[]) fun acc tree => tree.foldInfo (init := acc) fun ci info acc =>',
     '    match info with',
     '    | .ofTacticInfo ti => if ti.stx.isAtom || tosWrappers.contains ti.stx.getKind then acc else acc.push (ci, ti)',
-    '    | _ => acc', '',
+    '    | _ => acc',
+    '',
     'def tosRun (nonce module file output : String) : IO Unit := do',
     '  let base := [("nonce", toJson nonce), ("module", toJson module)]',
     '  try',
@@ -257,95 +305,216 @@ export function informalizationGoalsQuery(input: { nonce: string; module: string
     '    IO.FS.writeFile output (Json.mkObj (base ++ [("truncated", toJson truncated), ("tactics", Json.arr records)])).compress',
     '  catch error =>',
     '    IO.FS.writeFile output (Json.mkObj (base ++ [("error", toJson (tosClip (toString error) 4000))])).compress',
-    '  IO.Process.exit 0', '',
+    '  IO.Process.exit 0',
+    '',
     'set_option maxHeartbeats 0 in',
-    `#eval tosRun ${[nonce, module, file, output].map(leanString).join(' ')}`, '',
-    `end TheoremOSInformalizationGoals_${nonce}`, '',
+    `#eval tosRun ${[nonce, module, file, output].map(leanString).join(' ')}`,
+    '',
+    `end TheoremOSInformalizationGoals_${nonce}`,
+    '',
   ].join('\n');
   return { query, resultFile: output };
 }
 const name = z.string().min(1).max(4096);
-const range = z.object({ line: z.number().int().positive(), column: z.number().int().nonnegative(),
-  endLine: z.number().int().positive(), endColumn: z.number().int().nonnegative() }).strict();
-export const informalizationUnitKindSchema = z.enum(['theorem', 'definition', 'instance', 'opaque', 'axiom', 'inductive', 'structure', 'class']);
+const range = z
+  .object({
+    line: z.number().int().positive(),
+    column: z.number().int().nonnegative(),
+    endLine: z.number().int().positive(),
+    endColumn: z.number().int().nonnegative(),
+  })
+  .strict();
+export const informalizationUnitKindSchema = z.enum([
+  'theorem',
+  'definition',
+  'instance',
+  'opaque',
+  'axiom',
+  'inductive',
+  'structure',
+  'class',
+]);
 export type InformalizationUnitKind = z.infer<typeof informalizationUnitKindSchema>;
-const reportSchema = z.object({
-  nonce: z.string().regex(/^[a-f0-9]{32}$/u), target: name, axioms: z.array(name).max(4096),
-  units: z.array(z.object({
-    name, displayName: name, kind: informalizationUnitKindSchema, module: name, range, signature: z.string().min(1).max(64_000),
-    statementDependencies: z.array(name).max(limits.maxUnits), proofDependencies: z.array(name).max(limits.maxUnits),
-    external: z.array(name).max(limits.maxExternal), externalTruncated: z.boolean(),
-  }).strict()).min(1).max(limits.maxUnits),
-  library: z.array(z.object({ name, kind: z.enum([...informalizationUnitKindSchema.options, 'constructor', 'other']),
-    module: name.nullable(), signature: z.string().min(1).max(4096) }).strict()).max(limits.maxLibrary),
-  libraryTruncated: z.boolean(),
-}).strict();
+const reportSchema = z
+  .object({
+    nonce: z.string().regex(/^[a-f0-9]{32}$/u),
+    target: name,
+    axioms: z.array(name).max(4096),
+    units: z
+      .array(
+        z
+          .object({
+            name,
+            displayName: name,
+            kind: informalizationUnitKindSchema,
+            module: name,
+            range,
+            signature: z.string().min(1).max(64_000),
+            statementDependencies: z.array(name).max(limits.maxUnits),
+            proofDependencies: z.array(name).max(limits.maxUnits),
+            external: z.array(name).max(limits.maxExternal),
+            externalTruncated: z.boolean(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(limits.maxUnits),
+    library: z
+      .array(
+        z
+          .object({
+            name,
+            kind: z.enum([...informalizationUnitKindSchema.options, 'constructor', 'other']),
+            module: name.nullable(),
+            signature: z.string().min(1).max(4096),
+          })
+          .strict(),
+      )
+      .max(limits.maxLibrary),
+    libraryTruncated: z.boolean(),
+  })
+  .strict();
 // Lean clips by codepoints; a codepoint is at most two UTF-16 units.
 const utf16Bound = (codepoints: number) => 2 * (codepoints + 2);
 const goalText = z.string().max(utf16Bound(goalLimits.maxGoalText));
 /** A goals query wrote either an error or its tactics. */
-const goalsReportSchema = z.object({ nonce: z.string(), module: name, error: z.string().max(utf16Bound(4000)).optional(),
-  truncated: z.boolean().optional(),
-  tactics: z.array(z.object({ range, before: z.array(goalText).max(goalLimits.maxGoals), beforeCount: z.number().int().nonnegative(),
-    after: z.array(goalText).max(goalLimits.maxGoals), afterCount: z.number().int().nonnegative() }).strict())
-    .max(goalLimits.maxRecords).optional(),
-}).strict().refine(value => value.error === undefined ? value.tactics !== undefined && value.truncated !== undefined :
-  value.tactics === undefined && value.truncated === undefined);
-const unitGoalsSchema = z.object({
-  /** Entries were dropped for size, nested tactics first, or the file's query stopped early. */ truncated: z.boolean(),
-  /** One entry per tactic as written, in source order; at most 4 goals per state, beforeCount/afterCount give all. */
-  tactics: z.array(z.object({ range, tactic: z.string(), before: z.array(z.string()), beforeCount: z.number().int().nonnegative(),
-    after: z.array(z.string()), afterCount: z.number().int().nonnegative() }).strict()),
-}).strict();
-const unitSchema = z.object({
-  /** User-facing full name (private prefixes removed); the protocol identifier. */
-  name, leanName: name, kind: informalizationUnitKindSchema, module: name, file: name, range,
-  source: z.string().min(1), signature: z.string().min(1),
-  statementDependencies: z.array(name), proofDependencies: z.array(name),
-  external: z.array(name), externalTruncated: z.boolean(),
-  /** Present when the goals query covered this unit's file; absent in outlines made before it existed. */
-  goals: unitGoalsSchema.optional(),
-}).strict();
-export const informalizationOutlineSchema = z.object({
-  schema: z.literal('theorem-os.informalization-outline.v1'), protocol: z.literal(INFORMALIZATION_EXTRACTION_PROTOCOL),
-  target: name, axioms: z.array(name), cyclic: z.boolean(),
-  /** Dependency order (ties in source order); the target is last. */
-  units: z.array(unitSchema).min(1),
-  library: reportSchema.shape.library, libraryTruncated: z.boolean(),
-  /** Advisory goal states; a failed goals query never fails the extraction. */
-  goalStates: z.object({ protocol: z.literal(INFORMALIZATION_GOALS_PROTOCOL), status: z.enum(['complete', 'truncated', 'unavailable']),
-    reason: z.string().max(utf16Bound(4000)).optional() }).strict().optional(),
-}).strict();
+const goalsReportSchema = z
+  .object({
+    nonce: z.string(),
+    module: name,
+    error: z.string().max(utf16Bound(4000)).optional(),
+    truncated: z.boolean().optional(),
+    tactics: z
+      .array(
+        z
+          .object({
+            range,
+            before: z.array(goalText).max(goalLimits.maxGoals),
+            beforeCount: z.number().int().nonnegative(),
+            after: z.array(goalText).max(goalLimits.maxGoals),
+            afterCount: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(goalLimits.maxRecords)
+      .optional(),
+  })
+  .strict()
+  .refine(value =>
+    value.error === undefined
+      ? value.tactics !== undefined && value.truncated !== undefined
+      : value.tactics === undefined && value.truncated === undefined,
+  );
+const unitGoalsSchema = z
+  .object({
+    /** Entries were dropped for size, nested tactics first, or the file's query stopped early. */ truncated:
+      z.boolean(),
+    /** One entry per tactic as written, in source order; at most 4 goals per state, beforeCount/afterCount give all. */
+    tactics: z.array(
+      z
+        .object({
+          range,
+          tactic: z.string(),
+          before: z.array(z.string()),
+          beforeCount: z.number().int().nonnegative(),
+          after: z.array(z.string()),
+          afterCount: z.number().int().nonnegative(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+const unitSchema = z
+  .object({
+    /** User-facing full name (private prefixes removed); the protocol identifier. */
+    name,
+    leanName: name,
+    kind: informalizationUnitKindSchema,
+    module: name,
+    file: name,
+    range,
+    source: z.string().min(1),
+    signature: z.string().min(1),
+    statementDependencies: z.array(name),
+    proofDependencies: z.array(name),
+    external: z.array(name),
+    externalTruncated: z.boolean(),
+    /** Present when the goals query covered this unit's file; absent in outlines made before it existed. */
+    goals: unitGoalsSchema.optional(),
+  })
+  .strict();
+export const informalizationOutlineSchema = z
+  .object({
+    schema: z.literal('theorem-os.informalization-outline.v1'),
+    protocol: z.literal(INFORMALIZATION_EXTRACTION_PROTOCOL),
+    target: name,
+    axioms: z.array(name),
+    cyclic: z.boolean(),
+    /** Dependency order (ties in source order); the target is last. */
+    units: z.array(unitSchema).min(1),
+    library: reportSchema.shape.library,
+    libraryTruncated: z.boolean(),
+    /** Advisory goal states; a failed goals query never fails the extraction. */
+    goalStates: z
+      .object({
+        protocol: z.literal(INFORMALIZATION_GOALS_PROTOCOL),
+        status: z.enum(['complete', 'truncated', 'unavailable']),
+        reason: z.string().max(utf16Bound(4000)).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 export type InformalizationOutline = z.infer<typeof informalizationOutlineSchema>;
 export type InformalizationUnit = InformalizationOutline['units'][number];
 
 /** Lean columns count codepoints; Lean reads sources with normalized line endings. */
-const sourceLines = (text: string) => text.replaceAll('\r\n', '\n').split('\n').map(line => [...line]);
+const sourceLines = (text: string) =>
+  text
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map(line => [...line]);
 function rangeLines(lines: readonly string[][], value: z.infer<typeof range>) {
-  const first = lines[value.line - 1], last = lines[value.endLine - 1];
-  if (!first || !last || value.endLine < value.line || value.column > first.length || value.endColumn > last.length ||
-      value.line === value.endLine && value.endColumn < value.column)
+  const first = lines[value.line - 1],
+    last = lines[value.endLine - 1];
+  if (
+    !first ||
+    !last ||
+    value.endLine < value.line ||
+    value.column > first.length ||
+    value.endColumn > last.length ||
+    (value.line === value.endLine && value.endColumn < value.column)
+  )
     throw new Error('informalization_declaration_range_invalid');
   return { first, last };
 }
 export function leanSourceSlice(text: string, value: z.infer<typeof range>): string {
-  const lines = sourceLines(text), { first, last } = rangeLines(lines, value);
+  const lines = sourceLines(text),
+    { first, last } = rangeLines(lines, value);
   if (value.line === value.endLine) return first.slice(value.column, value.endColumn).join('');
-  return [first.slice(value.column).join(''), ...lines.slice(value.line, value.endLine - 1).map(line => line.join('')),
-    last.slice(0, value.endColumn).join('')].join('\n');
+  return [
+    first.slice(value.column).join(''),
+    ...lines.slice(value.line, value.endLine - 1).map(line => line.join('')),
+    last.slice(0, value.endColumn).join(''),
+  ].join('\n');
 }
 
 /**
  * Validate the nonce-bound report against the frozen sources and order the units.
  * sorryAx in the target's axioms, or an axiom declared by the proof, refuses the proof.
  */
-export function informalizationOutline(report: unknown, input: { nonce: string; target: string;
-  sources: readonly { module: string; file: string; text: string }[] }): InformalizationOutline {
+export function informalizationOutline(
+  report: unknown,
+  input: { nonce: string; target: string; sources: readonly { module: string; file: string; text: string }[] },
+): InformalizationOutline {
   const parsed = reportSchema.parse(report);
-  if (parsed.nonce !== input.nonce || parsed.target !== input.target) throw new Error('informalization_extraction_report_invalid');
-  if (parsed.axioms.includes('sorryAx')) throw new Error('informalization_proof_incomplete: the target depends on sorryAx');
+  if (parsed.nonce !== input.nonce || parsed.target !== input.target)
+    throw new Error('informalization_extraction_report_invalid');
+  if (parsed.axioms.includes('sorryAx'))
+    throw new Error('informalization_proof_incomplete: the target depends on sorryAx');
   const assumed = parsed.units.filter(unit => unit.kind === 'axiom');
-  if (assumed.length) throw new Error('informalization_proof_assumes_axiom: ' + assumed.map(unit => unit.displayName).join(', '));
+  if (assumed.length)
+    throw new Error('informalization_proof_assumes_axiom: ' + assumed.map(unit => unit.displayName).join(', '));
   const display = new Map<string, string>();
   for (const unit of parsed.units) {
     if (display.has(unit.name) || [...display.values()].includes(unit.displayName))
@@ -355,19 +524,33 @@ export function informalizationOutline(report: unknown, input: { nonce: string; 
   const target = parsed.units.find(unit => unit.name === input.target);
   if (!target || target.kind !== 'theorem') throw new Error('informalization_extraction_report_invalid');
   const sources = new Map(input.sources.map((source, index) => [source.module, { ...source, index }]));
-  const rename = (names: readonly string[]) => names.map(item => {
-    const mapped = display.get(item);
-    if (mapped === undefined) throw new Error('informalization_extraction_report_invalid');
-    return mapped;
-  }).toSorted();
+  const rename = (names: readonly string[]) =>
+    names
+      .map(item => {
+        const mapped = display.get(item);
+        if (mapped === undefined) throw new Error('informalization_extraction_report_invalid');
+        return mapped;
+      })
+      .toSorted();
   const units: InformalizationUnit[] = parsed.units.map(unit => {
     const source = sources.get(unit.module);
     if (!source) throw new Error('informalization_declaration_outside_sources: ' + unit.displayName);
     const text = leanSourceSlice(source.text, unit.range);
     if (!text.trim()) throw new Error('informalization_declaration_range_invalid');
-    return { name: unit.displayName, leanName: unit.name, kind: unit.kind, module: unit.module, file: source.file, range: unit.range,
-      source: text, signature: unit.signature, statementDependencies: rename(unit.statementDependencies),
-      proofDependencies: rename(unit.proofDependencies), external: unit.external, externalTruncated: unit.externalTruncated };
+    return {
+      name: unit.displayName,
+      leanName: unit.name,
+      kind: unit.kind,
+      module: unit.module,
+      file: source.file,
+      range: unit.range,
+      source: text,
+      signature: unit.signature,
+      statementDependencies: rename(unit.statementDependencies),
+      proofDependencies: rename(unit.proofDependencies),
+      external: unit.external,
+      externalTruncated: unit.externalTruncated,
+    };
   });
   const position = (unit: InformalizationUnit) => [sources.get(unit.module)!.index, unit.range.line, unit.range.column];
   const compare = (a: InformalizationUnit, b: InformalizationUnit) => {
@@ -376,11 +559,15 @@ export function informalizationOutline(report: unknown, input: { nonce: string; 
   };
   // Kahn order with source-position ties. Mutual recursion releases its earliest member.
   const byName = new Map(units.map(unit => [unit.name, unit]));
-  const dependencies = new Map(units.map(unit => [unit.name, new Set([...unit.statementDependencies, ...unit.proofDependencies])]));
+  const dependencies = new Map(
+    units.map(unit => [unit.name, new Set([...unit.statementDependencies, ...unit.proofDependencies])]),
+  );
   const dependents = new Map<string, string[]>();
-  for (const [unit, items] of dependencies) for (const item of items) dependents.set(item, [...dependents.get(item) ?? [], unit]);
+  for (const [unit, items] of dependencies)
+    for (const item of items) dependents.set(item, [...(dependents.get(item) ?? []), unit]);
   const pending = new Map([...dependencies].map(([unit, items]) => [unit, items.size]));
-  const placed = new Set<string>(), ordered: InformalizationUnit[] = [];
+  const placed = new Set<string>(),
+    ordered: InformalizationUnit[] = [];
   const ready = units.filter(unit => pending.get(unit.name) === 0);
   let cyclic = false;
   while (ordered.length < units.length) {
@@ -392,7 +579,8 @@ export function informalizationOutline(report: unknown, input: { nonce: string; 
     ready.sort(compare);
     const next = ready.shift()!;
     if (placed.has(next.name)) continue;
-    placed.add(next.name); ordered.push(next);
+    placed.add(next.name);
+    ordered.push(next);
     for (const item of dependents.get(next.name) ?? []) {
       const count = pending.get(item)! - 1;
       pending.set(item, count);
@@ -400,18 +588,24 @@ export function informalizationOutline(report: unknown, input: { nonce: string; 
     }
   }
   const targetUnit = byName.get(target.displayName)!;
-  return { schema: 'theorem-os.informalization-outline.v1', protocol: INFORMALIZATION_EXTRACTION_PROTOCOL,
-    target: target.displayName, axioms: parsed.axioms, cyclic,
+  return {
+    schema: 'theorem-os.informalization-outline.v1',
+    protocol: INFORMALIZATION_EXTRACTION_PROTOCOL,
+    target: target.displayName,
+    axioms: parsed.axioms,
+    cyclic,
     units: [...ordered.filter(unit => unit !== targetUnit), targetUnit],
-    library: parsed.library, libraryTruncated: parsed.libraryTruncated };
+    library: parsed.library,
+    libraryTruncated: parsed.libraryTruncated,
+  };
 }
 
 type GoalRange = z.infer<typeof range>;
 const rangeOrder = (a: GoalRange, b: GoalRange) => a.line - b.line || a.column - b.column;
 const rangeKey = (value: GoalRange) => `${value.line}:${value.column}-${value.endLine}:${value.endColumn}`;
 const encloses = (outer: GoalRange, inner: GoalRange) =>
-  (outer.line < inner.line || outer.line === inner.line && outer.column <= inner.column) &&
-  (inner.endLine < outer.endLine || inner.endLine === outer.endLine && inner.endColumn <= outer.endColumn);
+  (outer.line < inner.line || (outer.line === inner.line && outer.column <= inner.column)) &&
+  (inner.endLine < outer.endLine || (inner.endLine === outer.endLine && inner.endColumn <= outer.endColumn));
 /** One file's goals query: the report it wrote, or why there is none. */
 export type InformalizationGoalsResult = { module: string; report: unknown } | { module: string; failure: string };
 
@@ -419,81 +613,135 @@ export type InformalizationGoalsResult = { module: string; report: unknown } | {
  * Attach each file's tactic goals to the smallest unit enclosing them. A unit of a file whose query failed has no goals;
  * a unit over the size budget keeps its outermost tactics first, so a long proof keeps its top-level steps.
  */
-export function attachInformalizationGoals(outline: InformalizationOutline, results: readonly InformalizationGoalsResult[],
-  input: { nonce: string; sources: readonly { module: string; text: string }[] }): InformalizationOutline {
-  const failures: string[] = [], tactics = new Map<string, Map<InformalizationUnit, z.infer<typeof unitGoalsSchema>['tactics']>>();
+export function attachInformalizationGoals(
+  outline: InformalizationOutline,
+  results: readonly InformalizationGoalsResult[],
+  input: { nonce: string; sources: readonly { module: string; text: string }[] },
+): InformalizationOutline {
+  const failures: string[] = [],
+    tactics = new Map<string, Map<InformalizationUnit, z.infer<typeof unitGoalsSchema>['tactics']>>();
   const stopped = new Set<string>();
   for (const source of input.sources) {
     const result = results.find(item => item.module === source.module);
-    if (!result) { failures.push(`${source.module}: informalization_goals_not_run`); continue; }
-    if ('failure' in result) { failures.push(`${source.module}: ${result.failure}`); continue; }
+    if (!result) {
+      failures.push(`${source.module}: informalization_goals_not_run`);
+      continue;
+    }
+    if ('failure' in result) {
+      failures.push(`${source.module}: ${result.failure}`);
+      continue;
+    }
     const parsed = goalsReportSchema.safeParse(result.report);
     if (!parsed.success || parsed.data.nonce !== input.nonce || parsed.data.module !== source.module) {
-      failures.push(`${source.module}: informalization_goals_report_invalid`); continue;
+      failures.push(`${source.module}: informalization_goals_report_invalid`);
+      continue;
     }
     const report = parsed.data;
-    if (report.error !== undefined || !report.tactics) { failures.push(`${source.module}: ${report.error}`); continue; }
-    const lines = sourceLines(source.text), units = outline.units.filter(unit => unit.module === source.module);
+    if (report.error !== undefined || !report.tactics) {
+      failures.push(`${source.module}: ${report.error}`);
+      continue;
+    }
+    const lines = sourceLines(source.text),
+      units = outline.units.filter(unit => unit.module === source.module);
     const assigned = new Map(units.map(unit => [unit, [] as z.infer<typeof unitGoalsSchema>['tactics']]));
     try {
       for (const record of report.tactics) {
-        if (record.before.length !== Math.min(record.beforeCount, goalLimits.maxGoals) ||
-            record.after.length !== Math.min(record.afterCount, goalLimits.maxGoals)) throw new Error('informalization_goals_report_invalid');
+        if (
+          record.before.length !== Math.min(record.beforeCount, goalLimits.maxGoals) ||
+          record.after.length !== Math.min(record.afterCount, goalLimits.maxGoals)
+        )
+          throw new Error('informalization_goals_report_invalid');
         const { first } = rangeLines(lines, record.range);
         let owner: InformalizationUnit | undefined;
         for (const unit of units)
           if (encloses(unit.range, record.range) && (!owner || encloses(owner.range, unit.range))) owner = unit;
         if (!owner) continue;
-        const line = first.slice(record.range.column, record.range.line === record.range.endLine ? record.range.endColumn : undefined);
+        const line = first.slice(
+          record.range.column,
+          record.range.line === record.range.endLine ? record.range.endColumn : undefined,
+        );
         const text = [...line.join('').trim()];
-        const tactic = text.length > goalLimits.maxTactic ? text.slice(0, goalLimits.maxTactic).join('') + ' …' : text.join('');
-        assigned.get(owner)!.push({ range: record.range, tactic, before: record.before, beforeCount: record.beforeCount,
-          after: record.after, afterCount: record.afterCount });
+        const tactic =
+          text.length > goalLimits.maxTactic ? text.slice(0, goalLimits.maxTactic).join('') + ' …' : text.join('');
+        assigned.get(owner)!.push({
+          range: record.range,
+          tactic,
+          before: record.before,
+          beforeCount: record.beforeCount,
+          after: record.after,
+          afterCount: record.afterCount,
+        });
       }
-    } catch { failures.push(`${source.module}: informalization_goals_report_invalid`); continue; }
+    } catch {
+      failures.push(`${source.module}: informalization_goals_report_invalid`);
+      continue;
+    }
     if (report.truncated) stopped.add(source.module);
     tactics.set(source.module, assigned);
   }
   const reason = () => [...failures.join('\n')].slice(0, 4000).join('');
   if (!tactics.size)
-    return { ...outline, goalStates: { protocol: INFORMALIZATION_GOALS_PROTOCOL, status: 'unavailable', reason: reason() } };
+    return {
+      ...outline,
+      goalStates: { protocol: INFORMALIZATION_GOALS_PROTOCOL, status: 'unavailable', reason: reason() },
+    };
   let truncated = failures.length > 0 || stopped.size > 0;
   const units = outline.units.map(unit => {
     const records = tactics.get(unit.module)?.get(unit);
     if (!records) return unit;
     // Outer tactics first by nesting depth, then source order; identical ranges (`t <;> s` runs s once per goal) once.
-    const ordered = records.toSorted((a, b) => rangeOrder(a.range, b.range) ||
-      b.range.endLine - a.range.endLine || b.range.endColumn - a.range.endColumn)
+    const ordered = records
+      .toSorted(
+        (a, b) =>
+          rangeOrder(a.range, b.range) || b.range.endLine - a.range.endLine || b.range.endColumn - a.range.endColumn,
+      )
       .filter((item, index, all) => !index || rangeKey(all[index - 1]!.range) !== rangeKey(item.range));
-    const stack: GoalRange[] = [], depth = ordered.map(item => {
-      while (stack.length && !encloses(stack.at(-1)!, item.range)) stack.pop();
-      stack.push(item.range);
-      return stack.length - 1;
-    });
+    const stack: GoalRange[] = [],
+      depth = ordered.map(item => {
+        while (stack.length && !encloses(stack.at(-1)!, item.range)) stack.pop();
+        stack.push(item.range);
+        return stack.length - 1;
+      });
     const rank = ordered.map((_, index) => index).toSorted((a, b) => depth[a]! - depth[b]! || a - b);
     const keep = new Set<number>();
     let bytes = 0;
     for (const index of rank) {
-      const item = ordered[index]!, size = Buffer.byteLength(JSON.stringify(item));
+      const item = ordered[index]!,
+        size = Buffer.byteLength(JSON.stringify(item));
       if (bytes + size > goalLimits.maxUnitBytes) continue;
-      keep.add(index); bytes += size;
+      keep.add(index);
+      bytes += size;
     }
     const cut = keep.size < ordered.length || stopped.has(unit.module);
     truncated ||= cut;
     return { ...unit, goals: { truncated: cut, tactics: ordered.filter((_, index) => keep.has(index)) } };
   });
-  return { ...outline, units, goalStates: { protocol: INFORMALIZATION_GOALS_PROTOCOL, status: truncated ? 'truncated' : 'complete',
-    ...(failures.length ? { reason: reason() } : {}) } };
+  return {
+    ...outline,
+    units,
+    goalStates: {
+      protocol: INFORMALIZATION_GOALS_PROTOCOL,
+      status: truncated ? 'truncated' : 'complete',
+      ...(failures.length ? { reason: reason() } : {}),
+    },
+  };
 }
 
 // Tactic and metaprogramming internals that automation leaves in proof terms; they are
 // neither listed to the writer nor citable.
-const INCIDENTAL = /^(?:Lean|Mathlib\.Tactic|Mathlib\.Meta|Mathlib\.Util|Aesop|Qq|Batteries\.Tactic|Std\.Tactic|Linarith|Polyrith)(?:\.|$)/u;
+const INCIDENTAL =
+  /^(?:Lean|Mathlib\.Tactic|Mathlib\.Meta|Mathlib\.Util|Aesop|Qq|Batteries\.Tactic|Std\.Tactic|Linarith|Polyrith)(?:\.|$)/u;
 export const incidentalLibraryName = (value: string) => INCIDENTAL.test(value);
 
 /** Library theorems used by these units, with their signatures, for the writer and the auditors. */
-export function informalizationLibraryContext(outline: InformalizationOutline, units: readonly InformalizationUnit[], max = 400) {
+export function informalizationLibraryContext(
+  outline: InformalizationOutline,
+  units: readonly InformalizationUnit[],
+  max = 400,
+) {
   const used = new Set(units.flatMap(unit => unit.external));
-  return outline.library.filter(item => used.has(item.name) && item.kind === 'theorem' && !incidentalLibraryName(item.name))
-    .slice(0, max).map(item => ({ name: item.name, module: item.module, signature: item.signature }));
+  return outline.library
+    .filter(item => used.has(item.name) && item.kind === 'theorem' && !incidentalLibraryName(item.name))
+    .slice(0, max)
+    .map(item => ({ name: item.name, module: item.module, signature: item.signature }));
 }

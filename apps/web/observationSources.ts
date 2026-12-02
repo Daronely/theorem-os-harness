@@ -3,7 +3,8 @@ import type { WebNativeTeam, WebObservation, WebTaskSource, WebTeamProof } from 
 
 type SourceReference = { sha256: string };
 type TaskSourceWithText<Text> = Omit<WebTaskSource, 'source' | 'dependencySources'> & {
-  source: Text; dependencySources?: { file: string; source: Text }[];
+  source: Text;
+  dependencySources?: { file: string; source: Text }[];
 };
 type ObservationWithSource<Text> = Omit<WebObservation, 'sources'> & { sources: TaskSourceWithText<Text>[] };
 
@@ -20,7 +21,9 @@ type NativeTeamWithSource<Text> = Omit<WebNativeTeam, 'tasks' | 'deliveries' | '
 };
 /** Older v2 archives kept native team source inline. */
 export type ArchivedWebObservation = Omit<CompactWebObservation, 'inspection'> & {
-  inspection: Omit<WebObservation['inspection'], 'nativeTeam'> & { nativeTeam?: NativeTeamWithSource<string | SourceReference> };
+  inspection: Omit<WebObservation['inspection'], 'nativeTeam'> & {
+    nativeTeam?: NativeTeamWithSource<string | SourceReference>;
+  };
 };
 export type WorkerObservationFrame = {
   type: 'observation';
@@ -33,18 +36,26 @@ export const maxWorkerObservationBytes = 15 * 1024 * 1024;
 /** A standalone frame includes every referenced blob, unlike a frame on an open stream. */
 export function standaloneObservationFrame(observation: WebObservation): WorkerObservationFrame {
   const sourceBlobs: Record<string, string> = {};
-  const compact = compactObservation(observation, (digest, source) => { sourceBlobs[digest] = source; });
+  const compact = compactObservation(observation, (digest, source) => {
+    sourceBlobs[digest] = source;
+  });
   return { type: 'observation', observation: compact, sourceBlobs };
 }
 
-function mapSources<From, To>(observation: ObservationWithSource<From>, map: (source: From) => To): ObservationWithSource<To> {
+function mapSources<From, To>(
+  observation: ObservationWithSource<From>,
+  map: (source: From) => To,
+): ObservationWithSource<To> {
   return {
     ...observation,
     sources: observation.sources.map(({ source, dependencySources, ...metadata }) => ({
-      ...metadata, source: map(source),
-      ...(dependencySources === undefined ? {} : {
-        dependencySources: dependencySources.map(dependency => ({ ...dependency, source: map(dependency.source) })),
-      }),
+      ...metadata,
+      source: map(source),
+      ...(dependencySources === undefined
+        ? {}
+        : {
+            dependencySources: dependencySources.map(dependency => ({ ...dependency, source: map(dependency.source) })),
+          }),
     })),
   };
 }
@@ -62,7 +73,10 @@ function sourceCompactor(save: (digest: string, text: string) => void) {
   };
 }
 
-export function compactObservation(observation: WebObservation, save: (digest: string, text: string) => void): CompactWebObservation {
+export function compactObservation(
+  observation: WebObservation,
+  save: (digest: string, text: string) => void,
+): CompactWebObservation {
   return mapSources(observation, sourceCompactor(save));
 }
 
@@ -78,24 +92,39 @@ function sourceHydrator(read: (digest: string) => string | undefined) {
 }
 
 /** Legacy records inline their sources. References must all resolve before handing the observation to a consumer. */
-export function hydrateObservation(observation: WebObservation | CompactWebObservation,
-  read: (digest: string) => string | undefined): WebObservation {
+export function hydrateObservation(
+  observation: WebObservation | CompactWebObservation,
+  read: (digest: string) => string | undefined,
+): WebObservation {
   return mapSources(observation, sourceHydrator(read));
 }
 
-function mapTeamSources<From, To>(team: NativeTeamWithSource<From>, map: (source: From) => To): NativeTeamWithSource<To> {
+function mapTeamSources<From, To>(
+  team: NativeTeamWithSource<From>,
+  map: (source: From) => To,
+): NativeTeamWithSource<To> {
   const mapProof = ({ sources, declarations, ...proof }: TeamProofWithSource<From>): TeamProofWithSource<To> => ({
     ...proof,
     sources: sources.map(({ source, ...file }) => ({ ...file, source: map(source) })),
     declarations: declarations.map(({ checkedSource, ...declaration }) => ({
-      ...declaration, ...(checkedSource === undefined ? {} : { checkedSource: map(checkedSource) }),
+      ...declaration,
+      ...(checkedSource === undefined ? {} : { checkedSource: map(checkedSource) }),
     })),
   });
   return {
     ...team,
-    tasks: team.tasks.map(({ rejection, ...task }) => ({ ...task, ...(rejection ? { rejection: mapProof(rejection) } : {}) })),
-    deliveries: team.deliveries.map(({ proof, ...delivery }) => ({ ...delivery, ...(proof ? { proof: mapProof(proof) } : {}) })),
-    adoptions: team.adoptions.map(({ proof, ...adoption }) => ({ ...adoption, ...(proof ? { proof: mapProof(proof) } : {}) })),
+    tasks: team.tasks.map(({ rejection, ...task }) => ({
+      ...task,
+      ...(rejection ? { rejection: mapProof(rejection) } : {}),
+    })),
+    deliveries: team.deliveries.map(({ proof, ...delivery }) => ({
+      ...delivery,
+      ...(proof ? { proof: mapProof(proof) } : {}),
+    })),
+    adoptions: team.adoptions.map(({ proof, ...adoption }) => ({
+      ...adoption,
+      ...(proof ? { proof: mapProof(proof) } : {}),
+    })),
   };
 }
 
@@ -104,14 +133,21 @@ export function archiveObservationCompactor(save: (digest: string, text: string)
   const reference = sourceCompactor(save);
   return (observation: WebObservation): ArchivedWebObservation => {
     const { nativeTeam, ...inspection } = observation.inspection;
-    return { ...mapSources(observation, reference),
-      inspection: { ...inspection, ...(nativeTeam ? { nativeTeam: mapTeamSources(nativeTeam, reference) } : {}) } };
+    return {
+      ...mapSources(observation, reference),
+      inspection: { ...inspection, ...(nativeTeam ? { nativeTeam: mapTeamSources(nativeTeam, reference) } : {}) },
+    };
   };
 }
 
-export function hydrateArchiveObservation(observation: ArchivedWebObservation, read: (digest: string) => string | undefined): WebObservation {
+export function hydrateArchiveObservation(
+  observation: ArchivedWebObservation,
+  read: (digest: string) => string | undefined,
+): WebObservation {
   const resolve = sourceHydrator(read);
   const { nativeTeam, ...inspection } = observation.inspection;
-  return { ...mapSources({ ...observation, inspection }, resolve),
-    inspection: { ...inspection, ...(nativeTeam ? { nativeTeam: mapTeamSources(nativeTeam, resolve) } : {}) } };
+  return {
+    ...mapSources({ ...observation, inspection }, resolve),
+    inspection: { ...inspection, ...(nativeTeam ? { nativeTeam: mapTeamSources(nativeTeam, resolve) } : {}) },
+  };
 }

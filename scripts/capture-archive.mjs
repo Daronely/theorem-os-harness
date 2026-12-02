@@ -9,7 +9,11 @@ const catalog = JSON.parse(await fs.readFile(path.join(root, 'out/site/data/cata
 const acceptedCount = catalog.records.filter(record => record.status === 'official_accepted').length;
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+    reducedMotion: 'reduce',
+  });
   await page.goto(pathToFileURL(path.join(root, 'out/site/archive.html')).href);
   await page.locator('.proof-row').first().waitFor();
   await page.evaluate(() => document.fonts.ready);
@@ -30,9 +34,17 @@ try {
   await page.setViewportSize({ width: 390, height: Math.ceil(bounds.height) + 60 });
   await inspector.scrollIntoViewIfNeeded();
   await inspector.screenshot({ path: path.join(root, 'docs/assets/archive-preview-mobile.png') });
-  console.log(JSON.stringify({ source: 'local proof archive', acceptedCount, recordCount: catalog.records.length,
-    desktop: { width: 1440, height: 900 },
-    mobile: { width: bounds.width, height: bounds.height }, deviceScaleFactor: 2, modelInvoked: false }));
+  console.log(
+    JSON.stringify({
+      source: 'local proof archive',
+      acceptedCount,
+      recordCount: catalog.records.length,
+      desktop: { width: 1440, height: 900 },
+      mobile: { width: bounds.width, height: bounds.height },
+      deviceScaleFactor: 2,
+      modelInvoked: false,
+    }),
+  );
 } finally {
   await browser.close();
 }

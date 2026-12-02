@@ -1,3 +1,233 @@
-.research-personal-problem{margin:16px 0;padding:14px 0;border-block:1px solid var(--line);overflow-wrap:anywhere}.research-personal-problem>summary{cursor:pointer;font-size:13px;font-weight:550}.research-personal-problem>summary>span{font-weight:400;color:var(--muted);font-size:11px;margin-inline-start:12px}.research-personal-problem .research-check{display:flex;align-items:center;gap:9px}.research-personal-problem .research-check input{width:16px;height:16px}.research-personal-problem .research-form{max-width:680px;margin-top:16px}.research-personal-problem .research-form>label{display:grid;gap:7px}.research-personal-problem .research-form>.research-check{display:flex}.research-personal-problem select{min-height:38px;max-width:100%;font:inherit;line-height:1.35;background-color:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px 32px 8px 11px}.research-personal-next-note{margin:14px 0;border-left:2px solid var(--line);padding-left:12px;font-size:13px}.research-personal-next-note>span{font-size:11px;color:var(--muted)}.research-personal-next-note .rich-prose p{margin:6px 0}.research-personal-drafts>details{padding:14px 0;border-top:1px solid var(--line)}.research-personal-drafts>details>summary{cursor:pointer;overflow-wrap:anywhere}.research-account-drafts{margin:12px 0}.research-account-drafts>details>summary{font-size:12px;cursor:pointer}.research-account-drafts .collaboration-draft{display:block;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.research-account-drafts .collaboration-draft>p{font-size:12px;line-height:1.7;margin:6px 0}.research-personal-problem-compact{margin-bottom:0}.research-overview-personal-tools{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}.research-overview-personal-tools label{display:flex;align-items:center;gap:8px;font-size:12px}.research-overview-personal-tools select{min-height:36px;max-width:180px;border:1px solid var(--line);background-color:var(--paper);background-position:right 8px center;color:var(--ink);border-radius:8px;padding:5px 28px 5px 10px;line-height:1.35}.research-overview-personal-tag{font-size:11px;color:var(--muted)}@media(max-width:600px){.research-personal-problem>summary>span{display:block;margin:7px 0 0}.research-overview-personal-tools label{flex:1 1 140px;justify-content:space-between}.research-overview-personal-tools select{max-width:150px}}
-.research-overview-personal-tools label{white-space:nowrap}.research-overview-personal-tools select{min-width:0}
-.problem-account-drafts{margin:16px 0 8px;padding:12px 0;border-top:1px solid var(--line);min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.6}.problem-account-drafts summary{display:inline-flex;align-items:center;gap:8px;min-height:32px;cursor:pointer;font-weight:550;list-style:none}.problem-account-drafts summary::-webkit-details-marker{display:none}.problem-account-drafts summary::before{content:"";width:6px;height:6px;border-right:1.5px solid var(--gray-500);border-bottom:1.5px solid var(--gray-500);transform:rotate(-45deg);transition:transform .16s var(--ease-out);flex-shrink:0}.problem-account-drafts[open]>summary::before{transform:rotate(45deg)}.problem-account-drafts>p{color:var(--muted);margin:9px 0}.problem-account-drafts>label{display:grid;gap:6px;margin:12px 0}.problem-account-drafts input{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:9px 10px;background:var(--paper);color:var(--ink);font:inherit}.problem-draft-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin:12px 0}.problem-account-drafts>details{padding:11px 0;border-top:1px solid var(--line)}.problem-draft-version{padding:9px 0 12px}.problem-draft-version>p{margin:0 0 8px}.problem-draft-version[data-requested=true]{border-inline-start:2px solid var(--ink);padding-inline-start:12px}.problem-account-drafts .button{white-space:normal;max-width:100%}.problem-account-drafts [data-problem-draft-notice]{color:var(--ink)}#lean-problem-drafts{padding:0 18px 12px;flex-shrink:0}@media(max-width:600px){#lean-problem-drafts{padding:0 14px 12px}.problem-draft-actions{align-items:stretch}.problem-draft-actions>.button{flex:1 1 140px}}
+.research-personal-problem {
+  margin: 16px 0;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.research-personal-problem > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+}
+.research-personal-problem > summary > span {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 11px;
+  margin-inline-start: 12px;
+}
+.research-personal-problem .research-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.research-personal-problem .research-check input {
+  width: 16px;
+  height: 16px;
+}
+.research-personal-problem .research-form {
+  max-width: 680px;
+  margin-top: 16px;
+}
+.research-personal-problem .research-form > label {
+  display: grid;
+  gap: 7px;
+}
+.research-personal-problem .research-form > .research-check {
+  display: flex;
+}
+.research-personal-problem select {
+  min-height: 38px;
+  max-width: 100%;
+  font: inherit;
+  line-height: 1.35;
+  background-color: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 32px 8px 11px;
+}
+.research-personal-next-note {
+  margin: 14px 0;
+  border-left: 2px solid var(--line);
+  padding-left: 12px;
+  font-size: 13px;
+}
+.research-personal-next-note > span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.research-personal-next-note .rich-prose p {
+  margin: 6px 0;
+}
+.research-personal-drafts > details {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.research-personal-drafts > details > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.research-account-drafts {
+  margin: 12px 0;
+}
+.research-account-drafts > details > summary {
+  font-size: 12px;
+  cursor: pointer;
+}
+.research-account-drafts .collaboration-draft {
+  display: block;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.research-account-drafts .collaboration-draft > p {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 6px 0;
+}
+.research-personal-problem-compact {
+  margin-bottom: 0;
+}
+.research-overview-personal-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+.research-overview-personal-tools label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.research-overview-personal-tools select {
+  min-height: 36px;
+  max-width: 180px;
+  border: 1px solid var(--line);
+  background-color: var(--paper);
+  background-position: right 8px center;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 5px 28px 5px 10px;
+  line-height: 1.35;
+}
+.research-overview-personal-tag {
+  font-size: 11px;
+  color: var(--muted);
+}
+@media (max-width: 600px) {
+  .research-personal-problem > summary > span {
+    display: block;
+    margin: 7px 0 0;
+  }
+  .research-overview-personal-tools label {
+    flex: 1 1 140px;
+    justify-content: space-between;
+  }
+  .research-overview-personal-tools select {
+    max-width: 150px;
+  }
+}
+.research-overview-personal-tools label {
+  white-space: nowrap;
+}
+.research-overview-personal-tools select {
+  min-width: 0;
+}
+.problem-account-drafts {
+  margin: 16px 0 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.problem-account-drafts summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+  font-weight: 550;
+  list-style: none;
+}
+.problem-account-drafts summary::-webkit-details-marker {
+  display: none;
+}
+.problem-account-drafts summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--gray-500);
+  border-bottom: 1.5px solid var(--gray-500);
+  transform: rotate(-45deg);
+  transition: transform 0.16s var(--ease-out);
+  flex-shrink: 0;
+}
+.problem-account-drafts[open] > summary::before {
+  transform: rotate(45deg);
+}
+.problem-account-drafts > p {
+  color: var(--muted);
+  margin: 9px 0;
+}
+.problem-account-drafts > label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.problem-account-drafts input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.problem-draft-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  margin: 12px 0;
+}
+.problem-account-drafts > details {
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.problem-draft-version {
+  padding: 9px 0 12px;
+}
+.problem-draft-version > p {
+  margin: 0 0 8px;
+}
+.problem-draft-version[data-requested='true'] {
+  border-inline-start: 2px solid var(--ink);
+  padding-inline-start: 12px;
+}
+.problem-account-drafts .button {
+  white-space: normal;
+  max-width: 100%;
+}
+.problem-account-drafts [data-problem-draft-notice] {
+  color: var(--ink);
+}
+#lean-problem-drafts {
+  padding: 0 18px 12px;
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  #lean-problem-drafts {
+    padding: 0 14px 12px;
+  }
+  .problem-draft-actions {
+    align-items: stretch;
+  }
+  .problem-draft-actions > .button {
+    flex: 1 1 140px;
+  }
+}

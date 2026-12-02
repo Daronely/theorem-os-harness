@@ -10,11 +10,17 @@ import path from 'node:path';
 import { mathGitBytes, mathGitText } from './mathGit';
 import { mathDigest as sha256 } from './mathRuntimeIo';
 import { parse as parseToml } from 'smol-toml';
-import { canonicalMathProblemStatementPayloads, normalizeMathOfficialProblemManifest, normalizeMathProblemContract, type MathOfficialProblemManifest, type MathProblemContract } from "./contracts";
-import { canonicalMathOfficialManifestPayload, normalizedRepositoryUrl } from "./verifier";
-import { hashMathFormalSourceDeclaration } from "./leanSource";
-import { assertLeanEvalSubmissionComplete } from "./leanEvalSubmission";
-import { repositoryRelativePath } from "./paths";
+import {
+  canonicalMathProblemStatementPayloads,
+  normalizeMathOfficialProblemManifest,
+  normalizeMathProblemContract,
+  type MathOfficialProblemManifest,
+  type MathProblemContract,
+} from './contracts';
+import { canonicalMathOfficialManifestPayload, normalizedRepositoryUrl } from './verifier';
+import { hashMathFormalSourceDeclaration } from './leanSource';
+import { assertLeanEvalSubmissionComplete } from './leanEvalSubmission';
+import { repositoryRelativePath } from './paths';
 
 const LEAN_EVAL_ADAPTER_ID = 'lean-eval' as const;
 const LEAN_EVAL_ADAPTER_VERSION = '1' as const;
@@ -84,7 +90,6 @@ export type LeanEvalProblemBinding = Readonly<{
   authorityContent: string;
 }>;
 
-
 const requireText = (value: unknown, field: string): string => {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`${field} must be a non-empty string.`);
   return value.trim();
@@ -103,8 +108,10 @@ const requireBoolean = (value: unknown, field: string): boolean => {
   return value;
 };
 
-const runGitText = (root: string, args: readonly string[]) => mathGitText(root, args, { maxBuffer: MAX_GIT_OUTPUT_BYTES });
-const runGitBytes = (root: string, args: readonly string[]) => mathGitBytes(root, args, { maxBuffer: MAX_GIT_OUTPUT_BYTES });
+const runGitText = (root: string, args: readonly string[]) =>
+  mathGitText(root, args, { maxBuffer: MAX_GIT_OUTPUT_BYTES });
+const runGitBytes = (root: string, args: readonly string[]) =>
+  mathGitBytes(root, args, { maxBuffer: MAX_GIT_OUTPUT_BYTES });
 
 const normalizeRelativePath = (value: string, field: string): string => {
   const normalized = repositoryRelativePath(value.trim(), true);
@@ -118,14 +125,14 @@ const parseTree = (output: Buffer): readonly GitTreeFile[] =>
       .toString('utf8')
       .split('\0')
       .filter(Boolean)
-      .map((record) => {
+      .map(record => {
         const separator = record.indexOf('\t');
         const header = separator >= 0 ? record.slice(0, separator) : '';
         const filePath = separator >= 0 ? record.slice(separator + 1) : '';
         const match = /^(\d{6}) blob ([0-9a-f]{40,64})$/u.exec(header);
         if (!match || !filePath) throw new Error('LeanEval baseline contains an unsupported Git tree entry.');
         return Object.freeze({ mode: match[1], oid: match[2], path: normalizeRelativePath(filePath, 'tree path') });
-      })
+      }),
   );
 
 const relativeToProblem = (problemRelativePath: string, repositoryRelativePath: string): string => {
@@ -189,8 +196,11 @@ const parsedObject = (parse: () => unknown, invalid: string, notObject: string):
 };
 
 const parseLeanEvalConfig = (contents: Buffer): Readonly<{ config: LeanEvalConfig; holeNames: readonly string[] }> => {
-  const config = parsedObject(() => JSON.parse(contents.toString('utf8')),
-    'LeanEval config.json is not valid JSON.', 'LeanEval config.json must contain an object.');
+  const config = parsedObject(
+    () => JSON.parse(contents.toString('utf8')),
+    'LeanEval config.json is not valid JSON.',
+    'LeanEval config.json must contain an object.',
+  );
   const challengeModule = requireText(config.challenge_module, 'config.challenge_module');
   const solutionModule = requireText(config.solution_module, 'config.solution_module');
   if (challengeModule !== 'Challenge' || solutionModule !== 'Solution') {
@@ -202,7 +212,7 @@ const parseLeanEvalConfig = (contents: Buffer): Readonly<{ config: LeanEvalConfi
   if (!holeNames.length || new Set(holeNames).size !== holeNames.length) {
     throw new Error('LeanEval config must name at least one unique theorem or definition hole.');
   }
-  const localHoleNames = holeNames.map((name) => name.split('.').at(-1)!);
+  const localHoleNames = holeNames.map(name => name.split('.').at(-1)!);
   if (new Set(localHoleNames).size !== localHoleNames.length) {
     throw new Error('LeanEval config hole names must have unique local basenames.');
   }
@@ -224,8 +234,11 @@ const parseLeanEvalConfig = (contents: Buffer): Readonly<{ config: LeanEvalConfi
 };
 
 const parseLeanEvalHoles = (contents: Buffer, problemId: string): readonly LeanEvalHole[] => {
-  const metadata = parsedObject(() => JSON.parse(contents.toString('utf8')),
-    'LeanEval holes.json is not valid JSON.', 'LeanEval holes.json must contain an object.');
+  const metadata = parsedObject(
+    () => JSON.parse(contents.toString('utf8')),
+    'LeanEval holes.json is not valid JSON.',
+    'LeanEval holes.json must contain an object.',
+  );
   if (requireText(metadata.id, 'holes.id') !== problemId) {
     throw new Error('LeanEval holes.json id must match the problem id.');
   }
@@ -254,7 +267,7 @@ const parseLeanEvalHoles = (contents: Buffer, problemId: string): readonly LeanE
       body: requireText(hole.body, `holes.holes[${index}].body`),
     });
   });
-  if (new Set(holes.map((hole) => hole.name)).size !== holes.length) {
+  if (new Set(holes.map(hole => hole.name)).size !== holes.length) {
     throw new Error('LeanEval holes.json must not contain duplicate hole names.');
   }
   return Object.freeze(holes);
@@ -264,13 +277,13 @@ const validateLeanEvalHoleDeclarations = (
   config: LeanEvalConfig,
   holes: readonly LeanEvalHole[],
   challengeSource: string,
-  submissionTemplateSource: string
+  submissionTemplateSource: string,
 ): void => {
   const expectedIdentities = [
-    ...config.theorem_names.map((name) => `theorem\0${name.split('.').at(-1)}`),
-    ...config.definition_names.map((name) => `def\0${name.split('.').at(-1)}`),
+    ...config.theorem_names.map(name => `theorem\0${name.split('.').at(-1)}`),
+    ...config.definition_names.map(name => `def\0${name.split('.').at(-1)}`),
   ].toSorted();
-  const actualIdentities = holes.map((hole) => `${hole.kind}\0${hole.basename}`).toSorted();
+  const actualIdentities = holes.map(hole => `${hole.kind}\0${hole.basename}`).toSorted();
   if (JSON.stringify(actualIdentities) !== JSON.stringify(expectedIdentities)) {
     throw new Error('LeanEval config hole identities do not match holes.json.');
   }
@@ -291,8 +304,11 @@ const validateLeanEvalHoleDeclarations = (
 };
 
 const validateLakefile = (contents: Buffer, problemId: string): void => {
-  const lakefile = parsedObject(() => parseToml(contents.toString('utf8')),
-    'LeanEval lakefile.toml is not valid TOML.', 'LeanEval lakefile.toml must contain a TOML table.');
+  const lakefile = parsedObject(
+    () => parseToml(contents.toString('utf8')),
+    'LeanEval lakefile.toml is not valid TOML.',
+    'LeanEval lakefile.toml must contain a TOML table.',
+  );
   if (requireText(lakefile.name, 'lakefile.name') !== problemId) {
     throw new Error('LeanEval lakefile package name must match the problem id.');
   }
@@ -321,7 +337,7 @@ const manifestAuthorityContent = (manifest: MathOfficialProblemManifest): string
       benchmarkAdapterVersion: manifest.benchmarkAdapterVersion,
     },
     null,
-    2
+    2,
   )}\n`;
 
 export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingRequest): LeanEvalProblemBinding => {
@@ -346,7 +362,7 @@ export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingReq
   }
 
   const tree = parseTree(
-    runGitBytes(repositoryRoot, ['ls-tree', '-r', '-z', baselineCommit, '--', problemRelativePath])
+    runGitBytes(repositoryRoot, ['ls-tree', '-r', '-z', baselineCommit, '--', problemRelativePath]),
   );
   if (!tree.length) throw new Error('LeanEval problem is absent from the selected baseline.');
   const filesByProblemPath = new Map<string, Readonly<{ tree: GitTreeFile; contents: Buffer }>>();
@@ -451,11 +467,15 @@ export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingReq
     problemRelativePath,
     baselineCommit,
     holeNames,
-    publicObligations: Object.freeze(holes.map(hole => Object.freeze({
-      name: hole.name,
-      kind: hole.kind,
-      declarationHash: hashMathFormalSourceDeclaration(hole.body, hole.basename)!, // validateLeanEvalHoleDeclarations checked these exact bytes.
-    }))),
+    publicObligations: Object.freeze(
+      holes.map(hole =>
+        Object.freeze({
+          name: hole.name,
+          kind: hole.kind,
+          declarationHash: hashMathFormalSourceDeclaration(hole.body, hole.basename)!, // validateLeanEvalHoleDeclarations checked these exact bytes.
+        }),
+      ),
+    ),
     solverOwnedPaths: Object.freeze(sortedSolverOwnedPaths),
     officialManifestPath: LEAN_EVAL_MANIFEST_PATH,
     authorityPath: LEAN_EVAL_AUTHORITY_PATH,
@@ -498,7 +518,7 @@ const writeNewOrMatchingFile = (repositoryRoot: string, filePath: string, conten
 };
 
 export const materializeLeanEvalProblemBinding = (
-  binding: LeanEvalProblemBinding
+  binding: LeanEvalProblemBinding,
 ): Readonly<{ officialManifestPath: string; authorityPath: string }> => {
   const officialManifestPath = path.join(binding.repositoryRoot, binding.officialManifestPath);
   const authorityPath = path.join(binding.repositoryRoot, binding.authorityPath);
@@ -509,7 +529,7 @@ export const materializeLeanEvalProblemBinding = (
 
 export const collectLeanEvalSubmissionFiles = (
   projectRootInput: string,
-  expectedHoleNames?: readonly string[]
+  expectedHoleNames?: readonly string[],
 ): readonly string[] => {
   const projectRoot = fs.realpathSync(path.resolve(projectRootInput));
   const collected: string[] = [];
@@ -532,7 +552,7 @@ export const collectLeanEvalSubmissionFiles = (
   if (fs.existsSync(submissionDirectory)) inspect('Submission');
   if (expectedHoleNames?.length) {
     const source = collected
-      .map((relativePath) => fs.readFileSync(path.join(projectRoot, relativePath), 'utf8'))
+      .map(relativePath => fs.readFileSync(path.join(projectRoot, relativePath), 'utf8'))
       .join('\n');
     assertLeanEvalSubmissionComplete(expectedHoleNames, source);
   }

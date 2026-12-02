@@ -12,7 +12,11 @@ export class ResearchToolHelpBuilder {
 
   instruction(worktree: string): string {
     const file = "'" + path.join(worktree, RESEARCH_TOOL_HELP_FILE).replaceAll("'", "'\\''") + "'";
-    return 'Run-specific commands and delivery formats: ' + file + '. Read relevant sections as needed; leave it unchanged.\n';
+    return (
+      'Run-specific commands and delivery formats: ' +
+      file +
+      '. Read relevant sections as needed; leave it unchanged.\n'
+    );
   }
 
   section(id: string, detail: string, summary: string): string {
@@ -23,7 +27,8 @@ export class ResearchToolHelpBuilder {
 
   build(): ResearchToolHelp | undefined {
     if (!this.sections.length) return undefined;
-    const text = '# TheoremOS local tool help\n\n' +
+    const text =
+      '# TheoremOS local tool help\n\n' +
       'Host-prepared command and schema reference for the current dispatch. Leave this file unchanged. ' +
       'The frozen problem, current assignment and mandatory instructions retain authority. ' +
       'Use the supplied paths as written; replace sample inputs and reference IDs. Historical evidence is advisory, and only independent host checks accept proofs.\n\n' +

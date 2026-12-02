@@ -86,11 +86,11 @@ bun run web
 
 浏览入口为 `http://127.0.0.1:8890/people.html`、`/theorems.html` 和 `/library.html`。本地回环模式按浏览器会话分隔账号，可用独立浏览器配置或无痕窗口验证跨账号流程。只浏览页面或保存资料与工具配置时，可以直接启动服务，无须先构建 Worker，也不会启动模型；实际启动研究需要上述当前源码镜像及用户自己的模型连接。
 
-如需生成三账号演示数据与自动截图，执行 `bun scripts/test-web-research-space.ts`。脚本自建临时服务和会话，完成后关闭，不保留模型任务。真实 Lean 验证执行：
+如需生成三账号演示数据与自动截图，执行 `bun scripts/e2e/test-web-research-space.ts`。脚本自建临时服务和会话，完成后关闭，不保留模型任务。真实 Lean 验证执行：
 
 ```bash
 THEOREMOS_RESEARCH_LEAN_OUTPUT=/home/lzh/workspace/scratch/theorem-os/collaborative-research-20261109-artifacts/lean \
-bun scripts/test-web-research-lean.ts
+bun scripts/e2e/test-web-research-lean.ts
 ```
 
 运行时构建使用独立状态目录，避免影响其他会话：
@@ -151,4 +151,4 @@ bun scripts/build.ts --state-root /home/lzh/workspace/scratch/theorem-os/collabo
 | 最终镜像 | 772 个源文件与固定 Git blobs 相符；四个运行包、53 个内置库模块、十个工具核验通过；七个前端文件与本地验收构建摘要一致 |
 | 发布与公网 | 维护、排空、私有备份及 checksum 恢复、成对切换和健康/就绪/页面/API/静态摘要检查通过；维护关闭，三个匿名页面的桌面与 390px 手机布局六项通过，无页面脚本错误、溢出或写请求 |
 
-功能源码为 `apps/web/client/researchDiscussionGuidance.tsx`，验收脚本为 `scripts/test-web-discussion-guidance.ts`。本轮证据位于 `/home/lzh/workspace/outputs/theoremos-discussion-guidance-20261109/`，入口为 `README.md` 与 `verification.json`。浏览器使用真实本地 HTTP、临时研究身份及模拟 Runner；未调用真实模型、未重新进行 Lean 编译或整题 S3 验收，原有 solver 回归结果保留为历史证据。独立数学 campaign、控制器和 next-runtime 保持各自会话所有权。
+功能源码为 `apps/web/client/researchDiscussionGuidance.tsx`，验收脚本为 `scripts/e2e/test-web-discussion-guidance.ts`。本轮证据位于 `/home/lzh/workspace/outputs/theoremos-discussion-guidance-20261109/`，入口为 `README.md` 与 `verification.json`。浏览器使用真实本地 HTTP、临时研究身份及模拟 Runner；未调用真实模型、未重新进行 Lean 编译或整题 S3 验收，原有 solver 回归结果保留为历史证据。独立数学 campaign、控制器和 next-runtime 保持各自会话所有权。

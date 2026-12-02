@@ -44,37 +44,58 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
 describe('completed assistant response identity', () => {
   let root: string, session: MathAgentSession | undefined;
-  const decisions = [{ guidanceId: 'direction', status: 'accepted', reason: 'Use the exact typed bridge.', evidenceRefs: [] }];
+  const decisions = [
+    { guidanceId: 'direction', status: 'accepted', reason: 'Use the exact typed bridge.', evidenceRefs: [] },
+  ];
   const text = JSON.stringify({ guidanceDecisions: decisions });
   beforeEach(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-completed-response-'));
     const executable = path.join(root, 'fake-codex');
     fs.writeFileSync(executable, `#!${process.execPath}\n${appServer}`, { mode: 0o700 });
     fs.writeFileSync(path.join(root, 'config.toml'), '');
-    session = await createCodexMathSession({ executable, profile: root, workspace: root,
-      model: 'offline-fixture', effort: 'none', instructions: 'Offline final response fixture.',
-      environment: { PATH: process.env.PATH }, onUsage: () => {} });
+    session = await createCodexMathSession({
+      executable,
+      profile: root,
+      workspace: root,
+      model: 'offline-fixture',
+      effort: 'none',
+      instructions: 'Offline final response fixture.',
+      environment: { PATH: process.env.PATH },
+      onUsage: () => {},
+    });
   });
-  afterEach(async () => { await session?.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await session?.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   const run = (spec: Record<string, unknown>, id = 'current', onStarted = (_turnId: string) => {}) =>
     session!.run(JSON.stringify({ text, ...spec }), id, root, onStarted);
 
-  it.each([{ mode: 'notification', early: false }, { mode: 'notification', early: true }, { mode: 'items', early: true },
-    { mode: 'notification', legacy: true }])('captures the final for the exact completed turn (%j)', async spec => {
+  it.each([
+    { mode: 'notification', early: false },
+    { mode: 'notification', early: true },
+    { mode: 'items', early: true },
+    { mode: 'notification', legacy: true },
+  ])('captures the final for the exact completed turn (%j)', async spec => {
     expect(await run(spec)).toBe('completed');
     expect(session!.lastCompletedResponse).toEqual({ turnId: 'remote-current', text });
     expect(completedGuidanceDecisions(session!, 'remote-current', 'completed')).toEqual(decisions);
     expect(completedGuidanceDecisions(session!, 'old-turn', 'completed')).toBeUndefined();
   });
 
-  it.each(['failed', 'interrupted'] as const)('discards a final from a %s turn and clears the prior response', async status => {
-    await run({ mode: 'notification' }, 'first');
-    expect(session!.lastCompletedResponse).toBeDefined();
-    expect(await run({ mode: 'notification', status }, 'next', () => {
+  it.each(['failed', 'interrupted'] as const)(
+    'discards a final from a %s turn and clears the prior response',
+    async status => {
+      await run({ mode: 'notification' }, 'first');
+      expect(session!.lastCompletedResponse).toBeDefined();
+      expect(
+        await run({ mode: 'notification', status }, 'next', () => {
+          expect(session!.lastCompletedResponse).toBeUndefined();
+        }),
+      ).toBe(status);
       expect(session!.lastCompletedResponse).toBeUndefined();
-    })).toBe(status);
-    expect(session!.lastCompletedResponse).toBeUndefined();
-  });
+    },
+  );
 
   it('ignores reasoning, commentary, deltas, started items and old or foreign finals', async () => {
     await run({ mode: 'notification' }, 'first');
@@ -87,8 +108,11 @@ describe('completed assistant response identity', () => {
     await run({ mode: 'items', text: '```json\n' + JSON.stringify(payload) + '\n```' });
     expect(completedGuidanceDecisions(session!, 'remote-current', 'completed')).toEqual(decisions);
     expect(completedGuidanceDecisions(session!, 'remote-current', 'checkpoint')).toBeUndefined();
-    for (const response of ['I accepted direction.', 'Example:\n```json\n' + JSON.stringify(payload) + '\n```',
-      JSON.stringify(payload).slice(0, -1)]) {
+    for (const response of [
+      'I accepted direction.',
+      'Example:\n```json\n' + JSON.stringify(payload) + '\n```',
+      JSON.stringify(payload).slice(0, -1),
+    ]) {
       await run({ mode: 'items', text: response });
       expect(completedGuidanceDecisions(session!, 'remote-current', 'completed')).toBeUndefined();
     }

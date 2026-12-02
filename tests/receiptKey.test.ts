@@ -2,13 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  afterEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MATH_RECEIPT_KEY_PATH_ENV,
   MATH_RECEIPT_SECRET_ENV,
@@ -30,31 +24,59 @@ afterEach(() => {
 
 describe('mathematical receipt key compatibility', () => {
   it('preserves historical receipt signatures after sharing canonical JSON', () => {
-    const receipt = signMathOfficialGateReceipt({
-      receiptId: ' fixture-legacy ', targetCommit: 'a'.repeat(40), statementHash: 'B'.repeat(64),
-      claim: 'negation', routeFingerprint: ' Test  Route ', localGateReceiptId: 'fixture-local',
-      theoremName: 'Example.goal', proofHash: 'c'.repeat(64), theoremDeclarationHash: 'd'.repeat(64),
-      sourceDeclarationHash: 'e'.repeat(64), status: 'official_verified', verifier: 'official-comparator',
-      command: 'lean Submission.lean', exitCode: 0, timedOut: false,
-      stdoutSha256: 'f'.repeat(64), stderrSha256: '0'.repeat(64), durationMs: 12, checkedAt: 1760000000000,
-      problemId: 'fixture-problem', officialManifestPath: '.math/manifest.json',
-      officialManifestId: 'fixture-manifest', officialManifestHash: '1'.repeat(64),
-      leanStatementHash: '2'.repeat(64), officialRepositoryUrl: 'https://example.invalid/fixture.git',
-      officialBaselineCommit: 'b'.repeat(40), benchmarkAdapterId: 'fixture-adapter', benchmarkAdapterVersion: '1',
-    }, 'fixture-compatibility-secret');
+    const receipt = signMathOfficialGateReceipt(
+      {
+        receiptId: ' fixture-legacy ',
+        targetCommit: 'a'.repeat(40),
+        statementHash: 'B'.repeat(64),
+        claim: 'negation',
+        routeFingerprint: ' Test  Route ',
+        localGateReceiptId: 'fixture-local',
+        theoremName: 'Example.goal',
+        proofHash: 'c'.repeat(64),
+        theoremDeclarationHash: 'd'.repeat(64),
+        sourceDeclarationHash: 'e'.repeat(64),
+        status: 'official_verified',
+        verifier: 'official-comparator',
+        command: 'lean Submission.lean',
+        exitCode: 0,
+        timedOut: false,
+        stdoutSha256: 'f'.repeat(64),
+        stderrSha256: '0'.repeat(64),
+        durationMs: 12,
+        checkedAt: 1760000000000,
+        problemId: 'fixture-problem',
+        officialManifestPath: '.math/manifest.json',
+        officialManifestId: 'fixture-manifest',
+        officialManifestHash: '1'.repeat(64),
+        leanStatementHash: '2'.repeat(64),
+        officialRepositoryUrl: 'https://example.invalid/fixture.git',
+        officialBaselineCommit: 'b'.repeat(40),
+        benchmarkAdapterId: 'fixture-adapter',
+        benchmarkAdapterVersion: '1',
+      },
+      'fixture-compatibility-secret',
+    );
     // Captured with the original signer, using only this synthetic receipt and key.
     expect(receipt.attestation).toEqual({
-      algorithm: 'hmac-sha256', keyId: 'b28845a55cd48baa',
+      algorithm: 'hmac-sha256',
+      keyId: 'b28845a55cd48baa',
       value: 'c17d2bb8c965713fe9082213560c1a668602bbd20bee5770edb7bca8c076ac96',
     });
   });
 
   it('keeps historical production, development and test key paths', () => {
     const uid = String(process.getuid?.() ?? 'user');
-    expect(resolveMathReceiptKeyPath({})).toBe(path.join(os.tmpdir(), `deepscientist-finance-receipt-${uid}-production.key`));
+    expect(resolveMathReceiptKeyPath({})).toBe(
+      path.join(os.tmpdir(), `deepscientist-finance-receipt-${uid}-production.key`),
+    );
     expect(resolveMathReceiptKeyPath({ NODE_ENV: 'development' })).toContain(`${uid}-dev.key`);
-    expect(resolveMathReceiptKeyPath({ NODE_ENV: 'development', DEEPSCIENTIST_MULTI_INSTANCE: '1' })).toContain(`${uid}-dev-2.key`);
-    expect(resolveMathReceiptKeyPath({ NODE_ENV: 'development', AIONUI_MULTI_INSTANCE: '1' })).toContain(`${uid}-dev-2.key`);
+    expect(resolveMathReceiptKeyPath({ NODE_ENV: 'development', DEEPSCIENTIST_MULTI_INSTANCE: '1' })).toContain(
+      `${uid}-dev-2.key`,
+    );
+    expect(resolveMathReceiptKeyPath({ NODE_ENV: 'development', AIONUI_MULTI_INSTANCE: '1' })).toContain(
+      `${uid}-dev-2.key`,
+    );
     expect(resolveMathReceiptKeyPath({ VITEST: 'true' })).toContain(`test-${process.pid}.key`);
     expect(resolveMathReceiptKeyPath({ [MATH_RECEIPT_KEY_PATH_ENV]: ' /explicit/key ' })).toBe('/explicit/key');
   });
@@ -70,7 +92,12 @@ describe('mathematical receipt key compatibility', () => {
 
   it('uses an explicit secret without creating a file', () => {
     const file = keyFile();
-    expect(readMathReceiptMasterSecret({ [MATH_RECEIPT_KEY_PATH_ENV]: file, [MATH_RECEIPT_SECRET_ENV]: ' existing-secret ' })).toBe('existing-secret');
+    expect(
+      readMathReceiptMasterSecret({
+        [MATH_RECEIPT_KEY_PATH_ENV]: file,
+        [MATH_RECEIPT_SECRET_ENV]: ' existing-secret ',
+      }),
+    ).toBe('existing-secret');
     expect(fs.existsSync(file)).toBe(false);
   });
 
@@ -88,7 +115,8 @@ describe('mathematical receipt key compatibility', () => {
     fs.writeFileSync(file, 'existing-host-key\n');
     vi.stubEnv(MATH_RECEIPT_SECRET_ENV, '');
     vi.stubEnv(MATH_RECEIPT_KEY_PATH_ENV, file);
-    expect(readMathematicsReceiptSecret()).toBe(crypto.createHmac('sha256', 'existing-host-key')
-      .update('deepscientist.mathematics.receipt-key.v1').digest('hex'));
+    expect(readMathematicsReceiptSecret()).toBe(
+      crypto.createHmac('sha256', 'existing-host-key').update('deepscientist.mathematics.receipt-key.v1').digest('hex'),
+    );
   });
 });

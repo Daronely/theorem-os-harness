@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { WebAccount } from '../apps/web/auth';
 import { formatWebFunnel, webFunnel } from '../scripts/web-funnel';
 
-const account = (email: string, createdAt: string, firstRunAt?: string, firstAcceptedAt?: string): WebAccount =>
-  ({ id: email, email, createdAt, ...(firstRunAt ? { firstRunAt } : {}), ...(firstAcceptedAt ? { firstAcceptedAt } : {}) });
+const account = (email: string, createdAt: string, firstRunAt?: string, firstAcceptedAt?: string): WebAccount => ({
+  id: email,
+  email,
+  createdAt,
+  ...(firstRunAt ? { firstRunAt } : {}),
+  ...(firstAcceptedAt ? { firstAcceptedAt } : {}),
+});
 
 describe('closed-beta funnel report', () => {
   const accounts = [

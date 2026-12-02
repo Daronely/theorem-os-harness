@@ -12,8 +12,14 @@ export function initializeHumanDecision(locale: Locale) {
     },
     en: {
       review: ['Waiting for your confirmation', 'The two goals are still under review. The proof stage is locked.'],
-      revise: ['Statement review continues', 'Revise the question, then review it again. The proof stage stays locked until you confirm.'],
-      confirm: ['The proof stage is unlocked', 'Both goals are confirmed. You can now explore this problem’s recorded proof replay.'],
+      revise: [
+        'Statement review continues',
+        'Revise the question, then review it again. The proof stage stays locked until you confirm.',
+      ],
+      confirm: [
+        'The proof stage is unlocked',
+        'Both goals are confirmed. You can now explore this problem’s recorded proof replay.',
+      ],
     },
   }[locale];
   const confirm = element<HTMLButtonElement>('[data-decision="confirm"]');

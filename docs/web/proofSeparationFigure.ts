@@ -5,22 +5,32 @@ export function separationModel(kind: SeparationCase) {
   const radius = Math.sqrt(3) / 4;
   const upper = kind === 'shared' ? 2 * radius : 1 + 2 * radius;
   const lower = kind === 'shared' ? 1 : Math.sqrt(63) / 4;
-  return { kind, radius, upper, lower, gap: lower - upper,
-    segments: kind === 'shared' ? [radius, radius] : [radius, 1, radius] };
+  return {
+    kind,
+    radius,
+    upper,
+    lower,
+    gap: lower - upper,
+    segments: kind === 'shared' ? [radius, radius] : [radius, 1, radius],
+  };
 }
 
-const word = (locale: Locale, zh: string, en: string) => locale === 'en' ? en : zh;
+const word = (locale: Locale, zh: string, en: string) => (locale === 'en' ? en : zh);
 const number = (value: number) => value.toFixed(4);
 
 function picture(kind: SeparationCase, locale: Locale): string {
-  const state = separationModel(kind), max = kind === 'shared' ? 1.2 : 2.25;
-  const x = (value: number) => 24 + value * 266 / max;
+  const state = separationModel(kind),
+    max = kind === 'shared' ? 1.2 : 2.25;
+  const x = (value: number) => 24 + (value * 266) / max;
   let sum = 0;
-  const bars = state.segments.map((length, index) => {
-    const left = x(sum); sum += length;
-    const unit = kind === 'distinct' && index === 1;
-    return `<rect x="${left}" y="61" width="${x(sum) - left}" height="26" class="proof-distance-segment" data-segment="${unit ? 'unit' : 'cover'}"></rect><text x="${(left + x(sum)) / 2}" y="78" text-anchor="middle" class="proof-figure-node-label">${unit ? '1' : '≤r'}</text>`;
-  }).join('');
+  const bars = state.segments
+    .map((length, index) => {
+      const left = x(sum);
+      sum += length;
+      const unit = kind === 'distinct' && index === 1;
+      return `<rect x="${left}" y="61" width="${x(sum) - left}" height="26" class="proof-distance-segment" data-segment="${unit ? 'unit' : 'cover'}"></rect><text x="${(left + x(sum)) / 2}" y="78" text-anchor="middle" class="proof-figure-node-label">${unit ? '1' : '≤r'}</text>`;
+    })
+    .join('');
   return `<title>${word(locale, kind === 'shared' ? '同一中心：距离上界小于一' : '不同中心：中心距下界超过上界', kind === 'shared' ? 'Shared center: the distance upper bound is below one' : 'Distinct centers: the center-distance lower bound exceeds its upper bound')}</title>
     <text x="24" y="29" class="proof-figure-svg-label">${word(locale, kind === 'shared' ? '两段覆盖距离给出的上界' : '沿 Cₓ → x → y → Cᵧ 的上界', kind === 'shared' ? 'Upper bound via the covering center' : 'Upper bound via Cₓ → x → y → Cᵧ')}</text>
     ${bars}<text x="24" y="108" class="proof-figure-svg-label">${kind === 'shared' ? '2r' : '1 + 2r'} ≈ ${number(state.upper)}</text>
@@ -56,13 +66,19 @@ export function renderSeparationFigure(locale: Locale): string {
 
 export function mountSeparationFigure(root: HTMLElement, signal: AbortSignal): void {
   const locale: Locale = root.dataset.locale === 'en' ? 'en' : 'zh';
-  root.addEventListener('click', event => {
-    const button = (event.target as Element).closest<HTMLButtonElement>('[data-separation-case]');
-    if (!button) return;
-    const kind = button.dataset.separationCase as SeparationCase;
-    root.dataset.separationCurrent = kind;
-    root.querySelector('[data-separation-picture]')!.innerHTML = picture(kind, locale);
-    root.querySelector('[data-separation-readout]')!.innerHTML = readout(kind, locale);
-    root.querySelectorAll<HTMLButtonElement>('[data-separation-case]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-  }, { signal });
+  root.addEventListener(
+    'click',
+    event => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('[data-separation-case]');
+      if (!button) return;
+      const kind = button.dataset.separationCase as SeparationCase;
+      root.dataset.separationCurrent = kind;
+      root.querySelector('[data-separation-picture]')!.innerHTML = picture(kind, locale);
+      root.querySelector('[data-separation-readout]')!.innerHTML = readout(kind, locale);
+      root
+        .querySelectorAll<HTMLButtonElement>('[data-separation-case]')
+        .forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    },
+    { signal },
+  );
 }

@@ -1,28 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { continuationResearchTasks, originalGoalTaskFocus, readyResearchTasks, taskDependenciesReady } from '../src/solver/modules/search';
+import {
+  continuationResearchTasks,
+  originalGoalTaskFocus,
+  readyResearchTasks,
+  taskDependenciesReady,
+} from '../src/solver/modules/search';
 import { buildProofContinuation } from '../src/solver/progress';
 import { taskVersion, type RouteRecord, type TaskRecord } from '../src/solver/tasks';
 import { integratedProof } from './helpers/taskProof';
 
 const node = (id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord => ({
-  task: { id, kind, objective: `Investigate ${id}`, dependsOn, revision: 0,
+  task: {
+    id,
+    kind,
+    objective: `Investigate ${id}`,
+    dependsOn,
+    revision: 0,
     ...(['lemma', 'goal'].includes(kind) ? { type: 'True', theoremName: id, proofPath: 'Submission.lean' } : {}),
-    ...(kind === 'goal' ? { conditional: false } : {}) }, status: 'pending', attempts: 0,
+    ...(kind === 'goal' ? { conditional: false } : {}),
+  },
+  status: 'pending',
+  attempts: 0,
 });
 const group = (id = 'main', status: RouteRecord['group']['status'] = 'active'): RouteRecord => ({
-  group: { id, objective: id, status, revision: 0 }, turns: 0,
+  group: { id, objective: id, status, revision: 0 },
+  turns: 0,
 });
 function fixture() {
-  const core = node('core'), goal = node('goal', 'goal', ['core']), research = node('research', 'research');
+  const core = node('core'),
+    goal = node('goal', 'goal', ['core']),
+    research = node('research', 'research');
   research.task = { ...research.task, consumerGoalIds: ['goal'] };
   return { core, goal, research, tasks: [core, goal, research] };
 }
 
 describe('explicit advisory consumer connections', () => {
   it('focuses attributed research without adding a proof edge, readiness requirement, or mathematical version', () => {
-    const { core, goal, research, tasks } = fixture(), original = structuredClone(tasks);
+    const { core, goal, research, tasks } = fixture(),
+      original = structuredClone(tasks);
     const continuation = buildProofContinuation(tasks);
-    const digest = taskVersion(research.task), focus = originalGoalTaskFocus(tasks);
+    const digest = taskVersion(research.task),
+      focus = originalGoalTaskFocus(tasks);
     expect([...focus.targetedResearch]).toEqual(['research']);
     expect(focus.support.has('research')).toBe(true);
     expect([...focus.proofPath]).toEqual(['goal', 'core']);
@@ -34,20 +52,25 @@ describe('explicit advisory consumer connections', () => {
     expect(taskVersion(research.task)).toBe(digest);
     expect(originalGoalTaskFocus(tasks).targetedResearch.has('research')).toBe(false);
     expect(buildProofContinuation(tasks)).toEqual(continuation);
-    expect(goal).toEqual(original[1]); expect(core).toEqual(original[0]);
+    expect(goal).toEqual(original[1]);
+    expect(core).toEqual(original[0]);
   });
 
   it('prioritizes attributed work over unrelated research while its original proof waits', () => {
     const { core, research, tasks } = fixture();
-    const waiting = tasks.map(item => item === core ? { ...core, status: 'blocked' as const } : item);
+    const waiting = tasks.map(item => (item === core ? { ...core, status: 'blocked' as const } : item));
     const independent = node('independent', 'research');
-    expect(continuationResearchTasks([independent, ...waiting]).map(item => item.task.id))
-      .toEqual([research.task.id, independent.task.id]);
+    expect(continuationResearchTasks([independent, ...waiting]).map(item => item.task.id)).toEqual([
+      research.task.id,
+      independent.task.id,
+    ]);
   });
 
   it.each(['paused', 'stopped', 'closed-group', 'spent-group', 'parked', 'settled', 'missing', 'not-goal'] as const)(
-    'does not target a %s original goal', mode => {
-      const { goal, research, tasks } = fixture(); let groups = [group()];
+    'does not target a %s original goal',
+    mode => {
+      const { goal, research, tasks } = fixture();
+      let groups = [group()];
       if (mode === 'paused' || mode === 'stopped') goal.task = { ...goal.task, status: mode };
       if (mode === 'closed-group') groups = [group('main', 'stopped')];
       if (mode === 'spent-group') groups[0] = { ...group(), group: { ...group().group, maxTurns: 1 }, turns: 1 };
@@ -57,10 +80,12 @@ describe('explicit advisory consumer connections', () => {
       if (mode === 'not-goal') research.task = { ...research.task, consumerGoalIds: ['core'] };
       const focus = originalGoalTaskFocus(tasks, groups);
       expect(focus.targetedResearch.has(research.task.id)).toBe(false);
-    });
+    },
+  );
 
   it.each(['paused', 'stopped', 'closed-group', 'parked'] as const)('keeps a %s investigation out of support', mode => {
-    const { research, tasks } = fixture(); let groups = [group()];
+    const { research, tasks } = fixture();
+    let groups = [group()];
     if (mode === 'paused' || mode === 'stopped') research.task = { ...research.task, status: mode };
     if (mode === 'parked') research.routeParking = ['known-blocker'];
     if (mode === 'closed-group') {
@@ -92,7 +117,8 @@ describe('explicit advisory consumer connections', () => {
   });
 
   it('retains ordinary research dependencies while attribution adds only advisory support', () => {
-    const { research, tasks } = fixture(), helper = node('probe_input');
+    const { research, tasks } = fixture(),
+      helper = node('probe_input');
     research.task = { ...research.task, dependsOn: [helper.task.id] };
     const focus = originalGoalTaskFocus([...tasks, helper]);
     expect(focus.support.has(helper.task.id)).toBe(true);

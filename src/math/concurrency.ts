@@ -7,14 +7,19 @@ export function createMathOperationLimiter(capacity: () => number) {
   return async <T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
     signal?.throwIfAborted();
     if (active < capacity() && waiters.size === 0) active++;
-    else await new Promise<void>((resolve, reject) => {
-      const waiter: Waiter = { resolve, signal, onAbort: () => {
-        waiters.delete(waiter);
-        reject(signal!.reason);
-      } };
-      waiters.add(waiter);
-      signal?.addEventListener('abort', waiter.onAbort, { once: true });
-    });
+    else
+      await new Promise<void>((resolve, reject) => {
+        const waiter: Waiter = {
+          resolve,
+          signal,
+          onAbort: () => {
+            waiters.delete(waiter);
+            reject(signal!.reason);
+          },
+        };
+        waiters.add(waiter);
+        signal?.addEventListener('abort', waiter.onAbort, { once: true });
+      });
     try {
       signal?.throwIfAborted();
       return await operation();
@@ -32,7 +37,11 @@ export function createMathOperationLimiter(capacity: () => number) {
 }
 
 /** Run `work` over `items` with at most `limit` concurrent workers, each taking the next unclaimed item in order. */
-export async function forEachWithConcurrency<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+export async function forEachWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T) => Promise<void>,
+): Promise<void> {
   let next = 0;
   const worker = async (): Promise<void> => {
     // eslint-disable-next-line no-await-in-loop

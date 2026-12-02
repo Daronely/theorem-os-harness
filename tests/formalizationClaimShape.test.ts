@@ -14,16 +14,19 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { claimShapeAdvice, claimShapeHits, claimShapeRejection,
-  formalizationClaimText } from '../src/math/formalizationClaimShape';
+import {
+  claimShapeAdvice,
+  claimShapeHits,
+  claimShapeRejection,
+  formalizationClaimText,
+} from '../src/math/formalizationClaimShape';
 
 const GROUP = 'theorem thm {G : Type*} [Group G] (a b : G) : ';
 const CENTER = 'theorem thm {G : Type*} [Group G] {H : Type*} [Group H] : ';
 const MODULE = 'theorem thm {K V : Type*} [Field K] [Infinite K] [AddCommGroup V] [Module K V] ';
 const IDEAL = 'theorem thm {I : Ideal GaussianInt} (hI : I ≠ ⊥) : ';
 const rules = (text: string) => claimShapeHits(text).map(hit => hit.rule);
-const planOf = (...conclusions: string[]) =>
-  ({ conclusions: conclusions.map(mathematics => ({ mathematics })) });
+const planOf = (...conclusions: string[]) => ({ conclusions: conclusions.map(mathematics => ({ mathematics })) });
 
 describe('the four shapes the v4 run got marked wrong, next to a source-faithful wording', () => {
   it('catches grouping parentheses inside a product chain', () => {
@@ -34,17 +37,26 @@ describe('the four shapes the v4 run got marked wrong, next to a source-faithful
   });
 
   it('catches a subobject equality where the source asks for an isomorphism', () => {
-    expect(rules(CENTER + 'Subgroup.center (G × H) = (Subgroup.center G).prod (Subgroup.center H)'))
-      .toEqual(['R3_derived_operation']);
+    expect(rules(CENTER + 'Subgroup.center (G × H) = (Subgroup.center G).prod (Subgroup.center H)')).toEqual([
+      'R3_derived_operation',
+    ]);
     expect(rules(CENTER + 'Nonempty (center (G × H) ≃* (center G) × (center H))')).toEqual([]);
   });
 
   it('catches a finite family encoded as a Finset of subobjects', () => {
-    expect(rules('theorem thm {F V : Type*} [Field F] [AddCommGroup V] [Module F V] : '
-      + '∃ (s : Finset (Subspace F V)), (∀ p ∈ s, p ≠ ⊤) ∧ (⋃ p ∈ s, (p : Set V)) ≠ ⊤'))
-      .toEqual(['R2_finset_of_subobjects']);
-    expect(rules(MODULE + '∃ (ι : Type*) (_ : Fintype ι) (γ : ι → Submodule K V), '
-      + '(∀ i, γ i ≠ ⊤) ∧ (⋃ i, (γ i : Set V)) ≠ ⊤')).toEqual([]);
+    expect(
+      rules(
+        'theorem thm {F V : Type*} [Field F] [AddCommGroup V] [Module F V] : ' +
+          '∃ (s : Finset (Subspace F V)), (∀ p ∈ s, p ≠ ⊤) ∧ (⋃ p ∈ s, (p : Set V)) ≠ ⊤',
+      ),
+    ).toEqual(['R2_finset_of_subobjects']);
+    expect(
+      rules(
+        MODULE +
+          '∃ (ι : Type*) (_ : Fintype ι) (γ : ι → Submodule K V), ' +
+          '(∀ i, γ i ≠ ⊤) ∧ (⋃ i, (γ i : Set V)) ≠ ⊤',
+      ),
+    ).toEqual([]);
   });
 
   it('catches an existential over the ambient type instead of the subobject', () => {
@@ -58,8 +70,9 @@ describe('the rules stay silent on wordings the official checker accepts', () =>
     GROUP + '∃ g : G, g * a * b * g⁻¹ = b * a',
     GROUP + '∃ g, b * a = g * a * b * g⁻¹',
     CENTER + 'Nonempty (Subgroup.center (G × H) ≃* Subgroup.center G × Subgroup.center H)',
-    MODULE + '∃ (ι : Type*) (_ : Fintype ι) (γ : ι → Submodule K V), '
-      + '(∀ i, γ i ≠ ⊤) ∧ (⋃ i, (γ i : Set V)) ≠ Set.univ',
+    MODULE +
+      '∃ (ι : Type*) (_ : Fintype ι) (γ : ι → Submodule K V), ' +
+      '(∀ i, γ i ≠ ⊤) ∧ (⋃ i, (γ i : Set V)) ≠ Set.univ',
   ];
   for (const text of accepted) it('leaves alone ' + text.slice(0, 44) + '…', () => expect(rules(text)).toEqual([]));
 });
@@ -95,8 +108,8 @@ describe('a hit carries a stable rule id and the fragment a re-planning message 
   });
 
   it('reports every distinct shape in rule order', () => {
-    const text = GROUP + '∃ g : G, b * a = g * (a * b) * g⁻¹ ∧ IsConj a b ∧ '
-      + '∃ z : ℤ, z ≠ 0 ∧ (z : GaussianInt) ∈ I';
+    const text =
+      GROUP + '∃ g : G, b * a = g * (a * b) * g⁻¹ ∧ IsConj a b ∧ ' + '∃ z : ℤ, z ≠ 0 ∧ (z : GaussianInt) ∈ I';
     expect(rules(text)).toEqual(['R1_grouping_in_product_chain', 'R4_ambient_existential', 'R5_bundled_relation']);
   });
 
@@ -107,15 +120,22 @@ describe('a hit carries a stable rule id and the fragment a re-planning message 
   });
 
   it('has rewriting advice for every rule it can report', () => {
-    for (const rule of ['R1_grouping_in_product_chain', 'R2_finset_of_subobjects', 'R3_derived_operation',
-      'R4_ambient_existential', 'R5_bundled_relation']) expect(claimShapeAdvice[rule]!.length).toBeGreaterThan(20);
+    for (const rule of [
+      'R1_grouping_in_product_chain',
+      'R2_finset_of_subobjects',
+      'R3_derived_operation',
+      'R4_ambient_existential',
+      'R5_bundled_relation',
+    ])
+      expect(claimShapeAdvice[rule]!.length).toBeGreaterThan(20);
   });
 });
 
 describe('the plan text is the conclusions, joined the way the prototype measured them', () => {
   it('normalizes whitespace and joins conclusions in order', () => {
-    expect(formalizationClaimText(planOf('For every  natural\n n, n + 0 = n.', 'And 0 + n = n.')))
-      .toBe('For every natural n, n + 0 = n. | And 0 + n = n.');
+    expect(formalizationClaimText(planOf('For every  natural\n n, n + 0 = n.', 'And 0 + n = n.'))).toBe(
+      'For every natural n, n + 0 = n. | And 0 + n = n.',
+    );
   });
 
   it('lints what the planner wrote, not the source statement', () => {
@@ -135,7 +155,9 @@ describe('the plan text is the conclusions, joined the way the prototype measure
     // The plan loop re-plans on a plain error but rethrows on a name matching the
     // infrastructure regex; a wrong name here would turn advice into a dead run.
     const rejection = claimShapeRejection(planOf('The source says IsConj a b.'))!;
-    expect(rejection).not.toMatch(/formalization_(?:sandbox|relay|profile|build|retrieval|checkpoint|fidelity_comparison_interrupted)/u);
+    expect(rejection).not.toMatch(
+      /formalization_(?:sandbox|relay|profile|build|retrieval|checkpoint|fidelity_comparison_interrupted)/u,
+    );
     expect(rejection).not.toMatch(/math_codex_/u);
   });
 });

@@ -30,16 +30,27 @@ afterEach(() => {
 });
 
 describe('CLI worker capacity', () => {
-  it.each([1, 4, 8])('reads historical module plans for %i workers and rejects multi-worker launches', async workers => {
-    expect(() => configurableSolverModules(defaultResearchModulePlan(), 'cooperative', workers)).not.toThrow();
-    await expect(runSolver(['--workers', String(workers)], root)).rejects.toThrow(workers === 1 ? '--workspace is required' : 'math_legacy_collaboration_retired');
-  });
+  it.each([1, 4, 8])(
+    'reads historical module plans for %i workers and rejects multi-worker launches',
+    async workers => {
+      expect(() => configurableSolverModules(defaultResearchModulePlan(), 'cooperative', workers)).not.toThrow();
+      await expect(runSolver(['--workers', String(workers)], root)).rejects.toThrow(
+        workers === 1 ? '--workspace is required' : 'math_legacy_collaboration_retired',
+      );
+    },
+  );
 
-  it.each(['0', '-1', '9', '1.5', 'NaN', '9007199254740992'])('rejects invalid worker count %s before accessing a workspace', async workers => {
-    await expect(runSolver([`--workers=${workers}`], root)).rejects.toThrow(/invalid --workers|math_legacy_collaboration_retired/u);
-    expect(() => configurableSolverModules(defaultResearchModulePlan(), 'cooperative', Number(workers)))
-      .toThrow('math_module_invalid_workers');
-  });
+  it.each(['0', '-1', '9', '1.5', 'NaN', '9007199254740992'])(
+    'rejects invalid worker count %s before accessing a workspace',
+    async workers => {
+      await expect(runSolver([`--workers=${workers}`], root)).rejects.toThrow(
+        /invalid --workers|math_legacy_collaboration_retired/u,
+      );
+      expect(() => configurableSolverModules(defaultResearchModulePlan(), 'cooperative', Number(workers))).toThrow(
+        'math_module_invalid_workers',
+      );
+    },
+  );
 
   it('allows the expanded module experiment and retains distinct effective variants', () => {
     const experiment = moduleExperimentSchema.parse(read(experimentFile));
@@ -53,19 +64,34 @@ describe('CLI worker capacity', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await runSolver(['--help'], root)).toBe(0);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('--agent-team N'));
-    const help = spawnSync('bun', ['scripts/mathematics/runExample.ts', '--help'],
-      { cwd: root, encoding: 'utf8', timeout: 10_000 });
+    const help = spawnSync('bun', ['scripts/mathematics/runExample.ts', '--help'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('pinned historical revision');
   });
 
   it.each([8, 9])('validates the example argument and saved configuration for %i workers', workers => {
     const directory = temporary();
-    fs.writeFileSync(path.join(directory, 'case.json'), JSON.stringify({ schema: 'theorem-os.example-case.v1',
-      mode: 'model', workers, model: 'fixture', effort: 'max', buildManifestRef: path.join(directory, 'absent-build.json') }));
+    fs.writeFileSync(
+      path.join(directory, 'case.json'),
+      JSON.stringify({
+        schema: 'theorem-os.example-case.v1',
+        mode: 'model',
+        workers,
+        model: 'fixture',
+        effort: 'max',
+        buildManifestRef: path.join(directory, 'absent-build.json'),
+      }),
+    );
     // A missing workspace stops the accepted case before any build, tool or provider access.
-    const result = spawnSync('bun', ['scripts/mathematics/runExample.ts', 'check', '--dir', directory, '--workers', String(workers)],
-      { cwd: root, encoding: 'utf8', timeout: 10_000 });
+    const result = spawnSync(
+      'bun',
+      ['scripts/mathematics/runExample.ts', 'check', '--dir', directory, '--workers', String(workers)],
+      { cwd: root, encoding: 'utf8', timeout: 10_000 },
+    );
     expect(result.status).toBe(1);
     if (workers === 8) {
       expect(result.stderr).toContain('pinned historical TheoremOS revision');
@@ -76,10 +102,22 @@ describe('CLI worker capacity', () => {
 
   it('rejects an out-of-range saved example configuration when the CLI count is omitted', () => {
     const directory = temporary();
-    fs.writeFileSync(path.join(directory, 'case.json'), JSON.stringify({ schema: 'theorem-os.example-case.v1',
-      mode: 'model', workers: 9, model: 'fixture', effort: 'max', buildManifestRef: 'unused' }));
-    const result = spawnSync('bun', ['scripts/mathematics/runExample.ts', 'check', '--dir', directory],
-      { cwd: root, encoding: 'utf8', timeout: 10_000 });
+    fs.writeFileSync(
+      path.join(directory, 'case.json'),
+      JSON.stringify({
+        schema: 'theorem-os.example-case.v1',
+        mode: 'model',
+        workers: 9,
+        model: 'fixture',
+        effort: 'max',
+        buildManifestRef: 'unused',
+      }),
+    );
+    const result = spawnSync('bun', ['scripts/mathematics/runExample.ts', 'check', '--dir', directory], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Invalid example case');
     expect(fs.readdirSync(directory)).toEqual(['case.json']);
@@ -87,11 +125,20 @@ describe('CLI worker capacity', () => {
 
   it('rejects an explicit effort change to a frozen max example before accessing the provider', () => {
     const directory = temporary();
-    const config = { schema: 'theorem-os.example-case.v1', mode: 'model', workers: 1,
-      model: 'fixture', effort: 'max', buildManifestRef: 'unused' };
+    const config = {
+      schema: 'theorem-os.example-case.v1',
+      mode: 'model',
+      workers: 1,
+      model: 'fixture',
+      effort: 'max',
+      buildManifestRef: 'unused',
+    };
     fs.writeFileSync(path.join(directory, 'case.json'), JSON.stringify(config));
-    const result = spawnSync('bun', ['scripts/mathematics/runExample.ts', 'resume', '--dir', directory, '--effort', 'high'],
-      { cwd: root, encoding: 'utf8', timeout: 10_000 });
+    const result = spawnSync(
+      'bun',
+      ['scripts/mathematics/runExample.ts', 'resume', '--dir', directory, '--effort', 'high'],
+      { cwd: root, encoding: 'utf8', timeout: 10_000 },
+    );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('--effort differs from the prepared case');
     expect(read(path.join(directory, 'case.json'))).toEqual(config);
@@ -100,37 +147,81 @@ describe('CLI worker capacity', () => {
 });
 
 describe('comparison capacity and frozen launches', () => {
-  it.each([undefined, 8])('prepares and reports module experiments with %s workers without model calls', async workers => {
-    const directory = temporary(), repository = path.join(directory, 'repo');
-    fs.mkdirSync(repository);
-    const task = path.join(directory, 'task.md'), manifest = path.join(directory, 'build.json');
-    fs.writeFileSync(task, 'Prove every original target.'); fs.writeFileSync(manifest, '{}');
-    vi.spyOn(buildManifest, 'readMathBuildManifest').mockReturnValue({} as never);
-    const bootstrap = vi.spyOn(imoAdapter, 'bootstrapImo2026Problem').mockResolvedValue({} as never);
-    vi.spyOn(solverProblem, 'readSolverProblem').mockReturnValue({ receiptDigest: 'fixture-receipt' } as never);
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const output = path.join(directory, 'comparison');
-    expect(await compareMathRuns(['--phase', 'prepare', '--directory', output, '--repo', repository,
-      '--problem', imoAdapter.IMO2026_SUPPORTED_PROBLEMS[0], '--task-file', task, '--build-manifest', manifest,
-      '--module-experiment', experimentFile, '--max-turns', '0', '--max-run-seconds', '0', '--max-turn-seconds', '0',
-      '--max-total-tokens', '0', '--evaluator-timeout-seconds', '0', ...(workers ? ['--workers', String(workers)] : [])])).toBe(0);
-    const plan = read(path.join(output, 'comparison.json'));
-    expect(plan.configuration).toMatchObject({ workers: workers ?? 4, maxTurns: 0, maxRunSeconds: 0,
-      maxTurnSeconds: 0, maxTotalTokens: 0, evaluatorTimeoutSeconds: 0 });
-    expect(bootstrap).toHaveBeenCalledTimes(plan.jobs.length);
-    for (const job of plan.jobs) {
-      const launch = read(job.launch);
-      expect(launch.args[launch.args.indexOf('--workers') + 1]).toBe(String(workers ?? 4));
-      for (const name of ['max-turns', 'max-run-seconds', 'max-turn-seconds', 'max-total-tokens', 'evaluator-timeout-seconds'])
-        expect(launch.args[launch.args.indexOf(`--${name}`) + 1]).toBe('0');
-    }
-    const report = comparisonReport(output, plan);
-    expect(report.runs).toHaveLength(plan.jobs.length);
-    expect(report.runs.every(run => run.status === 'missing')).toBe(true);
-  });
+  it.each([undefined, 8])(
+    'prepares and reports module experiments with %s workers without model calls',
+    async workers => {
+      const directory = temporary(),
+        repository = path.join(directory, 'repo');
+      fs.mkdirSync(repository);
+      const task = path.join(directory, 'task.md'),
+        manifest = path.join(directory, 'build.json');
+      fs.writeFileSync(task, 'Prove every original target.');
+      fs.writeFileSync(manifest, '{}');
+      vi.spyOn(buildManifest, 'readMathBuildManifest').mockReturnValue({} as never);
+      const bootstrap = vi.spyOn(imoAdapter, 'bootstrapImo2026Problem').mockResolvedValue({} as never);
+      vi.spyOn(solverProblem, 'readSolverProblem').mockReturnValue({ receiptDigest: 'fixture-receipt' } as never);
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const output = path.join(directory, 'comparison');
+      expect(
+        await compareMathRuns([
+          '--phase',
+          'prepare',
+          '--directory',
+          output,
+          '--repo',
+          repository,
+          '--problem',
+          imoAdapter.IMO2026_SUPPORTED_PROBLEMS[0],
+          '--task-file',
+          task,
+          '--build-manifest',
+          manifest,
+          '--module-experiment',
+          experimentFile,
+          '--max-turns',
+          '0',
+          '--max-run-seconds',
+          '0',
+          '--max-turn-seconds',
+          '0',
+          '--max-total-tokens',
+          '0',
+          '--evaluator-timeout-seconds',
+          '0',
+          ...(workers ? ['--workers', String(workers)] : []),
+        ]),
+      ).toBe(0);
+      const plan = read(path.join(output, 'comparison.json'));
+      expect(plan.configuration).toMatchObject({
+        workers: workers ?? 4,
+        maxTurns: 0,
+        maxRunSeconds: 0,
+        maxTurnSeconds: 0,
+        maxTotalTokens: 0,
+        evaluatorTimeoutSeconds: 0,
+      });
+      expect(bootstrap).toHaveBeenCalledTimes(plan.jobs.length);
+      for (const job of plan.jobs) {
+        const launch = read(job.launch);
+        expect(launch.args[launch.args.indexOf('--workers') + 1]).toBe(String(workers ?? 4));
+        for (const name of [
+          'max-turns',
+          'max-run-seconds',
+          'max-turn-seconds',
+          'max-total-tokens',
+          'evaluator-timeout-seconds',
+        ])
+          expect(launch.args[launch.args.indexOf(`--${name}`) + 1]).toBe('0');
+      }
+      const report = comparisonReport(output, plan);
+      expect(report.runs).toHaveLength(plan.jobs.length);
+      expect(report.runs.every(run => run.status === 'missing')).toBe(true);
+    },
+  );
 
   it.each(['1', '9'])('rejects out-of-range comparison capacity %s before preparing sources', async workers => {
-    await expect(compareMathRuns(['--phase', 'prepare', '--directory', '/unused-comparison', '--workers', workers]))
-      .rejects.toThrow('--workers must be an integer from 2 to 8');
+    await expect(
+      compareMathRuns(['--phase', 'prepare', '--directory', '/unused-comparison', '--workers', workers]),
+    ).rejects.toThrow('--workers must be an integer from 2 to 8');
   });
 });

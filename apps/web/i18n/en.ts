@@ -16,4 +16,21 @@ import { release } from './release';
 import { server } from './server';
 
 /** English for every Chinese interface string, keyed by the Chinese text. tests/webI18n.test.ts checks coverage. */
-export const en: Record<string, string> = { ...server, ...pages, ...common, ...app, ...collaboration, ...modules, ...editor, ...guide, ...legal, ...admin, ...errors, ...explain, ...formalize, ...process, ...release, ...libraryTrials };
+export const en: Record<string, string> = {
+  ...server,
+  ...pages,
+  ...common,
+  ...app,
+  ...collaboration,
+  ...modules,
+  ...editor,
+  ...guide,
+  ...legal,
+  ...admin,
+  ...errors,
+  ...explain,
+  ...formalize,
+  ...process,
+  ...release,
+  ...libraryTrials,
+};

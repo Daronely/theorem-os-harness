@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { legacyEnvName } from "./legacyIdentifiers";
+import { legacyEnvName } from './legacyIdentifiers';
 
 // Preserve the existing key identity so saved mathematical receipts remain valid.
 export const MATH_RECEIPT_SECRET_ENV = 'DEEPSCIENTIST_FINANCE_RECEIPT_SECRET';
@@ -17,7 +17,9 @@ export function resolveMathReceiptKeyPath(env: NodeJS.ProcessEnv = process.env):
     env.VITEST
       ? `test-${process.pid}`
       : `${String(typeof process.getuid === 'function' ? process.getuid() : env.USERNAME || 'user')}-${environment}`
-  ).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, 64);
   return path.join(os.tmpdir(), `deepscientist-finance-receipt-${identity}.key`);
 }
 

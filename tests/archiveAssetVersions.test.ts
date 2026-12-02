@@ -33,7 +33,8 @@ describe('archive asset versions', () => {
     for (const prefix of ['', '../', './']) {
       const page = `<link rel="stylesheet" href="${prefix}process.css"><script src="${prefix}site.js" defer></script>`;
       expect(versionArchivePage(page, versions)).toBe(
-        `<link rel="stylesheet" href="${prefix}process.css?v=${versions['process.css']}"><script src="${prefix}site.js?v=${versions['site.js']}" defer></script>`);
+        `<link rel="stylesheet" href="${prefix}process.css?v=${versions['process.css']}"><script src="${prefix}site.js?v=${versions['site.js']}" defer></script>`,
+      );
     }
   });
 
@@ -44,12 +45,14 @@ describe('archive asset versions', () => {
     expect(versioned).toBe(`<script src="../site.js?lang=zh&amp;v=${versions['site.js']}#archive" defer></script>`);
     expect(versionArchivePage(versioned, versions)).toBe(versioned);
     expect(versionArchivePage(versioned, { ...versions, 'site.js': 'updated' })).toBe(
-      '<script src="../site.js?lang=zh&amp;v=updated#archive" defer></script>');
+      '<script src="../site.js?lang=zh&amp;v=updated#archive" defer></script>',
+    );
   });
 
   it('leaves unrelated assets and external or absolute URLs unchanged', () => {
-    const page = '<link href="site.css"><script src="landing.js"></script><script src="https://example.com/site.js"></script>'
-      + '<script src="/site.js"></script><link href="assets/process.css"><div data-src="site.js"></div>';
+    const page =
+      '<link href="site.css"><script src="landing.js"></script><script src="https://example.com/site.js"></script>' +
+      '<script src="/site.js"></script><link href="assets/process.css"><div data-src="site.js"></div>';
     expect(versionArchivePage(page, archiveAssetVersions(output))).toBe(page);
   });
 });

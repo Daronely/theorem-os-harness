@@ -6,11 +6,20 @@ import type { WebApi } from './collaborationUi';
 export async function loadRunGuidanceFeedback(runId: string, request: WebApi): Promise<ResearchFeedback[]> {
   const overview = await request<ResearchOverviewData>('/api/research/overview');
   const projects = overview.projects.filter(project => project.runs.some(run => run.runId === runId));
-  const results = await Promise.all(projects.map(async project => {
-    const { items } = await request<{ items: ResearchFeedback[] }>(`/api/research/theorems/${encodeURIComponent(project.id)}/feedback`);
-    const versions = new Set(project.runs.filter(run => run.runId === runId).map(run => run.statementVersionId));
-    return items.filter(item => item.kind === 'guidance' && item.projectId === project.id && item.target?.runId === runId
-      && versions.has(item.target.statementVersionId));
-  }));
+  const results = await Promise.all(
+    projects.map(async project => {
+      const { items } = await request<{ items: ResearchFeedback[] }>(
+        `/api/research/theorems/${encodeURIComponent(project.id)}/feedback`,
+      );
+      const versions = new Set(project.runs.filter(run => run.runId === runId).map(run => run.statementVersionId));
+      return items.filter(
+        item =>
+          item.kind === 'guidance' &&
+          item.projectId === project.id &&
+          item.target?.runId === runId &&
+          versions.has(item.target.statementVersionId),
+      );
+    }),
+  );
   return results.flat();
 }

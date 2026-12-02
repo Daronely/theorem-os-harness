@@ -3,7 +3,13 @@ import { leanTopLevelTokenIndexes } from './leanSyntax';
 const local = /^\$\d+$/u;
 const atom = /^(?:\$\d+|\d+)$/u;
 const capturedBinder = /^\$i\d+$/u;
-const delimiters = new Map([['(', ')'], ['[', ']'], ['{', '}'], ['⟨', '⟩'], ['⦃', '⦄']]);
+const delimiters = new Map([
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+  ['⟨', '⟩'],
+  ['⦃', '⦄'],
+]);
 
 /** Match normalized conclusions by substituting concrete terms for theorem locals. */
 export function goalSpecialization(goal: readonly string[], wholeEquality: boolean) {
@@ -39,8 +45,12 @@ export function goalSpecialization(goal: readonly string[], wholeEquality: boole
         if (goal[end] !== '‖') return undefined;
       } else if (equalityIndex !== undefined && slot === 0 && theorem[1] === '=') {
         end = equalityIndex;
-      } else if (equalityIndex !== undefined && index === equalityIndex + 1 &&
-          slot === theorem.length - 1 && theorem[slot - 1] === '=') {
+      } else if (
+        equalityIndex !== undefined &&
+        index === equalityIndex + 1 &&
+        slot === theorem.length - 1 &&
+        theorem[slot - 1] === '='
+      ) {
         end = goal.length;
       } else if (goal[index] === '(' && groups.has(index)) {
         end = groups.get(index)! + 1;

@@ -2,11 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExecutionDeadline } from '../src/runtime/executionDeadline';
 
 describe('execution time with human approval waits', () => {
-  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000); });
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+  });
   afterEach(() => vi.useRealTimers());
 
   it('excludes repeated waits and expires after the remaining execution time', async () => {
-    const expire = vi.fn(), clock = new ExecutionDeadline(1_000, expire);
+    const expire = vi.fn(),
+      clock = new ExecutionDeadline(1_000, expire);
     await vi.advanceTimersByTimeAsync(200);
     clock.setWaiting(true);
     await vi.advanceTimersByTimeAsync(3_600_000);
@@ -29,7 +33,8 @@ describe('execution time with human approval waits', () => {
   });
 
   it('cannot pause an exhausted allowance, and stopping while paused removes every timer', () => {
-    const expire = vi.fn(), clock = new ExecutionDeadline(100, expire);
+    const expire = vi.fn(),
+      clock = new ExecutionDeadline(100, expire);
     vi.setSystemTime(1_101);
     clock.setWaiting(true);
     expect(expire).toHaveBeenCalledOnce();
@@ -56,7 +61,8 @@ describe('execution time with human approval waits', () => {
 
   it('uses the full long execution allowance across a pause without expiring at the timer limit', async () => {
     const limitMs = 3_000_000_000;
-    const expire = vi.fn(), clock = new ExecutionDeadline(limitMs, expire);
+    const expire = vi.fn(),
+      clock = new ExecutionDeadline(limitMs, expire);
     await vi.advanceTimersByTimeAsync(125);
     expect(expire).not.toHaveBeenCalled();
     clock.setWaiting(true);

@@ -9,11 +9,21 @@ export function initializeReplay(locale: Locale) {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const text = {
     zh: {
-      pause: '暂停回放', resume: '继续播放', play: '播放回放', playing: '播放中', ended: '回放结束', paused: '已暂停',
+      pause: '暂停回放',
+      resume: '继续播放',
+      play: '播放回放',
+      playing: '播放中',
+      ended: '回放结束',
+      paused: '已暂停',
       step: (step: number, label: string) => `第 ${step} 步，共 4 步：${label}`,
     },
     en: {
-      pause: 'Pause replay', resume: 'Resume replay', play: 'Play the replay', playing: 'Playing', ended: 'Replay finished', paused: 'Paused',
+      pause: 'Pause replay',
+      resume: 'Resume replay',
+      play: 'Play the replay',
+      playing: 'Playing',
+      ended: 'Replay finished',
+      paused: 'Paused',
       step: (step: number, label: string) => `Step ${step} of 4: ${label}`,
     },
   }[locale];
@@ -32,7 +42,9 @@ export function initializeReplay(locale: Locale) {
   let replayComplete = false;
   let replayClock: gsap.core.Timeline | undefined;
   element('.replay-playback').hidden = false;
-  replayTabs.forEach(tab => { tab.disabled = false; });
+  replayTabs.forEach(tab => {
+    tab.disabled = false;
+  });
 
   function updateReplayControls() {
     replayWindow.dataset.replayPlaying = String(replayPlaying);
@@ -67,8 +79,12 @@ export function initializeReplay(locale: Locale) {
     if (changed) {
       gsap.killTweensOf(replayPanels);
       gsap.set(replayPanels, { clearProps: 'opacity,transform' });
-      if (!reducedMotion.matches) gsap.fromTo(replayPanels[index], { opacity: .45, y: 6 },
-        { opacity: 1, y: 0, duration: .28, ease: 'power2.out', clearProps: 'opacity,transform' });
+      if (!reducedMotion.matches)
+        gsap.fromTo(
+          replayPanels[index],
+          { opacity: 0.45, y: 6 },
+          { opacity: 1, y: 0, duration: 0.28, ease: 'power2.out', clearProps: 'opacity,transform' },
+        );
     }
     if (focus) replayTabs[index].focus({ preventScroll: true });
   }
@@ -87,23 +103,32 @@ export function initializeReplay(locale: Locale) {
   }
   function scheduleReplayStage() {
     replayClock?.kill();
-    replayClock = gsap.timeline({ onComplete: () => {
-      replayClock = undefined;
-      if (!replayPlaying) return;
-      if (replayIndex === replayTabs.length - 1) {
-        replayPlaying = false;
-        replayStarted = false;
-        replayComplete = true;
-        updateReplayControls();
-        return;
-      }
-      renderReplayStage(replayIndex + 1);
-      scheduleReplayStage();
-    } });
-    if (reducedMotion.matches) replayClock.to({}, { duration: replayDurations[replayIndex] });
-    else replayClock.fromTo(replayFill, { scaleX: replayIndex / replayTabs.length }, {
-      scaleX: (replayIndex + 1) / replayTabs.length, duration: replayDurations[replayIndex], ease: 'none',
+    replayClock = gsap.timeline({
+      onComplete: () => {
+        replayClock = undefined;
+        if (!replayPlaying) return;
+        if (replayIndex === replayTabs.length - 1) {
+          replayPlaying = false;
+          replayStarted = false;
+          replayComplete = true;
+          updateReplayControls();
+          return;
+        }
+        renderReplayStage(replayIndex + 1);
+        scheduleReplayStage();
+      },
     });
+    if (reducedMotion.matches) replayClock.to({}, { duration: replayDurations[replayIndex] });
+    else
+      replayClock.fromTo(
+        replayFill,
+        { scaleX: replayIndex / replayTabs.length },
+        {
+          scaleX: (replayIndex + 1) / replayTabs.length,
+          duration: replayDurations[replayIndex],
+          ease: 'none',
+        },
+      );
   }
   function playReplay(restart = false) {
     const bounds = replayWindow.getBoundingClientRect();
@@ -133,16 +158,27 @@ export function initializeReplay(locale: Locale) {
     event.preventDefault();
     selectReplayStage(replayTabs[next], true);
   });
-  replayPlay.addEventListener('click', () => { if (replayPlaying) pauseReplay(); else playReplay(); });
+  replayPlay.addEventListener('click', () => {
+    if (replayPlaying) pauseReplay();
+    else playReplay();
+  });
   element('#replay-prev').addEventListener('click', () => selectReplayStage(replayTabs[Math.max(0, replayIndex - 1)]));
-  element('#replay-next').addEventListener('click', () => selectReplayStage(replayTabs[Math.min(replayTabs.length - 1, replayIndex + 1)]));
+  element('#replay-next').addEventListener('click', () =>
+    selectReplayStage(replayTabs[Math.min(replayTabs.length - 1, replayIndex + 1)]),
+  );
   element('#replay-restart').addEventListener('click', () => playReplay(true));
-  const replayVisibility = new IntersectionObserver(entries => {
-    if ((!entries[0].isIntersecting || entries[0].intersectionRect.height <= 0) && replayPlaying) pauseReplay();
-  }, { rootMargin: '-70px 0px 0px 0px' });
+  const replayVisibility = new IntersectionObserver(
+    entries => {
+      if ((!entries[0].isIntersecting || entries[0].intersectionRect.height <= 0) && replayPlaying) pauseReplay();
+    },
+    { rootMargin: '-70px 0px 0px 0px' },
+  );
   replayVisibility.observe(replayWindow);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { pauseReplay(); replayIndicator.update(false); }
+    if (document.hidden) {
+      pauseReplay();
+      replayIndicator.update(false);
+    }
   });
   window.addEventListener('pagehide', event => {
     pauseReplay();

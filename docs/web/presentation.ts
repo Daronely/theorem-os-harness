@@ -1,9 +1,18 @@
 import type { ArchiveCatalog } from './types';
 import { localizeRecord, rootOf, type Locale } from './site';
 
-const escape = (value: string) => value.replace(/[&<>"']/g, character => ({
-  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-}[character]!));
+const escape = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    character =>
+      ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[character]!,
+  );
 
 const rowText = {
   zh: { pass: '官方通过', source: 'Lean 源码', resultLabel: (title: string) => `${title} 官方验收记录` },
@@ -12,11 +21,17 @@ const rowText = {
 
 export function acceptedProofRows(catalog: ArchiveCatalog, locale: Locale = 'zh') {
   const text = rowText[locale];
-  return catalog.records.filter(record => record.status === 'official_accepted').map(entry => localizeRecord(entry, locale)).map(record => `
+  return catalog.records
+    .filter(record => record.status === 'official_accepted')
+    .map(entry => localizeRecord(entry, locale))
+    .map(
+      record => `
     <tr class="proof-row" data-accepted-proof="${record.id}">
       <th scope="row"><h3><a href="archive.html#proof=${record.id}">${escape(record.title)}</a></h3><p class="proof-subtitle">${escape(record.subtitle)}<span class="proof-area"> · ${escape(record.area)}</span></p><p class="proof-credit">${escape(record.model)}</p></th>
       <td><div class="proof-links"><a data-proof-source href="archive.html#proof=${record.id}&tab=source">${text.source}<i data-lucide="arrow-right"></i></a><a class="official-link proof-pass" href="${escape(record.official!.resultUrl)}" target="_blank" rel="noreferrer" aria-label="${escape(text.resultLabel(record.title))}"><i data-lucide="check"></i>${text.pass}<i data-lucide="arrow-up-right"></i></a></div></td>
-    </tr>`).join('');
+    </tr>`,
+    )
+    .join('');
 }
 
 /** Show the archived proof body and its official result without reconstructing a model run. */
@@ -27,19 +42,31 @@ export function featuredProof(catalog: ArchiveCatalog, locale: Locale = 'zh') {
   if (record?.status !== 'official_accepted' || !record.official || !source || proofStart < 0) {
     throw new Error('The featured proof needs the archived Dimitrov source and its official result.');
   }
-  const proof = source.code.slice(proofStart + 3).replace(/\nend Submission\s*$/, '').trimEnd();
+  const proof = source.code
+    .slice(proofStart + 3)
+    .replace(/\nend Submission\s*$/, '')
+    .trimEnd();
   const text = {
     zh: {
       title: '共轭最大模的下界',
       problem: '对非零且非单位根的代数整数，证明其所有代数共轭的最大绝对值（house）的下界。',
-      statement: 'Dimitrov · 历史验收案例', proof: 'Lean 证明体节选', verified: 'Lean-Eval 官方通过',
-      source: '查看完整题目与源码', result: '核对官方结果', attribution: '历史成果 · 原始归属：',
+      statement: 'Dimitrov · 历史验收案例',
+      proof: 'Lean 证明体节选',
+      verified: 'Lean-Eval 官方通过',
+      source: '查看完整题目与源码',
+      result: '核对官方结果',
+      attribution: '历史成果 · 原始归属：',
     },
     en: {
       title: 'A bound on conjugate size',
-      problem: 'For a nonzero algebraic integer that is not a root of unity, prove a lower bound for the largest absolute value among its algebraic conjugates (its house).',
-      statement: 'Dimitrov · Archived proof', proof: 'Lean proof body excerpt', verified: 'Official Lean-Eval pass',
-      source: 'Read the statement and source', result: 'Check the official result', attribution: 'Archived result · Original attribution: ',
+      problem:
+        'For a nonzero algebraic integer that is not a root of unity, prove a lower bound for the largest absolute value among its algebraic conjugates (its house).',
+      statement: 'Dimitrov · Archived proof',
+      proof: 'Lean proof body excerpt',
+      verified: 'Official Lean-Eval pass',
+      source: 'Read the statement and source',
+      result: 'Check the official result',
+      attribution: 'Archived result · Original attribution: ',
     },
   }[locale];
   return `<figure class="featured-proof" id="featured-proof" data-featured-proof="${record.id}" aria-labelledby="featured-proof-title">
@@ -52,57 +79,118 @@ export function featuredProof(catalog: ArchiveCatalog, locale: Locale = 'zh') {
 }
 
 type ReplayEvidence = {
-  schema: string; status: string; source: string; modelInvoked: boolean; official: boolean; checkedAt: string;
+  schema: string;
+  status: string;
+  source: string;
+  modelInvoked: boolean;
+  official: boolean;
+  checkedAt: string;
   targets: { theorem: string; declaration: string; status: string; sorryCount: number }[];
 };
 
 function leanCode(source: string) {
-  return source.trimEnd().split('\n').map((line, index) => {
-    let cursor = 0;
-    let markup = '';
-    for (const match of line.matchAll(/\b(namespace|theorem|by|end|exact|rfl|Nat)\b/g)) {
-      markup += escape(line.slice(cursor, match.index)) + `<span class="syntax-${match[0] === 'Nat' ? 'type' : 'keyword'}">${match[0]}</span>`;
-      cursor = match.index! + match[0].length;
-    }
-    markup += escape(line.slice(cursor));
-    return `<span class="code-line${line.includes('exact Nat.zero_add') ? ' is-change' : ''}" data-line="${index + 1}">${markup || '&#8203;'}</span>`;
-  }).join('');
+  return source
+    .trimEnd()
+    .split('\n')
+    .map((line, index) => {
+      let cursor = 0;
+      let markup = '';
+      for (const match of line.matchAll(/\b(namespace|theorem|by|end|exact|rfl|Nat)\b/g)) {
+        markup +=
+          escape(line.slice(cursor, match.index)) +
+          `<span class="syntax-${match[0] === 'Nat' ? 'type' : 'keyword'}">${match[0]}</span>`;
+        cursor = match.index! + match[0].length;
+      }
+      markup += escape(line.slice(cursor));
+      return `<span class="code-line${line.includes('exact Nat.zero_add') ? ' is-change' : ''}" data-line="${index + 1}">${markup || '&#8203;'}</span>`;
+    })
+    .join('');
 }
 
 const replayText = {
   zh: {
-    stages: [['候选证明', '初次候选'], ['Lean 反馈', '检查结果'], ['修复候选', '修复后的候选'], ['完整原题验收', '验收源码']],
-    feedback: '<h3>还需证明左侧加零</h3><p><code>add_zero</code> 可由 <code>rfl</code> 完成；<br><code>zero_add</code> 需要已有引理。</p>',
+    stages: [
+      ['候选证明', '初次候选'],
+      ['Lean 反馈', '检查结果'],
+      ['修复候选', '修复后的候选'],
+      ['完整原题验收', '验收源码'],
+    ],
+    feedback:
+      '<h3>还需证明左侧加零</h3><p><code>add_zero</code> 可由 <code>rfl</code> 完成；<br><code>zero_add</code> 需要已有引理。</p>',
     hint: '下一份候选使用 <code>Nat.zero_add n</code>。',
-    badge: '证明回放', steps: '回放的四个步骤',
-    play: '播放回放', previous: '回放上一步', next: '回放下一步', restart: '重新播放', archived: '已归档',
-    progress: '回放步骤', progressText: (label: string) => `第 4 步，共 4 步：${label}`,
-    receipt: '已归档回放的最终验收', receiptTitle: '查看验收详情', passed: '完整原题，通过。',
-    method: '验收方式', methodValue: '独立 Lean 内核检查', checked: '检查日期',
-    record: '查看完整回放记录', raw: '原始回执', rawTitle: '打开原始 JSON 回执',
-    caption: '已保存的验收回执', captionLink: '回放记录',
+    badge: '证明回放',
+    steps: '回放的四个步骤',
+    play: '播放回放',
+    previous: '回放上一步',
+    next: '回放下一步',
+    restart: '重新播放',
+    archived: '已归档',
+    progress: '回放步骤',
+    progressText: (label: string) => `第 4 步，共 4 步：${label}`,
+    receipt: '已归档回放的最终验收',
+    receiptTitle: '查看验收详情',
+    passed: '完整原题，通过。',
+    method: '验收方式',
+    methodValue: '独立 Lean 内核检查',
+    checked: '检查日期',
+    record: '查看完整回放记录',
+    raw: '原始回执',
+    rawTitle: '打开原始 JSON 回执',
+    caption: '已保存的验收回执',
+    captionLink: '回放记录',
   },
   en: {
-    stages: [['Candidate', 'First candidate'], ['Lean feedback', 'Check result'], ['Repair', 'Repaired candidate'], ['Full verification', 'Verified source']],
-    feedback: '<h3>Left addition still needs a proof</h3><p><code>add_zero</code> closes with <code>rfl</code>;<br><code>zero_add</code> needs an existing lemma.</p>',
+    stages: [
+      ['Candidate', 'First candidate'],
+      ['Lean feedback', 'Check result'],
+      ['Repair', 'Repaired candidate'],
+      ['Full verification', 'Verified source'],
+    ],
+    feedback:
+      '<h3>Left addition still needs a proof</h3><p><code>add_zero</code> closes with <code>rfl</code>;<br><code>zero_add</code> needs an existing lemma.</p>',
     hint: 'The next candidate uses <code>Nat.zero_add n</code>.',
-    badge: 'Proof replay', steps: 'The four steps of the replay',
-    play: 'Play the replay', previous: 'Previous step', next: 'Next step', restart: 'Replay from the start', archived: 'Archived',
-    progress: 'Replay step', progressText: (label: string) => `Step 4 of 4: ${label}`,
-    receipt: 'Final verification of the archived replay', receiptTitle: 'Verification details', passed: 'Full statement passed.',
-    method: 'Method', methodValue: 'Independent Lean kernel check', checked: 'Checked',
-    record: 'Full replay record', raw: 'Raw receipt', rawTitle: 'Open the raw JSON receipt',
-    caption: 'Saved verification receipt', captionLink: 'Replay record',
+    badge: 'Proof replay',
+    steps: 'The four steps of the replay',
+    play: 'Play the replay',
+    previous: 'Previous step',
+    next: 'Next step',
+    restart: 'Replay from the start',
+    archived: 'Archived',
+    progress: 'Replay step',
+    progressText: (label: string) => `Step 4 of 4: ${label}`,
+    receipt: 'Final verification of the archived replay',
+    receiptTitle: 'Verification details',
+    passed: 'Full statement passed.',
+    method: 'Method',
+    methodValue: 'Independent Lean kernel check',
+    checked: 'Checked',
+    record: 'Full replay record',
+    raw: 'Raw receipt',
+    rawTitle: 'Open the raw JSON receipt',
+    caption: 'Saved verification receipt',
+    captionLink: 'Replay record',
   },
 };
 
 /** Sources come from the bundled tutorial; the final receipt comes from the recorded local replay. */
-export function researchReplay(failedSource: string, proofSource: string, evidence: ReplayEvidence, locale: Locale = 'zh', view: 'homepage' | 'archive' = 'homepage') {
+export function researchReplay(
+  failedSource: string,
+  proofSource: string,
+  evidence: ReplayEvidence,
+  locale: Locale = 'zh',
+  view: 'homepage' | 'archive' = 'homepage',
+) {
   const text = replayText[locale];
   const root = rootOf(locale);
-  if (evidence.schema !== 'theoremos.site-replay-evidence.v1' || evidence.source !== 'preset-replay' ||
-      evidence.modelInvoked !== false || evidence.official !== false || evidence.status !== 'evaluated_passed' ||
-      evidence.targets.length !== 2 || !evidence.targets.every(target => target.status === 'kernel_verified' && target.sorryCount === 0)) {
+  if (
+    evidence.schema !== 'theoremos.site-replay-evidence.v1' ||
+    evidence.source !== 'preset-replay' ||
+    evidence.modelInvoked !== false ||
+    evidence.official !== false ||
+    evidence.status !== 'evaluated_passed' ||
+    evidence.targets.length !== 2 ||
+    !evidence.targets.every(target => target.status === 'kernel_verified' && target.sorryCount === 0)
+  ) {
     throw new Error('The website replay needs a recorded, model-free local verification.');
   }
   const stages = [

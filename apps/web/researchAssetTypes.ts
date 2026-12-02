@@ -3,10 +3,21 @@ import type { ResearchModulePlan, ResearchModuleSlot } from '../../src/solver/mo
 /** Browser-safe projection; all packages are still checked by parseLibraryPack before publication/use. */
 export type ResearchLibraryPack = {
   schema: 'theorem-os.library-pack.v1';
-  modules: { file: string; source: string; origin:
-    | { kind: 'run'; runId: string; commit: string; file: string; receiptDigest?: string; environmentDigest?: string;
-      dropped?: { name: string; reason: 'original' | 'unproved' | 'dependent' }[] }
-    | { kind: 'upstream'; repository: string; commit: string; file: string } }[];
+  modules: {
+    file: string;
+    source: string;
+    origin:
+      | {
+          kind: 'run';
+          runId: string;
+          commit: string;
+          file: string;
+          receiptDigest?: string;
+          environmentDigest?: string;
+          dropped?: { name: string; reason: 'original' | 'unproved' | 'dependent' }[];
+        }
+      | { kind: 'upstream'; repository: string; commit: string; file: string };
+  }[];
   requires?: { file: string; digest: string }[];
 };
 export type ResearchAssetKind = 'mathematics' | 'agent' | 'skill';
@@ -15,26 +26,62 @@ export type ResearchReleaseRef = { assetId: string; version: string; digest?: st
 export type ResearchLibraryProvenance = { kind: 'owner' | 'project' | 'public-result' | 'published'; href?: string };
 export type ResearchMathSource =
   | { kind: 'knowledge'; catalogDigest: string; entryIds: string[] }
-  | { kind: 'run'; runId: string; taskId?: string; taskVersion?: string; commit?: string;
-    scope?: 'original-proof' | 'checked-task'; proofDigest?: string };
+  | {
+      kind: 'run';
+      runId: string;
+      taskId?: string;
+      taskVersion?: string;
+      commit?: string;
+      scope?: 'original-proof' | 'checked-task';
+      proofDigest?: string;
+    };
 export type ResearchAssetPrefill = {
-  name: string; description: string; source: ResearchMathSource; environment: 'standard' | 'mathlib';
-  evidence: { scope: 'original-proof' | 'task'; commit: string; file: string; taskVersion?: string;
-    sourceDigest: string; environmentDigest?: string; dependencyDigest?: string; proofDigest?: string; checkRefs: string[];
-    declarations: ResearchMathDeclaration[] };
+  name: string;
+  description: string;
+  source: ResearchMathSource;
+  environment: 'standard' | 'mathlib';
+  evidence: {
+    scope: 'original-proof' | 'task';
+    commit: string;
+    file: string;
+    taskVersion?: string;
+    sourceDigest: string;
+    environmentDigest?: string;
+    dependencyDigest?: string;
+    proofDigest?: string;
+    checkRefs: string[];
+    declarations: ResearchMathDeclaration[];
+  };
 };
 export type ResearchMathExample = {
-  id: string; title: string; declaration: string; type: string; proof: string; argumentNotes: string;
+  id: string;
+  title: string;
+  declaration: string;
+  type: string;
+  proof: string;
+  argumentNotes: string;
 };
 export type ResearchMathUsage = { conditions: string; result: string; examples: ResearchMathExample[] };
 export type ResearchMathExampleReceipt = {
-  schema: 'theorem-os.research-library-example-check.v1'; exampleId: string; declaration: string;
-  sourceDigest: string; libraryPackDigest: string; environment: 'standard' | 'mathlib'; environmentDigest: string;
-  checkedDeclaration: string; passed: boolean; exitCode: number | null; timedOut: boolean;
-  diagnostics: import('./shared').WebPrecheckDiagnostic[]; checkedAt: string;
+  schema: 'theorem-os.research-library-example-check.v1';
+  exampleId: string;
+  declaration: string;
+  sourceDigest: string;
+  libraryPackDigest: string;
+  environment: 'standard' | 'mathlib';
+  environmentDigest: string;
+  checkedDeclaration: string;
+  passed: boolean;
+  exitCode: number | null;
+  timedOut: boolean;
+  diagnostics: import('./shared').WebPrecheckDiagnostic[];
+  checkedAt: string;
 };
-export type ResearchCheckedMathExample = ResearchMathExample & { source: string; sourceDigest: string;
-  check: { receiptId: string; receipt: ResearchMathExampleReceipt } };
+export type ResearchCheckedMathExample = ResearchMathExample & {
+  source: string;
+  sourceDigest: string;
+  check: { receiptId: string; receipt: ResearchMathExampleReceipt };
+};
 export type ResearchMathDraft = { source: ResearchMathSource; usage?: ResearchMathUsage };
 export type ResearchSkillDraft = {
   instructions: string;
@@ -90,7 +137,10 @@ export type ResearchAssetRelease = {
   derivedFrom?: ResearchReleaseRef;
   createdAt: string;
 };
-export type ResearchAssetReleaseInfo = Pick<ResearchAssetRelease, 'version' | 'digest' | 'createdAt' | 'license' | 'visibility'> & {
+export type ResearchAssetReleaseInfo = Pick<
+  ResearchAssetRelease,
+  'version' | 'digest' | 'createdAt' | 'license' | 'visibility'
+> & {
   withdrawn: boolean;
 };
 export type ResearchAsset = {
@@ -112,9 +162,16 @@ export type ResearchAsset = {
   updatedAt: string;
 };
 export type ResearchAssetPreview = {
-  type: ResearchAssetKind; name: string; description: string; revision: number; previewDigest: string;
+  type: ResearchAssetKind;
+  name: string;
+  description: string;
+  revision: number;
+  previewDigest: string;
   content?: ResearchAssetContent;
-  mathematics?: Pick<ResearchVerifiedMathematics, 'pack' | 'environment' | 'environmentDigest' | 'declarations' | 'sourceReceiptRefs'>;
+  mathematics?: Pick<
+    ResearchVerifiedMathematics,
+    'pack' | 'environment' | 'environmentDigest' | 'declarations' | 'sourceReceiptRefs'
+  >;
   mathematicsUsage?: ResearchMathUsage;
   validation: 'not-run';
 };
@@ -149,8 +206,15 @@ export type FrozenResearchConfiguration = {
 };
 
 export type ResearchLibraryUse = ResearchReleaseRef & {
-  runId: string; projectId?: string; theorem?: string;
-  status: 'checked-reference'; evidence: 'recorded-not-replayed'; proofStatus: string;
-  references: { name: string; file: string }[]; checkRefs: string[];
-} & ({ scope: 'task'; taskId: string; taskVersion: string }
-  | { scope: 'original-proof'; theorem: string; proofPath: string; commit: string; sourceDigest: string });
+  runId: string;
+  projectId?: string;
+  theorem?: string;
+  status: 'checked-reference';
+  evidence: 'recorded-not-replayed';
+  proofStatus: string;
+  references: { name: string; file: string }[];
+  checkRefs: string[];
+} & (
+    | { scope: 'task'; taskId: string; taskVersion: string }
+    | { scope: 'original-proof'; theorem: string; proofPath: string; commit: string; sourceDigest: string }
+  );

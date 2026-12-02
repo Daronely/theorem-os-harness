@@ -7,10 +7,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const browser = await chromium.launch();
 try {
   const cards = [
-    { lang: 'zh-CN', page: 'out/site/index.html', output: 'social-preview.png',
-      description: '数学研究与 Lean 证明工作台', access: '申请内测' },
-    { lang: 'en', page: 'out/site/en/index.html', output: 'social-preview-en.png',
-      description: 'A workspace for mathematical research and Lean proofs', access: 'Request access' },
+    {
+      lang: 'zh-CN',
+      page: 'out/site/index.html',
+      output: 'social-preview.png',
+      description: '数学研究与 Lean 证明工作台',
+      access: '申请内测',
+    },
+    {
+      lang: 'en',
+      page: 'out/site/en/index.html',
+      output: 'social-preview-en.png',
+      description: 'A workspace for mathematical research and Lean proofs',
+      access: 'Request access',
+    },
   ];
   const mark = fs.readFileSync(path.join(root, 'docs/assets/mark.svg')).toString('base64');
   const css = fs.readFileSync(path.join(root, 'out/site/landing.css'), 'utf8');

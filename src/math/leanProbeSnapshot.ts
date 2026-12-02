@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertMathCanonicalPath } from "./paths";
+import { assertMathCanonicalPath } from './paths';
 import { mathFileIdentity as metadata } from './mathRuntimeIo';
 const MAX_FILES = 250_000;
 const MAX_BYTES = 8 * 1024 * 1024 * 1024;
@@ -10,7 +10,7 @@ export function readLeanProbeSnapshotFile(
   source: string,
   checkpoint: () => void,
   target?: string,
-  buffer = Buffer.alloc(1024 * 1024)
+  buffer = Buffer.alloc(1024 * 1024),
 ): Readonly<{ digest: string; identity: string; bytes: number; mode: number }> {
   checkpoint();
   assertMathCanonicalPath(source);
@@ -21,11 +21,7 @@ export function readLeanProbeSnapshotFile(
     if (!before.isFile() || before.size > BigInt(MAX_BYTES)) throw new Error('Lean probe snapshot input is invalid.');
     if (target) {
       fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-      output = fs.openSync(
-        target,
-        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-        0o600
-      );
+      output = fs.openSync(target, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
       const copied = fs.fstatSync(output, { bigint: true });
       if (!copied.isFile() || (copied.dev === before.dev && copied.ino === before.ino))
         throw new Error('Lean probe snapshot requires an independent regular file.');
@@ -76,7 +72,8 @@ function packageInput(root: string, relative: string, parent?: ResolvedPackageIn
       continue;
     }
     if (segment === '.git') throw new Error('Lean probe package link targets excluded Git metadata.');
-    if (/^Solution(?:\.|$)/u.test(segment)) throw new Error('Lean probe package link targets an excluded reference module.');
+    if (/^Solution(?:\.|$)/u.test(segment))
+      throw new Error('Lean probe package link targets an excluded reference module.');
     cursor = path.join(cursor, segment);
     const stat = fs.lstatSync(cursor, { bigint: true });
     if (!stat.isSymbolicLink()) continue;
@@ -104,8 +101,11 @@ function packageInput(root: string, relative: string, parent?: ResolvedPackageIn
   return { input: { relative, source: cursor, links }, visited };
 }
 
-export function listLeanProbePackageInputs(root: string, checkpoint: () => void,
-  contents: 'complete' | 'sources' = 'complete'): PackageInput[] {
+export function listLeanProbePackageInputs(
+  root: string,
+  checkpoint: () => void,
+  contents: 'complete' | 'sources' = 'complete',
+): PackageInput[] {
   assertMathCanonicalPath(root);
   const files: PackageInput[] = [];
   const ancestors = new Set<string>();

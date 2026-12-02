@@ -47,7 +47,8 @@ end Outer
     ]);
     expect(inspectLeanDeclarations(source)[0].declarationType).toContain(`Algebra.α'${suffix}.{u}`);
     expect(leanDeclarationContextCommands(source, `Outer.Algebra.α'${suffix}`)).toEqual({
-      before: ['namespace Outer'], after: ['end Outer'],
+      before: ['namespace Outer'],
+      after: ['end Outer'],
     });
   });
 
@@ -57,7 +58,9 @@ def lemma! : True := theorem?
 theorem goal : True := lemma!
 `;
     expect(inspectLeanDeclarations(source).map(item => [item.name, item.kind])).toEqual([
-      ['theorem?', 'definition'], ['lemma!', 'definition'], ['goal', 'theorem'],
+      ['theorem?', 'definition'],
+      ['lemma!', 'definition'],
+      ['goal', 'theorem'],
     ]);
   });
 });
@@ -78,10 +81,13 @@ end Submission.Helpers
     expect(new Set(inspectLeanDeclarationRegions(source).map(region => region.name.split('.').at(-1))).size).toBe(2);
     for (const name of names) {
       expect(declarationHashes(source).get(name)).toMatch(/^[a-f0-9]{64}$/u);
-      expect(hashMathFormalSourceDeclaration(source, `Submission.Helpers.${name}`)).toBe(declarationHashes(source).get(name));
+      expect(hashMathFormalSourceDeclaration(source, `Submission.Helpers.${name}`)).toBe(
+        declarationHashes(source).get(name),
+      );
     }
     expect(leanDeclarationContextCommands(source, 'Submission.Helpers.contDiffOn_superposition_compact')).toEqual({
-      before: ['namespace Submission.Helpers'], after: ['end Submission.Helpers'],
+      before: ['namespace Submission.Helpers'],
+      after: ['end Submission.Helpers'],
     });
   });
 
@@ -95,7 +101,9 @@ end Outer
       { name: "Algebra.α'", qualifiedName: "Outer.Algebra.α'" },
       { name: "_root_.Submission.Flow.apply'", qualifiedName: "Submission.Flow.apply'" },
     ]);
-    expect(declarationHashes(source).get("apply'")).toBe(declarationHashes(source).get("_root_.Submission.Flow.apply'"));
+    expect(declarationHashes(source).get("apply'")).toBe(
+      declarationHashes(source).get("_root_.Submission.Flow.apply'"),
+    );
   });
 
   it('retains universe binders in the protected header while excluding proof changes', () => {
@@ -115,7 +123,11 @@ theorem Algebra.target.{u} (α : Type u) : id.{u + 1} α = α := by
 `;
     const regions = inspectLeanDeclarationRegions(source);
     expect(regions.map(region => region.name)).toEqual(['Algebra.project', 'Algebra.decimal', 'Algebra.target']);
-    expect(regions.map(region => source.slice(region.bodyOffset, region.endOffset).trim())).toEqual(['x.1', '1.25', 'by\n  rfl']);
+    expect(regions.map(region => source.slice(region.bodyOffset, region.endOffset).trim())).toEqual([
+      'x.1',
+      '1.25',
+      'by\n  rfl',
+    ]);
     expect(regions[2].declarationType).toContain('id.{u + 1} α = α');
   });
 });
@@ -136,7 +148,9 @@ describe('Lean declaration equation boundaries', () => {
     const originalHash = hashMathFormalSourceDeclaration(source, 'target');
     expect(originalHash).toBe(hashMathFormalSourceDeclaration(inline, 'target'));
     expect(originalHash).not.toBe(hashMathFormalSourceDeclaration(source.replace(conclusion, 'True'), 'target'));
-    expect(originalHash).toBe(hashMathFormalSourceDeclaration(source.replace('exact proof', 'exact anotherProof'), 'target'));
+    expect(originalHash).toBe(
+      hashMathFormalSourceDeclaration(source.replace('exact proof', 'exact anotherProof'), 'target'),
+    );
   });
 
   it('keeps an absolute-value return type before real equation clauses', () => {
@@ -172,7 +186,8 @@ theorem next : True := by trivial
     expect(region.declarationType).toBe('target : Nat → Nat');
     expect(source.slice(region.bodyOffset, region.endOffset)).toBe(`| ${clauses}\n`);
     expect(hashMathFormalSourceDeclaration(source, 'target')).toBe(
-      hashMathFormalSourceDeclaration(source.replace(/=> [01n]/gu, '=> 2'), 'target'));
+      hashMathFormalSourceDeclaration(source.replace(/=> [01n]/gu, '=> 2'), 'target'),
+    );
   });
 
   it('keeps binder defaults and top-level match return types protected', () => {
@@ -187,7 +202,9 @@ def matched : match true with
 `;
     const regions = inspectLeanDeclarationRegions(source);
     expect(regions.map(region => region.name)).toEqual(['defaulted', 'matched']);
-    expect(regions[0].declarationType).toBe('defaulted (n : Nat := match true with | true => 0 | false => 1) : Nat → Nat');
+    expect(regions[0].declarationType).toBe(
+      'defaulted (n : Nat := match true with | true => 0 | false => 1) : Nat → Nat',
+    );
     expect(source.slice(regions[0].bodyOffset, regions[0].endOffset)).toBe('| 0 => n\n  | k + 1 => k\n');
     expect(regions[1].declarationType).toBe('matched : match true with | true => Nat | false => Nat');
     expect(source.slice(regions[1].bodyOffset, regions[1].endOffset).trim()).toBe('0');
@@ -206,17 +223,22 @@ describe('instance attributes and derive handlers', () => {
       'theorem goal : True := by sorry',
       'instance after : Witness where',
       '  marker := 2',
-      'end Fixture', '',
+      'end Fixture',
+      '',
     ].join('\n');
     const regions = inspectLeanDeclarationRegions(source);
     expect(regions.map(region => region.name)).toEqual(['before', 'defaulted', 'goal', 'after']);
     const defaulted = regions.find(region => region.name === 'defaulted')!;
-    expect(source.slice(defaulted.startOffset, defaulted.endOffset).trim())
-      .toBe('instance defaulted : Witness where');
-    expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName))
-      .toEqual(['Fixture.before', 'Fixture.defaulted', 'Fixture.goal', 'Fixture.after']);
-    expect(hashMathFormalSourceDeclaration(source, 'Fixture.goal'))
-      .toBe(hashMathFormalSourceDeclaration('theorem goal : True := by sorry\n', 'goal'));
+    expect(source.slice(defaulted.startOffset, defaulted.endOffset).trim()).toBe('instance defaulted : Witness where');
+    expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName)).toEqual([
+      'Fixture.before',
+      'Fixture.defaulted',
+      'Fixture.goal',
+      'Fixture.after',
+    ]);
+    expect(hashMathFormalSourceDeclaration(source, 'Fixture.goal')).toBe(
+      hashMathFormalSourceDeclaration('theorem goal : True := by sorry\n', 'goal'),
+    );
   });
 
   it('preserves legacy hashes and frozen body boundaries for nonempty named where instances', () => {
@@ -225,10 +247,14 @@ describe('instance attributes and derive handlers', () => {
       '  marker := 1',
       'theorem goal : True := by sorry',
       'instance after : Witness where',
-      '  marker := 2', '',
+      '  marker := 2',
+      '',
     ].join('\n');
     // Existing task receipts include the first where-field name in the protected header.
-    for (const [name, body] of [['before', '1'], ['after', '2']]) {
+    for (const [name, body] of [
+      ['before', '1'],
+      ['after', '2'],
+    ]) {
       const region = inspectLeanDeclarationRegions(source).find(item => item.name === name)!;
       const legacyHeader = `${name} : Witness where marker`;
       expect(region.declarationType).toBe(legacyHeader);
@@ -245,8 +271,11 @@ describe('instance attributes and derive handlers', () => {
   ])('retains the legacy header and complete projection for a %s', (_kind, field) => {
     const instance = `instance populated : Witness where\n${field}`;
     const source = [
-      'class Witness where', '  marker : Nat := 7', instance,
-      'theorem goal : populated.marker = 9 := rfl', '',
+      'class Witness where',
+      '  marker : Nat := 7',
+      instance,
+      'theorem goal : populated.marker = 9 := rfl',
+      '',
     ].join('\n');
     const region = inspectLeanDeclarationRegions(source).find(item => item.name === 'populated')!;
     const legacyHeader = 'populated : Witness where marker';
@@ -261,15 +290,16 @@ describe('instance attributes and derive handlers', () => {
 
   it('ends an empty where instance before a commented following target', () => {
     const source = [
-      'class Witness where', '  marker : Nat := 7',
+      'class Witness where',
+      '  marker : Nat := 7',
       'instance defaulted : Witness where',
       '/- Keep the default marker.\n   This comment belongs before the next command. -/',
-      'theorem goal : defaulted.marker = 7 := rfl', '',
+      'theorem goal : defaulted.marker = 7 := rfl',
+      '',
     ].join('\n');
     expect(inspectLeanDeclarationRegions(source).map(item => item.name)).toEqual(['defaulted', 'goal']);
     expect(inspectLeanProjectionDeclarations(source).map(item => item.name)).toEqual(['defaulted', 'goal']);
-    expect(hashMathFormalSourceDeclaration(source, 'goal'))
-      .toBe(mathDigest('goal : defaulted.marker = 7'));
+    expect(hashMathFormalSourceDeclaration(source, 'goal')).toBe(mathDigest('goal : defaulted.marker = 7'));
     for (const regions of [inspectLeanDeclarationRegions(source), inspectLeanProjectionDeclarations(source)]) {
       const instance = regions.find(item => item.name === 'defaulted')!;
       expect(source.slice(instance.startOffset, instance.endOffset)).not.toContain('theorem goal');
@@ -289,9 +319,13 @@ describe('instance attributes and derive handlers', () => {
   it.skipIf(!newestLeanBinary())('projects every field of a native-checked same-column where instance', () => {
     const instance = 'instance populated : Witness where\nmarker := 9\nother := 13';
     const source = [
-      'class Witness where', '  marker : Nat := 7', '  other : Nat := 11', instance,
+      'class Witness where',
+      '  marker : Nat := 7',
+      '  other : Nat := 11',
+      instance,
       'theorem goal : populated.marker = 9 ∧ populated.other = 13 := ⟨rfl, rfl⟩',
-      '#print axioms goal', '',
+      '#print axioms goal',
+      '',
     ].join('\n');
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-where-projection-'));
     try {
@@ -304,7 +338,9 @@ describe('instance attributes and derive handlers', () => {
       const region = inspectLeanProjectionDeclarations(source).find(item => item.name === 'populated')!;
       expect(source.slice(region.startOffset, region.endOffset).trim()).toBe(instance);
       expect(source.slice(region.bodyOffset, region.endOffset)).toContain('marker := 9\nother := 13');
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('does not read attribute instance names or deriving clauses as declarations', () => {
@@ -323,10 +359,20 @@ describe('instance attributes and derive handlers', () => {
       'instance real : Inhabited Shape := ⟨Shape.a⟩',
       '',
     ].join('\n');
-    expect(inspectLeanDeclarationRegions(source).map(region => region.name))
-      .toEqual(['frequencyLattice', 'flattenVector', 'bundled', 'ampleIsometry', 'real']);
-    expect(inspectLeanDeclarations(source).map(item => item.kind))
-      .toEqual(['definition', 'definition', 'definition', 'definition', 'instance']);
+    expect(inspectLeanDeclarationRegions(source).map(region => region.name)).toEqual([
+      'frequencyLattice',
+      'flattenVector',
+      'bundled',
+      'ampleIsometry',
+      'real',
+    ]);
+    expect(inspectLeanDeclarations(source).map(item => item.kind)).toEqual([
+      'definition',
+      'definition',
+      'definition',
+      'definition',
+      'instance',
+    ]);
   });
 
   it('keeps anonymous projection regions out of frozen named declaration identities', () => {
@@ -337,7 +383,8 @@ describe('instance attributes and derive handlers', () => {
       'instance named : Inhabited Nat := ⟨0⟩',
       'instance : Inhabited Bool := ⟨true⟩',
       'theorem goal : True := by trivial',
-      'end Fixture', '',
+      'end Fixture',
+      '',
     ].join('\n');
     const names = ['original', 'named', 'goal'];
     const hashes = declarationHashes(source);
@@ -345,10 +392,18 @@ describe('instance attributes and derive handlers', () => {
     expect([...hashes.keys()]).toEqual(names);
     expect([...leanDeclarationKeys(source).values()]).toEqual(names);
     const projected = inspectLeanProjectionDeclarations(source);
-    expect(projected.map(item => item.qualifiedName))
-      .toEqual(['Fixture.original', undefined, 'Fixture.named', undefined, 'Fixture.goal']);
-    expect(projected.filter(item => item.name === undefined).map(item =>
-      source.slice(item.startOffset, item.endOffset).trim())).toEqual([
+    expect(projected.map(item => item.qualifiedName)).toEqual([
+      'Fixture.original',
+      undefined,
+      'Fixture.named',
+      undefined,
+      'Fixture.goal',
+    ]);
+    expect(
+      projected
+        .filter(item => item.name === undefined)
+        .map(item => source.slice(item.startOffset, item.endOffset).trim()),
+    ).toEqual([
       'instance (n : Nat) : Inhabited (Fin (n + 1)) := ⟨⟨0, Nat.zero_lt_succ n⟩⟩',
       'instance : Inhabited Bool := ⟨true⟩',
     ]);
@@ -356,35 +411,55 @@ describe('instance attributes and derive handlers', () => {
     expect(declarationHashes(source)).toEqual(hashes);
     expect(inspectScopedLeanDeclarations(source)).toEqual(scoped);
     expect(inspectLeanDeclarationRegions(source).map(item => item.name)).toEqual(names);
-    expect(hashMathFormalSourceDeclaration(source, 'Fixture.goal'))
-      .toBe(hashMathFormalSourceDeclaration('theorem goal : True := by trivial\n', 'goal'));
-    expect(leanDeclarationContextCommands(source, 'Fixture.goal'))
-      .toEqual({ before: ['namespace Fixture'], after: ['end Fixture'] });
+    expect(hashMathFormalSourceDeclaration(source, 'Fixture.goal')).toBe(
+      hashMathFormalSourceDeclaration('theorem goal : True := by trivial\n', 'goal'),
+    );
+    expect(leanDeclarationContextCommands(source, 'Fixture.goal')).toEqual({
+      before: ['namespace Fixture'],
+      after: ['end Fixture'],
+    });
   });
 });
 
 describe('repeated final name components', () => {
   it('keys only the repeated declarations by qualified name', () => {
-    const source = 'namespace A\ndef step : Nat := 1\ndef Literal.eval : Nat := 0\nend A\n' +
+    const source =
+      'namespace A\ndef step : Nat := 1\ndef Literal.eval : Nat := 0\nend A\n' +
       'namespace B\ndef step : Nat := 2\ndef Clause.eval : Nat := 0\nend B\ndef unique : Nat := 3\n';
-    expect([...leanDeclarationKeys(source).values()]).toEqual(['A.step', 'A.Literal.eval', 'B.step', 'B.Clause.eval', 'unique']);
-    expect(repeatedLeanLocalNames(inspectLeanDeclarationRegions(source).map(region => region.name)))
-      .toBe('[["eval",2],["step",2]]');
+    expect([...leanDeclarationKeys(source).values()]).toEqual([
+      'A.step',
+      'A.Literal.eval',
+      'B.step',
+      'B.Clause.eval',
+      'unique',
+    ]);
+    expect(repeatedLeanLocalNames(inspectLeanDeclarationRegions(source).map(region => region.name))).toBe(
+      '[["eval",2],["step",2]]',
+    );
     expect(repeatedLeanLocalNames(['unique', 'other'])).toBe('[]');
   });
 });
 
 describe('mutual blocks', () => {
   it('closes a mutual block without closing the enclosing namespace', () => {
-    const source = 'namespace OAI\nnoncomputable section\nnamespace W\nmutual\n' +
+    const source =
+      'namespace OAI\nnoncomputable section\nnamespace W\nmutual\n' +
       'def even : Nat → Bool\n  | 0 => true\n  | n + 1 => odd n\n' +
       'def odd : Nat → Bool\n  | 0 => false\n  | n + 1 => even n\n' +
       'end\ntheorem even_zero : even 0 = true := rfl\nend W\ntheorem main : W.even 0 = true := by\n  sorry\nend\nend OAI\n';
-    expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName))
-      .toEqual(['OAI.W.even', 'OAI.W.odd', 'OAI.W.even_zero', 'OAI.main']);
-    expect(leanDeclarationContextCommands(source, 'OAI.main'))
-      .toEqual({ before: ['namespace OAI', 'noncomputable section'], after: ['end', 'end OAI'] });
-    expect(leanDeclarationContextCommands(source, 'OAI.W.odd'))
-      .toEqual({ before: ['namespace OAI', 'noncomputable section', 'namespace W'], after: ['end W', 'end', 'end OAI'] });
+    expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName)).toEqual([
+      'OAI.W.even',
+      'OAI.W.odd',
+      'OAI.W.even_zero',
+      'OAI.main',
+    ]);
+    expect(leanDeclarationContextCommands(source, 'OAI.main')).toEqual({
+      before: ['namespace OAI', 'noncomputable section'],
+      after: ['end', 'end OAI'],
+    });
+    expect(leanDeclarationContextCommands(source, 'OAI.W.odd')).toEqual({
+      before: ['namespace OAI', 'noncomputable section', 'namespace W'],
+      after: ['end W', 'end', 'end OAI'],
+    });
   });
 });

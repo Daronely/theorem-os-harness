@@ -10,19 +10,29 @@ let current: DetailLevel | undefined;
 
 export function detailLevel(): DetailLevel {
   if (current) return current;
-  try { current = localStorage.getItem(collaborationDetailStorageKey) === 'full' ? 'full' : 'simple'; } catch { current = 'simple'; }
+  try {
+    current = localStorage.getItem(collaborationDetailStorageKey) === 'full' ? 'full' : 'simple';
+  } catch {
+    current = 'simple';
+  }
   return current;
 }
 
 export function setDetailLevel(level: DetailLevel) {
   if (detailLevel() === level) return;
   current = level;
-  try { localStorage.setItem(collaborationDetailStorageKey, level); } catch { /* The choice lasts for this page only. */ }
+  try {
+    localStorage.setItem(collaborationDetailStorageKey, level);
+  } catch {
+    /* The choice lasts for this page only. */
+  }
   for (const listener of listeners) listener(level);
 }
 
 /** Calls `listener` on every later change; returns the unsubscribe. */
 export function onDetailLevel(listener: (level: DetailLevel) => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }

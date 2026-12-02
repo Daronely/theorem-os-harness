@@ -25,14 +25,15 @@ export function createSelectionIndicator(list: HTMLElement, reducedMotion: Media
       scaleX: active.offsetWidth,
       scaleY: active.offsetHeight,
     };
-    const changed = !destination || (Object.keys(next) as (keyof typeof next)[])
-      .some(key => Math.abs(next[key] - destination![key]) > .1);
+    const changed =
+      !destination ||
+      (Object.keys(next) as (keyof typeof next)[]).some(key => Math.abs(next[key] - destination![key]) > 0.1);
     if (!changed && animate) return;
     if (!destination || !animate || reducedMotion.matches || document.hidden) {
       gsap.killTweensOf(indicator);
       gsap.set(indicator, next);
     } else {
-      gsap.to(indicator, { ...next, duration: .36, ease: 'power3.out', overwrite: true });
+      gsap.to(indicator, { ...next, duration: 0.36, ease: 'power3.out', overwrite: true });
     }
     destination = next;
     list.classList.add('has-selection-indicator');

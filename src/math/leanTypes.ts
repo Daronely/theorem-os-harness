@@ -9,12 +9,22 @@ export type MathematicsVerificationStatus = 'pending' | 'kernel_verified' | 'fai
 
 /** Messages observed from Lean; goals are text in a message, never inferred execution traces. */
 export type LeanDiagnosticMessage = {
-  format: 'lean-json' | 'raw'; severity: 'error' | 'warning' | 'info'; message: string;
-  file?: string; line?: number; column?: number; endLine?: number; endColumn?: number; code?: string;
+  format: 'lean-json' | 'raw';
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  file?: string;
+  line?: number;
+  column?: number;
+  endLine?: number;
+  endColumn?: number;
+  code?: string;
   goalText?: string;
 };
 export type LeanDiagnosticArtifactReference = {
-  path: string; digest: string; sourceDigest: string; environmentDigest: string;
+  path: string;
+  digest: string;
+  sourceDigest: string;
+  environmentDigest: string;
   captureComplete: boolean | null;
 };
 

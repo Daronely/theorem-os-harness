@@ -1,9 +1,14 @@
-import { leanNameWithoutRoot, maskLeanCommentsAndStrings, leanScopeCommands, leanScopeNamespace, updateLeanScopes, type LeanScope } from './leanSyntax';
+import {
+  leanNameWithoutRoot,
+  maskLeanCommentsAndStrings,
+  leanScopeCommands,
+  leanScopeNamespace,
+  updateLeanScopes,
+  type LeanScope,
+} from './leanSyntax';
 import { mathDigest } from './mathRuntimeIo';
 
-export const inspectLeanSource = (
-  source: string
-): { sorryCount: number; admitCount: number; axioms: string[] } => {
+export const inspectLeanSource = (source: string): { sorryCount: number; admitCount: number; axioms: string[] } => {
   const inspectedSource = maskLeanCommentsAndStrings(source);
   let sorryCount = 0;
   let admitCount = 0;
@@ -46,7 +51,9 @@ const isLeanNameCharacter = (value: string | undefined): boolean =>
 // A structure initializer may place fields in the declaration's column.
 // Command tokens, rather than indentation alone, delimit an empty field list.
 export const startsLeanSourceCommand = (text: string): boolean =>
-  /^(?:@\[|#|(?:theorem|lemma|def|abbrev|opaque|instance|example|class|structure|inductive|coinductive|axiom|constant|constants|variable|variables|universe|universes|namespace|section|end|mutual|open|export|include|omit|set_option|attribute|local|scoped|noncomputable|private|protected|public|unsafe|partial|nonrec|meta|syntax|macro|elab|notation|infix|infixl|infixr|prefix|postfix|initialize|builtin_initialize|import)(?![\p{L}\p{M}\p{N}_'.?!]))/u.test(text);
+  /^(?:@\[|#|(?:theorem|lemma|def|abbrev|opaque|instance|example|class|structure|inductive|coinductive|axiom|constant|constants|variable|variables|universe|universes|namespace|section|end|mutual|open|export|include|omit|set_option|attribute|local|scoped|noncomputable|private|protected|public|unsafe|partial|nonrec|meta|syntax|macro|elab|notation|infix|infixl|infixr|prefix|postfix|initialize|builtin_initialize|import)(?![\p{L}\p{M}\p{N}_'.?!]))/u.test(
+    text,
+  );
 
 /** `instance` inside `@[…]` or `attribute […]`, or after `deriving`, names an attribute or a derive handler.
  * Read as a declaration, `attribute [instance 1001] a` swallowed the next command up to its `:=`. */
@@ -55,12 +62,15 @@ function isInstanceAttributeOrDeriving(source: string, offset: number): boolean 
   if (/(?<![\p{L}\p{M}\p{N}_'.?!])deriving\s+$/u.test(before)) return true;
   const open = before.lastIndexOf('[');
   if (open < 0 || before.slice(open).includes(']')) return false;
-  return /(?:@|(?<![\p{L}\p{M}\p{N}_'.?!])attribute\s*)$/u.test(before.slice(0, open)) &&
-    /^\[(?:[^[\]"]*,)?\s*(?:(?:local|scoped)\s+|-\s*)?$/u.test(before.slice(open));
+  return (
+    /(?:@|(?<![\p{L}\p{M}\p{N}_'.?!])attribute\s*)$/u.test(before.slice(0, open)) &&
+    /^\[(?:[^[\]"]*,)?\s*(?:(?:local|scoped)\s+|-\s*)?$/u.test(before.slice(open))
+  );
 }
 
 function scopedLeanDeclarations(source: string, declarations: readonly MathematicsLeanSourceDeclaration[]) {
-  const scopes: LeanScope[] = [], commands = leanScopeCommands(maskLeanCommentsAndStrings(source));
+  const scopes: LeanScope[] = [],
+    commands = leanScopeCommands(maskLeanCommentsAndStrings(source));
   let command = commands.next();
   return declarations.map(declaration => {
     while (!command.done && command.value.index < declaration.startOffset) {
@@ -68,8 +78,9 @@ function scopedLeanDeclarations(source: string, declarations: readonly Mathemati
       command = commands.next();
     }
     const namespace = leanScopeNamespace(scopes);
-    const qualifiedName = declaration.name.startsWith('_root_.') ? declaration.name.slice(7) :
-      [namespace, declaration.name].filter(Boolean).join('.');
+    const qualifiedName = declaration.name.startsWith('_root_.')
+      ? declaration.name.slice(7)
+      : [namespace, declaration.name].filter(Boolean).join('.');
     return { ...declaration, namespace, qualifiedName };
   });
 }
@@ -81,25 +92,30 @@ export function inspectScopedLeanDeclarations(source: string) {
 /** Statements may repeat a final name component in different namespaces (`Literal.eval`, `Clause.eval`). Such
  * declarations are identified by their qualified name, every other one by its written name. Keyed by start offset. */
 export function leanDeclarationKeys(source: string): Map<number, string> {
-  const declarations = inspectScopedLeanDeclarations(source), counts = new Map<string, number>();
+  const declarations = inspectScopedLeanDeclarations(source),
+    counts = new Map<string, number>();
   const local = (name: string) => name.split('.').at(-1)!;
   for (const item of declarations) counts.set(local(item.name), (counts.get(local(item.name)) ?? 0) + 1);
-  return new Map(declarations.map(item => [item.startOffset, counts.get(local(item.name))! > 1 ? item.qualifiedName : item.name]));
+  return new Map(
+    declarations.map(item => [item.startOffset, counts.get(local(item.name))! > 1 ? item.qualifiedName : item.name]),
+  );
 }
 
 /** Final name components that repeat, with their counts; a valid edit keeps exactly the original repeats. */
 export function repeatedLeanLocalNames(names: readonly string[]): string {
   const counts = new Map<string, number>();
   for (const name of names) counts.set(name.split('.').at(-1)!, (counts.get(name.split('.').at(-1)!) ?? 0) + 1);
-  return JSON.stringify([...counts].filter(([, count]) => count > 1).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([...counts].filter(([, count]) => count > 1).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 /** The declaration a closed type query reopens; a same-named declaration in another namespace is not it. */
 export function findLeanTypeQueryDeclaration(source: string, theoremName: string) {
   const declarations = inspectScopedLeanDeclarations(source);
   const requested = leanNameWithoutRoot(theoremName);
-  return declarations.find(declaration => declaration.qualifiedName === requested) ??
-    (requested === theoremName ? declarations.find(declaration => declaration.name === theoremName) : undefined);
+  return (
+    declarations.find(declaration => declaration.qualifiedName === requested) ??
+    (requested === theoremName ? declarations.find(declaration => declaration.name === theoremName) : undefined)
+  );
 }
 
 /** Reopen a declaration's namespaces and active lookup scopes for a closed type query. */
@@ -114,10 +130,17 @@ export function leanDeclarationContextCommands(source: string, theoremName: stri
     if (regions.some(region => command.index >= region.startOffset && command.index < region.endOffset)) continue;
     const kind = command[1];
     if (kind === 'namespace' || kind === 'section') {
-      frames.push([command[0].trim()]); ends.push(`end${command[2]?.trim() ? ' ' + command[2].trim() : ''}`);
-    } else if (kind === 'mutual') { frames.push([]); ends.push(''); }
-    else if (kind === 'end') { if (frames.length > 1) { frames.pop(); ends.pop(); } }
-    else if (kind === 'open') frames.at(-1)!.push(command[0].trim());
+      frames.push([command[0].trim()]);
+      ends.push(`end${command[2]?.trim() ? ' ' + command[2].trim() : ''}`);
+    } else if (kind === 'mutual') {
+      frames.push([]);
+      ends.push('');
+    } else if (kind === 'end') {
+      if (frames.length > 1) {
+        frames.pop();
+        ends.pop();
+      }
+    } else if (kind === 'open') frames.at(-1)!.push(command[0].trim());
   }
   // An unclosed `mutual` before the target is not reopened.
   return { before: frames.flat(), after: ends.filter(Boolean).reverse() };
@@ -133,10 +156,18 @@ export function leanDeclarationContextCommands(source: string, theoremName: stri
  */
 type LeanDeclarationIndex = 'named' | 'projection' | 'legacy-where';
 
-function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'named'): Generator<LeanSourceDeclaration, void, void> {
+function* leanSourceDeclarations(
+  source: string,
+  mode: LeanDeclarationIndex = 'named',
+): Generator<LeanSourceDeclaration, void, void> {
   const includeAnonymousInstances = mode === 'projection';
   const declarationKeywords: Readonly<Record<string, string>> = {
-    t: 'theorem', l: 'lemma', d: 'def', i: 'instance', o: 'opaque', a: 'abbrev',
+    t: 'theorem',
+    l: 'lemma',
+    d: 'def',
+    i: 'instance',
+    o: 'opaque',
+    a: 'abbrev',
   };
   const codePointBefore = (offset: number): string | undefined => {
     if (offset <= 0) return undefined;
@@ -210,16 +241,24 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
         continue;
       }
       if (value === "'" && !isLeanNameCharacter(codePointBefore(cursor))) {
-        const character = /^'(?:\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[^\r\n])|[^'\\\r\n])'/u.exec(source.slice(cursor));
-        if (character) { cursor += character[0].length; continue; }
+        const character = /^'(?:\\(?:u\{[\da-fA-F]+\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[^\r\n])|[^'\\\r\n])'/u.exec(
+          source.slice(cursor),
+        );
+        if (character) {
+          cursor += character[0].length;
+          continue;
+        }
       }
       if (delimiters.length === 0) {
         if (source.startsWith('=>', cursor)) return true;
         if (source.startsWith(':=', cursor)) return false;
         // Type relations and lambdas cannot be top-level equation patterns.
         if (/[=→≤≥≠∧∨↔∈∉]/u.test(value) || source.startsWith('->', cursor)) return false;
-        if (!isLeanNameCharacter(codePointBefore(cursor)) &&
-            /^(?:fun|λ|match)(?![\p{L}\p{M}\p{N}_'.?!])/u.test(source.slice(cursor))) return false;
+        if (
+          !isLeanNameCharacter(codePointBefore(cursor)) &&
+          /^(?:fun|λ|match)(?![\p{L}\p{M}\p{N}_'.?!])/u.test(source.slice(cursor))
+        )
+          return false;
       }
       const opening = '([{'.indexOf(value);
       if (opening >= 0) delimiters.push(')]}'[opening]);
@@ -345,23 +384,32 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
       !source.startsWith(keyword, index) ||
       isLeanNameCharacter(codePointBefore(index)) ||
       isLeanNameCharacter(codePointAt(index + keyword.length)) ||
-      keyword === 'instance' && isInstanceAttributeOrDeriving(source, index)
+      (keyword === 'instance' && isInstanceAttributeOrDeriving(source, index))
     ) {
       index += 1;
       continue;
     }
     let nameStart = skipTrivia(index + keyword.length);
-    const priorityStart = includeAnonymousInstances && keyword === 'instance' && source[nameStart] === '('
-      ? skipTrivia(nameStart + 1) : undefined;
-    if (priorityStart !== undefined && source.startsWith('priority', priorityStart) &&
-        source.startsWith(':=', skipTrivia(priorityStart + 'priority'.length))) {
-      let cursor = nameStart, depth = 0;
+    const priorityStart =
+      includeAnonymousInstances && keyword === 'instance' && source[nameStart] === '('
+        ? skipTrivia(nameStart + 1)
+        : undefined;
+    if (
+      priorityStart !== undefined &&
+      source.startsWith('priority', priorityStart) &&
+      source.startsWith(':=', skipTrivia(priorityStart + 'priority'.length))
+    ) {
+      let cursor = nameStart,
+        depth = 0;
       do {
         cursor = skipTrivia(cursor);
         if (source[cursor] === '"') {
           for (cursor++; cursor < source.length; cursor++) {
             if (source[cursor] === '\\') cursor++;
-            else if (source[cursor] === '"') { cursor++; break; }
+            else if (source[cursor] === '"') {
+              cursor++;
+              break;
+            }
           }
           continue;
         }
@@ -373,7 +421,10 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
     }
     // A dot qualifies another name component; the dot in `name.{u, v}`
     // introduces universe parameters and is not part of the declaration name.
-    const name = /^[\p{L}\p{M}\p{N}_'][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}\p{M}\p{N}_'][\p{L}\p{M}\p{N}_'?!]*)*/u.exec(source.slice(nameStart))?.[0] ?? '';
+    const name =
+      /^[\p{L}\p{M}\p{N}_'][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}\p{M}\p{N}_'][\p{L}\p{M}\p{N}_'?!]*)*/u.exec(
+        source.slice(nameStart),
+      )?.[0] ?? '';
     const nameEnd = nameStart + name.length;
     if (!name && !(includeAnonymousInstances && keyword === 'instance')) {
       index += keyword.length;
@@ -432,8 +483,7 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
         cursor += 1;
         continue;
       }
-      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 &&
-          !isLeanNameCharacter(codePointBefore(cursor))) {
+      if (parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && !isLeanNameCharacter(codePointBefore(cursor))) {
         const binding = /^(?:letI|haveI|let|have)\b/u.exec(source.slice(cursor));
         if (binding && !isLeanNameCharacter(codePointAt(cursor + binding[0].length))) {
           pendingLocalBindings++;
@@ -457,14 +507,24 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
       else if (value === '{') braceDepth += 1;
       else if (value === '}') braceDepth = Math.max(0, braceDepth - 1);
       else if (value === ':' && following === '=' && parenDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-        if (pendingLocalBindings > 0) { pendingLocalBindings--; cursor += 2; continue; }
+        if (pendingLocalBindings > 0) {
+          pendingLocalBindings--;
+          cursor += 2;
+          continue;
+        }
         proofStart = cursor;
         bodyOffset = cursor + 2;
         break;
-      } else if (keyword === 'instance' &&
-        parenDepth === 0 && bracketDepth === 0 && braceDepth === 0 && source.startsWith('where', cursor) &&
-        !isLeanNameCharacter(codePointBefore(cursor)) && !isLeanNameCharacter(codePointAt(cursor + 5)) &&
-        (includeAnonymousInstances || mode !== 'legacy-where' && isEmptyInstanceWhere(cursor))) {
+      } else if (
+        keyword === 'instance' &&
+        parenDepth === 0 &&
+        bracketDepth === 0 &&
+        braceDepth === 0 &&
+        source.startsWith('where', cursor) &&
+        !isLeanNameCharacter(codePointBefore(cursor)) &&
+        !isLeanNameCharacter(codePointAt(cursor + 5)) &&
+        (includeAnonymousInstances || (mode !== 'legacy-where' && isEmptyInstanceWhere(cursor)))
+      ) {
         // A default-only instance ends here. Keep populated named instances on
         // their historical first-field := boundary so frozen hashes stay valid.
         proofStart = cursor;
@@ -517,7 +577,10 @@ function* leanSourceDeclarations(source: string, mode: LeanDeclarationIndex = 'n
 const leanSourceDeclarationCache = new Map<string, readonly LeanSourceDeclaration[]>();
 const LEAN_SOURCE_DECLARATION_CACHE_MAX_ENTRIES = 128;
 
-const cachedLeanSourceDeclarations = (source: string, mode: LeanDeclarationIndex = 'named'): readonly LeanSourceDeclaration[] => {
+const cachedLeanSourceDeclarations = (
+  source: string,
+  mode: LeanDeclarationIndex = 'named',
+): readonly LeanSourceDeclaration[] => {
   const key = `${mode}:` + mathDigest(source);
   const cached = leanSourceDeclarationCache.get(key);
   if (cached) {
@@ -535,8 +598,7 @@ const cachedLeanSourceDeclarations = (source: string, mode: LeanDeclarationIndex
   return declarations;
 };
 
-const sourceDeclarationHash = (declaration: LeanSourceDeclaration): string =>
-  mathDigest(declaration.canonicalHeader);
+const sourceDeclarationHash = (declaration: LeanSourceDeclaration): string => mathDigest(declaration.canonicalHeader);
 
 export const declarationHashes = (source: string): Map<string, string> => {
   const hashes = new Map<string, string>();
@@ -568,29 +630,47 @@ export const hashMathFormalSourceDeclaration = (formalStatement: string, theorem
 export const inspectLeanDeclarations = (source: string): readonly MathematicsLeanSourceDeclaration[] =>
   Object.freeze(
     [...cachedLeanSourceDeclarations(source)].map(({ startOffset, name, kind, canonicalHeader }) =>
-      Object.freeze({ startOffset, name, kind, declarationType: canonicalHeader })
-    )
+      Object.freeze({ startOffset, name, kind, declarationType: canonicalHeader }),
+    ),
   );
 
 /** Conservative source regions for construction edits; kernel verification remains independent. */
 export const inspectLeanDeclarationRegions = (source: string) => {
   let cleaned: string | undefined;
-  return cachedLeanSourceDeclarations(source).map(declaration => leanSourceDeclarationRegion(source, declaration,
-    declaration.whereBody ? cleaned ??= maskLeanCommentsAndStrings(source) : undefined));
+  return cachedLeanSourceDeclarations(source).map(declaration =>
+    leanSourceDeclarationRegion(
+      source,
+      declaration,
+      declaration.whereBody ? (cleaned ??= maskLeanCommentsAndStrings(source)) : undefined,
+    ),
+  );
 };
 
 /** Read existing frozen records with their exact pre-fix boundaries; never used to prepare a new task. */
 export function inspectLegacyLeanWhereSource(source: string) {
   const declarations = cachedLeanSourceDeclarations(source, 'legacy-where');
   return {
-    declarations: scopedLeanDeclarations(source, declarations.map(({ startOffset, name, kind, canonicalHeader }) =>
-      ({ startOffset, name, kind, declarationType: canonicalHeader }))),
-    regions: declarations.map(declaration => leanSourceDeclarationRegion(source, declaration, undefined, declaration.bodyOffset)),
+    declarations: scopedLeanDeclarations(
+      source,
+      declarations.map(({ startOffset, name, kind, canonicalHeader }) => ({
+        startOffset,
+        name,
+        kind,
+        declarationType: canonicalHeader,
+      })),
+    ),
+    regions: declarations.map(declaration =>
+      leanSourceDeclarationRegion(source, declaration, undefined, declaration.bodyOffset),
+    ),
   };
 }
 
-function leanSourceDeclarationRegion(source: string, declaration: LeanSourceDeclaration, cleanedSource?: string,
-  firstTermOffset = declaration.firstTermOffset) {
+function leanSourceDeclarationRegion(
+  source: string,
+  declaration: LeanSourceDeclaration,
+  cleanedSource?: string,
+  firstTermOffset = declaration.firstTermOffset,
+) {
   const lineStart = source.lastIndexOf('\n', declaration.startOffset - 1) + 1;
   const indentation = source.slice(lineStart, declaration.startOffset).match(/^\s*/u)?.[0].length ?? 0;
   let endOffset = source.length;
@@ -600,9 +680,12 @@ function leanSourceDeclarationRegion(source: string, declaration: LeanSourceDecl
     const end = source.indexOf('\n', start);
     const line = source.slice(start, end < 0 ? undefined : end);
     const boundaryLine = declaration.whereBody ? cleanedSource!.slice(start, end < 0 ? undefined : end) : line;
-    if (boundaryLine.trim() && !boundaryLine.trimStart().startsWith('--') &&
-        (line.match(/^\s*/u)?.[0].length ?? 0) <= indentation &&
-        (!declaration.whereBody || startsLeanSourceCommand(boundaryLine.trimStart()))) {
+    if (
+      boundaryLine.trim() &&
+      !boundaryLine.trimStart().startsWith('--') &&
+      (line.match(/^\s*/u)?.[0].length ?? 0) <= indentation &&
+      (!declaration.whereBody || startsLeanSourceCommand(boundaryLine.trimStart()))
+    ) {
       endOffset = start;
       break;
     }
@@ -621,15 +704,22 @@ function leanSourceDeclarationRegion(source: string, declaration: LeanSourceDecl
  * Named declaration, hash and construction-edit indexes retain their existing contract. */
 export function inspectLeanProjectionDeclarations(source: string) {
   const cleaned = maskLeanCommentsAndStrings(source);
-  const scopes: LeanScope[] = [], commands = leanScopeCommands(cleaned);
-  const indexed = cachedLeanSourceDeclarations(source, 'projection').map(declaration => ({ declaration,
-    region: leanSourceDeclarationRegion(source, declaration, cleaned) }));
-  const openFrames: { namespace: string; command: string; startOffset: number; endOffset: number; local: boolean }[][] = [[]];
-  let localOpens: typeof openFrames[number] = [], commandRegion = 0;
+  const scopes: LeanScope[] = [],
+    commands = leanScopeCommands(cleaned);
+  const indexed = cachedLeanSourceDeclarations(source, 'projection').map(declaration => ({
+    declaration,
+    region: leanSourceDeclarationRegion(source, declaration, cleaned),
+  }));
+  const openFrames: { namespace: string; command: string; startOffset: number; endOffset: number; local: boolean }[][] =
+    [[]];
+  let localOpens: (typeof openFrames)[number] = [],
+    commandRegion = 0;
   let command = commands.next();
   return indexed.map(({ declaration, region }) => {
     while (!command.done && command.value.index < declaration.startOffset) {
-      const current = command.value, kind = current[1]!, argument = current[2]?.trim() ?? '';
+      const current = command.value,
+        kind = current[1]!,
+        argument = current[2]?.trim() ?? '';
       command = commands.next();
       while (indexed[commandRegion] && indexed[commandRegion]!.region.endOffset <= current.index) commandRegion++;
       // `open ... in` inside a proof is local to its expression, never a later declaration's scope.
@@ -638,16 +728,26 @@ export function inspectLeanProjectionDeclarations(source: string) {
       else if (kind === 'end' && openFrames.length > 1) openFrames.pop();
       else if (kind === 'open' && !/^scoped\b/u.test(argument)) {
         const local = /\s+in\s*$/u.test(argument);
-        const entry = { namespace: leanScopeNamespace(scopes), command: local ? argument.replace(/\s+in\s*$/u, '') : argument,
-          startOffset: current.index, endOffset: current.index + current[0].length, local };
+        const entry = {
+          namespace: leanScopeNamespace(scopes),
+          command: local ? argument.replace(/\s+in\s*$/u, '') : argument,
+          startOffset: current.index,
+          endOffset: current.index + current[0].length,
+          local,
+        };
         if (local) localOpens.push(entry);
         else openFrames.at(-1)!.push(entry);
       }
       updateLeanScopes(scopes, kind, argument);
     }
-    const namespace = leanScopeNamespace(scopes), name = declaration.name || undefined;
-    const qualifiedName = name === undefined ? undefined : name.startsWith('_root_.') ? name.slice(7) :
-      [namespace, name].filter(Boolean).join('.');
+    const namespace = leanScopeNamespace(scopes),
+      name = declaration.name || undefined;
+    const qualifiedName =
+      name === undefined
+        ? undefined
+        : name.startsWith('_root_.')
+          ? name.slice(7)
+          : [namespace, name].filter(Boolean).join('.');
     const opens = [...openFrames.flat(), ...localOpens];
     localOpens = [];
     return { ...region, name, namespace, qualifiedName, opens, parametersOffset: declaration.parametersOffset };

@@ -6,7 +6,7 @@
  * Modified by TheoremOS to retain only classification from public catalog metadata.
  */
 
-import type { LeanEvalCatalogProblem } from "./leanEvalCatalogAdapter";
+import type { LeanEvalCatalogProblem } from './leanEvalCatalogAdapter';
 
 export const LEAN_EVAL_HELD_OUT_FAMILIES = [
   'arithmetic',
@@ -29,7 +29,7 @@ export function classifyLeanEvalHeldOutFamily(problem: LeanEvalCatalogProblem): 
   if (/\b(?:induction|recursive|recursion|well founded)\b/u.test(text)) return 'induction';
   if (
     /\b(?:finite (?:sets?|groups?|graphs?|structures?)|combinatorics?|graphs?|permutations?|enumeration|fintype|finite structure)\b/u.test(
-      text
+      text,
     )
   ) {
     return 'finite_structure';

@@ -3,19 +3,91 @@ import { maskLeanComments, maskLeanCommentsAndStrings } from '../math/leanSyntax
 type SurfaceToken = string | readonly ['bound', number, ...string[]];
 type Scope = ReadonlyMap<string, number>;
 const simpleName = /^[\p{L}_][\p{L}\p{M}\p{N}_']*$/u;
-const binders = new Map([['∀', 'forall'], ['forall', 'forall'], ['∑', 'sum'], ['∏', 'prod']]);
-const unsupported = new Set(['∃', 'exists', '∫', 'Σ', 'Π', '⨆', '⨅', 'fun', 'λ', 'let', 'letI', 'have', 'haveI',
-  'match', 'by', 'where', 'do', 'if', 'then', 'else', '↦', '=>', ':=', '//', '|', '?', '_', '⊢', "'", '«', '»', '`', '$']);
-const aliases = new Map([['ℕ', 'Nat'], ['ℤ', 'Int'], ['ℚ', 'Rat'], ['ℝ', 'Real'], ['ℂ', 'Complex'],
-  ['→', '->'], ['↔', '<->']]);
+const binders = new Map([
+  ['∀', 'forall'],
+  ['forall', 'forall'],
+  ['∑', 'sum'],
+  ['∏', 'prod'],
+]);
+const unsupported = new Set([
+  '∃',
+  'exists',
+  '∫',
+  'Σ',
+  'Π',
+  '⨆',
+  '⨅',
+  'fun',
+  'λ',
+  'let',
+  'letI',
+  'have',
+  'haveI',
+  'match',
+  'by',
+  'where',
+  'do',
+  'if',
+  'then',
+  'else',
+  '↦',
+  '=>',
+  ':=',
+  '//',
+  '|',
+  '?',
+  '_',
+  '⊢',
+  "'",
+  '«',
+  '»',
+  '`',
+  '$',
+]);
+const aliases = new Map([
+  ['ℕ', 'Nat'],
+  ['ℤ', 'Int'],
+  ['ℚ', 'Rat'],
+  ['ℝ', 'Real'],
+  ['ℂ', 'Complex'],
+  ['→', '->'],
+  ['↔', '<->'],
+]);
 // Filter/measure notations such as ∀ᶠ and ∀ᵐ are scoped macros, not a forall
 // followed by a local named ᶠ/ᵐ. Preserve their original text until supported.
 const decoratedQuantifier = /[∀∃][\p{Lm}\p{M}\p{No}]/u;
-const ambiguousSumTail = new Set(['=', '≠', '<', '>', '≤', '≥', '∧', '∨', '→', '->', '↔', '<->',
-  '∈', '∉', '⊆', '⊂', '⊇', '⊃', ',', ';', ':']);
+const ambiguousSumTail = new Set([
+  '=',
+  '≠',
+  '<',
+  '>',
+  '≤',
+  '≥',
+  '∧',
+  '∨',
+  '→',
+  '->',
+  '↔',
+  '<->',
+  '∈',
+  '∉',
+  '⊆',
+  '⊂',
+  '⊇',
+  '⊃',
+  ',',
+  ';',
+  ':',
+]);
 
-export type KnowledgeResidualView = Readonly<{ display: string; target: string; goal: string; caseLabel?: string;
-  localContext: 'closed-for-retrieval' | 'target-only' | 'no-locals'; fallbackReason?: string }>;
+export type KnowledgeResidualView = Readonly<{
+  display: string;
+  target: string;
+  goal: string;
+  caseLabel?: string;
+  localContext: 'closed-for-retrieval' | 'target-only' | 'no-locals';
+  fallbackReason?: string;
+}>;
 
 /** Split Lean's displayed cases, closing only simple local declarations. Never an elaborated type. */
 export function knowledgeResidualViews(value: string): KnowledgeResidualView[] {
@@ -26,32 +98,63 @@ export function knowledgeResidualViews(value: string): KnowledgeResidualView[] {
     const markers = [...block.matchAll(/⊢|\|-/gu)];
     if (markers.length !== 1) {
       // Unsupported displays are searched as a whole, never by silently taking their final target.
-      result.push({ display: block, target: block, goal: block, localContext: 'target-only', fallbackReason: 'ambiguous-goal-display' });
+      result.push({
+        display: block,
+        target: block,
+        goal: block,
+        localContext: 'target-only',
+        fallbackReason: 'ambiguous-goal-display',
+      });
       continue;
     }
-    const marker = markers[0]!, before = block.slice(0, marker.index), target = block.slice(marker.index! + marker[0].length).trim();
-    const lines = before.trim().split('\n').map(line => line.trim()).filter(Boolean);
+    const marker = markers[0]!,
+      before = block.slice(0, marker.index),
+      target = block.slice(marker.index! + marker[0].length).trim();
+    const lines = before
+      .trim()
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
     const caseLabel = lines[0]?.startsWith('case ') ? lines.shift()!.slice(5).trim() : undefined;
-    const binders: string[] = [], names = new Set<string>();
+    const binders: string[] = [],
+      names = new Set<string>();
     let supported = true;
     for (const line of lines) {
       const declaration = /^([\p{L}_][\p{L}\p{M}\p{N}_' \t]*)\s*:\s*(.+)$/u.exec(line);
-      if (!declaration || /:=|[✝†]|\.{3}|…/u.test(line)) { supported = false; break; }
-      const declared = declaration[1]!.trim().split(/\s+/u), type = declaration[2]!.trim();
-      if (!type || declared.some(name => !simpleName.test(name) || names.has(name) || name === '_')) { supported = false; break; }
+      if (!declaration || /:=|[✝†]|\.{3}|…/u.test(line)) {
+        supported = false;
+        break;
+      }
+      const declared = declaration[1]!.trim().split(/\s+/u),
+        type = declaration[2]!.trim();
+      if (!type || declared.some(name => !simpleName.test(name) || names.has(name) || name === '_')) {
+        supported = false;
+        break;
+      }
       // Unbalanced or multiline locals and local definitions cannot be faithfully closed here.
       const stack: string[] = [];
       for (const char of type) {
         if ('([{'.includes(char)) stack.push(char);
-        else if (')]}'.includes(char) && stack.pop() !== '([{'.charAt(')]}'.indexOf(char))) { supported = false; break; }
+        else if (')]}'.includes(char) && stack.pop() !== '([{'.charAt(')]}'.indexOf(char))) {
+          supported = false;
+          break;
+        }
       }
-      if (stack.length || !supported) { supported = false; break; }
+      if (stack.length || !supported) {
+        supported = false;
+        break;
+      }
       declared.forEach(name => names.add(name));
       binders.push(`(${declared.join(' ')} : ${type})`);
     }
-    result.push({ display: block.trim(), target, goal: supported && binders.length ? `∀ ${binders.join(' ')}, ${target}` : target,
-      ...(caseLabel ? { caseLabel } : {}), localContext: !supported ? 'target-only' : binders.length ? 'closed-for-retrieval' : 'no-locals',
-      ...(!supported ? { fallbackReason: 'unsupported-local-declaration' } : {}) });
+    result.push({
+      display: block.trim(),
+      target,
+      goal: supported && binders.length ? `∀ ${binders.join(' ')}, ${target}` : target,
+      ...(caseLabel ? { caseLabel } : {}),
+      localContext: !supported ? 'target-only' : binders.length ? 'closed-for-retrieval' : 'no-locals',
+      ...(!supported ? { fallbackReason: 'unsupported-local-declaration' } : {}),
+    });
   }
   return result;
 }
@@ -61,17 +164,21 @@ export function knowledgeGoalSurfaceShape(value: string): string | undefined {
   if (maskLeanComments(value).includes('"')) return undefined;
   const source = maskLeanCommentsAndStrings(value);
   if (decoratedQuantifier.test(source)) return undefined;
-  const tokens = [...source.matchAll(
-    /[\p{L}_][\p{L}\p{M}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_']*)*|[0-9]+|<->|->|=>|:=|\/\/|[^\s]/gu
-  )].map(match => match[0]);
+  const tokens = [
+    ...source.matchAll(
+      /[\p{L}_][\p{L}\p{M}\p{N}_']*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_']*)*|[0-9]+|<->|->|=>|:=|\/\/|[^\s]/gu,
+    ),
+  ].map(match => match[0]);
   if (!tokens.length || tokens.length > 8192 || tokens.some(token => unsupported.has(token))) return undefined;
-  const pairs = new Map<number, number>(), stack: number[] = [];
+  const pairs = new Map<number, number>(),
+    stack: number[] = [];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
     if (['(', '[', '{'].includes(token)) stack.push(index);
     else if ([')', ']', '}'].includes(token)) {
       const start = stack.pop();
-      if (start === undefined || ['(', '[', '{'].indexOf(tokens[start]!) !== [')', ']', '}'].indexOf(token)) return undefined;
+      if (start === undefined || ['(', '[', '{'].indexOf(tokens[start]!) !== [')', ']', '}'].indexOf(token))
+        return undefined;
       pairs.set(start, index);
     }
   }
@@ -86,26 +193,48 @@ export function knowledgeGoalSurfaceShape(value: string): string | undefined {
     return undefined;
   }
 
-  function normalize(start: number, end: number, scope: Scope, depth: number, sumBody = false): SurfaceToken[] | undefined {
+  function normalize(
+    start: number,
+    end: number,
+    scope: Scope,
+    depth: number,
+    sumBody = false,
+  ): SurfaceToken[] | undefined {
     if (depth > 64) return undefined;
     const output: SurfaceToken[] = [];
     for (let index = start; index < end; index++) {
-      const token = tokens[index]!, binder = binders.get(token);
+      const token = tokens[index]!,
+        binder = binders.get(token);
       if (sumBody && (ambiguousSumTail.has(token) || binder === 'forall')) return undefined;
       if (binder) {
-        const local = new Map(scope), header: SurfaceToken[] = [binder];
-        let cursor = index + 1, declared = false;
-        const declare = (names: readonly string[], typeStart: number, typeEnd: number, opening: string, closing: string) => {
-          if (!names.length || names.some(name => !simpleName.test(name) || local.has(name) || name === '_root_') ||
-              new Set(names).size !== names.length || typeStart >= typeEnd) return false;
+        const local = new Map(scope),
+          header: SurfaceToken[] = [binder];
+        let cursor = index + 1,
+          declared = false;
+        const declare = (
+          names: readonly string[],
+          typeStart: number,
+          typeEnd: number,
+          opening: string,
+          closing: string,
+        ) => {
+          if (
+            !names.length ||
+            names.some(name => !simpleName.test(name) || local.has(name) || name === '_root_') ||
+            new Set(names).size !== names.length ||
+            typeStart >= typeEnd
+          )
+            return false;
           const type = normalize(typeStart, typeEnd, local, depth + 1);
           if (!type) return false;
           header.push(opening);
           for (const name of names) {
             const id = nextBinding++;
-            local.set(name, id); header.push(['bound', id]);
+            local.set(name, id);
+            header.push(['bound', id]);
           }
-          header.push(':', ...type, closing); declared = true;
+          header.push(':', ...type, closing);
+          declared = true;
           return true;
         };
         if (binder === 'forall') {
@@ -118,13 +247,16 @@ export function knowledgeGoalSurfaceShape(value: string): string | undefined {
               const type = normalize(cursor + 1, close, local, depth + 1);
               if (!type) return undefined;
               header.push('[', ...type, ']');
-            } else if (!declare(tokens.slice(cursor + 1, colon), colon + 1, close, tokens[cursor]!, tokens[close]!)) return undefined;
+            } else if (!declare(tokens.slice(cursor + 1, colon), colon + 1, close, tokens[cursor]!, tokens[close]!))
+              return undefined;
             cursor = close + 1;
           }
         }
         if (tokens[cursor] !== ',') {
-          const comma = splitAt(cursor, end, ','), colon = comma === undefined ? undefined : splitAt(cursor, comma, ':');
-          if (comma === undefined || colon === undefined || (binder !== 'forall' && colon !== cursor + 1)) return undefined;
+          const comma = splitAt(cursor, end, ','),
+            colon = comma === undefined ? undefined : splitAt(cursor, comma, ':');
+          if (comma === undefined || colon === undefined || (binder !== 'forall' && colon !== cursor + 1))
+            return undefined;
           for (let check = colon + 1; check < comma; check++) {
             if (pairs.has(check)) check = pairs.get(check)!;
             else if (binders.has(tokens[check]!)) return undefined;
@@ -139,13 +271,16 @@ export function knowledgeGoalSurfaceShape(value: string): string | undefined {
       const close = pairs.get(index);
       if (close !== undefined) {
         // Dependent arrows outside an explicit forall are outside this small supported surface.
-        if (splitAt(index + 1, close, ':') !== undefined && ['→', '->'].includes(tokens[close + 1] ?? '')) return undefined;
+        if (splitAt(index + 1, close, ':') !== undefined && ['→', '->'].includes(tokens[close + 1] ?? ''))
+          return undefined;
         const contents = normalize(index + 1, close, scope, depth + 1);
         if (!contents) return undefined;
-        output.push(token, ...contents, tokens[close]!); index = close;
+        output.push(token, ...contents, tokens[close]!);
+        index = close;
       } else {
-        const [head, ...fields] = token.split('.'), bound = scope.get(head!);
-        output.push(bound === undefined ? aliases.get(token) ?? token : ['bound', bound, ...fields]);
+        const [head, ...fields] = token.split('.'),
+          bound = scope.get(head!);
+        output.push(bound === undefined ? (aliases.get(token) ?? token) : ['bound', bound, ...fields]);
       }
     }
     return output;
@@ -161,24 +296,52 @@ export function knowledgeGoalSurfaceShape(value: string): string | undefined {
  * a shape this reader does not understand yields no suggestion rather than a guess. It never decides validity.
  */
 export type StatementShape = { parts: { key: string; text: string; binder: boolean }[]; conclusion: string };
-const OPEN = '([{⟨⦃', CLOSE = ')]}⟩⦄';
+const OPEN = '([{⟨⦃',
+  CLOSE = ')]}⟩⦄';
 // Each scopes over the rest of its expression, so a later depth-0 arrow belongs to its body.
-const SCOPING = ['∀', '∃', 'Σ', 'Π', 'λ', '∑', '∏', '⋃', '⋂', '⨆', '⨅', 'fun', 'let', 'have', 'show', 'forall', 'exists'];
+const SCOPING = [
+  '∀',
+  '∃',
+  'Σ',
+  'Π',
+  'λ',
+  '∑',
+  '∏',
+  '⋃',
+  '⋂',
+  '⨆',
+  '⨅',
+  'fun',
+  'let',
+  'have',
+  'show',
+  'forall',
+  'exists',
+];
 const ID = String.raw`\p{L}\p{N}_'!?ₐ-ₜ`;
-const NAME = new RegExp(`^[\\p{L}_][${ID}]*$`, 'u'), NAME_CHAR = new RegExp(`[${ID}.]`, 'u');
+const NAME = new RegExp(`^[\\p{L}_][${ID}]*$`, 'u'),
+  NAME_CHAR = new RegExp(`[${ID}.]`, 'u');
 const RELATION = /^(\S+?)\s*(∈|∉|<|≤|>|≥|≠|⊆|⊂)\s*(\S.*)$/su;
 const maxStatementLength = 20000;
 
-const scopingAt = (text: string, index: number) => SCOPING.some(word => text.startsWith(word, index) &&
-  !(/^\p{L}/u.test(word) && (index > 0 && NAME_CHAR.test(text[index - 1]!) || NAME_CHAR.test(text[index + word.length] ?? ''))));
+const scopingAt = (text: string, index: number) =>
+  SCOPING.some(
+    word =>
+      text.startsWith(word, index) &&
+      !(
+        /^\p{L}/u.test(word) &&
+        ((index > 0 && NAME_CHAR.test(text[index - 1]!)) || NAME_CHAR.test(text[index + word.length] ?? ''))
+      ),
+  );
 /** First depth-0 token at or after `from`; none once a depth-0 scoping binder starts. */
 function topLevel(text: string, tokens: readonly string[], from = 0) {
   let depth = 0;
   for (let index = from; index < text.length; index++) {
     const char = text[index]!;
     if (OPEN.includes(char)) depth++;
-    else if (CLOSE.includes(char)) { if (--depth < 0) return -1; }
-    else if (depth === 0) {
+    else if (CLOSE.includes(char)) {
+      if (--depth < 0) return -1;
+    } else if (depth === 0) {
       if (scopingAt(text, index)) return -1;
       if (tokens.some(token => text.startsWith(token, index))) return index;
     }
@@ -194,7 +357,12 @@ function closing(text: string) {
   }
   return -1;
 }
-const squash = (text: string) => text.replace(/\s+/gu, ' ').replace(/([([{⟨⦃]) /gu, '$1').replace(/ ([)\]}⟩⦄])/gu, '$1').trim();
+const squash = (text: string) =>
+  text
+    .replace(/\s+/gu, ' ')
+    .replace(/([([{⟨⦃]) /gu, '$1')
+    .replace(/ ([)\]}⟩⦄])/gu, '$1')
+    .trim();
 function unwrap(text: string) {
   text = text.trim();
   while (text.startsWith('(') && closing(text) === text.length - 1) text = text.slice(1, -1).trim();
@@ -203,9 +371,12 @@ function unwrap(text: string) {
 
 function parseStatement(type: string): { shape: StatementShape; prefix: string } | undefined {
   if (type.length > maxStatementLength || decoratedQuantifier.test(maskLeanCommentsAndStrings(type))) return;
-  const parts: StatementShape['parts'] = [], names = new Map<string, string>();
-  const reference = (name: string) => new RegExp(`(?<![${ID}.])${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![${ID}])`, 'gu');
-  const rename = (text: string) => squash([...names].reduce((value, [from, to]) => value.replace(reference(from), to), unwrap(text)));
+  const parts: StatementShape['parts'] = [],
+    names = new Map<string, string>();
+  const reference = (name: string) =>
+    new RegExp(`(?<![${ID}.])${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![${ID}])`, 'gu');
+  const rename = (text: string) =>
+    squash([...names].reduce((value, [from, to]) => value.replace(reference(from), to), unwrap(text)));
   // Only names used later are numbered: an unused named hypothesis is an ordinary premise.
   const bind = (binderNames: readonly string[], key: string, text: string, rest: string) => {
     for (const name of binderNames) {
@@ -217,10 +388,16 @@ function parseStatement(type: string): { shape: StatementShape; prefix: string }
   const group = (inner: string, bracket: string, rest: string) => {
     const colon = topLevel(inner, [':']);
     if (colon < 0) {
-      if (bracket === '[') { parts.push({ key: rename(inner), text: squash(inner), binder: true }); return true; }
+      if (bracket === '[') {
+        parts.push({ key: rename(inner), text: squash(inner), binder: true });
+        return true;
+      }
       // `∀ x y, P` leaves the binder types to elaboration.
       const bare = inner.trim().split(/\s+/u);
-      if (bracket !== '{' && bare.every(name => NAME.test(name))) { bind(bare, '?', squash(inner), rest); return true; }
+      if (bracket !== '{' && bare.every(name => NAME.test(name))) {
+        bind(bare, '?', squash(inner), rest);
+        return true;
+      }
       const relation = bracket ? undefined : RELATION.exec(inner.trim());
       if (!relation || !NAME.test(relation[1]!)) return false;
       bind([relation[1]!], `${relation[2]} ${rename(relation[3]!)}`, squash(inner), rest);
@@ -237,27 +414,40 @@ function parseStatement(type: string): { shape: StatementShape; prefix: string }
     body = body.trim();
     const quantifier = /^(?:∀|forall\b)/u.exec(body);
     if (quantifier) {
-      const offset = quantifier[0].length, comma = topLevel(body, [','], offset);
+      const offset = quantifier[0].length,
+        comma = topLevel(body, [','], offset);
       if (comma < 0) return;
       let binders = body.slice(offset, comma).trim();
       const rest = body.slice(comma + 1);
       while (binders) {
         const bracket = binders[0]!;
-        if (!OPEN.includes(bracket)) { if (!group(binders, '', rest)) return; break; }
+        if (!OPEN.includes(bracket)) {
+          if (!group(binders, '', rest)) return;
+          break;
+        }
         const end = closing(binders);
         if (end < 0 || !group(binders.slice(1, end), bracket, binders.slice(end + 1) + rest)) return;
         binders = binders.slice(end + 1).trim();
       }
-      body = rest; continue;
+      body = rest;
+      continue;
     }
     // `→` binds tighter than `↔`, so a depth-0 iff anywhere makes the whole body the conclusion.
     if (topLevel(body, ['↔']) >= 0) break;
     const arrow = topLevel(body, ['→']);
     if (arrow < 0) break;
-    const head = body.slice(0, arrow).trim(), tail = body.slice(arrow + 1);
+    const head = body.slice(0, arrow).trim(),
+      tail = body.slice(arrow + 1);
     // A dependent arrow `(h : P) → Q` names its premise.
-    if (head.startsWith('(') && closing(head) === head.length - 1 && topLevel(head.slice(1, -1), [':']) >= 0 &&
-        group(head.slice(1, -1), '(', tail)) { body = tail; continue; }
+    if (
+      head.startsWith('(') &&
+      closing(head) === head.length - 1 &&
+      topLevel(head.slice(1, -1), [':']) >= 0 &&
+      group(head.slice(1, -1), '(', tail)
+    ) {
+      body = tail;
+      continue;
+    }
     parts.push({ key: rename(head), text: squash(head), binder: false });
     body = tail;
   }
@@ -275,7 +465,8 @@ export function splitIffConclusion(conclusion: string): readonly [string, string
   const body = unwrap(conclusion.replace(/<->/gu, '↔'));
   const iff = topLevel(body, ['↔']);
   if (iff < 0 || topLevel(body, ['↔'], iff + 1) >= 0) return;
-  const left = squash(unwrap(body.slice(0, iff))), right = squash(unwrap(body.slice(iff + 1)));
+  const left = squash(unwrap(body.slice(0, iff))),
+    right = squash(unwrap(body.slice(iff + 1)));
   return left && right ? [left, right] : undefined;
 }
 

@@ -1,7 +1,10 @@
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { assertFormalizationReferenceResult, type FormalizationReferenceInput } from '../src/math/formalizationReference';
+import {
+  assertFormalizationReferenceResult,
+  type FormalizationReferenceInput,
+} from '../src/math/formalizationReference';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 
 // Real native Lean receipt from finite-family-v4-fixed, proofnet_test_003 /
@@ -14,10 +17,14 @@ const receiptSha256 = 'fbe1a1181c2339163a83640523564436baff56c14ac56c2f879531713
 const inputDigest = '9c02cd5ceb679d0218f048a97d87462e87e74503721cf74254a428fbb9204b4c';
 
 function fixture() {
-  const compressed = fs.readFileSync(new URL('./fixtures/formalization-reference-v4-proofnet003.json.gz', import.meta.url));
+  const compressed = fs.readFileSync(
+    new URL('./fixtures/formalization-reference-v4-proofnet003.json.gz', import.meta.url),
+  );
   expect(mathDigest(compressed)).toBe(fixtureSha256);
-  const saved = JSON.parse(gunzipSync(compressed).toString('utf8')) as
-    { input: FormalizationReferenceInput; receiptText: string };
+  const saved = JSON.parse(gunzipSync(compressed).toString('utf8')) as {
+    input: FormalizationReferenceInput;
+    receiptText: string;
+  };
   expect(mathDigest(saved.receiptText)).toBe(receiptSha256);
   expect(mathDigest(canonicalMathJson(saved.input))).toBe(inputDigest);
   return { input: saved.input, receipt: JSON.parse(saved.receiptText) };
@@ -26,9 +33,15 @@ function fixture() {
 describe('saved finite-family correspondence method compatibility', () => {
   it('accepts an unchanged real v4 receipt against its exact frozen input', () => {
     const { input, receipt } = fixture();
-    expect(receipt).toMatchObject({ schema: 'theoremos.formalization-reference.v3',
-      method: 'finite-family-correspondence-v4', check: 'completed', status: 'established',
-      modelInvoked: false, proofVerified: false, semanticEquivalenceClaimed: false });
+    expect(receipt).toMatchObject({
+      schema: 'theoremos.formalization-reference.v3',
+      method: 'finite-family-correspondence-v4',
+      check: 'completed',
+      status: 'established',
+      modelInvoked: false,
+      proofVerified: false,
+      semanticEquivalenceClaimed: false,
+    });
     const report = JSON.parse(receipt.evidence.reportText);
     expect(report.schema).toBe('theoremos.reference-report.v3');
     expect(report.pairs[0].transformations).toEqual([
@@ -38,12 +51,14 @@ describe('saved finite-family correspondence method compatibility', () => {
   });
 
   it.each(['method', 'schema', 'schema-and-method'])(
-    'rejects relabeling a saved v4 %s as the cardinality method', mutation => {
+    'rejects relabeling a saved v4 %s as the cardinality method',
+    mutation => {
       const { input, receipt } = fixture();
       if (mutation !== 'schema') receipt.method = 'cardinality-correspondence-v5';
       if (mutation !== 'method') receipt.schema = 'theoremos.formalization-reference.v4';
       expect(() => assertFormalizationReferenceResult(input, receipt)).toThrow();
-    });
+    },
+  );
 
   it('rejects a changed report even when its own digest is updated', () => {
     const { input, receipt } = fixture();
@@ -55,14 +70,16 @@ describe('saved finite-family correspondence method compatibility', () => {
   });
 
   it.each(['candidateSource', 'referenceSource'] as const)(
-    'rejects a changed %s even when input digests are updated', source => {
+    'rejects a changed %s even when input digests are updated',
+    source => {
       const { input, receipt } = fixture();
       expect(input[source]).toContain('≠');
       input[source] = input[source].replace('≠', '=');
       receipt[`${source}Sha256`] = mathDigest(input[source]);
       receipt.inputDigest = mathDigest(canonicalMathJson(input));
       expect(() => assertFormalizationReferenceResult(input, receipt)).toThrow();
-    });
+    },
+  );
 
   it('rejects a changed generated query even when its own digest is updated', () => {
     const { input, receipt } = fixture();

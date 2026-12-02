@@ -1,9 +1,17 @@
 /** Login-page sessions cost a slot even before authentication. Bound new sessions per visitor, independently of API reads. */
 type Session = { id: string; touchedAt: number; account?: unknown };
-const windowMs = 10 * 60_000, perIp = 30, anonymousLimit = 200, sessionLimit = 2_000;
+const windowMs = 10 * 60_000,
+  perIp = 30,
+  anonymousLimit = 200,
+  sessionLimit = 2_000;
 
 export class WebAdmissionError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export class WebSessionAdmission {
@@ -21,7 +29,9 @@ export class WebSessionAdmission {
     const visitor = this.visitors.get(ip);
     if (visitor && visitor.count >= perIp) throw new WebAdmissionError(429, '登录页面打开过于频繁，请十分钟后重试。');
     if (!visitor && this.visitors.size >= 2_000) throw new WebAdmissionError(429, '请求较多，请稍后重试。');
-    let total = 0, anonymous = 0, oldest: Session | undefined;
+    let total = 0,
+      anonymous = 0,
+      oldest: Session | undefined;
     for (const session of sessions) {
       total++;
       if (session.account) continue;

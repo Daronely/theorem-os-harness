@@ -39,7 +39,7 @@ const fingerprint = (value: Omit<LeanToolchainReadiness, 'fingerprint'>): string
     JSON.stringify({
       schema: 'deepscientist.mathematics.lean-toolchain-readiness.v1',
       ...value,
-    })
+    }),
   );
 
 const result = (value: Omit<LeanToolchainReadiness, 'fingerprint'>): LeanToolchainReadiness =>
@@ -51,7 +51,7 @@ function executableInPath(name: string, env: NodeJS.ProcessEnv): string | undefi
     : (env.PATH || '')
         .split(path.delimiter)
         .filter(Boolean)
-        .map((entry) => path.join(entry, name));
+        .map(entry => path.join(entry, name));
   for (const candidate of candidates) {
     try {
       const stat = fs.statSync(candidate);
@@ -74,9 +74,9 @@ function readToolchain(projectRoot: string): string {
   const source = fs.readFileSync(file, 'utf8');
   const lines = source
     .split(/\r?\n/u)
-    .map((line) => line.trim())
+    .map(line => line.trim())
     .filter(Boolean);
-  if (lines.length !== 1 || lines[0]!.length > 256 || ['\0', '\r', '\n'].some((value) => lines[0]!.includes(value))) {
+  if (lines.length !== 1 || lines[0]!.length > 256 || ['\0', '\r', '\n'].some(value => lines[0]!.includes(value))) {
     throw new Error('lean-toolchain must contain exactly one non-empty toolchain identifier');
   }
   return lines[0];
@@ -84,7 +84,7 @@ function readToolchain(projectRoot: string): string {
 
 /** Probe exactly the caller's resolved snapshot without reopening a mutable env file. */
 export function checkResolvedLeanToolchainReadiness(
-  request: LeanToolchainReadinessRequest & Readonly<{ env: NodeJS.ProcessEnv }>
+  request: LeanToolchainReadinessRequest & Readonly<{ env: NodeJS.ProcessEnv }>,
 ): LeanToolchainReadiness {
   const requestedRoot = typeof request.projectRoot === 'string' ? request.projectRoot.trim() : '';
   const projectRoot = requestedRoot ? path.resolve(requestedRoot) : '';
@@ -130,8 +130,10 @@ export function checkResolvedLeanToolchainReadiness(
     });
   }
 
-  const timeoutMs = request.timeoutMs === Infinity ? Infinity
-    : Math.max(250, Math.min(180_000, request.timeoutMs ?? DEFAULT_TIMEOUT_MS));
+  const timeoutMs =
+    request.timeoutMs === Infinity
+      ? Infinity
+      : Math.max(250, Math.min(180_000, request.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   let probe: ReturnType<typeof spawnSync>;
   try {
     // `lake env` may inspect every package checkout before launching Lean.
@@ -169,10 +171,15 @@ export function checkResolvedLeanToolchainReadiness(
   }
   const expectedVersion = /^(?:leanprover\/lean4:)?v?(\d+\.\d+\.\d+(?:-rc\d+)?)$/u.exec(toolchain)?.[1];
   const actualVersion = /\bLean \(version ([^\s,)]+)/u.exec(probe.stdout?.toString() || '')?.[1];
-  if (expectedVersion && actualVersion !== expectedVersion) return result({
-    ...base, status: 'invalid', lakePath, leanPath, toolchain,
-    diagnostics: `Pinned Lean version mismatch: expected ${expectedVersion}, found ${actualVersion ?? 'unrecognized version output'}. Check PATH and ELAN_HOME.`,
-  });
+  if (expectedVersion && actualVersion !== expectedVersion)
+    return result({
+      ...base,
+      status: 'invalid',
+      lakePath,
+      leanPath,
+      toolchain,
+      diagnostics: `Pinned Lean version mismatch: expected ${expectedVersion}, found ${actualVersion ?? 'unrecognized version output'}. Check PATH and ELAN_HOME.`,
+    });
   return result({
     ...base,
     status: 'ready',

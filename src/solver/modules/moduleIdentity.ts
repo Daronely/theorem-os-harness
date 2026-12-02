@@ -1,5 +1,10 @@
 import { canonicalMathJson, mathDigest } from '../../math/mathRuntimeIo';
-import { researchModulePlanSchema, type ResearchModulePlan, type CustomResearchModule, type ResearchModuleSlot } from './policy';
+import {
+  researchModulePlanSchema,
+  type ResearchModulePlan,
+  type CustomResearchModule,
+  type ResearchModuleSlot,
+} from './policy';
 
 export const MAX_RESEARCH_WORKERS = 8;
 export type SolverModuleIdentity = { id: string; versions: Record<string, string> };
@@ -19,45 +24,97 @@ export function configuredSolverModuleIdentity(method: string, scheduler: string
   if (method !== 'direct') throw new Error('invalid --method');
   if (!['plan', 'critical-path', 'continuation'].includes(scheduler)) throw new Error('invalid --scheduler');
   const base = directSolverModuleIdentity;
-  return scheduler === 'plan' ? base : { id: base.id, versions: { ...base.versions,
-    M3: scheduler === 'critical-path' ? `${base.versions.M3}/critical-path-v1` :
-      `${base.versions.M3}/continuation-v5/original-goal-frontier-v3/ready-consumers-v1`,
-    M5: `${base.versions.M5}/shared-work-v1` } };
+  return scheduler === 'plan'
+    ? base
+    : {
+        id: base.id,
+        versions: {
+          ...base.versions,
+          M3:
+            scheduler === 'critical-path'
+              ? `${base.versions.M3}/critical-path-v1`
+              : `${base.versions.M3}/continuation-v5/original-goal-frontier-v3/ready-consumers-v1`,
+          M5: `${base.versions.M5}/shared-work-v1`,
+        },
+      };
 }
 
 /** Compute the same version identity used to construct executable modules, without loading agent sessions. */
-export function configuredResearchModuleIdentity(plan?: ResearchModulePlan,
-  coordination: 'cooperative' | 'independent' = 'cooperative', workers = 4): {
-    identity: SolverModuleIdentity; plan: ResearchModulePlan | null; rules: CustomResearchModule[]; customized: boolean;
-  } {
+export function configuredResearchModuleIdentity(
+  plan?: ResearchModulePlan,
+  coordination: 'cooperative' | 'independent' = 'cooperative',
+  workers = 4,
+): {
+  identity: SolverModuleIdentity;
+  plan: ResearchModulePlan | null;
+  rules: CustomResearchModule[];
+  customized: boolean;
+} {
   if (plan === undefined) return { identity: directSolverModuleIdentity, plan: null, rules: [], customized: false };
   if (!['cooperative', 'independent'].includes(coordination)) throw new Error('math_module_invalid_coordination');
-  if (!Number.isSafeInteger(workers) || workers < 1 || workers > MAX_RESEARCH_WORKERS) throw new Error('math_module_invalid_workers');
+  if (!Number.isSafeInteger(workers) || workers < 1 || workers > MAX_RESEARCH_WORKERS)
+    throw new Error('math_module_invalid_workers');
   const configuration = researchModulePlanSchema.parse(plan) as ResearchModulePlan;
   const base = configuredSolverModuleIdentity('direct', configuration.scheduler);
-  const rules = configuration.custom.filter(module => module.enabled &&
-    (module.slot !== 'M5' || coordination === 'cooperative' && workers > 1));
-  if (!rules.length && configuration.context === 'full') return { identity: base, plan: configuration, rules, customized: false };
-  const digest = mathDigest(canonicalMathJson({ schema: 'theorem-os.research-module-plan.v1',
-    scheduler: configuration.scheduler, context: configuration.context, custom: rules }));
+  const rules = configuration.custom.filter(
+    module => module.enabled && (module.slot !== 'M5' || (coordination === 'cooperative' && workers > 1)),
+  );
+  if (!rules.length && configuration.context === 'full')
+    return { identity: base, plan: configuration, rules, customized: false };
+  const digest = mathDigest(
+    canonicalMathJson({
+      schema: 'theorem-os.research-module-plan.v1',
+      scheduler: configuration.scheduler,
+      context: configuration.context,
+      custom: rules,
+    }),
+  );
   const version = (slot: Exclude<ResearchModuleSlot, 'M4'>) => {
     const selected = rules.filter(module => module.slot === slot);
-    return selected.length ? `${base.versions[slot]}/custom-rules-v1:${mathDigest(canonicalMathJson(selected))}` : base.versions[slot]!;
+    return selected.length
+      ? `${base.versions[slot]}/custom-rules-v1:${mathDigest(canonicalMathJson(selected))}`
+      : base.versions[slot]!;
   };
-  return { identity: { id: `${base.id}/custom-plan-v1:${digest}`, versions: { ...base.versions,
-    M1: version('M1'), M3: version('M3'), M5: version('M5'), M4: `${base.versions.M4}/custom-context-v1:${digest}` } },
-    plan: configuration, rules, customized: true };
+  return {
+    identity: {
+      id: `${base.id}/custom-plan-v1:${digest}`,
+      versions: {
+        ...base.versions,
+        M1: version('M1'),
+        M3: version('M3'),
+        M5: version('M5'),
+        M4: `${base.versions.M4}/custom-context-v1:${digest}`,
+      },
+    },
+    plan: configuration,
+    rules,
+    customized: true,
+  };
 }
 
 export function solverModuleConfiguration(modules: { id: string }): SolverModuleIdentity {
-  return { id: modules.id, versions: Object.fromEntries(Object.entries(modules)
-    .filter(([key]) => key !== 'id').map(([key, module]) => [key, (module as unknown as { version: string }).version])) };
+  return {
+    id: modules.id,
+    versions: Object.fromEntries(
+      Object.entries(modules)
+        .filter(([key]) => key !== 'id')
+        .map(([key, module]) => [key, (module as unknown as { version: string }).version]),
+    ),
+  };
 }
 
 /** Preserve the default historical identity while binding independent runs to their mode. */
-export function solverIdentityMethodDigest(identity: SolverModuleIdentity, coordination: 'cooperative' | 'independent') {
-  return mathDigest(canonicalMathJson({ id: identity.id, versions: Object.entries(identity.versions),
-    ...(coordination === 'independent' ? { coordination } : {}) }));
+export function solverIdentityMethodDigest(
+  identity: SolverModuleIdentity,
+  coordination: 'cooperative' | 'independent',
+) {
+  return mathDigest(
+    canonicalMathJson({
+      id: identity.id,
+      versions: Object.entries(identity.versions),
+      ...(coordination === 'independent' ? { coordination } : {}),
+    }),
+  );
 }
 
 export function solverMethodDigest(modules: { id: string }, coordination: 'cooperative' | 'independent') {

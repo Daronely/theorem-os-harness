@@ -6,13 +6,21 @@ const limits = { windowHours: 2, runs: 2, formalizations: 1, explanations: 0 };
 const quota = (storage = new WebStorage(), settings = limits) => new WebQuota(storage, settings);
 
 describe('per-account allowance', () => {
-  afterEach(() => { vi.useRealTimers(); });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('counts each kind separately and reports what is left', () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
     const subject = quota();
-    expect(subject.view('acc-1')).toEqual({ windowHours: 2, windowEndsAt: '2026-11-07T11:00:00.000Z',
-      runs: { used: 0, limit: 2 }, formalizations: { used: 0, limit: 1 }, explanations: { used: 0, limit: 0 } });
+    expect(subject.view('acc-1')).toEqual({
+      windowHours: 2,
+      windowEndsAt: '2026-11-07T11:00:00.000Z',
+      runs: { used: 0, limit: 2 },
+      formalizations: { used: 0, limit: 1 },
+      explanations: { used: 0, limit: 0 },
+    });
     subject.take('acc-1', 'runs');
     subject.take('acc-1', 'runs');
     subject.take('acc-1', 'formalizations');
@@ -25,7 +33,9 @@ describe('per-account allowance', () => {
     const subject = quota();
     subject.take('acc-1', 'formalizations');
     expect(() => subject.take('acc-1', 'formalizations')).toThrow(WebQuotaError);
-    try { subject.take('acc-1', 'formalizations'); } catch (error) {
+    try {
+      subject.take('acc-1', 'formalizations');
+    } catch (error) {
       expect(error).toMatchObject({ kind: 'formalizations', status: 429 });
       expect((error as Error).message).toContain('每 2 小时 1 次形式化');
     }
@@ -43,7 +53,8 @@ describe('per-account allowance', () => {
   });
 
   it('starts a fresh window once the configured hours have passed', () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
     const subject = quota();
     subject.take('acc-1', 'runs');
     subject.take('acc-1', 'runs');
@@ -51,7 +62,10 @@ describe('per-account allowance', () => {
     vi.setSystemTime(new Date('2026-11-07T10:59:59Z'));
     expect(subject.view('acc-1').runs.used).toBe(2);
     vi.setSystemTime(new Date('2026-11-07T11:00:00Z'));
-    expect(subject.view('acc-1')).toMatchObject({ runs: { used: 0, limit: 2 }, windowEndsAt: '2026-11-07T13:00:00.000Z' });
+    expect(subject.view('acc-1')).toMatchObject({
+      runs: { used: 0, limit: 2 },
+      windowEndsAt: '2026-11-07T13:00:00.000Z',
+    });
     subject.take('acc-1', 'runs');
     expect(subject.view('acc-1').runs.used).toBe(1);
   });
@@ -76,10 +90,20 @@ describe('per-account allowance', () => {
     const [file] = storage.listRecords(['usage']);
     const view = subject.view('acc-1');
     // A record missing a kind added later still reads as zero for that kind.
-    storage.saveRecord(['usage', file!], { schema: 'theorem-os.web-usage.v1', accountId: 'hash', windowStart: Date.now(), counts: { runs: 1 } });
+    storage.saveRecord(['usage', file!], {
+      schema: 'theorem-os.web-usage.v1',
+      accountId: 'hash',
+      windowStart: Date.now(),
+      counts: { runs: 1 },
+    });
     expect(subject.view('acc-1').formalizations.used).toBe(0);
     expect(subject.view('acc-1').runs.used).toBe(1);
-    storage.saveRecord(['usage', file!], { schema: 'something-else', accountId: 'hash', windowStart: Date.now(), counts: { runs: 1 } });
+    storage.saveRecord(['usage', file!], {
+      schema: 'something-else',
+      accountId: 'hash',
+      windowStart: Date.now(),
+      counts: { runs: 1 },
+    });
     expect(subject.view('acc-1').runs.used).toBe(0);
     expect(view.windowHours).toBe(2);
   });
@@ -92,8 +116,10 @@ describe('per-account allowance', () => {
   });
 
   it('keeps a deleted address in its original window without retaining its address or account ID', () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
-    const storage = new WebStorage(), subject = quota(storage);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
+    const storage = new WebStorage(),
+      subject = quota(storage);
     subject.take('deleted-account', 'runs');
     subject.take('deleted-account', 'runs');
     subject.forget('deleted-account', 'Alice@Example.org');
@@ -108,7 +134,10 @@ describe('per-account allowance', () => {
     vi.setSystemTime(new Date('2026-11-07T10:00:00Z'));
     const restarted = quota(storage);
     restarted.restore('recreated-account', 'alice@example.org');
-    expect(restarted.view('recreated-account')).toMatchObject({ windowEndsAt: '2026-11-07T11:00:00.000Z', runs: { used: 2, limit: 2 } });
+    expect(restarted.view('recreated-account')).toMatchObject({
+      windowEndsAt: '2026-11-07T11:00:00.000Z',
+      runs: { used: 2, limit: 2 },
+    });
     expect(() => restarted.take('recreated-account', 'runs')).toThrow(WebQuotaError);
     expect(storage.listRecords(['usage-retained'])).toEqual([]);
     restarted.forget('recreated-account', 'alice@example.org');
@@ -119,9 +148,12 @@ describe('per-account allowance', () => {
   });
 
   it('removes expired retained usage without requiring the deleted account to return', () => {
-    vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
-    const storage = new WebStorage(), subject = quota(storage);
-    subject.take('account', 'runs'); subject.forget('account', 'alice@example.org');
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-07T09:00:00Z'));
+    const storage = new WebStorage(),
+      subject = quota(storage);
+    subject.take('account', 'runs');
+    subject.forget('account', 'alice@example.org');
     vi.setSystemTime(new Date('2026-11-07T11:00:00Z'));
     subject.prune();
     expect(storage.listRecords(['usage-retained'])).toEqual([]);
@@ -130,7 +162,8 @@ describe('per-account allowance', () => {
   });
 
   it('continues an existing account-id ledger from before retained usage was introduced', () => {
-    const storage = new WebStorage(), subject = quota(storage);
+    const storage = new WebStorage(),
+      subject = quota(storage);
     subject.take('existing', 'runs');
     const [file] = storage.listRecords(['usage']);
     const record = storage.getRecord<Record<string, unknown>>(['usage', file!])!;

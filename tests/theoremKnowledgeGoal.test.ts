@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { knowledgeGoalSurfaceShape as shape, splitIffConclusion, splitStatement, withStatementConclusion } from '../src/solver/theoremKnowledgeGoal';
+import {
+  knowledgeGoalSurfaceShape as shape,
+  splitIffConclusion,
+  splitStatement,
+  withStatementConclusion,
+} from '../src/solver/theoremKnowledgeGoal';
 
 function same(left: string, right: string) {
   const result = shape(left);
@@ -9,14 +14,18 @@ function same(left: string, right: string) {
 
 describe('conservative theorem knowledge goal surfaces', () => {
   it('normalizes typed forall names, dependent types, and field receivers', () => {
-    same('∀ (p : ℕ) [Fact p.Prime] (χ ψ : DirichletCharacter ℂ (p ^ 2)), χ.IsPrimitive → ¬ ψ.IsPrimitive → χ = χ',
+    same(
+      '∀ (p : ℕ) [Fact p.Prime] (χ ψ : DirichletCharacter ℂ (p ^ 2)), χ.IsPrimitive → ¬ ψ.IsPrimitive → χ = χ',
       'forall (primeModulus : Nat) [Fact primeModulus.Prime] (firstCharacter secondCharacter : DirichletCharacter Complex (primeModulus ^ 2)), ' +
-      'firstCharacter.IsPrimitive -> ¬ secondCharacter.IsPrimitive -> firstCharacter = firstCharacter');
+        'firstCharacter.IsPrimitive -> ¬ secondCharacter.IsPrimitive -> firstCharacter = firstCharacter',
+    );
   });
 
   it('normalizes nested typed sums without losing outer references', () => {
-    same('∀ (p : Nat), (∑ t : Fin p, ∑ u : Fin p, F t u p) = 0',
-      '∀ (modulus : Nat), (∑ outerIndex : Fin modulus, ∑ innerIndex : Fin modulus, F outerIndex innerIndex modulus) = 0');
+    same(
+      '∀ (p : Nat), (∑ t : Fin p, ∑ u : Fin p, F t u p) = 0',
+      '∀ (modulus : Nat), (∑ outerIndex : Fin modulus, ∑ innerIndex : Fin modulus, F outerIndex innerIndex modulus) = 0',
+    );
   });
 
   it('keeps a sum variable out of the following parenthesized expression', () => {
@@ -34,7 +43,9 @@ describe('conservative theorem knowledge goal surfaces', () => {
 
   it('preserves qualified constants even when their tail is a bound variable name', () => {
     same('∀ (x : Widget), x.value = Library.x', '∀ (item : Widget), item.value = Library.x');
-    expect(shape('∀ (x : Widget), x.value = Library.x')).not.toBe(shape('∀ (item : Widget), item.value = Library.item'));
+    expect(shape('∀ (x : Widget), x.value = Library.x')).not.toBe(
+      shape('∀ (item : Widget), item.value = Library.item'),
+    );
     expect(shape('∀ (x : Widget), _root_.Library.x = x.value')).not.toBe(shape('∀ (x : Widget), Library.x = x.value'));
   });
 
@@ -46,8 +57,9 @@ describe('conservative theorem knowledge goal surfaces', () => {
 
   it('preserves dependency links and argument order', () => {
     same('∀ (n : Nat) (x : Fin n), Relation n x', '∀ (size : Nat) (item : Fin size), Relation size item');
-    expect(shape('∀ (n : Nat) (x : Fin n), Relation n x'))
-      .not.toBe(shape('∀ (size : Nat) (item : Fin fixed), Relation size item'));
+    expect(shape('∀ (n : Nat) (x : Fin n), Relation n x')).not.toBe(
+      shape('∀ (size : Nat) (item : Fin fixed), Relation size item'),
+    );
     expect(shape('∀ (x y : Nat), Relation x y')).not.toBe(shape('∀ (a b : Nat), Relation b a'));
   });
 
@@ -58,7 +70,8 @@ describe('conservative theorem knowledge goal surfaces', () => {
     ['∀ (x : Nat), F x = 0', '∀ (y : Nat), F y = 1'],
     ['∀ (x : Nat), x.left = x.right', '∀ (y : Nat), y.right = y.left'],
   ])('preserves types, constants and proposition structure: %s', (left, right) => {
-    expect(shape(left)).toBeDefined(); expect(shape(right)).toBeDefined();
+    expect(shape(left)).toBeDefined();
+    expect(shape(right)).toBeDefined();
     expect(shape(right)).not.toBe(shape(left));
   });
 
@@ -93,7 +106,8 @@ describe('conservative theorem knowledge goal surfaces', () => {
 
 describe('closed theorem knowledge statement reading', () => {
   it('keeps an eventually scoped lower bound opaque instead of inventing a forall binder', () => {
-    const type = '∀ C : ℝ, 0 < C → ∀ᶠ n : ℕ in Filter.atTop, Even n → ∀ r : ℕ, 0 < r → ' +
+    const type =
+      '∀ C : ℝ, 0 < C → ∀ᶠ n : ℕ in Filter.atTop, Even n → ∀ r : ℕ, 0 < r → ' +
       'OAI.PerfectMatchingPSD.HasFactorization n r → (n : ℝ) ^ C < (r : ℝ)';
     expect(splitStatement(type)).toBeUndefined();
     expect(shape(type)).toBeUndefined();
@@ -114,7 +128,8 @@ describe('closed theorem knowledge statement reading', () => {
   it('retains ordinary forall binders, including names separated from the quantifier', () => {
     expect(splitStatement('∀n : Nat, P n')).toEqual(splitStatement('forall n : Nat, P n'));
     expect(splitStatement('∀ ᶠ : Nat, P ᶠ')).toMatchObject({
-      parts: [{ key: 'Nat', binder: true }], conclusion: 'P _b0',
+      parts: [{ key: 'Nat', binder: true }],
+      conclusion: 'P _b0',
     });
     same('∀ (x : Nat), /- ∀ᶠ and ∀ᵐ -/ P x', '∀ (n : Nat), P n');
   });
@@ -123,31 +138,39 @@ describe('closed theorem knowledge statement reading', () => {
     const unicode = splitStatement('∀ {n : Nat} (p : Fin n → Prop), ∀ (x : Fin n), p x → Result n x');
     expect(unicode).toBeDefined();
     expect(unicode!.conclusion).toBe('Result _b0 _b2');
-    expect(splitStatement('forall {n : Nat} (p : Fin n → Prop), forall (x : Fin n), p x -> Result n x')).toEqual(unicode);
+    expect(splitStatement('forall {n : Nat} (p : Fin n → Prop), forall (x : Fin n), p x -> Result n x')).toEqual(
+      unicode,
+    );
     expect(splitStatement('∀ {n : Nat} (p : Fin n → Prop), forall (x : Fin n), p x → Result n x')).toEqual(unicode);
     expect(splitStatement('A → forall (x : Nat), B x → C x')).toEqual(splitStatement('A → ∀ (x : Nat), B x → C x'));
   });
 
   it('preserves qualified forall names and names that only start with forall', () => {
     expect(splitStatement('forall (x : Foo.forall), Foo.forall x → Foo.forall_result x')).toEqual(
-      splitStatement('∀ (x : Foo.forall), Foo.forall x → Foo.forall_result x'));
+      splitStatement('∀ (x : Foo.forall), Foo.forall x → Foo.forall_result x'),
+    );
     expect(splitStatement('Foo.forall x → P x')).toMatchObject({
-      parts: [{ key: 'Foo.forall x', binder: false }], conclusion: 'P x',
+      parts: [{ key: 'Foo.forall x', binder: false }],
+      conclusion: 'P x',
     });
     expect(splitStatement('forallResult → Foo.forall')).toMatchObject({
-      parts: [{ key: 'forallResult', binder: false }], conclusion: 'Foo.forall',
+      parts: [{ key: 'forallResult', binder: false }],
+      conclusion: 'Foo.forall',
     });
   });
 
   it('preserves iff and existential scope when ASCII forall is present', () => {
     expect(splitStatement('forall (n : Nat), A n → B n ↔ C n')).toEqual(splitStatement('∀ (n : Nat), A n → B n ↔ C n'));
     expect(splitStatement('A → forall x, B x ↔ C')).toMatchObject({
-      parts: [{ key: 'A' }, { key: '?', binder: true }], conclusion: 'B _b0 ↔ C',
+      parts: [{ key: 'A' }, { key: '?', binder: true }],
+      conclusion: 'B _b0 ↔ C',
     });
     expect(splitStatement('forall (n : Nat), (exists m, Relation n m) → P n')).toEqual(
-      splitStatement('∀ (n : Nat), (exists m, Relation n m) → P n'));
+      splitStatement('∀ (n : Nat), (exists m, Relation n m) → P n'),
+    );
     expect(splitStatement('A → exists x, B x → C')).toMatchObject({
-      parts: [{ key: 'A' }], conclusion: 'exists x, B x → C',
+      parts: [{ key: 'A' }],
+      conclusion: 'exists x, B x → C',
     });
   });
 
@@ -158,11 +181,13 @@ describe('closed theorem knowledge statement reading', () => {
 
 describe('statement context for auxiliary retrieval', () => {
   it.each(['forall', '∀'])('preserves original names and implicit and instance brackets after %s', quantifier => {
-    const prefix = `${quantifier} {Ω : Type*} [Fintype Ω] [DecidableEq Ω] (P : Matrix Ω Ω ℝ) ` +
+    const prefix =
+      `${quantifier} {Ω : Type*} [Fintype Ω] [DecidableEq Ω] (P : Matrix Ω Ω ℝ) ` +
       '(hP : P ∈ Matrix.rowStochastic ℝ Ω) (x : Ω), ';
     const replacement = 'TheoremOS.InformationTheory.IsDistribution (P x)';
-    expect(withStatementConclusion(prefix + 'TheoremOS.Probability.prob (P x) Finset.univ = 1', replacement))
-      .toBe(prefix + replacement);
+    expect(withStatementConclusion(prefix + 'TheoremOS.Probability.prob (P x) Finset.univ = 1', replacement)).toBe(
+      prefix + replacement,
+    );
   });
 
   it('keeps nested quantifiers and arrow premises with their original local names', () => {
@@ -177,8 +202,9 @@ describe('statement context for auxiliary retrieval', () => {
   });
 
   it('replaces a whole scoped conclusion without taking its arrows as local hypotheses', () => {
-    expect(withStatementConclusion('forall (x : Nat), A x → B x ↔ C x', 'Replacement x'))
-      .toBe('forall (x : Nat), Replacement x');
+    expect(withStatementConclusion('forall (x : Nat), A x → B x ↔ C x', 'Replacement x')).toBe(
+      'forall (x : Nat), Replacement x',
+    );
     expect(withStatementConclusion('A → exists x, B x → C x', 'Replacement')).toBe('A → Replacement');
     expect(withStatementConclusion('Original', 'Replacement')).toBe('Replacement');
   });
@@ -191,15 +217,14 @@ describe('statement context for auxiliary retrieval', () => {
 describe('top-level iff conclusions for direct library applications', () => {
   it('reads ASCII and parenthesized iff sides without splitting their internal arrows', () => {
     expect(splitIffConclusion(' (( P n → Q n ) <-> (R n)) ')).toEqual(['P n → Q n', 'R n']);
-    expect(splitIffConclusion('(∀ x, P x ↔ Q x) ↔ (∃ y, R y)'))
-      .toEqual(['∀ x, P x ↔ Q x', '∃ y, R y']);
+    expect(splitIffConclusion('(∀ x, P x ↔ Q x) ↔ (∃ y, R y)')).toEqual(['∀ x, P x ↔ Q x', '∃ y, R y']);
     expect(splitIffConclusion('P ↔ ∀ x, Q x ↔ R x')).toEqual(['P', '∀ x, Q x ↔ R x']);
   });
 
-  it.each([
-    '(P ↔ Q) ∧ R', '∀ x, P x ↔ Q x', 'exists x, P x ↔ Q x', '∑ x, P x ↔ Q x',
-    'P ↔ Q ↔ R', 'P ↔', '↔ Q',
-  ])('does not turn a nested, scoped or incomplete iff into a direct application: %s', conclusion => {
-    expect(splitIffConclusion(conclusion)).toBeUndefined();
-  });
+  it.each(['(P ↔ Q) ∧ R', '∀ x, P x ↔ Q x', 'exists x, P x ↔ Q x', '∑ x, P x ↔ Q x', 'P ↔ Q ↔ R', 'P ↔', '↔ Q'])(
+    'does not turn a nested, scoped or incomplete iff into a direct application: %s',
+    conclusion => {
+      expect(splitIffConclusion(conclusion)).toBeUndefined();
+    },
+  );
 });

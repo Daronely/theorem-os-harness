@@ -25,7 +25,11 @@ const concepts: readonly { prose: RegExp; lean: readonly string[] }[] = [
   { prose: /和的|之和|相加|加法|\b(?:addition|sums?|additive|plus)\b/giu, lean: ['add', '+', 'sum'] },
   { prose: /的差|相减|减法|\b(?:subtraction|difference|minus)\b/giu, lean: ['sub', '-'] },
   { prose: /测度|\bmeasures?\b/giu, lean: ['measure', 'measuretheory', 'outermeasure'] },
-  { prose: /至多|不超过|小于等于|有序|\b(?:at most|no greater than|does not exceed|bounded by|less than or equal|ordered)\b/giu, lean: ['le', '≤', 'mono'] },
+  {
+    prose:
+      /至多|不超过|小于等于|有序|\b(?:at most|no greater than|does not exceed|bounded by|less than or equal|ordered)\b/giu,
+    lean: ['le', '≤', 'mono'],
+  },
   { prose: /几乎处处|\balmost everywhere\b/giu, lean: ['ae', 'ᵐ'] },
   { prose: /最大公约数|最大公因数|\b(?:greatest common (?:divisor|factor)|gcd)\b/giu, lean: ['gcd'] },
   { prose: /线性组合|\blinear combination\b/giu, lean: ['linearcombination', 'gcda', 'gcdb'] },
@@ -39,19 +43,29 @@ const concepts: readonly { prose: RegExp; lean: readonly string[] }[] = [
 ];
 
 const leanWords = /ᵐ|ᵀ|[\p{L}\p{M}\p{N}]+|''|[∘∪∩⊆⊇#∫*+≤‖⟪√-]/gu;
-const genericEnglish = /\b(?:a|an|the|of|to|in|on|is|are|at|for|by|or|and|its|their|every|any|under|two|equal|equals|one|sets?|subsets?|maps?|functions?|inequality|if|only|be|show|that|can|written|as|express|which|with|taking|produces|results)\b/gi;
+const genericEnglish =
+  /\b(?:a|an|the|of|to|in|on|is|are|at|for|by|or|and|its|their|every|any|under|two|equal|equals|one|sets?|subsets?|maps?|functions?|inequality|if|only|be|show|that|can|written|as|express|which|with|taking|produces|results)\b/gi;
 
 export function mathConceptSurfaces(name: string, header: string, context: string) {
   const parts = name.split('.');
   const localWords: string[] = parts.at(-1)!.match(leanWords) ?? [];
-  return { parts, localWords, nameWords: new Set(name.match(leanWords) ?? []),
-    headerWords: new Set(header.match(leanWords) ?? []), contextWords: new Set(context.match(leanWords) ?? []), header };
+  return {
+    parts,
+    localWords,
+    nameWords: new Set(name.match(leanWords) ?? []),
+    headerWords: new Set(header.match(leanWords) ?? []),
+    contextWords: new Set(context.match(leanWords) ?? []),
+    header,
+  };
 }
 
 function relationPreference(query: string) {
   const iff = /当且仅当|充要条件|\bif and only if\b/iu.test(query);
   const equality = /等于|相等|线性组合|\b(?:equals?|equal to|linear combination)\b/iu.test(query);
-  const order = /至多|不超过|小于等于|有序|柯西[–— -]?施瓦茨|\b(?:at most|no greater than|does not exceed|less than or equal|ordered|cauchy[–— -]+schwarz)\b/iu.test(query);
+  const order =
+    /至多|不超过|小于等于|有序|柯西[–— -]?施瓦茨|\b(?:at most|no greater than|does not exceed|less than or equal|ordered|cauchy[–— -]+schwarz)\b/iu.test(
+      query,
+    );
   if (!iff && !equality && !order) return undefined;
   return (tokens: string[]) => {
     const outer = leanTopLevelTokenIndexes(tokens).map(index => tokens[index]);
@@ -84,8 +98,14 @@ function subsetProjection(query: string) {
       const sides = [tokens.slice(0, rel), tokens.slice(rel + 1)];
       if (tokens[rel] === '⊇') sides.reverse();
       const [a, op, b] = sides[compound];
-      return sides[1 - compound].length === 1 && op === operator && isSimpleLeanName(a) && isSimpleLeanName(b) &&
-        a !== b && sides[compound][index] === sides[1 - compound][0];
+      return (
+        sides[1 - compound].length === 1 &&
+        op === operator &&
+        isSimpleLeanName(a) &&
+        isSimpleLeanName(b) &&
+        a !== b &&
+        sides[compound][index] === sides[1 - compound][0]
+      );
     };
   }
 }
@@ -102,22 +122,26 @@ export function mathSearchConcepts(query: string) {
   // Two matching concepts must give independent evidence, rather than letting
   // one word fulfill several different parts of the query.
   const projection = subsetProjection(query);
-  const distinct = [...new Map(matched.map(({ lean }) => [lean.join('\0'), lean])).values()]
-    .map(group => projection && group.includes('⊆') ? [...group, '⊇'] : group);
+  const distinct = [...new Map(matched.map(({ lean }) => [lean.join('\0'), lean])).values()].map(group =>
+    projection && group.includes('⊆') ? [...group, '⊇'] : group,
+  );
   const relation = relationPreference(query);
   // For an explicitly described sum, keep the order of concepts on the left of "equals".
   // Shared concepts such as "cardinality" cannot distinguish the two operands.
   const equals = /等于|相等|\bequals?\b/iu.exec(query);
   const lhs = equals && query.slice(0, equals.index);
-  const sumMentions = lhs && /相加|之和|\b(?:plus|sum)\b/iu.test(lhs)
-    ? matched.flatMap(({ prose, lean }) => {
-      const positions = [...lhs.matchAll(prose)];
-      return positions.length === 1 ? [{ offset: positions[0].index, lean }] : [];
-    }) : [];
+  const sumMentions =
+    lhs && /相加|之和|\b(?:plus|sum)\b/iu.test(lhs)
+      ? matched.flatMap(({ prose, lean }) => {
+          const positions = [...lhs.matchAll(prose)];
+          return positions.length === 1 ? [{ offset: positions[0].index, lean }] : [];
+        })
+      : [];
   const integral = distinct.some(group => group.includes('∫'));
   const ae = distinct.some(group => group.includes('ᵐ'));
   const aeEquality = /几乎处处\s*相等|\b(?:equal almost everywhere|almost everywhere equal)\b/iu.test(query);
-  const aeOrder = /几乎处处\s*(?:有序|不超过|小于等于)|\b(?:ordered almost everywhere|almost everywhere ordered)\b/iu.test(query);
+  const aeOrder =
+    /几乎处处\s*(?:有序|不超过|小于等于)|\b(?:ordered almost everywhere|almost everywhere ordered)\b/iu.test(query);
   const subset = distinct.some(group => group.includes('⊆'));
   const inner = /内积|\binner products?\b/iu.test(query) && distinct.some(group => group.includes('‖'));
   return {
@@ -160,20 +184,37 @@ export function mathSearchConcepts(query: string) {
               const words = (tokens: string[]) => new Set(tokens.join(' ').match(leanWords) ?? []);
               const left = words(conclusion.slice(0, plus[0]));
               const right = words(conclusion.slice(plus[0] + 1, eq));
-              const offsets = (a: Set<string>, b: Set<string>) => sumMentions
-                .filter(({ lean }) => lean.some(t => a.has(t)) && !lean.some(t => b.has(t))).map(m => m.offset);
-              const first = offsets(left, right), second = offsets(right, left);
+              const offsets = (a: Set<string>, b: Set<string>) =>
+                sumMentions
+                  .filter(({ lean }) => lean.some(t => a.has(t)) && !lean.some(t => b.has(t)))
+                  .map(m => m.offset);
+              const first = offsets(left, right),
+                second = offsets(right, left);
               if (first.length && second.length && Math.max(...first) < Math.min(...second)) score++;
             }
           }
           if (integral && conclusion.includes('∫')) score += 9;
           if (ae && hypotheses.includes('ᵐ')) {
             score += 8;
-            if (hypotheses.some((token, index) => token === 'ᵐ' &&
-                ((aeEquality && hypotheses[index - 1] === '=') || (aeOrder && hypotheses[index - 1] === '≤')))) score += 12;
+            if (
+              hypotheses.some(
+                (token, index) =>
+                  token === 'ᵐ' &&
+                  ((aeEquality && hypotheses[index - 1] === '=') || (aeOrder && hypotheses[index - 1] === '≤')),
+              )
+            )
+              score += 12;
           }
-          if (subset && hypotheses.some((token, index) => token === '⊆' &&
-              conclusion.includes(hypotheses[index - 1]) && conclusion.includes(hypotheses[index + 1]))) score += 9;
+          if (
+            subset &&
+            hypotheses.some(
+              (token, index) =>
+                token === '⊆' &&
+                conclusion.includes(hypotheses[index - 1]) &&
+                conclusion.includes(hypotheses[index + 1]),
+            )
+          )
+            score += 9;
           if (inner && contextWords.has('innerproductspace')) score += 6;
           if (inner && /^‖\s*⟪[^⟫]*⟫\s*‖\s*≤/u.test(conclusion.join(' '))) score += 8;
         }

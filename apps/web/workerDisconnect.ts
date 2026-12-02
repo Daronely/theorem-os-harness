@@ -4,11 +4,14 @@ export const webWorkerDisconnectGraceMs = 30_000;
 export const webWorkerHeartbeatMs = 5_000;
 export const webWorkerShutdownMs = 20_000;
 
-export function createWebHostDisconnectWatchdog(output: Pick<EventEmitter, 'on' | 'off'>,
-  options: { graceMs?: number; onAbort?(): void } = {}) {
+export function createWebHostDisconnectWatchdog(
+  output: Pick<EventEmitter, 'on' | 'off'>,
+  options: { graceMs?: number; onAbort?(): void } = {},
+) {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let disconnected = false, stopped = false;
+  let disconnected = false,
+    stopped = false;
   const graceMs = options.graceMs ?? webWorkerDisconnectGraceMs;
   const arm = () => {
     timer = setTimeout(() => {

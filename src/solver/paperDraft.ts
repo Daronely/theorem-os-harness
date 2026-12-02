@@ -30,15 +30,30 @@ const reviewInstructions = [
   'Return an empty findings array only when there are no issues requiring revision.',
 ].join('\n');
 
-const reviewSchema = z.object({ findings: z.array(z.object({
-  message: z.string().trim().min(1).max(2000), line: z.number().int().positive().optional(),
-})).max(30) });
+const reviewSchema = z.object({
+  findings: z
+    .array(
+      z.object({
+        message: z.string().trim().min(1).max(2000),
+        line: z.number().int().positive().optional(),
+      }),
+    )
+    .max(30),
+});
 
-export async function generatePaperDraft(source: PaperSource, model: PaperPrompt,
-  update: (phase: PaperPhase, partial?: PaperDraft) => void): Promise<PaperDraft> {
+export async function generatePaperDraft(
+  source: PaperSource,
+  model: PaperPrompt,
+  update: (phase: PaperPhase, partial?: PaperDraft) => void,
+): Promise<PaperDraft> {
   const material = { ...source, language: source.language === 'zh' ? 'Chinese' : 'English' };
-  const makeDraft = (main: string, findings: PaperFinding[], review: PaperDraft['review'] = 'pending'): PaperDraft =>
-    ({ main, template: source.template.source, templateVersion: source.template.version, findings, review });
+  const makeDraft = (main: string, findings: PaperFinding[], review: PaperDraft['review'] = 'pending'): PaperDraft => ({
+    main,
+    template: source.template.source,
+    templateVersion: source.template.version,
+    findings,
+    review,
+  });
   const write = async (additional: Record<string, unknown> = {}) =>
     (await model(writingInstructions, { ...material, ...additional })).trim() + '\n';
   const review = async (main: string) => {

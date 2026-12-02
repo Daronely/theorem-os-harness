@@ -8,7 +8,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { leanRepositoryIdentity, objectValue, readLeanProjectPackageInventory, type LeanProjectPackageDependency } from "./upstreamPackageSearch";
+import {
+  leanRepositoryIdentity,
+  objectValue,
+  readLeanProjectPackageInventory,
+  type LeanProjectPackageDependency,
+} from './upstreamPackageSearch';
 const MAX_RESULT_LIMIT = 64;
 const MAX_SCOPES = 2;
 export const MAX_INSTALLED_SOURCE_FILE_BYTES = 16 * 1024 * 1024;
@@ -60,14 +65,14 @@ const canonicalPackageName = (value: string): string =>
 
 const packageForScope = (
   scope: string,
-  packages: readonly LeanProjectPackageDependency[]
+  packages: readonly LeanProjectPackageDependency[],
 ): LeanProjectPackageDependency | undefined => {
   const scopeName = canonicalPackageName(scope.split('/').at(-1) ?? scope);
   const repositoryIdentity = leanRepositoryIdentity(scope);
   return packages.find(
-    (candidate) =>
+    candidate =>
       canonicalPackageName(candidate.name) === scopeName ||
-      (repositoryIdentity && candidate.url && leanRepositoryIdentity(candidate.url) === repositoryIdentity)
+      (repositoryIdentity && candidate.url && leanRepositoryIdentity(candidate.url) === repositoryIdentity),
   );
 };
 
@@ -78,13 +83,13 @@ const isInside = (parent: string, child: string): boolean => {
 
 const packageSourceRoot = async (
   projectRoot: string,
-  dependency: LeanProjectPackageDependency
+  dependency: LeanProjectPackageDependency,
 ): Promise<{ sourceRoot: string; packageRoot: string } | undefined> => {
   let packagesRoot: string;
   let rootStat: fs.Stats;
   try {
     const lakeRoot = path.join(await fs.promises.realpath(projectRoot), '.lake');
-    if (await fs.promises.realpath(lakeRoot) !== lakeRoot) return undefined;
+    if ((await fs.promises.realpath(lakeRoot)) !== lakeRoot) return undefined;
     packagesRoot = await fs.promises.realpath(path.join(lakeRoot, 'packages'));
     rootStat = await fs.promises.lstat(packagesRoot);
   } catch {
@@ -95,8 +100,8 @@ const packageSourceRoot = async (
   const names = new Set([canonicalPackageName(dependency.name), canonicalPackageName(repositoryName ?? '')]);
   const entries = await fs.promises.readdir(packagesRoot, { withFileTypes: true });
   const entry = entries.find(
-    (candidate) =>
-      candidate.isDirectory() && !candidate.isSymbolicLink() && names.has(canonicalPackageName(candidate.name))
+    candidate =>
+      candidate.isDirectory() && !candidate.isSymbolicLink() && names.has(canonicalPackageName(candidate.name)),
   );
   if (!entry) return undefined;
   let sourceRoot = path.join(packagesRoot, entry.name);
@@ -112,14 +117,18 @@ const packageSourceRoot = async (
   if (!resolvedSourceRoot || !isInside(resolvedPackagesRoot, resolvedSourceRoot)) return undefined;
   const sourceStat = await fs.promises.lstat(resolvedSourceRoot).catch((): undefined => undefined);
   if (!sourceStat?.isDirectory() || sourceStat.isSymbolicLink() || resolvedSourceRoot !== sourceRoot) return undefined;
-  return { sourceRoot: resolvedSourceRoot,
-    packageRoot: path.join('.lake', 'packages', path.relative(resolvedPackagesRoot, resolvedSourceRoot)).replaceAll(path.sep, '/') };
+  return {
+    sourceRoot: resolvedSourceRoot,
+    packageRoot: path
+      .join('.lake', 'packages', path.relative(resolvedPackagesRoot, resolvedSourceRoot))
+      .replaceAll(path.sep, '/'),
+  };
 };
 
 const excludedPath = (relativePath: string): boolean =>
   relativePath
     .split(path.sep)
-    .some((segment) => EXCLUDED_PATH_SEGMENTS.has(segment.replace(/\.lean$/iu, '').toLowerCase()));
+    .some(segment => EXCLUDED_PATH_SEGMENTS.has(segment.replace(/\.lean$/iu, '').toLowerCase()));
 
 export const isAllowedInstalledLeanSource = (relativePath: string): boolean =>
   relativePath.endsWith('.lean') && !excludedPath(relativePath);
@@ -134,10 +143,10 @@ const leanSourceFiles = async (packageRoot: string): Promise<readonly string[]> 
     if (queue.length === 0) return;
     const directories = queue.splice(0, Math.min(queue.length, 16));
     const listings = await Promise.all(
-      directories.map(async (directory) => ({
+      directories.map(async directory => ({
         directory,
         entries: await fs.promises.readdir(directory, { withFileTypes: true }),
-      }))
+      })),
     );
     for (const { directory, entries } of listings) {
       for (const entry of entries.toSorted((left, right) => compareCodeUnits(left.name, right.name))) {
@@ -176,9 +185,9 @@ const packageModuleSourceDirectories = async (packageRoot: string): Promise<read
           libraries.flatMap((library): string[] => {
             const directory = validSourceDirectory(library?.srcDir);
             return directory === undefined ? [] : [directory];
-          })
+          }),
         ),
-      ].toSorted((left, right) => right.length - left.length || left.localeCompare(right))
+      ].toSorted((left, right) => right.length - left.length || left.localeCompare(right)),
     );
   } catch {
     return Object.freeze([]);
@@ -188,12 +197,11 @@ const packageModuleSourceDirectories = async (packageRoot: string): Promise<read
 const sourceModuleForFile = (
   packageRoot: string,
   file: string,
-  configuredSourceDirectories: readonly string[]
+  configuredSourceDirectories: readonly string[],
 ): string => {
   const relative = path.relative(packageRoot, file).replaceAll(path.sep, '/');
   const configured = configuredSourceDirectories.find(
-    (directory) =>
-      !directory || relative === directory || relative.startsWith(`${directory.replaceAll(path.sep, '/')}/`)
+    directory => !directory || relative === directory || relative.startsWith(`${directory.replaceAll(path.sep, '/')}/`),
   );
   let moduleFile = configured
     ? relative.slice(configured.replaceAll(path.sep, '/').length).replace(/^\//u, '')
@@ -215,7 +223,7 @@ async function readInstalledSource(file: string): Promise<string> {
   if ((await fs.promises.realpath(file)) !== file) throw new TypeError('installed_corpus_source_invalid');
   const handle = await fs.promises.open(
     file,
-    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK
+    fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
   );
   try {
     const before = await handle.stat({ bigint: true });
@@ -244,7 +252,7 @@ async function readInstalledSource(file: string): Promise<string> {
 /* eslint-disable no-await-in-loop -- Bound concurrent descriptors while traversing large dependencies. */
 export async function captureInstalledLeanSources(
   projectRoot: string,
-  scopes: readonly string[]
+  scopes: readonly string[],
 ): Promise<readonly InstalledLeanSource[]> {
   if (!scopes.length || scopes.length > MAX_SCOPES || new Set(scopes).size !== scopes.length) {
     throw new TypeError('installed_corpus_invalid_scopes');
@@ -261,14 +269,16 @@ export async function captureInstalledLeanSources(
     const directories = await packageModuleSourceDirectories(sourceRoot);
     for (let offset = 0; offset < files.length; offset += 16) {
       // Preserve file order and finish closing the batch even when one read fails.
-      const batch = await Promise.allSettled(files.slice(offset, offset + 16).map(async file => ({
-        packageName: dependency.name,
-        packageRevision: dependency.revision,
-        packageRoot,
-        sourceFile: `${packageRoot}/${path.relative(sourceRoot, file).replaceAll(path.sep, '/')}`,
-        sourceModule: sourceModuleForFile(sourceRoot, file, directories),
-        source: await readInstalledSource(file),
-      })));
+      const batch = await Promise.allSettled(
+        files.slice(offset, offset + 16).map(async file => ({
+          packageName: dependency.name,
+          packageRevision: dependency.revision,
+          packageRoot,
+          sourceFile: `${packageRoot}/${path.relative(sourceRoot, file).replaceAll(path.sep, '/')}`,
+          sourceModule: sourceModuleForFile(sourceRoot, file, directories),
+          source: await readInstalledSource(file),
+        })),
+      );
       for (const result of batch) {
         if (result.status === 'rejected') throw result.reason;
         sources.push(result.value);

@@ -47,12 +47,16 @@ export type FormalizationElaboration = {
   };
 };
 
-const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
+const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const frozenJson = (file: string, value: unknown) => writeMathFrozen(file, canonicalMathJson(value) + '\n');
 
 /** Compile only host-erased declarations. Neither this process nor its output is proof acceptance. */
-export async function elaborateFormalization(directory: string, source: string, environment: LeanTaskEnvironment,
-  options: ElaborationOptions): Promise<FormalizationElaboration> {
+export async function elaborateFormalization(
+  directory: string,
+  source: string,
+  environment: LeanTaskEnvironment,
+  options: ElaborationOptions,
+): Promise<FormalizationElaboration> {
   options.signal?.throwIfAborted();
   if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs < 0)
     throw new Error('formalization_elaboration_timeout_invalid');
@@ -75,16 +79,29 @@ export async function elaborateFormalization(directory: string, source: string, 
   fs.mkdirSync(project, { recursive: true, mode: 0o700 });
   for (const [file, contents] of Object.entries(config.files)) writeMathFrozen(path.join(project, file), contents);
   const libraryPack = options.library ? selectFormalizationLibraryPack(options.library, source) : undefined;
-  const libraryFiles = libraryPack ? installLibraryPack(project, libraryPack, { trustedFiles: Object.keys(config.files),
-    solverOwnedFiles: ['Formalization.lean', 'FormalizationContext.lean'] }) : {};
+  const libraryFiles = libraryPack
+    ? installLibraryPack(project, libraryPack, {
+        trustedFiles: Object.keys(config.files),
+        solverOwnedFiles: ['Formalization.lean', 'FormalizationContext.lean'],
+      })
+    : {};
   writeMathFrozen(path.join(project, 'Formalization.lean'), source);
-  const queryFile = 'FormalizationContext.lean', contextFile = '.lake/formalization-context.json';
-  const query = 'import Lean\nimport Formalization\n' + leanStatementContextCommands(
-    targets.map(target => ({ id: target.name, name: target.name })),
-    [{ module: 'Formalization', file: 'Formalization.lean' }], contextFile,
-    { detailedContext: options.detailedContext, semanticContext: options.semanticContext,
-      structureContext: options.structureContext,
-      ...(options.boundedLibraryContext === true ? { boundedLibraryContext: true } : {}) }) + '\n';
+  const queryFile = 'FormalizationContext.lean',
+    contextFile = '.lake/formalization-context.json';
+  const query =
+    'import Lean\nimport Formalization\n' +
+    leanStatementContextCommands(
+      targets.map(target => ({ id: target.name, name: target.name })),
+      [{ module: 'Formalization', file: 'Formalization.lean' }],
+      contextFile,
+      {
+        detailedContext: options.detailedContext,
+        semanticContext: options.semanticContext,
+        structureContext: options.structureContext,
+        ...(options.boundedLibraryContext === true ? { boundedLibraryContext: true } : {}),
+      },
+    ) +
+    '\n';
   writeMathFrozen(path.join(project, queryFile), query);
   let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
   let diagnostics: Awaited<ReturnType<typeof runLeanDiagnostics>> | undefined;
@@ -92,9 +109,14 @@ export async function elaborateFormalization(directory: string, source: string, 
     let compiled: FormalizationElaboration;
     try {
       let env = resolveMathematicsRuntimeEnvironment(options.env);
-      const readiness = checkResolvedLeanToolchainReadiness({ projectRoot: project, env, timeoutMs: Math.min(10_000, remaining()) });
+      const readiness = checkResolvedLeanToolchainReadiness({
+        projectRoot: project,
+        env,
+        timeoutMs: Math.min(10_000, remaining()),
+      });
       frozenJson(path.join(directory, 'toolchain-readiness.json'), readiness);
-      if (readiness.status !== 'ready') throw new Error('formalization_lean_toolchain_unavailable: ' + readiness.diagnostics);
+      if (readiness.status !== 'ready')
+        throw new Error('formalization_lean_toolchain_unavailable: ' + readiness.diagnostics);
       const packages = resolveMathematicsLakePackagesCache(project, env);
       const manifest = JSON.parse(config.files['lake-manifest.json']) as { packages: unknown[] };
       if (!packages && manifest.packages.length) throw new Error('formalization_lake_packages_unavailable');
@@ -102,45 +124,84 @@ export async function elaborateFormalization(directory: string, source: string, 
         bindLeanPackages(project, packages);
         // Reuse the language roles' private image; preparation still verifies and
         // mounts an independent sealed copy for this compilation.
-        proofEnvironment = await prepareMathProofEnvironment(project, packages, { env, signal: options.signal,
+        proofEnvironment = await prepareMathProofEnvironment(project, packages, {
+          env,
+          signal: options.signal,
           deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : undefined,
-          cacheRoot: options.proofEnvironmentCacheRoot ?? DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT });
+          cacheRoot: options.proofEnvironmentCacheRoot ?? DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT,
+        });
         env = { ...env, [MATH_PROOF_ENVIRONMENT_ENV]: proofEnvironment.environmentValue };
         prepareLeanDiagnosticOverrides(project);
       }
-      diagnostics = await runLeanDiagnostics({ projectRoot: project, files: [queryFile], env, signal: options.signal,
-        timeoutMs: remaining(), outputLimit: 1_000_000 });
+      diagnostics = await runLeanDiagnostics({
+        projectRoot: project,
+        files: [queryFile],
+        env,
+        signal: options.signal,
+        timeoutMs: remaining(),
+        outputLimit: 1_000_000,
+      });
       frozenJson(path.join(directory, 'diagnostics.json'), diagnostics);
-      if (diagnostics.exitCode !== 0 || diagnostics.timedOut || ('aborted' in diagnostics && diagnostics.aborted) || options.signal?.aborted) {
-        const detail = diagnostics.firstBlocking ? renderLeanDiagnosticMessage(diagnostics.firstBlocking) :
-          diagnostics.stderr || diagnostics.stdout || 'Lean did not finish elaborating the declarations.';
+      if (
+        diagnostics.exitCode !== 0 ||
+        diagnostics.timedOut ||
+        ('aborted' in diagnostics && diagnostics.aborted) ||
+        options.signal?.aborted
+      ) {
+        const detail = diagnostics.firstBlocking
+          ? renderLeanDiagnosticMessage(diagnostics.firstBlocking)
+          : diagnostics.stderr || diagnostics.stdout || 'Lean did not finish elaborating the declarations.';
         throw new Error('formalization_elaboration_failed: ' + detail.slice(0, 2000));
       }
       const latest = JSON.parse(readMathText(path.join(project, '.lake/lean-diagnostics-latest.json'), 4_000_000));
-      if (latest.schema !== 'theoremos.lean-diagnostics-latest.v1' || latest.authority !== 'advisory-lean-process' ||
-          latest.sourceDigest !== diagnostics.sourceDigest || latest.environmentDigest !== diagnostics.environmentDigest ||
-          !/^[a-f0-9]{64}$/u.test(latest.toolIdentity ?? '') || latest.exitCode !== 0 || latest.timedOut || latest.aborted ||
-          !Array.isArray(latest.sourceFiles) || !latest.sourceFiles.some((file: { file?: string; digest?: string }) =>
-            file.file === 'Formalization.lean' && file.digest === sourceSha256) ||
-          !diagnostics.diagnosticArtifacts?.length)
+      if (
+        latest.schema !== 'theoremos.lean-diagnostics-latest.v1' ||
+        latest.authority !== 'advisory-lean-process' ||
+        latest.sourceDigest !== diagnostics.sourceDigest ||
+        latest.environmentDigest !== diagnostics.environmentDigest ||
+        !/^[a-f0-9]{64}$/u.test(latest.toolIdentity ?? '') ||
+        latest.exitCode !== 0 ||
+        latest.timedOut ||
+        latest.aborted ||
+        !Array.isArray(latest.sourceFiles) ||
+        !latest.sourceFiles.some(
+          (file: { file?: string; digest?: string }) =>
+            file.file === 'Formalization.lean' && file.digest === sourceSha256,
+        ) ||
+        !diagnostics.diagnosticArtifacts?.length
+      )
         throw new Error('formalization_compilation_evidence_invalid');
       const artifactRecords: { digest: string; text: string }[] = [];
       let artifactBytes = 0;
       const artifacts = diagnostics.diagnosticArtifacts.map(reference => {
-        if (!/^[a-f0-9]{64}$/u.test(reference.digest) || reference.path !== `.lake/diagnostic-artifacts/${reference.digest}.json` ||
-            reference.sourceDigest !== diagnostics!.sourceDigest || reference.environmentDigest !== diagnostics!.environmentDigest ||
-            reference.captureComplete !== true) throw new Error('formalization_compilation_evidence_incomplete');
+        if (
+          !/^[a-f0-9]{64}$/u.test(reference.digest) ||
+          reference.path !== `.lake/diagnostic-artifacts/${reference.digest}.json` ||
+          reference.sourceDigest !== diagnostics!.sourceDigest ||
+          reference.environmentDigest !== diagnostics!.environmentDigest ||
+          reference.captureComplete !== true
+        )
+          throw new Error('formalization_compilation_evidence_incomplete');
         const file = path.join(project, reference.path);
         assertMathCanonicalPath(file);
         const bytes = readMathFile(file, 32_000_000).bytes;
         if (mathDigest(bytes) !== reference.digest) throw new Error('formalization_compilation_evidence_changed');
         const artifact = JSON.parse(bytes.toString('utf8'));
-        if (artifact.schema !== 'theoremos.lean-diagnostics.v1' || artifact.authority !== 'advisory-lean-process' ||
-            artifact.sourceDigest !== diagnostics!.sourceDigest || artifact.environmentDigest !== diagnostics!.environmentDigest ||
-            artifact.toolIdentity !== latest.toolIdentity || artifact.sourceCurrent !== true || artifact.exitCode !== 0 ||
-            artifact.timedOut || artifact.aborted || artifact.captureComplete !== true ||
-            canonicalMathJson(artifact.sourceFiles) !== canonicalMathJson(latest.sourceFiles) ||
-            mathDigest(artifact.stdout) !== artifact.stdoutSha256 || mathDigest(artifact.stderr) !== artifact.stderrSha256)
+        if (
+          artifact.schema !== 'theoremos.lean-diagnostics.v1' ||
+          artifact.authority !== 'advisory-lean-process' ||
+          artifact.sourceDigest !== diagnostics!.sourceDigest ||
+          artifact.environmentDigest !== diagnostics!.environmentDigest ||
+          artifact.toolIdentity !== latest.toolIdentity ||
+          artifact.sourceCurrent !== true ||
+          artifact.exitCode !== 0 ||
+          artifact.timedOut ||
+          artifact.aborted ||
+          artifact.captureComplete !== true ||
+          canonicalMathJson(artifact.sourceFiles) !== canonicalMathJson(latest.sourceFiles) ||
+          mathDigest(artifact.stdout) !== artifact.stdoutSha256 ||
+          mathDigest(artifact.stderr) !== artifact.stderrSha256
+        )
           throw new Error('formalization_compilation_evidence_invalid');
         artifactBytes += bytes.length;
         if (artifactBytes > 8_000_000) throw new Error('formalization_compilation_evidence_incomplete');
@@ -150,40 +211,84 @@ export async function elaborateFormalization(directory: string, source: string, 
         writeMathFrozen(path.join(directory, relative), bytes.toString('utf8'));
         return { ...reference, path: relative };
       });
-      if (readMathText(path.join(project, 'Formalization.lean')) !== source || readMathText(path.join(project, queryFile)) !== query ||
-          Object.entries(libraryFiles).some(([file, digest]) => mathDigest(readMathText(path.join(project, file))) !== digest) ||
-          Object.entries(config.files).some(([file, contents]) => readMathText(path.join(project, file)) !== contents))
+      if (
+        readMathText(path.join(project, 'Formalization.lean')) !== source ||
+        readMathText(path.join(project, queryFile)) !== query ||
+        Object.entries(libraryFiles).some(
+          ([file, digest]) => mathDigest(readMathText(path.join(project, file))) !== digest,
+        ) ||
+        Object.entries(config.files).some(([file, contents]) => readMathText(path.join(project, file)) !== contents)
+      )
         throw new Error('formalization_compilation_source_changed');
       const contextPath = path.join(project, contextFile);
       assertMathCanonicalPath(contextPath);
       const contextText = readMathText(contextPath, 4_000_000);
-      const contexts = parseLeanStatementContexts(contextText, targets.map(target => target.name), options);
-      if ((options.detailedContext === true || options.structureContext === true) && [...contexts.values()].some(context => !context.bindings))
+      const contexts = parseLeanStatementContexts(
+        contextText,
+        targets.map(target => target.name),
+        options,
+      );
+      if (
+        (options.detailedContext === true || options.structureContext === true) &&
+        [...contexts.values()].some(context => !context.bindings)
+      )
         throw new Error('formalization_detailed_context_missing');
-      if ((options.semanticContext === true || options.structureContext === true) && [...contexts.values()].some(context => !context.semantic))
+      if (
+        (options.semanticContext === true || options.structureContext === true) &&
+        [...contexts.values()].some(context => !context.semantic)
+      )
         throw new Error('formalization_semantic_context_missing');
       if (options.structureContext === true && [...contexts.values()].some(context => !context.structures))
         throw new Error('formalization_structure_context_missing');
-      const snapshot = { schema: 'theorem-os.formalization-snapshot.v1', source, sourceSha256,
-        environment, environmentDigest: config.dependencyDigest,
-        targets: targets.map(target => ({ ...target, context: contexts.get(target.name)! })) };
-      const evidence = { ...diagnostics, ...(libraryPack ? { libraryPack } : {}),
-        toolIdentity: latest.toolIdentity, latest, diagnosticArtifacts: artifacts, artifactRecords,
-        contextExport: { path: contextFile, digest: mathDigest(contextText), text: contextText } };
-      if (Buffer.byteLength(canonicalMathJson(evidence)) > 8_000_000) throw new Error('formalization_compilation_evidence_incomplete');
-      compiled = { source, sourceSha256, environmentDigest: config.dependencyDigest, targets, snapshot,
+      const snapshot = {
+        schema: 'theorem-os.formalization-snapshot.v1',
+        source,
+        sourceSha256,
+        environment,
+        environmentDigest: config.dependencyDigest,
+        targets: targets.map(target => ({ ...target, context: contexts.get(target.name)! })),
+      };
+      const evidence = {
+        ...diagnostics,
+        ...(libraryPack ? { libraryPack } : {}),
+        toolIdentity: latest.toolIdentity,
+        latest,
+        diagnosticArtifacts: artifacts,
+        artifactRecords,
+        contextExport: { path: contextFile, digest: mathDigest(contextText), text: contextText },
+      };
+      if (Buffer.byteLength(canonicalMathJson(evidence)) > 8_000_000)
+        throw new Error('formalization_compilation_evidence_incomplete');
+      compiled = {
+        source,
+        sourceSha256,
+        environmentDigest: config.dependencyDigest,
+        targets,
+        snapshot,
         snapshotDigest: mathDigest(canonicalMathJson(snapshot)),
-        compilation: { exitCode: 0, timedOut: false, sourceSha256,
-          environmentDigest: diagnostics.environmentDigest, diagnostics: evidence } };
+        compilation: {
+          exitCode: 0,
+          timedOut: false,
+          sourceSha256,
+          environmentDigest: diagnostics.environmentDigest,
+          diagnostics: evidence,
+        },
+      };
     } finally {
       await proofEnvironment?.dispose();
     }
     frozenJson(path.join(directory, 'elaboration.json'), compiled);
     return compiled;
   } catch (cause) {
-    frozenJson(path.join(directory, 'failure.json'), { schema: 'theorem-os.formalization-elaboration-failure.v1',
-      authority: 'advisory-lean-process', sourceSha256, environment, environmentDigest: config.dependencyDigest,
-      error: errorText(cause), diagnostics });
+    frozenJson(path.join(directory, 'failure.json'), {
+      schema: 'theorem-os.formalization-elaboration-failure.v1',
+      authority: 'advisory-lean-process',
+      sourceSha256,
+      environment,
+      environmentDigest: config.dependencyDigest,
+      error: errorText(cause),
+      diagnostics,
+    });
     throw new Error(`${errorText(cause)}\nElaboration diagnostics: ${directory}`, { cause });
   }
 }

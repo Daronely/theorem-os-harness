@@ -9,7 +9,14 @@ import type { CustomResearchModule, ResearchModulePlan } from '../src/solver/mod
 
 const custom: CustomResearchModule[] = [
   { id: 'probe', name: 'Probe', slot: 'M1', mode: 'replace', enabled: true, instructions: 'Search exact assumptions.' },
-  { id: 'roles', name: 'Roles', slot: 'M5', mode: 'append', enabled: true, instructions: 'Assign explicit deliverables.' },
+  {
+    id: 'roles',
+    name: 'Roles',
+    slot: 'M5',
+    mode: 'append',
+    enabled: true,
+    instructions: 'Assign explicit deliverables.',
+  },
 ];
 
 describe('one frozen identity for executable research modules and the optional web registry', () => {
@@ -37,7 +44,12 @@ describe('one frozen identity for executable research modules and the optional w
     for (const [coordination, workers, digest] of advised) {
       const plan: ResearchModulePlan = { scheduler: 'continuation', context: 'essential', custom };
       expect(solverMethodDigest(configurableSolverModules(plan, coordination, workers), coordination)).toBe(digest);
-      expect(solverIdentityMethodDigest(configuredResearchModuleIdentity(plan, coordination, workers).identity, coordination)).toBe(digest);
+      expect(
+        solverIdentityMethodDigest(
+          configuredResearchModuleIdentity(plan, coordination, workers).identity,
+          coordination,
+        ),
+      ).toBe(digest);
     }
   });
 
@@ -47,19 +59,38 @@ describe('one frozen identity for executable research modules and the optional w
         for (const coordination of ['cooperative', 'independent'] as const)
           for (const workers of [1, 4])
             for (const rules of [[], custom, custom.map(module => ({ ...module, enabled: false }))]) {
-              const plan = { scheduler, context, custom: rules }, runtime = configurableSolverModules(plan, coordination, workers);
+              const plan = { scheduler, context, custom: rules },
+                runtime = configurableSolverModules(plan, coordination, workers);
               const { identity } = configuredResearchModuleIdentity(plan, coordination, workers);
               expect(identity).toEqual(solverModuleConfiguration(runtime));
-              expect(solverIdentityMethodDigest(identity, coordination)).toBe(solverMethodDigest(runtime, coordination));
+              expect(solverIdentityMethodDigest(identity, coordination)).toBe(
+                solverMethodDigest(runtime, coordination),
+              );
             }
   });
 
   it('freezes the actual BYOK worker method for every preset, advice plan, coordination mode and supported worker count', () => {
-    const request = (plan: ResearchModulePlan | undefined, coordination: 'cooperative' | 'independent', workers: number): WorkerInput => ({
-      id: 'identity-fixture', provider: { id: 'fixture', name: 'Offline fixture', baseUrl: 'https://example.invalid/v1' },
-      input: { providerId: 'fixture', apiKey: 'sk-never-used-identity-fixture', model: 'never-called', effort: 'high',
-        source: 'theorem example : True := by sorry', task: 'Offline module identity', maxTurns: 1, maxRunSeconds: 30,
-        coordination, workers, ...(plan ? { modulePlan: plan } : {}) } });
+    const request = (
+      plan: ResearchModulePlan | undefined,
+      coordination: 'cooperative' | 'independent',
+      workers: number,
+    ): WorkerInput => ({
+      id: 'identity-fixture',
+      provider: { id: 'fixture', name: 'Offline fixture', baseUrl: 'https://example.invalid/v1' },
+      input: {
+        providerId: 'fixture',
+        apiKey: 'sk-never-used-identity-fixture',
+        model: 'never-called',
+        effort: 'high',
+        source: 'theorem example : True := by sorry',
+        task: 'Offline module identity',
+        maxTurns: 1,
+        maxRunSeconds: 30,
+        coordination,
+        workers,
+        ...(plan ? { modulePlan: plan } : {}),
+      },
+    });
     const plans: (ResearchModulePlan | undefined)[] = [undefined];
     for (const scheduler of ['plan', 'critical-path', 'continuation'] as const)
       for (const context of ['full', 'essential'] as const)

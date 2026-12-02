@@ -15,8 +15,8 @@ export const customDomain = 'theoremos.top';
 export const analyticsWebsiteId = '';
 
 /** English pages live in en/ and share the root assets and scripts. */
-export const localeOf = (lang: string): Locale => lang.toLowerCase().startsWith('en') ? 'en' : 'zh';
-export const rootOf = (locale: Locale) => locale === 'en' ? '../' : '';
+export const localeOf = (lang: string): Locale => (lang.toLowerCase().startsWith('en') ? 'en' : 'zh');
+export const rootOf = (locale: Locale) => (locale === 'en' ? '../' : '');
 
 export function localizeRecord<T extends Pick<ArchiveRecord, 'en'>>(record: T, locale: Locale): T {
   return locale === 'en' && record.en ? { ...record, ...record.en } : record;
@@ -24,7 +24,10 @@ export function localizeRecord<T extends Pick<ArchiveRecord, 'en'>>(record: T, l
 /** Keep the current section or archive record when a reader switches language. */
 export function keepHashOnLanguageSwitch() {
   for (const link of document.querySelectorAll<HTMLAnchorElement>('a.lang-link')) {
-    const sync = () => { link.hash = location.hash; };
-    for (const type of ['pointerdown', 'mousedown', 'focus', 'click', 'auxclick', 'contextmenu']) link.addEventListener(type, sync);
+    const sync = () => {
+      link.hash = location.hash;
+    };
+    for (const type of ['pointerdown', 'mousedown', 'focus', 'click', 'auxclick', 'contextmenu'])
+      link.addEventListener(type, sync);
   }
 }

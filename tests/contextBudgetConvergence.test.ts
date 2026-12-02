@@ -3,11 +3,22 @@ import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { compileTaskContext, type TaskContextInput } from '../src/solver/contextCompiler';
 import type { SolverProblem } from '../src/solver/problem';
 
-const problem = { receiptDigest: 'fixture-problem', baseCommit: 'a'.repeat(40), projectRelative: 'generated/p',
-  ownedFiles: [], declarations: {}, trustedFiles: {}, targets: [],
-  contract: { formalStatement: 'True', assumptions: [] } } as unknown as SolverProblem;
+const problem = {
+  receiptDigest: 'fixture-problem',
+  baseCommit: 'a'.repeat(40),
+  projectRelative: 'generated/p',
+  ownedFiles: [],
+  declarations: {},
+  trustedFiles: {},
+  targets: [],
+  contract: { formalStatement: 'True', assumptions: [] },
+} as unknown as SolverProblem;
 const input = (instructions = ''): TaskContextInput => ({
-  problem, instructions, taskText: 'Prove the target.', maxContextBytes: 200000, maxOptionalContextBytes: 0,
+  problem,
+  instructions,
+  taskText: 'Prove the target.',
+  maxContextBytes: 200000,
+  maxOptionalContextBytes: 0,
 });
 const inline = (message: string) => JSON.parse(message.split('Context compilation manifest:\n')[1]);
 
@@ -28,23 +39,37 @@ it.each([10000, 100000])('converges both byte fields across the %s digit boundar
 });
 
 it.each([16, 17, 99])('preserves the full %s-item omission set while sizing its preview', count => {
-  const request = { ...input('x'.repeat(9000)), optional: Array.from({ length: count }, (_, index) =>
-    ({ id: `hint-${index}`, kind: 'finding' as const, text: '\u6570\ud83d\ude42' })) };
-  const result = compileTaskContext(request), recorded = inline(result.message);
-  expect(result.manifest.omitted).toEqual(request.optional.map(item =>
-    ({ id: item.id, kind: item.kind, reason: 'optional-budget' })));
+  const request = {
+    ...input('x'.repeat(9000)),
+    optional: Array.from({ length: count }, (_, index) => ({
+      id: `hint-${index}`,
+      kind: 'finding' as const,
+      text: '\u6570\ud83d\ude42',
+    })),
+  };
+  const result = compileTaskContext(request),
+    recorded = inline(result.message);
+  expect(result.manifest.omitted).toEqual(
+    request.optional.map(item => ({ id: item.id, kind: item.kind, reason: 'optional-budget' })),
+  );
   expect(result.manifest.usedBytes).toBe(Buffer.byteLength(request.instructions) + Buffer.byteLength(result.message));
   if (count <= 16) expect(recorded).toEqual(result.manifest);
   else {
     expect(recorded.omitted).toEqual(result.manifest.omitted.slice(0, 16));
-    expect(recorded.omissionSet).toMatchObject({ count, digest: mathDigest(canonicalMathJson(result.manifest.omitted)) });
+    expect(recorded.omissionSet).toMatchObject({
+      count,
+      digest: mathDigest(canonicalMathJson(result.manifest.omitted)),
+    });
   }
 });
 
 it.each([8, 9, 10])('counts UTF-8 optional text and its separator against a %s-byte allowance', allowance => {
   const text = '\u6570\ud83d\ude42';
-  const result = compileTaskContext({ ...input(), maxOptionalContextBytes: allowance,
-    optional: [{ id: 'utf8', kind: 'finding', text }] });
+  const result = compileTaskContext({
+    ...input(),
+    maxOptionalContextBytes: allowance,
+    optional: [{ id: 'utf8', kind: 'finding', text }],
+  });
   const included = result.manifest.included.find(item => item.id === 'utf8');
   expect(Boolean(included)).toBe(allowance >= 9);
   expect(result.manifest.optionalBytes).toBe(allowance >= 9 ? 9 : 0);
@@ -55,9 +80,11 @@ it.each([99999, 999999])('enforces an exact UTF-8 hard byte boundary below %s', 
   const request = { ...input('\u6570'.repeat(Math.floor(maxBytes / 12))), maxContextBytes: maxBytes };
   const baseline = compileTaskContext(request);
   expect(compileTaskContext({ ...request, maxContextBytes: baseline.manifest.usedBytes })).toEqual({
-    ...baseline, manifest: { ...baseline.manifest, maxBytes: baseline.manifest.usedBytes },
+    ...baseline,
+    manifest: { ...baseline.manifest, maxBytes: baseline.manifest.usedBytes },
     message: baseline.message.replace(`"maxBytes":${maxBytes}`, `"maxBytes":${baseline.manifest.usedBytes}`),
   });
-  expect(() => compileTaskContext({ ...request, maxContextBytes: baseline.manifest.usedBytes - 1 }))
-    .toThrow('math_context_mandatory_overflow');
+  expect(() => compileTaskContext({ ...request, maxContextBytes: baseline.manifest.usedBytes - 1 })).toThrow(
+    'math_context_mandatory_overflow',
+  );
 });

@@ -6,7 +6,12 @@ import fs from 'node:fs';
 import { parseFlags, required } from './arguments';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { deriveMathProofRunMetric, summarizeMathProofRunMetrics, type MathProofBenchmarkSlate, type MathProofRunMetric } from "../../src/math/mathProofRunReport";
+import {
+  deriveMathProofRunMetric,
+  summarizeMathProofRunMetrics,
+  type MathProofBenchmarkSlate,
+  type MathProofRunMetric,
+} from '../../src/math/mathProofRunReport';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -32,7 +37,7 @@ export function buildMathProofRunReportFromJson(
     sourceLedgerRevision?: string | null;
     sourceIndexHash?: string | null;
     generatorVersion?: string;
-  }>
+  }>,
 ): ReturnType<typeof summarizeMathProofRunMetrics> {
   const root = Array.isArray(input.value) ? undefined : object(input.value, 'input');
   const rows = array(root ? root.runs : input.value, 'runs');
@@ -57,7 +62,9 @@ export function buildMathProofRunReportFromJson(
       totalTokens: Number.isSafeInteger(row.totalTokens) ? Number(row.totalTokens) : undefined,
       verifierStatus: verifierStatus as 'passed' | 'failed' | 'missing' | 'unavailable' | undefined,
       tokenUsageSource: row.tokenUsageSource === 'estimated' ? 'estimated' : undefined,
-      estimatedInputTokens: Number.isSafeInteger(row.estimatedInputTokens) ? Number(row.estimatedInputTokens) : undefined,
+      estimatedInputTokens: Number.isSafeInteger(row.estimatedInputTokens)
+        ? Number(row.estimatedInputTokens)
+        : undefined,
     });
   });
   return summarizeMathProofRunMetrics(metrics, {
@@ -72,10 +79,24 @@ export function buildMathProofRunReportFromJson(
 }
 
 function main(): void {
-  const flags = parseFlags(process.argv.slice(2), ['problem-ids', 'repetitions', 'output', 'input', 'benchmark-id', 'benchmark-commit', 'catalog-hash', 'random-seed', 'control-method', 'treatment-method', 'source-ledger-revision', 'source-index-hash', 'generator-version']);
+  const flags = parseFlags(process.argv.slice(2), [
+    'problem-ids',
+    'repetitions',
+    'output',
+    'input',
+    'benchmark-id',
+    'benchmark-commit',
+    'catalog-hash',
+    'random-seed',
+    'control-method',
+    'treatment-method',
+    'source-ledger-revision',
+    'source-index-hash',
+    'generator-version',
+  ]);
   if (flags.has('help')) {
     console.log(
-      'Usage: bun scripts/mathematics/summarizeMathProofRuns.ts --input FILE --output FILE --benchmark-id ID --benchmark-commit SHA --catalog-hash SHA --random-seed SEED --problem-ids ID1,ID2 --repetitions N [--control-method METHOD --treatment-method METHOD] [--source-ledger-revision SHA --source-index-hash SHA --generator-version VERSION]'
+      'Usage: bun scripts/mathematics/summarizeMathProofRuns.ts --input FILE --output FILE --benchmark-id ID --benchmark-commit SHA --catalog-hash SHA --random-seed SEED --problem-ids ID1,ID2 --repetitions N [--control-method METHOD --treatment-method METHOD] [--source-ledger-revision SHA --source-index-hash SHA --generator-version VERSION]',
     );
     return;
   }
@@ -83,8 +104,8 @@ function main(): void {
     ...new Set(
       required(flags, 'problem-ids')
         .split(',')
-        .map((id) => id.trim())
-        .filter(Boolean)
+        .map(id => id.trim())
+        .filter(Boolean),
     ),
   ];
   const repetitions = Number(required(flags, 'repetitions'));

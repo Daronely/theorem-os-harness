@@ -8,17 +8,23 @@ describe('history preference', () => {
     { saved: 'true', collapsed: true, label: 'keeps an explicitly folded history closed' },
     { saved: 'unknown', collapsed: false, label: 'preserves the existing handling of unknown saved values' },
   ])('$label', ({ saved, collapsed }) => {
-    const storage = { getItem: (key: string) => key === historyStorageKey ? saved : null };
+    const storage = { getItem: (key: string) => (key === historyStorageKey ? saved : null) };
     expect(readHistoryCollapsed(() => storage)).toBe(collapsed);
   });
 
   it('starts folded when reading the saved choice is denied', () => {
-    const storage = { getItem: () => { throw new Error('denied'); } };
+    const storage = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+    };
     expect(readHistoryCollapsed(() => storage)).toBe(true);
   });
 
   it('starts folded when access to the storage object itself is denied', () => {
-    const denied = () => { throw new DOMException('Access denied', 'SecurityError'); };
+    const denied = () => {
+      throw new DOMException('Access denied', 'SecurityError');
+    };
     expect(readHistoryCollapsed(denied)).toBe(true);
   });
 });

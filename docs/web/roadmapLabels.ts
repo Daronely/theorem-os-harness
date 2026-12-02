@@ -10,7 +10,10 @@ const theoremLabels: Record<string, Label> = {
   areaMoment_two_thirds_top: ['Koebe 导数的 2/3 阶矩发散', 'Divergence of the 2/3 derivative moment'],
   deriv_koebeInverse: ['Koebe 逆映射及其导数', 'Koebe inverse and its derivative'],
   inv_deriv_four_not_integrable: ['逆映射导数的 4 阶不可积性', 'Nonintegrability of the inverse derivative, p = 4'],
-  inv_deriv_four_thirds_not_integrable: ['逆映射导数的 4/3 阶不可积性', 'Nonintegrability of the inverse derivative, p = 4/3'],
+  inv_deriv_four_thirds_not_integrable: [
+    '逆映射导数的 4/3 阶不可积性',
+    'Nonintegrability of the inverse derivative, p = 4/3',
+  ],
   sharp_endpoints: ['Koebe 映射的锐端点结论', 'Sharp endpoint statement for the Koebe map'],
   inv4_cov_lintegral: ['逆映射四阶积分的换元', 'Change of variables for the inverse fourth moment'],
 
@@ -49,8 +52,14 @@ const theoremLabels: Record<string, Label> = {
   subsingleton_amplification: ['平凡空间的放大仍为平凡空间', 'Amplification preserves a trivial space'],
   realLinear_image_sphere_convex: ['球面实线性像的凸性', 'Convexity of a real-linear image of the sphere'],
   realLinear_exists_unit_norm_add_kernel: ['沿给定方向补足单位范数', 'Reaching unit norm along a given direction'],
-  realLinear_image_sphere_eq_image_closedBall: ['球面与闭球的实线性像相等', 'Equality of the sphere and closed-ball images'],
-  polynomial_aeval_isUnit_of_forall_eval_ne_zero: ['谱上无零点与多项式演算可逆性', 'Invertibility from a polynomial with no spectral zeros'],
+  realLinear_image_sphere_eq_image_closedBall: [
+    '球面与闭球的实线性像相等',
+    'Equality of the sphere and closed-ball images',
+  ],
+  polynomial_aeval_isUnit_of_forall_eval_ne_zero: [
+    '谱上无零点与多项式演算可逆性',
+    'Invertibility from a polynomial with no spectral zeros',
+  ],
   numericalRange_fin2_param: ['二维数值域的 Bloch 球面参数化', 'The 2D numerical range via the Bloch sphere'],
 
   logPartition_tendsto: ['蜂窝格自由能极限', 'The honeycomb free-energy limit'],
@@ -66,7 +75,10 @@ const theoremLabels: Record<string, Label> = {
   glue_even_odd: ['合并奇数与偶数子列的极限', 'Combining the odd and even subsequence limits'],
   glue_logPartition_converges: ['合并配分和估计得到收敛', 'Combining partition estimates for convergence'],
 
-  variationalValue_real_of_continuous: ['连续函数下变分值的有限性', 'Finite variational values for continuous functions'],
+  variationalValue_real_of_continuous: [
+    '连续函数下变分值的有限性',
+    'Finite variational values for continuous functions',
+  ],
   gaussianTransform_abs_le: ['高斯变换的绝对值上界', 'An absolute bound for the Gaussian transform'],
   uniformPattern_abs_le: ['有限均匀模式的绝对值上界', 'An absolute bound for finite uniform patterns'],
   isingEntropy_nonneg: ['Ising 熵的非负性', 'Nonnegativity of the Ising entropy'],
@@ -74,7 +86,10 @@ const theoremLabels: Record<string, Label> = {
   anderson_spectrum_ae: ['Anderson 算子的几乎必然谱', 'The almost-sure spectrum of the Anderson operator'],
   ae_bounded: ['随机势的几乎处处有界性', 'Almost-everywhere boundedness of the random potential'],
   andersonOperator_unique: ['Anderson 算子的唯一性', 'Uniqueness of the Anderson operator'],
-  anderson_operator_exists_selfAdjoint: ['有界自伴 Anderson 算子的构造', 'Constructing a bounded self-adjoint Anderson operator'],
+  anderson_operator_exists_selfAdjoint: [
+    '有界自伴 Anderson 算子的构造',
+    'Constructing a bounded self-adjoint Anderson operator',
+  ],
   constant_potential_spectrum: ['常数势算子的谱区间', 'The spectral interval for a constant potential'],
   constant_block_occurrence: ['大尺度近常数方块的出现', 'Occurrence of large nearly constant blocks'],
   anderson_spectrum_subset: ['Anderson 谱的上包含关系', 'The upper inclusion for the Anderson spectrum'],
@@ -134,17 +149,35 @@ const theoremLabels: Record<string, Label> = {
   totalCensus_moment: ['总叶数的一阶矩', 'The first moment of the total leaf count'],
   signedCensus_moment_data: ['带号叶计数的一阶矩数据', 'First-moment data for the signed leaf census'],
   signedCensus_second_moment_succ: ['带号计数二阶矩的精确递推', 'The exact recursion for the signed second moment'],
-  signedCensus_second_moment_le: ['Kesten–Stigum 条件下的一致二阶矩上界', 'A uniform second-moment bound under Kesten–Stigum'],
+  signedCensus_second_moment_le: [
+    'Kesten–Stigum 条件下的一致二阶矩上界',
+    'A uniform second-moment bound under Kesten–Stigum',
+  ],
   exists_C_of_KS: ['二阶矩上界中的常数存在性', 'Existence of the constant in the second-moment bound'],
-  pmfTV_observationLaw_lower: ['观测分布全变差的常数下界', 'A constant lower bound on the observation-law total variation'],
+  pmfTV_observationLaw_lower: [
+    '观测分布全变差的常数下界',
+    'A constant lower bound on the observation-law total variation',
+  ],
   advantage_observationLaw_lower: ['重构优势的常数下界', 'A constant lower bound on reconstruction advantage'],
-  reconstructs_iff_uniform_advantage: ['可重构与一致优势下界的等价', 'Reconstruction is equivalent to a uniform advantage bound'],
+  reconstructs_iff_uniform_advantage: [
+    '可重构与一致优势下界的等价',
+    'Reconstruction is equivalent to a uniform advantage bound',
+  ],
   regular_advantage_uniform_lower: ['正则树上的一致优势下界', 'A uniform advantage bound on regular trees'],
   poisson_advantage_uniform_lower: ['Poisson 树上的一致优势下界', 'A uniform advantage bound on Poisson trees'],
   reconstructs_of_uniform_advantage: ['由一致优势下界推出可重构', 'Reconstruction from a uniform advantage bound'],
-  regular_reconstructs_above_KS: ['正则树在 Kesten–Stigum 条件下的可重构性', 'Regular trees reconstruct above Kesten–Stigum'],
-  poisson_reconstructs_above_KS: ['Poisson 树在 Kesten–Stigum 条件下的可重构性', 'Poisson trees reconstruct above Kesten–Stigum'],
-  producedMarkedValues_allSeams: ['粘合图赋值满足全部接缝方程', 'The glued-map assignment satisfies every seam equation'],
+  regular_reconstructs_above_KS: [
+    '正则树在 Kesten–Stigum 条件下的可重构性',
+    'Regular trees reconstruct above Kesten–Stigum',
+  ],
+  poisson_reconstructs_above_KS: [
+    'Poisson 树在 Kesten–Stigum 条件下的可重构性',
+    'Poisson trees reconstruct above Kesten–Stigum',
+  ],
+  producedMarkedValues_allSeams: [
+    '粘合图赋值满足全部接缝方程',
+    'The glued-map assignment satisfies every seam equation',
+  ],
 };
 
 const researchLabels: Record<string, Label> = {
@@ -168,8 +201,12 @@ const researchLabels: Record<string, Label> = {
 
 const choose = (label: Label, locale: Locale) => label[locale === 'zh' ? 0 : 1];
 function readableName(name: string): string {
-  return name.replace(/([a-z\d])([A-Z])/gu, '$1 $2').replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2')
-    .replace(/[_-]+/gu, ' ').replace(/\s+/gu, ' ').trim();
+  return name
+    .replace(/([a-z\d])([A-Z])/gu, '$1 $2')
+    .replace(/([A-Z])([A-Z][a-z])/gu, '$1 $2')
+    .replace(/[_-]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
 }
 
 /** Compact names for archived mathematical tasks, with no inferred success or cross-run relationship. */
@@ -178,13 +215,17 @@ export function archiveRoadmapTaskLabel(task: Task, locale: Locale): string {
   if (theorem && theoremLabels[theorem]) return choose(theoremLabels[theorem], locale);
   if (researchLabels[task.id]) return choose(researchLabels[task.id], locale);
   if (/^capacity_/u.test(task.id)) {
-    if (/Capacity exploration \(decomposition\)/u.test(task.objective)) return choose(['探索原题的分解路线', 'Explore a decomposition of the original goal'], locale);
-    if (/Capacity exploration \(construction\)/u.test(task.objective)) return choose(['探索原题的构造与见证', 'Explore a construction or witness for the original goal'], locale);
+    if (/Capacity exploration \(decomposition\)/u.test(task.objective))
+      return choose(['探索原题的分解路线', 'Explore a decomposition of the original goal'], locale);
+    if (/Capacity exploration \(construction\)/u.test(task.objective))
+      return choose(['探索原题的构造与见证', 'Explore a construction or witness for the original goal'], locale);
     return choose(['探索另一条证明路线', 'Explore another proof route'], locale);
   }
   if (/^initial_research_/u.test(task.id)) {
-    if (/central construction or quantitative estimate/u.test(task.objective)) return choose(['研究关键构造与定量估计', 'Investigate the key construction and estimates'], locale);
-    if (/library connections: the exact existing lemmas/u.test(task.objective)) return choose(['核对已有引理与库接口', 'Check existing lemmas and library interfaces'], locale);
+    if (/central construction or quantitative estimate/u.test(task.objective))
+      return choose(['研究关键构造与定量估计', 'Investigate the key construction and estimates'], locale);
+    if (/library connections: the exact existing lemmas/u.test(task.objective))
+      return choose(['核对已有引理与库接口', 'Check existing lemmas and library interfaces'], locale);
     return choose(['研究证明路线与可用引理', 'Investigate proof routes and available lemmas'], locale);
   }
   if (theorem) return readableName(theorem) || choose(['数学任务', 'Mathematical task'], locale);

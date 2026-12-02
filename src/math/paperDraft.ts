@@ -51,8 +51,12 @@ export function paperStructureIssues(main: string): PaperFinding[] {
     for (const match of code.matchAll(/\\([a-zA-Z]+)(?![a-zA-Z])(?:\*?\s*\{([^{}\n]*)\})?|\\[^a-zA-Z]/gu)) {
       const [, command, arg] = match;
       if (!command) continue;
-      if (/^(?:documentclass|usepackage|RequirePackage|PassOptionsToPackage|input|include|includeonly|includegraphics|bibliography|addbibresource|openin|openout|read|write|immediate|catcode|csname|directlua)$/u.test(command)
-          || ((command === 'begin' || command === 'end') && arg === 'document')) {
+      if (
+        /^(?:documentclass|usepackage|RequirePackage|PassOptionsToPackage|input|include|includeonly|includegraphics|bibliography|addbibresource|openin|openout|read|write|immediate|catcode|csname|directlua)$/u.test(
+          command,
+        ) ||
+        ((command === 'begin' || command === 'end') && arg === 'document')
+      ) {
         findings.push({ line, message: `Remove \\${command} from the document body.` });
       } else if (command === 'begin' && arg) {
         stack.push({ name: arg, line });
@@ -67,7 +71,9 @@ export function paperStructureIssues(main: string): PaperFinding[] {
     }
   }
   for (const entry of stack) findings.push({ line: entry.line, message: `Unclosed environment "${entry.name}".` });
-  for (const { label, line } of references) if (!labels.has(label)) findings.push({ line, message: `Undefined reference "${label}".` });
-  if (!main.trim() || /^\s*```/mu.test(main)) findings.push({ message: 'Return the LaTeX document body without Markdown fences.' });
+  for (const { label, line } of references)
+    if (!labels.has(label)) findings.push({ line, message: `Undefined reference "${label}".` });
+  if (!main.trim() || /^\s*```/mu.test(main))
+    findings.push({ message: 'Return the LaTeX document body without Markdown fences.' });
   return findings;
 }

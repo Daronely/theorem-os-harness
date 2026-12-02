@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { readThemePreference, resolveTheme, saveThemePreference, themeStorageKey } from '../apps/web/client/themePreference';
+import {
+  readThemePreference,
+  resolveTheme,
+  saveThemePreference,
+  themeStorageKey,
+} from '../apps/web/client/themePreference';
 
 const memory = () => {
   const values = new Map<string, string>();
-  return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => void values.set(key, value),
-    removeItem: (key: string) => void values.delete(key), values };
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
+    values,
+  };
 };
 
 describe('theme preference', () => {
@@ -25,12 +34,24 @@ describe('theme preference', () => {
     const storage = memory();
     storage.setItem(themeStorageKey, 'sepia');
     expect(readThemePreference(storage)).toBe('system');
-    const refusing = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); }, removeItem: () => { throw new Error('denied'); } };
+    const refusing = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('denied');
+      },
+      removeItem: () => {
+        throw new Error('denied');
+      },
+    };
     expect(readThemePreference(refusing)).toBe('system');
     expect(saveThemePreference(refusing, 'light')).toBe(false);
   });
   it('keeps the page usable when access to the storage object itself is denied', () => {
-    const denied = () => { throw new DOMException('Access denied', 'SecurityError'); };
+    const denied = () => {
+      throw new DOMException('Access denied', 'SecurityError');
+    };
     expect(readThemePreference(denied)).toBe('system');
     expect(saveThemePreference(denied, 'dark')).toBe(false);
     const storage = memory();

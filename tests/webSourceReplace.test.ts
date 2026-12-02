@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { sourceReplaceEdit } from '../apps/web/client/sourceReplace';
 
-function replace(source: string, query: string, replacement: string, options?: Parameters<typeof sourceReplaceEdit>[3]) {
+function replace(
+  source: string,
+  query: string,
+  replacement: string,
+  options?: Parameters<typeof sourceReplaceEdit>[3],
+) {
   const edit = sourceReplaceEdit(source, query, replacement, options);
   expect(edit).toBeTruthy();
   expect(edit).not.toBe('too-large');
@@ -11,15 +16,21 @@ function replace(source: string, query: string, replacement: string, options?: P
 
 describe('literal source replacement', () => {
   it('keeps regex punctuation, replacement tokens, backslashes and markup literal', () => {
-    const query = '[a+b].*? \\x', replacement = '$& $1 $$ $` $\' \\n <img src=x>';
+    const query = '[a+b].*? \\x',
+      replacement = "$& $1 $$ $` $' \\n <img src=x>";
     const source = `-- before ${query}\n-- ${query} after`;
-    expect(replace(source, query, replacement)).toEqual({ source: `-- before ${replacement}\n-- ${replacement} after`, count: 2 });
+    expect(replace(source, query, replacement)).toEqual({
+      source: `-- before ${replacement}\n-- ${replacement} after`,
+      count: 2,
+    });
   });
 
   it('replaces only the exact selected occurrence and preserves neighboring text and Unicode', () => {
-    const source = '🙂 needle\nα needle\nneedle', start = source.indexOf('needle', 4);
+    const source = '🙂 needle\nα needle\nneedle',
+      start = source.indexOf('needle', 4);
     expect(replace(source, 'needle', 'β🙂', { selection: { start, end: start + 6 } })).toEqual({
-      source: '🙂 needle\nα β🙂\nneedle', count: 1,
+      source: '🙂 needle\nα β🙂\nneedle',
+      count: 1,
     });
   });
 
@@ -73,9 +84,16 @@ describe('literal source replacement', () => {
     expect(replace(source, 'α', 'β', { maxBytes: 4 })).toEqual({ source: 'prefix β β', count: 2 });
   });
 
-  it.each([[-1, 2], [0, 0], [2, 1], [0, 4], [0.5, 2], [0, 1.5], [NaN, 1], [0, Infinity]])(
-    'rejects invalid selection offsets %s..%s', (start, end) => {
-      expect(sourceReplaceEdit('aaa', 'a', 'b', { selection: { start, end } })).toBeUndefined();
-    },
-  );
+  it.each([
+    [-1, 2],
+    [0, 0],
+    [2, 1],
+    [0, 4],
+    [0.5, 2],
+    [0, 1.5],
+    [NaN, 1],
+    [0, Infinity],
+  ])('rejects invalid selection offsets %s..%s', (start, end) => {
+    expect(sourceReplaceEdit('aaa', 'a', 'b', { selection: { start, end } })).toBeUndefined();
+  });
 });

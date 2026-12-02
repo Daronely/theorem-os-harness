@@ -23,14 +23,22 @@ function builtBrotli(file: string, identity: Buffer) {
   try {
     const br = fs.readFileSync(`${file}.br`);
     return zlib.brotliDecompressSync(br).equals(identity) ? br : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
 
 function entry(file: string, extension: string): Entry {
-  const stat = fs.statSync(file), cached = cache.get(file);
+  const stat = fs.statSync(file),
+    cached = cache.get(file);
   if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached;
   const identity = fs.readFileSync(file);
-  const fresh: Entry = { mtimeMs: stat.mtimeMs, size: stat.size, identity, etag: `"${crypto.createHash('sha256').update(identity).digest('base64url').slice(0, 27)}"` };
+  const fresh: Entry = {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    identity,
+    etag: `"${crypto.createHash('sha256').update(identity).digest('base64url').slice(0, 27)}"`,
+  };
   // Tiny files gain nothing from an encoding header.
   if (compressible.has(extension) && identity.length > 1024) {
     fresh.br = builtBrotli(file, identity) ?? zlib.brotliCompressSync(identity, brotli);
@@ -42,34 +50,57 @@ function entry(file: string, extension: string): Entry {
 
 /** Choose `br`, then `gzip`, among codings the request accepts with a non-zero q. */
 export function acceptedEncoding(header: string | undefined): 'br' | 'gzip' | undefined {
-  const accepted = new Map((header ?? '').split(',').map(part => {
-    const [name, ...parameters] = part.trim().toLowerCase().split(';');
-    const q = parameters.map(item => item.trim()).find(item => item.startsWith('q='));
-    return [name!.trim(), q ? Number(q.slice(2)) : 1] as const;
-  }));
+  const accepted = new Map(
+    (header ?? '').split(',').map(part => {
+      const [name, ...parameters] = part.trim().toLowerCase().split(';');
+      const q = parameters.map(item => item.trim()).find(item => item.startsWith('q='));
+      return [name!.trim(), q ? Number(q.slice(2)) : 1] as const;
+    }),
+  );
   const allowed = (name: string) => (accepted.get(name) ?? accepted.get('*') ?? 0) > 0;
   return allowed('br') ? 'br' : allowed('gzip') ? 'gzip' : undefined;
 }
 
 /** `file` has already passed the static root and type checks. */
-export function sendStatic(request: http.IncomingMessage, response: http.ServerResponse, file: string, extension: string, contentType: string, relative?: string) {
+export function sendStatic(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  file: string,
+  extension: string,
+  contentType: string,
+  relative?: string,
+) {
   const item = entry(file, extension);
   const encoding = item.br ? acceptedEncoding(request.headers['accept-encoding']) : undefined;
   // Each encoding is its own representation, so it gets its own validator.
   const etag = encoding ? `${item.etag.slice(0, -1)}-${encoding}"` : item.etag;
   // no-transform keeps proxies from rewriting pages; Cloudflare would otherwise inject an analytics script the CSP blocks.
-  const immutable = relative && (versionedEntryFile.test(relative)
-    || /^assets\/(?:mark|favicon)\.[a-f0-9]{12}\.svg$/u.test(relative)
-    || bundledChunk.test(relative) || relative.startsWith('assets/katex/'));
+  const immutable =
+    relative &&
+    (versionedEntryFile.test(relative) ||
+      /^assets\/(?:mark|favicon)\.[a-f0-9]{12}\.svg$/u.test(relative) ||
+      bundledChunk.test(relative) ||
+      relative.startsWith('assets/katex/'));
   const cacheableAsset = relative?.startsWith('assets/');
-  const headers: http.OutgoingHttpHeaders = { 'Content-Type': contentType, ETag: etag,
-    'Cache-Control': immutable ? 'public, max-age=31536000, immutable, no-transform'
-      : cacheableAsset ? 'public, max-age=86400, stale-while-revalidate=604800, no-transform'
-        : 'no-cache, no-transform' };
+  const headers: http.OutgoingHttpHeaders = {
+    'Content-Type': contentType,
+    ETag: etag,
+    'Cache-Control': immutable
+      ? 'public, max-age=31536000, immutable, no-transform'
+      : cacheableAsset
+        ? 'public, max-age=86400, stale-while-revalidate=604800, no-transform'
+        : 'no-cache, no-transform',
+  };
   if (item.br) headers.Vary = 'Accept-Encoding';
   // Proxies that re-encode weaken the tag; the bytes it names are still the same file.
-  const matches = String(request.headers['if-none-match'] ?? '').split(',').some(tag => tag.trim().replace(/^W\//u, '') === etag);
-  if (matches) { response.writeHead(304, headers); response.end(); return; }
+  const matches = String(request.headers['if-none-match'] ?? '')
+    .split(',')
+    .some(tag => tag.trim().replace(/^W\//u, '') === etag);
+  if (matches) {
+    response.writeHead(304, headers);
+    response.end();
+    return;
+  }
   const body = encoding === 'br' ? item.br! : encoding === 'gzip' ? item.gzip! : item.identity;
   if (encoding) headers['Content-Encoding'] = encoding;
   headers['Content-Length'] = body.length;

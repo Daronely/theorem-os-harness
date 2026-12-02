@@ -51,61 +51,119 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 describe('Responses client stream idle tolerance', () => {
   let root: string, profile: string, executable: string, traceFile: string, original: string, digest: string;
   let session: MathAgentSession | undefined;
-  const calls = () => fs.existsSync(traceFile) ? fs.readFileSync(traceFile, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
+  const calls = () =>
+    fs.existsSync(traceFile)
+      ? fs
+          .readFileSync(traceFile, 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line))
+      : [];
   const options = (kind: 'relay' | 'isolated' | 'custom'): MathAgentOptions => ({
-    executable, profile, workspace: root, model: 'deepseek-flash', effort: 'max', instructions: 'offline idle fixture',
+    executable,
+    profile,
+    workspace: root,
+    model: 'deepseek-flash',
+    effort: 'max',
+    instructions: 'offline idle fixture',
     environment: { PATH: process.env.PATH, SUB2API_WESTLAKE_API_KEY: 'offline-only', FIXTURE_TRACE: traceFile },
-    onUsage: vi.fn(), requestGate: () => ({ allowed: true, settle: () => {} }),
+    onUsage: vi.fn(),
+    requestGate: () => ({ allowed: true, settle: () => {} }),
     ...(kind === 'isolated' ? { readIsolation: { environment: 'standard' } } : {}),
   });
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-stream-idle-'));
-    profile = path.join(root, 'profile'); traceFile = path.join(root, 'calls.jsonl');
+    profile = path.join(root, 'profile');
+    traceFile = path.join(root, 'calls.jsonl');
     executable = path.join(root, 'fake-codex');
     fs.writeFileSync(executable, '#!' + process.execPath + '\n' + fakeClient, { mode: 0o700 });
     prepareSub2apiProfile(profile, 'deepseek-flash', 'max');
-    original = fs.readFileSync(path.join(profile, 'config.toml'), 'utf8'); digest = sub2apiProfileDigest(profile);
-    host.sandbox.mockReset().mockImplementation(async () => ({ command: executable, args: [], profile,
-      workspace: root, env: { PATH: process.env.PATH, FIXTURE_TRACE: traceFile },
-      providerId: 'sub2api', providerBaseUrl: 'http://127.0.0.1:18888/v1', receipt: {}, close: async () => {} }));
+    original = fs.readFileSync(path.join(profile, 'config.toml'), 'utf8');
+    digest = sub2apiProfileDigest(profile);
+    host.sandbox.mockReset().mockImplementation(async () => ({
+      command: executable,
+      args: [],
+      profile,
+      workspace: root,
+      env: { PATH: process.env.PATH, FIXTURE_TRACE: traceFile },
+      providerId: 'sub2api',
+      providerBaseUrl: 'http://127.0.0.1:18888/v1',
+      receipt: {},
+      close: async () => {},
+    }));
   });
-  afterEach(async () => { await session?.close(); session = undefined; fs.rmSync(root, { recursive: true, force: true }); });
+  afterEach(async () => {
+    await session?.close();
+    session = undefined;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
 
   it.each((['relay', 'isolated'] as const).flatMap(kind => [false, true].map(resume => ({ kind, resume }))))(
-    'keeps $kind alive past the legacy 60 s idle window without editing its profile (resume=$resume)', async ({ kind, resume }) => {
-    session = await createCodexMathSession({ ...options(kind), ...(resume ? { threadId: 'idle-thread' } : {}) });
-    expect(await session.run('gap', resume ? 'resumed-turn' : 'first-turn', root, () => {})).toBe('completed');
-    expect(session.lastError).toBeUndefined();
-    const start = calls().find(call => call.method === (resume ? 'thread/resume' : 'thread/start'));
-    expect(start.params.config['model_providers.sub2api.stream_idle_timeout_ms']).toBe(300_000);
-    expect(fs.readFileSync(path.join(profile, 'config.toml'), 'utf8')).toBe(original);
-    expect(sub2apiProfileDigest(profile)).toBe(digest);
-    expect(calls().find(call => call.event === 'idle-clock').idleMs).toBe(300_000);
-  });
+    'keeps $kind alive past the legacy 60 s idle window without editing its profile (resume=$resume)',
+    async ({ kind, resume }) => {
+      session = await createCodexMathSession({ ...options(kind), ...(resume ? { threadId: 'idle-thread' } : {}) });
+      expect(await session.run('gap', resume ? 'resumed-turn' : 'first-turn', root, () => {})).toBe('completed');
+      expect(session.lastError).toBeUndefined();
+      const start = calls().find(call => call.method === (resume ? 'thread/resume' : 'thread/start'));
+      expect(start.params.config['model_providers.sub2api.stream_idle_timeout_ms']).toBe(300_000);
+      expect(fs.readFileSync(path.join(profile, 'config.toml'), 'utf8')).toBe(original);
+      expect(sub2apiProfileDigest(profile)).toBe(digest);
+      expect(calls().find(call => call.event === 'idle-clock').idleMs).toBe(300_000);
+    },
+  );
 
-  it.each([false, true])('preserves a generic HTTPS isolated provider and its model without a Sub2API catalog (resume=%s)', async resume => {
-    const file = path.join(profile, 'config.toml'); fs.chmodSync(file, 0o600);
-    const genericConfig = webProviderConfig({ provider: { id: 'compatible', name: 'Fixture', baseUrl: 'https://models.example.test/v1' },
-      input: { model: 'custom-reasoner', effort: 'high' } });
-    fs.writeFileSync(file, genericConfig);
-    const close = vi.fn(async () => {});
-    host.sandbox.mockImplementation(async () => ({ command: executable, args: [], profile, workspace: root,
-      env: { PATH: process.env.PATH, FIXTURE_TRACE: traceFile }, providerId: 'web_provider',
-      providerBaseUrl: 'http://127.0.0.1:18888/v1', receipt: { providerId: 'web_provider' }, close }));
-    session = await createCodexMathSession({ ...options('isolated'), model: 'custom-reasoner', effort: 'high',
-      environment: { PATH: process.env.PATH, THEOREMOS_PROVIDER_API_KEY: 'private-https-fixture-key', FIXTURE_TRACE: traceFile },
-      ...(resume ? { threadId: 'idle-thread' } : {}) });
-    expect(await session.run('gap', 'generic-idle-turn', root, () => {})).toBe('completed');
-    const start = calls().find(call => call.method === (resume ? 'thread/resume' : 'thread/start'));
-    expect(start.params).toMatchObject({ model: 'custom-reasoner', config: { model_provider: 'web_provider',
-      model_reasoning_effort: 'high', 'model_providers.web_provider.base_url': 'http://127.0.0.1:18888/v1',
-      'model_providers.web_provider.stream_idle_timeout_ms': 300_000 } });
-    expect(start.params.config.model_catalog_json).toBeUndefined();
-    expect(JSON.stringify(calls())).not.toContain('private-https-fixture-key');
-    expect(fs.readFileSync(file, 'utf8')).toBe(genericConfig);
-    expect(host.sandbox.mock.calls[0][0].requestGate).toBeTypeOf('function');
-    await session.close(); expect(close).toHaveBeenCalledOnce();
-  });
+  it.each([false, true])(
+    'preserves a generic HTTPS isolated provider and its model without a Sub2API catalog (resume=%s)',
+    async resume => {
+      const file = path.join(profile, 'config.toml');
+      fs.chmodSync(file, 0o600);
+      const genericConfig = webProviderConfig({
+        provider: { id: 'compatible', name: 'Fixture', baseUrl: 'https://models.example.test/v1' },
+        input: { model: 'custom-reasoner', effort: 'high' },
+      });
+      fs.writeFileSync(file, genericConfig);
+      const close = vi.fn(async () => {});
+      host.sandbox.mockImplementation(async () => ({
+        command: executable,
+        args: [],
+        profile,
+        workspace: root,
+        env: { PATH: process.env.PATH, FIXTURE_TRACE: traceFile },
+        providerId: 'web_provider',
+        providerBaseUrl: 'http://127.0.0.1:18888/v1',
+        receipt: { providerId: 'web_provider' },
+        close,
+      }));
+      session = await createCodexMathSession({
+        ...options('isolated'),
+        model: 'custom-reasoner',
+        effort: 'high',
+        environment: {
+          PATH: process.env.PATH,
+          THEOREMOS_PROVIDER_API_KEY: 'private-https-fixture-key',
+          FIXTURE_TRACE: traceFile,
+        },
+        ...(resume ? { threadId: 'idle-thread' } : {}),
+      });
+      expect(await session.run('gap', 'generic-idle-turn', root, () => {})).toBe('completed');
+      const start = calls().find(call => call.method === (resume ? 'thread/resume' : 'thread/start'));
+      expect(start.params).toMatchObject({
+        model: 'custom-reasoner',
+        config: {
+          model_provider: 'web_provider',
+          model_reasoning_effort: 'high',
+          'model_providers.web_provider.base_url': 'http://127.0.0.1:18888/v1',
+          'model_providers.web_provider.stream_idle_timeout_ms': 300_000,
+        },
+      });
+      expect(start.params.config.model_catalog_json).toBeUndefined();
+      expect(JSON.stringify(calls())).not.toContain('private-https-fixture-key');
+      expect(fs.readFileSync(file, 'utf8')).toBe(genericConfig);
+      expect(host.sandbox.mock.calls[0][0].requestGate).toBeTypeOf('function');
+      await session.close();
+      expect(close).toHaveBeenCalledOnce();
+    },
+  );
 
   it('still stops a Responses stream that remains idle beyond the configured limit', async () => {
     session = await createCodexMathSession(options('relay'));
@@ -118,15 +176,19 @@ describe('Responses client stream idle tolerance', () => {
   it('keeps explicit interruption effective during a long silent Responses request', async () => {
     session = await createCodexMathSession(options('relay'));
     let started!: () => void;
-    const ready = new Promise<void>(resolve => { started = resolve; });
+    const ready = new Promise<void>(resolve => {
+      started = resolve;
+    });
     const running = session.run('stall', 'interrupt-idle', root, started);
     await ready;
-    await session.interrupt(); expect(await running).toBe('interrupted');
+    await session.interrupt();
+    expect(await running).toBe('interrupted');
   });
 
   it('retains an unrelated native provider idle setting', async () => {
     const file = path.join(profile, 'config.toml');
-    fs.chmodSync(file, 0o600); fs.writeFileSync(file, original.replaceAll('sub2api', 'custom'));
+    fs.chmodSync(file, 0o600);
+    fs.writeFileSync(file, original.replaceAll('sub2api', 'custom'));
     session = await createCodexMathSession(options('custom'));
     expect(await session.run('gap', 'custom-turn', root, () => {})).toBe('failed');
     const config = calls().find(call => call.method === 'thread/start').params.config;

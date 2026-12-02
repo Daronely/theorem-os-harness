@@ -12,20 +12,37 @@ import { newestLeanBinary } from './helpers/lean';
 import * as taskProjection from '../src/solver/taskProjection';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 
 function fixture(source: string, solved = source) {
-  const directory = temporaryDirectory('task-source-projection-'); roots.push(directory);
+  const directory = temporaryDirectory('task-source-projection-');
+  roots.push(directory);
   const receipt = bootstrapLeanTask(path.join(directory, 'workspace'), { source, task: 'Prove the original targets.' });
   const problem = readSolverProblem(receipt.workspaceRoot, receipt.activeProblemPath);
-  const file = path.join(receipt.projectRoot, 'Submission.lean'); fs.writeFileSync(file, solved);
+  const file = path.join(receipt.projectRoot, 'Submission.lean');
+  fs.writeFileSync(file, solved);
   const commit = commitSolverSources(problem, receipt.workspaceRoot);
-  return { directory, receipt, problem, commit, file,
+  return {
+    directory,
+    receipt,
+    problem,
+    commit,
+    file,
     project: createTaskSourceProjector(problem, receipt.workspaceRoot, commit),
     task(name: string): CooperativeTask {
-      return { id: name, kind: 'goal', objective: `Prove ${name}.`, proofPath: 'Submission.lean', theoremName: name,
-        dependsOn: [], revision: 0 };
-    } };
+      return {
+        id: name,
+        kind: 'goal',
+        objective: `Prove ${name}.`,
+        proofPath: 'Submission.lean',
+        theoremName: name,
+        dependsOn: [],
+        revision: 0,
+      };
+    },
+  };
 }
 
 function leanCheck(f: ReturnType<typeof fixture>, source: string, name: string) {
@@ -58,15 +75,26 @@ describe('task source change snapshots', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.copyFileSync(f.file, file);
     git(worktree, ['add', '--', '.']);
-    git(worktree, ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost',
-      'commit', '--quiet', '--no-gpg-sign', '-m', 'Fixed source snapshot']);
+    git(worktree, [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@localhost',
+      'commit',
+      '--quiet',
+      '--no-gpg-sign',
+      '-m',
+      'Fixed source snapshot',
+    ]);
     const commit = git(worktree, ['rev-parse', 'HEAD']);
     expect(commit).toHaveLength(format === 'sha1' ? 40 : 64);
     const read = vi.spyOn(problemApi, 'committedSource');
     try {
       expect(taskChanges(f.problem, worktree, commit, f.task('goal'), { seedCommit: commit })).toEqual([]);
       expect(read).not.toHaveBeenCalled();
-    } finally { read.mockRestore(); }
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('keeps equal dynamic refs and abbreviated commits on the source-reading path', () => {
@@ -75,19 +103,29 @@ describe('task source change snapshots', () => {
     try {
       for (const commit of ['HEAD', f.commit.slice(0, 12), `${f.commit}^0`]) {
         read.mockClear();
-        expect(taskChanges(f.problem, f.receipt.workspaceRoot, commit, f.task('goal'), { seedCommit: commit })).toEqual([]);
+        expect(taskChanges(f.problem, f.receipt.workspaceRoot, commit, f.task('goal'), { seedCommit: commit })).toEqual(
+          [],
+        );
         expect(read).toHaveBeenCalledTimes(2 * f.problem.ownedFiles.length);
       }
-    } finally { read.mockRestore(); }
+    } finally {
+      read.mockRestore();
+    }
   });
 });
 
 describe('source dependency observations', () => {
   it('reports the same hints without constructing a compact acceptance projection', () => {
-    const source = ['namespace Fixture', 'theorem premise : True := by trivial',
-      'def frozen : True := premise', 'theorem goal : True := by exact frozen', 'end Fixture', '',
+    const source = [
+      'namespace Fixture',
+      'theorem premise : True := by trivial',
+      'def frozen : True := premise',
+      'theorem goal : True := by exact frozen',
+      'end Fixture',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('Fixture.goal');
+    const f = fixture(source),
+      task = f.task('Fixture.goal');
     const compact = createTaskSourceProjector(f.problem, f.receipt.workspaceRoot, f.commit, { compact: true });
     const render = vi.spyOn(taskProjection, 'compactTaskSources');
     try {
@@ -97,20 +135,42 @@ describe('source dependency observations', () => {
       const checked = compact(task, ['Fixture.premise']);
       expect(render).toHaveBeenCalledOnce();
       expect(checked.get('Submission.lean')).toContain('theorem goal');
-    } finally { render.mockRestore(); }
+    } finally {
+      render.mockRestore();
+    }
   });
 
   it('keeps conditional type references and retained-input changes separate in one snapshot', () => {
-    const source = ['namespace Fixture', 'theorem premise : True := by trivial',
+    const source = [
+      'namespace Fixture',
+      'theorem premise : True := by trivial',
       'def conditionType : Prop := by have _ : True := premise; exact True',
-      'theorem goal : True := by trivial', 'end Fixture', '',
+      'theorem goal : True := by trivial',
+      'end Fixture',
+      '',
     ].join('\n');
     const solved = source.replace('theorem goal', 'theorem bridge : True := by exact missing\ntheorem goal');
     const f = fixture(source, solved);
-    const task: CooperativeTask = { id: 'bridge', kind: 'lemma', objective: 'Connect the input.',
-      proofPath: 'Submission.lean', theoremName: 'Fixture.bridge', type: 'True', dependsOn: ['missing'], revision: 0 };
-    const condition: CooperativeTask = { id: 'missing', kind: 'lemma', objective: 'Prove the input.',
-      proofPath: 'Submission.lean', theoremName: 'Fixture.missing', type: 'Fixture.conditionType', dependsOn: [], revision: 0 };
+    const task: CooperativeTask = {
+      id: 'bridge',
+      kind: 'lemma',
+      objective: 'Connect the input.',
+      proofPath: 'Submission.lean',
+      theoremName: 'Fixture.bridge',
+      type: 'True',
+      dependsOn: ['missing'],
+      revision: 0,
+    };
+    const condition: CooperativeTask = {
+      id: 'missing',
+      kind: 'lemma',
+      objective: 'Prove the input.',
+      proofPath: 'Submission.lean',
+      theoremName: 'Fixture.missing',
+      type: 'Fixture.conditionType',
+      dependsOn: [],
+      revision: 0,
+    };
     expect(f.project.dependencyHints(task, [])).toEqual([]);
     expect(f.project.dependencyHints(task, [], [condition]).map(hint => hint.root.name)).toEqual(['Fixture.premise']);
     expect(f.project.dependencyHints(task, ['Fixture.premise'], [condition])).toEqual([]);
@@ -135,11 +195,12 @@ describe.skipIf(!newestLeanBinary())('anonymous instance dependency cleanup', ()
     'instance : SecondWitness 0 := ⟨chained 0⟩',
     'instance : Independent := ⟨7⟩',
     'theorem goal : True := by sorry',
-    'end InstanceFixture', '',
+    'end InstanceFixture',
+    '',
   ].join('\n');
-  const solved = source.replace('original (n : Nat) : n = n := by sorry',
-    'original (n : Nat) : n = n := by rfl').replace('goal : True := by sorry',
-    'goal : True := by have _ : Independent := inferInstance; trivial');
+  const solved = source
+    .replace('original (n : Nat) : n = n := by sorry', 'original (n : Nat) : n = n := by rfl')
+    .replace('goal : True := by sorry', 'goal : True := by have _ : Independent := inferInstance; trivial');
   const expectCleaned = (projected: string) => {
     expect(projected).not.toContain('def frozen');
     expect(projected).not.toContain('abbrev chained');
@@ -158,15 +219,22 @@ describe.skipIf(!newestLeanBinary())('anonymous instance dependency cleanup', ()
   });
 
   it('removes anonymous instances after an original gains conditional parameters', () => {
-    const conditional = solved.replace('theorem original',
-      'theorem premise (n : Nat) : n = n := by rfl\ntheorem original')
-      .replace('original (n : Nat) : n = n := by rfl',
-        'original (n : Nat) : n = n := by exact premise n');
-    const f = fixture(source, conditional), task = f.task('InstanceFixture.original');
+    const conditional = solved
+      .replace('theorem original', 'theorem premise (n : Nat) : n = n := by rfl\ntheorem original')
+      .replace('original (n : Nat) : n = n := by rfl', 'original (n : Nat) : n = n := by exact premise n');
+    const f = fixture(source, conditional),
+      task = f.task('InstanceFixture.original');
     leanCheck(f, conditional, 'InstanceFixture.goal');
-    const premise: CooperativeTask = { id: 'premise', kind: 'lemma', objective: 'Prove reflexivity.',
-      proofPath: 'Submission.lean', theoremName: 'InstanceFixture.premise',
-      type: '∀ n : Nat, n = n', dependsOn: [], revision: 0 };
+    const premise: CooperativeTask = {
+      id: 'premise',
+      kind: 'lemma',
+      objective: 'Prove reflexivity.',
+      proofPath: 'Submission.lean',
+      theoremName: 'InstanceFixture.premise',
+      type: '∀ n : Nat, n = n',
+      dependsOn: [],
+      revision: 0,
+    };
     const projected = f.project(task, [], [premise]).get('Submission.lean')!;
     leanCheck(f, projected, 'InstanceFixture.original');
     expect(projected).toContain('theorem original : theorem_os_conditional_type%');
@@ -178,20 +246,38 @@ describe.skipIf(!newestLeanBinary())('anonymous instance dependency cleanup', ()
   it('preserves usable anonymous instances when their proved original is explicitly retained', () => {
     const f = fixture(source, solved);
     const projected = f.project(f.task('InstanceFixture.goal'), ['InstanceFixture.original']).get('Submission.lean')!;
-    leanCheck(f, projected + [
-      '\nexample (n : Nat) : InstanceFixture.FirstWitness n := inferInstance',
-      'example : InstanceFixture.SecondWitness 0 := inferInstance', '',
-    ].join('\n'), 'InstanceFixture.goal');
-    for (const declaration of ['theorem original', 'def frozen', 'abbrev chained',
-      'instance (n : Nat) : FirstWitness n', 'instance : SecondWitness 0', 'instance : Independent'])
+    leanCheck(
+      f,
+      projected +
+        [
+          '\nexample (n : Nat) : InstanceFixture.FirstWitness n := inferInstance',
+          'example : InstanceFixture.SecondWitness 0 := inferInstance',
+          '',
+        ].join('\n'),
+      'InstanceFixture.goal',
+    );
+    for (const declaration of [
+      'theorem original',
+      'def frozen',
+      'abbrev chained',
+      'instance (n : Nat) : FirstWitness n',
+      'instance : SecondWitness 0',
+      'instance : Independent',
+    ])
       expect(projected).toContain(declaration);
   });
 
   it.each([
     ['where', 'instance (n : Nat) : FirstWitness n where\n  proof := chained n'],
-    ['local with attributes', '/-- A dependent local instance. -/\n@[instance 1100]\nlocal instance (n : Nat) : FirstWitness n := ⟨chained n⟩'],
+    [
+      'local with attributes',
+      '/-- A dependent local instance. -/\n@[instance 1100]\nlocal instance (n : Nat) : FirstWitness n := ⟨chained n⟩',
+    ],
     ['scoped with priority', 'scoped instance (priority := 1100) (n : Nat) : FirstWitness n := ⟨chained n⟩'],
-    ['named with commented priority', 'instance (/- priority choice -/ priority /- token gap -/ := 1100) dependent (n : Nat) : FirstWitness n where\n  proof := chained n\ndef dependentConsumer : FirstWitness 0 := dependent 0'],
+    [
+      'named with commented priority',
+      'instance (/- priority choice -/ priority /- token gap -/ := 1100) dependent (n : Nat) : FirstWitness n where\n  proof := chained n\ndef dependentConsumer : FirstWitness 0 := dependent 0',
+    ],
   ])('removes a dependent %s instance without leaving command prefixes', (_kind, instance) => {
     const originalInstance = 'instance (n : Nat) : FirstWitness n := ⟨chained n⟩';
     const changed = solved.replace(originalInstance, instance);
@@ -206,13 +292,18 @@ describe.skipIf(!newestLeanBinary())('anonymous instance dependency cleanup', ()
   });
 
   it('keeps anonymous instance parameters that shadow an excluded dependency', () => {
-    const shadowed = source.replace('instance (n : Nat) : FirstWitness n := ⟨chained n⟩',
-      'instance (chained : Nat) : FirstWitness chained := ⟨rfl⟩')
-      .replace('instance : SecondWitness 0 := ⟨chained 0⟩',
-        'instance [chained : Inhabited Nat] : SecondWitness 0 := ⟨rfl⟩');
-    const changed = shadowed.replace('original (n : Nat) : n = n := by sorry',
-      'original (n : Nat) : n = n := by rfl').replace('goal : True := by sorry',
-      'goal : True := by have _ : Independent := inferInstance; trivial');
+    const shadowed = source
+      .replace(
+        'instance (n : Nat) : FirstWitness n := ⟨chained n⟩',
+        'instance (chained : Nat) : FirstWitness chained := ⟨rfl⟩',
+      )
+      .replace(
+        'instance : SecondWitness 0 := ⟨chained 0⟩',
+        'instance [chained : Inhabited Nat] : SecondWitness 0 := ⟨rfl⟩',
+      );
+    const changed = shadowed
+      .replace('original (n : Nat) : n = n := by sorry', 'original (n : Nat) : n = n := by rfl')
+      .replace('goal : True := by sorry', 'goal : True := by have _ : Independent := inferInstance; trivial');
     const f = fixture(shadowed, changed);
     leanCheck(f, changed, 'InstanceFixture.goal');
     const projected = f.project(f.task('InstanceFixture.goal'), []).get('Submission.lean')!;
@@ -224,22 +315,45 @@ describe.skipIf(!newestLeanBinary())('anonymous instance dependency cleanup', ()
 });
 
 describe('immutable source dependency hint caching', () => {
-  const source = ['namespace Fixture',
+  const source = [
+    'namespace Fixture',
     'theorem first : True := by sorry',
     'theorem second : True := by sorry',
     'def firstType : Prop := by have _ := first; exact True',
     'def secondType : Prop := by have _ := second; exact True',
-    'theorem goal : True := by sorry', 'end Fixture', '',
+    'theorem goal : True := by sorry',
+    'end Fixture',
+    '',
   ].join('\n');
-  const helper: CooperativeTask = { id: 'helper', kind: 'lemma', objective: 'Use the frozen context.',
-    proofPath: 'Submission.lean', theoremName: 'Fixture.helper', type: 'True', dependsOn: [], revision: 0 };
-  const conditionalFixture = () => fixture(source, source.replace('theorem goal',
-    'theorem helper : True := by have := assumed; trivial\ntheorem goal'));
-  const condition = (): CooperativeTask => ({ id: 'assumed', kind: 'lemma', objective: 'Prove the input.',
-    proofPath: 'Submission.lean', theoremName: 'Fixture.assumed', type: 'Fixture.firstType', dependsOn: [], revision: 0 });
+  const helper: CooperativeTask = {
+    id: 'helper',
+    kind: 'lemma',
+    objective: 'Use the frozen context.',
+    proofPath: 'Submission.lean',
+    theoremName: 'Fixture.helper',
+    type: 'True',
+    dependsOn: [],
+    revision: 0,
+  };
+  const conditionalFixture = () =>
+    fixture(
+      source,
+      source.replace('theorem goal', 'theorem helper : True := by have := assumed; trivial\ntheorem goal'),
+    );
+  const condition = (): CooperativeTask => ({
+    id: 'assumed',
+    kind: 'lemma',
+    objective: 'Prove the input.',
+    proofPath: 'Submission.lean',
+    theoremName: 'Fixture.assumed',
+    type: 'Fixture.firstType',
+    dependsOn: [],
+    revision: 0,
+  });
 
   it('returns stable source observations without letting a consumer corrupt later hint metadata', () => {
-    const f = conditionalFixture(), input = condition();
+    const f = conditionalFixture(),
+      input = condition();
     const initial = f.project.dependencyHints(helper, [], [input]);
     const expected = structuredClone(initial);
     expect(expected.map(hint => hint.root.name)).toEqual(['Fixture.first']);
@@ -264,51 +378,68 @@ describe('immutable source dependency hint caching', () => {
     const task = { ...helper, type: 'Fixture.firstType' };
     const before = f.project.dependencyHints(task, []);
     expect(before.map(hint => hint.root.name)).toEqual(['Fixture.first']);
-    task.type = 'Fixture.secondType'; task.revision++;
+    task.type = 'Fixture.secondType';
+    task.revision++;
     const after = f.project.dependencyHints(task, []);
     expect(after.map(hint => hint.root.name)).toEqual(['Fixture.second']);
     expect(after[0].consumer.taskDigest).toBe(taskVersion(task));
     expect(after[0].consumer.taskDigest).not.toBe(before[0].consumer.taskDigest);
     expect(after[0].id).not.toBe(before[0].id);
-    expect(f.project.dependencyHints({ ...task, theoremName: 'Fixture.goal', kind: 'goal', type: undefined }, [])).toEqual([]);
+    expect(
+      f.project.dependencyHints({ ...task, theoremName: 'Fixture.goal', kind: 'goal', type: undefined }, []),
+    ).toEqual([]);
   });
 
   it('keeps condition types and explicitly retained goals in each source query identity', () => {
-    const f = conditionalFixture(), input = condition();
+    const f = conditionalFixture(),
+      input = condition();
     const retained: string[] = [];
     expect(f.project.dependencyHints(helper, retained)).toEqual([]);
     expect(f.project.dependencyHints(helper, retained, [input]).map(hint => hint.root.name)).toEqual(['Fixture.first']);
     retained.push('Fixture.first');
     expect(f.project.dependencyHints(helper, retained, [input])).toEqual([]);
-    input.type = 'Fixture.secondType'; input.revision++;
-    expect(f.project.dependencyHints(helper, retained, [input]).map(hint => hint.root.name)).toEqual(['Fixture.second']);
+    input.type = 'Fixture.secondType';
+    input.revision++;
+    expect(f.project.dependencyHints(helper, retained, [input]).map(hint => hint.root.name)).toEqual([
+      'Fixture.second',
+    ]);
     retained.push('Fixture.second');
     expect(f.project.dependencyHints(helper, retained, [input])).toEqual([]);
     retained.length = 0;
-    expect(f.project.dependencyHints(helper, retained, [input]).map(hint => hint.root.name)).toEqual(['Fixture.second']);
-    expect(f.project.dependencyHints(helper, retained, [condition()]).map(hint => hint.root.name)).toEqual(['Fixture.first']);
+    expect(f.project.dependencyHints(helper, retained, [input]).map(hint => hint.root.name)).toEqual([
+      'Fixture.second',
+    ]);
+    expect(f.project.dependencyHints(helper, retained, [condition()]).map(hint => hint.root.name)).toEqual([
+      'Fixture.first',
+    ]);
   });
 });
 
 describe('owned source projection through dot notation', () => {
-  it.skipIf(!newestLeanBinary())('checks a submitted helper with local and qualified dot notation after compaction', () => {
-    const source = 'namespace Fixture\ntheorem original : True := by sorry\nend Fixture\n';
-    const solved = source.replace('theorem original', [
-      'def anchor : Nat := 0',
-      'theorem iffWitness : True ↔ True := Iff.rfl',
-      'theorem Support.pairWitness : True ∧ (True ∧ True) := ⟨trivial, trivial, trivial⟩',
-      'theorem unrelated : True := by trivial',
-      'theorem reusable : True := iffWitness.mpr _root_.Fixture.Support.pairWitness.right.left',
-      'theorem original',
-    ].join('\n\n'));
-    const f = fixture(source, solved);
-    const task = { ...f.task('Fixture.reusable'), kind: 'lemma' as const, type: 'True' };
-    leanCheck(f, f.project(task, []).get('Submission.lean')!, 'Fixture.reusable');
-    const compact = createTaskSourceProjector(f.problem, f.receipt.workspaceRoot, f.commit, { compact: true });
-    const projected = compact(task, []).get('Submission.lean')!;
-    leanCheck(f, projected, 'Fixture.reusable');
-    expect(projected).not.toContain('theorem unrelated');
-  });
+  it.skipIf(!newestLeanBinary())(
+    'checks a submitted helper with local and qualified dot notation after compaction',
+    () => {
+      const source = 'namespace Fixture\ntheorem original : True := by sorry\nend Fixture\n';
+      const solved = source.replace(
+        'theorem original',
+        [
+          'def anchor : Nat := 0',
+          'theorem iffWitness : True ↔ True := Iff.rfl',
+          'theorem Support.pairWitness : True ∧ (True ∧ True) := ⟨trivial, trivial, trivial⟩',
+          'theorem unrelated : True := by trivial',
+          'theorem reusable : True := iffWitness.mpr _root_.Fixture.Support.pairWitness.right.left',
+          'theorem original',
+        ].join('\n\n'),
+      );
+      const f = fixture(source, solved);
+      const task = { ...f.task('Fixture.reusable'), kind: 'lemma' as const, type: 'True' };
+      leanCheck(f, f.project(task, []).get('Submission.lean')!, 'Fixture.reusable');
+      const compact = createTaskSourceProjector(f.problem, f.receipt.workspaceRoot, f.commit, { compact: true });
+      const projected = compact(task, []).get('Submission.lean')!;
+      leanCheck(f, projected, 'Fixture.reusable');
+      expect(projected).not.toContain('theorem unrelated');
+    },
+  );
 
   it.skipIf(!newestLeanBinary()).each([
     ['function application', '(f i)', false],
@@ -326,7 +457,8 @@ describe('owned source projection through dot notation', () => {
       `def derived ${parameters}(f : Nat → Nat) (i : Nat) : Nat := ${receiver}.dependencyField.val`,
       `def downstream (f : Nat → Nat) (i : Nat) : Nat := derived ${shadowed ? '0 ' : ''}f i`,
       'theorem goal : True := by sorry',
-      'end Packet', '',
+      'end Packet',
+      '',
     ].join('\n');
     const solved = source.replace('goal : True := by sorry', 'goal : True := by trivial');
     const f = fixture(source, solved);
@@ -339,27 +471,32 @@ describe('owned source projection through dot notation', () => {
     leanCheck(f, projected, 'Packet.goal');
   });
 
-  it.skipIf(!newestLeanBinary())('finds the original input through a compound receiver field and keeps it only when retained', () => {
-    const source = [
-      'namespace Nat',
-      'theorem fieldInput (n : Nat) : n = n := by sorry',
-      'def dependencyField (n : Nat) : {m : Nat // m = n} := ⟨n, fieldInput n⟩',
-      'end Nat',
-      'namespace Packet',
-      'def derived (f : Nat → Nat) (i : Nat) : Nat := (f i).dependencyField.val',
-      'theorem goal (f : Nat → Nat) (i : Nat) : derived f i = f i := by sorry',
-      'end Packet', '',
-    ].join('\n');
-    const f = fixture(source, source.replaceAll('by sorry', 'by rfl')), task = f.task('Packet.goal');
-    expect(f.project.dependencyHints(task, []).map(hint => hint.path.map(item => item.name))).toEqual([
-      ['Packet.goal', 'Packet.derived', 'Nat.dependencyField', 'Nat.fieldInput'],
-    ]);
-    expect(f.project(task, []).get('Submission.lean')).not.toContain('def derived');
-    const retained = f.project(task, ['Nat.fieldInput']).get('Submission.lean')!;
-    expect(retained).toContain('theorem fieldInput');
-    expect(retained).toContain('def derived');
-    leanCheck(f, retained, 'Packet.goal');
-  });
+  it.skipIf(!newestLeanBinary())(
+    'finds the original input through a compound receiver field and keeps it only when retained',
+    () => {
+      const source = [
+        'namespace Nat',
+        'theorem fieldInput (n : Nat) : n = n := by sorry',
+        'def dependencyField (n : Nat) : {m : Nat // m = n} := ⟨n, fieldInput n⟩',
+        'end Nat',
+        'namespace Packet',
+        'def derived (f : Nat → Nat) (i : Nat) : Nat := (f i).dependencyField.val',
+        'theorem goal (f : Nat → Nat) (i : Nat) : derived f i = f i := by sorry',
+        'end Packet',
+        '',
+      ].join('\n');
+      const f = fixture(source, source.replaceAll('by sorry', 'by rfl')),
+        task = f.task('Packet.goal');
+      expect(f.project.dependencyHints(task, []).map(hint => hint.path.map(item => item.name))).toEqual([
+        ['Packet.goal', 'Packet.derived', 'Nat.dependencyField', 'Nat.fieldInput'],
+      ]);
+      expect(f.project(task, []).get('Submission.lean')).not.toContain('def derived');
+      const retained = f.project(task, ['Nat.fieldInput']).get('Submission.lean')!;
+      expect(retained).toContain('theorem fieldInput');
+      expect(retained).toContain('def derived');
+      leanCheck(f, retained, 'Packet.goal');
+    },
+  );
 
   const typedConsumerSource = [
     'namespace Fixture',
@@ -368,24 +505,32 @@ describe('owned source projection through dot notation', () => {
     'def channel (n : Nat) : {m : Nat // m = n} := ⟨n, mass n⟩',
     'def observationLaw (n : Nat) : Nat := (channel n).val',
     'theorem headline (n : Nat) : observationLaw n = n := by sorry',
-    'end Fixture', '',
+    'end Fixture',
+    '',
   ].join('\n');
 
   it.skipIf(!newestLeanBinary())('tracks global dependencies before a same-named parameter enters scope', () => {
     const source = [
-      'namespace Fixture', 'theorem input : True := by sorry',
+      'namespace Fixture',
+      'theorem input : True := by sorry',
       'def witness : Nat := by have := input; exact 0',
-      'theorem goal : True := by sorry', 'end Fixture', '',
+      'theorem goal : True := by sorry',
+      'end Fixture',
+      '',
     ].join('\n');
-    const solved = source.replaceAll('by sorry', 'by trivial').replace('theorem goal',
-      'theorem typed (witness : {n : Nat // n = witness}) : True := by trivial\n' +
-      'theorem grouped (witness companion : Fin (witness + 1)) : True := by trivial\n' +
-      'theorem nested (h : (witness : Nat) = 0) : True := by trivial\n' +
-      'theorem defaulted (n : Nat := witness) : True := by trivial\n' +
-      'theorem anonymous [Decidable (witness = 0)] : True := by trivial\n' +
-      'theorem cast : (witness : Nat) = 0 := by rfl\n' +
-      'theorem shadowed (witness : Nat) : witness = witness := by rfl\n' +
-      'theorem goal');
+    const solved = source
+      .replaceAll('by sorry', 'by trivial')
+      .replace(
+        'theorem goal',
+        'theorem typed (witness : {n : Nat // n = witness}) : True := by trivial\n' +
+          'theorem grouped (witness companion : Fin (witness + 1)) : True := by trivial\n' +
+          'theorem nested (h : (witness : Nat) = 0) : True := by trivial\n' +
+          'theorem defaulted (n : Nat := witness) : True := by trivial\n' +
+          'theorem anonymous [Decidable (witness = 0)] : True := by trivial\n' +
+          'theorem cast : (witness : Nat) = 0 := by rfl\n' +
+          'theorem shadowed (witness : Nat) : witness = witness := by rfl\n' +
+          'theorem goal',
+      );
     const f = fixture(source, solved);
     leanCheck(f, solved, 'Fixture.goal');
     const projected = f.project(f.task('Fixture.goal'), []).get('Submission.lean')!;
@@ -409,12 +554,16 @@ describe('owned source projection through dot notation', () => {
     ['instance', '[witness : Inhabited Nat]'],
   ])('keeps %s parameters that shadow an excluded global definition', (_kind, parameters) => {
     const source = [
-      'namespace Fixture', 'theorem input : True := by sorry',
+      'namespace Fixture',
+      'theorem input : True := by sorry',
       'def witness : Nat := by have := input; exact 0',
-      'theorem goal : True := by sorry', 'end Fixture', '',
+      'theorem goal : True := by sorry',
+      'end Fixture',
+      '',
     ].join('\n');
-    const solved = source.replaceAll('by sorry', 'by trivial').replace('theorem goal',
-      `theorem kept ${parameters} : True := by trivial\n` + 'theorem goal');
+    const solved = source
+      .replaceAll('by sorry', 'by trivial')
+      .replace('theorem goal', `theorem kept ${parameters} : True := by trivial\n` + 'theorem goal');
     const f = fixture(source, solved);
     leanCheck(f, solved, 'Fixture.kept');
     const projected = f.project(f.task('Fixture.goal'), []).get('Submission.lean')!;
@@ -425,25 +574,33 @@ describe('owned source projection through dot notation', () => {
 
   it.skipIf(!newestLeanBinary())('orders a goal after the original used by its same-named parameter type', () => {
     const source = [
-      'namespace Fixture', 'theorem input : True := by sorry',
+      'namespace Fixture',
+      'theorem input : True := by sorry',
       'def witness : Nat := by have := input; exact 0',
-      'theorem goal (witness : {n : Nat // n = witness}) : True := by sorry', 'end Fixture', '',
+      'theorem goal (witness : {n : Nat // n = witness}) : True := by sorry',
+      'end Fixture',
+      '',
     ].join('\n');
     const f = fixture(source, source.replaceAll('by sorry', 'by trivial'));
-    const task = f.task('Fixture.goal'), input = { task: f.task('Fixture.input'), status: 'pending' as const, attempts: 0 };
+    const task = f.task('Fixture.goal'),
+      input = { task: f.task('Fixture.input'), status: 'pending' as const, attempts: 0 };
     expect(projectedGoalInputs(f.project, task, [input])).toEqual([input]);
-    expect(f.project.dependencyHints(task, []).map(hint => hint.path.map(item => item.name)))
-      .toEqual([['Fixture.goal', 'Fixture.witness', 'Fixture.input']]);
+    expect(f.project.dependencyHints(task, []).map(hint => hint.path.map(item => item.name))).toEqual([
+      ['Fixture.goal', 'Fixture.witness', 'Fixture.input'],
+    ]);
     leanCheck(f, f.project(task, ['Fixture.input']).get('Submission.lean')!, 'Fixture.goal');
   });
 
   it.skipIf(!newestLeanBinary())('removes consumers whose types reference a removed frozen definition', () => {
-    const solved = typedConsumerSource.replace('by sorry', 'by exact Nat.zero_le n')
-      .replace('theorem headline',
+    const solved = typedConsumerSource
+      .replace('by sorry', 'by exact Nat.zero_le n')
+      .replace(
+        'theorem headline',
         'theorem observation_helper (n : Nat) : observationLaw n = n := by rfl\n' +
-        'theorem typed_binder (n : Nat) (h : channel n = channel n) : True := by trivial\n' +
-        'theorem shadowed (channel : Nat) : channel = channel := by rfl\n' +
-        'theorem headline');
+          'theorem typed_binder (n : Nat) (h : channel n = channel n) : True := by trivial\n' +
+          'theorem shadowed (channel : Nat) : channel = channel := by rfl\n' +
+          'theorem headline',
+      );
     const f = fixture(typedConsumerSource, solved);
     const projected = f.project(f.task('Fixture.nonneg'), []).get('Submission.lean')!;
     expect(projected).not.toContain('def channel');
@@ -456,85 +613,161 @@ describe('owned source projection through dot notation', () => {
 
   it.skipIf(!newestLeanBinary())('orders an original goal after the proved originals needed by its type', () => {
     const f = fixture(typedConsumerSource, typedConsumerSource.replaceAll('by sorry', 'by rfl'));
-    const target = f.task('Fixture.headline'), mass = f.task('Fixture.mass');
-    expect(projectedGoalInputs(f.project, target,
-      [{ task: mass, status: 'pending', attempts: 0 }, { task: target, status: 'pending', attempts: 0 }]))
-      .toEqual([{ task: mass, status: 'pending', attempts: 0 }]);
-    expect(f.project.dependencyHints(target, []).map(hint => hint.path.map(item => item.name)))
-      .toContainEqual(['Fixture.headline', 'Fixture.observationLaw', 'Fixture.channel', 'Fixture.mass']);
+    const target = f.task('Fixture.headline'),
+      mass = f.task('Fixture.mass');
+    expect(
+      projectedGoalInputs(f.project, target, [
+        { task: mass, status: 'pending', attempts: 0 },
+        { task: target, status: 'pending', attempts: 0 },
+      ]),
+    ).toEqual([{ task: mass, status: 'pending', attempts: 0 }]);
+    expect(f.project.dependencyHints(target, []).map(hint => hint.path.map(item => item.name))).toContainEqual([
+      'Fixture.headline',
+      'Fixture.observationLaw',
+      'Fixture.channel',
+      'Fixture.mass',
+    ]);
     const projected = f.project(target, ['Fixture.mass']).get('Submission.lean')!;
     expect(projected).toContain('def channel');
     expect(projected).toContain('def observationLaw');
     leanCheck(f, projected, 'Fixture.headline');
   });
 
-  it.skipIf(!newestLeanBinary())('finds original inputs transitively across other original goals and frozen definitions', () => {
-    const source = [
-      'namespace Fixture',
-      'theorem first (n : Nat) : n = n := by sorry',
-      'theorem second (n : Nat) : n = n := by sorry',
-      'def secondWitness (n : Nat) : {m : Nat // m = n} := ⟨n, second n⟩',
-      'theorem headline (n : Nat) : (secondWitness n).val = n := by sorry',
-      'end Fixture', '',
-    ].join('\n');
-    const solved = source.replace('second (n : Nat) : n = n := by sorry', 'second (n : Nat) : n = n := by exact first n')
-      .replaceAll('by sorry', 'by rfl');
-    const f = fixture(source, solved), task = f.task('Fixture.headline');
-    const inputs = ['Fixture.first', 'Fixture.second'].map(name => ({ task: f.task(name), status: 'pending' as const, attempts: 0 }));
-    const found = projectedGoalInputs(f.project, task, inputs);
-    expect(found.map(node => node.task.theoremName)).toEqual(['Fixture.second', 'Fixture.first']);
-    leanCheck(f, f.project(task, found.map(node => node.task.theoremName!)).get('Submission.lean')!, 'Fixture.headline');
-    expect(f.project(task, []).get('Submission.lean')).not.toContain('theorem first');
-  });
+  it.skipIf(!newestLeanBinary())(
+    'finds original inputs transitively across other original goals and frozen definitions',
+    () => {
+      const source = [
+        'namespace Fixture',
+        'theorem first (n : Nat) : n = n := by sorry',
+        'theorem second (n : Nat) : n = n := by sorry',
+        'def secondWitness (n : Nat) : {m : Nat // m = n} := ⟨n, second n⟩',
+        'theorem headline (n : Nat) : (secondWitness n).val = n := by sorry',
+        'end Fixture',
+        '',
+      ].join('\n');
+      const solved = source
+        .replace('second (n : Nat) : n = n := by sorry', 'second (n : Nat) : n = n := by exact first n')
+        .replaceAll('by sorry', 'by rfl');
+      const f = fixture(source, solved),
+        task = f.task('Fixture.headline');
+      const inputs = ['Fixture.first', 'Fixture.second'].map(name => ({
+        task: f.task(name),
+        status: 'pending' as const,
+        attempts: 0,
+      }));
+      const found = projectedGoalInputs(f.project, task, inputs);
+      expect(found.map(node => node.task.theoremName)).toEqual(['Fixture.second', 'Fixture.first']);
+      leanCheck(
+        f,
+        f
+          .project(
+            task,
+            found.map(node => node.task.theoremName!),
+          )
+          .get('Submission.lean')!,
+        'Fixture.headline',
+      );
+      expect(f.project(task, []).get('Submission.lean')).not.toContain('theorem first');
+    },
+  );
 
   it('bounds cyclic source discovery and never reports the consumer as its own input', () => {
-    const source = ['namespace Fixture',
-      'theorem first : True := by sorry', 'theorem second : True := by sorry',
-      'theorem headline : True := by sorry', 'end Fixture', '',
+    const source = [
+      'namespace Fixture',
+      'theorem first : True := by sorry',
+      'theorem second : True := by sorry',
+      'theorem headline : True := by sorry',
+      'end Fixture',
+      '',
     ].join('\n');
-    const solved = source.replace('first : True := by sorry', 'first : True := by exact headline')
+    const solved = source
+      .replace('first : True := by sorry', 'first : True := by exact headline')
       .replace('second : True := by sorry', 'second : True := by exact first')
       .replace('headline : True := by sorry', 'headline : True := by exact second');
-    const f = fixture(source, solved), task = f.task('Fixture.headline');
-    const inputs = ['Fixture.first', 'Fixture.second', 'Fixture.headline'].map(name => ({ task: f.task(name), status: 'pending' as const, attempts: 0 }));
-    expect(projectedGoalInputs(f.project, task, inputs).map(node => node.task.theoremName))
-      .toEqual(['Fixture.second', 'Fixture.first']);
+    const f = fixture(source, solved),
+      task = f.task('Fixture.headline');
+    const inputs = ['Fixture.first', 'Fixture.second', 'Fixture.headline'].map(name => ({
+      task: f.task(name),
+      status: 'pending' as const,
+      attempts: 0,
+    }));
+    expect(projectedGoalInputs(f.project, task, inputs).map(node => node.task.theoremName)).toEqual([
+      'Fixture.second',
+      'Fixture.first',
+    ]);
   });
 
   it.skipIf(!newestLeanBinary())('finds original context used only by an exact conditional input type', () => {
-    const source = ['namespace Fixture', 'theorem premise : True := by sorry',
+    const source = [
+      'namespace Fixture',
+      'theorem premise : True := by sorry',
       'def conditionType : Prop := by have _ : True := premise; exact True',
-      'theorem headline : True := by sorry', 'end Fixture', '',
+      'theorem headline : True := by sorry',
+      'end Fixture',
+      '',
     ].join('\n');
-    const solved = source.replace('premise : True := by sorry', 'premise : True := by trivial')
+    const solved = source
+      .replace('premise : True := by sorry', 'premise : True := by trivial')
       .replace('theorem headline', 'theorem bridge : True := by exact missing\ntheorem headline');
-    const f = fixture(source, solved), input = { task: f.task('Fixture.premise'), status: 'pending' as const, attempts: 0 };
-    const condition: CooperativeTask = { id: 'missing', kind: 'lemma', objective: 'Prove the condition.',
-      proofPath: 'Submission.lean', theoremName: 'Fixture.missing', type: 'Fixture.conditionType', dependsOn: [], revision: 0 };
-    const task: CooperativeTask = { id: 'bridge', kind: 'lemma', objective: 'Connect the condition.',
-      proofPath: 'Submission.lean', theoremName: 'Fixture.bridge', type: 'True', dependsOn: ['missing'], revision: 0 };
+    const f = fixture(source, solved),
+      input = { task: f.task('Fixture.premise'), status: 'pending' as const, attempts: 0 };
+    const condition: CooperativeTask = {
+      id: 'missing',
+      kind: 'lemma',
+      objective: 'Prove the condition.',
+      proofPath: 'Submission.lean',
+      theoremName: 'Fixture.missing',
+      type: 'Fixture.conditionType',
+      dependsOn: [],
+      revision: 0,
+    };
+    const task: CooperativeTask = {
+      id: 'bridge',
+      kind: 'lemma',
+      objective: 'Connect the condition.',
+      proofPath: 'Submission.lean',
+      theoremName: 'Fixture.bridge',
+      type: 'True',
+      dependsOn: ['missing'],
+      revision: 0,
+    };
     const inputs = projectedGoalInputs(f.project, task, [input], [condition]);
     expect(inputs).toEqual([input]);
-    const projected = f.project(task, inputs.map(node => node.task.theoremName!), [condition]).get('Submission.lean')!;
+    const projected = f
+      .project(
+        task,
+        inputs.map(node => node.task.theoremName!),
+        [condition],
+      )
+      .get('Submission.lean')!;
     expect(projected).toContain('theorem bridge : theorem_os_conditional_type%');
     expect(projected).toContain('Fixture.conditionType');
     expect(projected).toContain('def conditionType');
     leanCheck(f, projected, 'Fixture.bridge');
   });
 
-  it.skipIf(!newestLeanBinary())('removes unrelated frozen definitions and chained consumers of excluded original fields', () => {
-    const f = fixture(fieldSource, fieldSource.replace('fixture_field_star (n : Nat) : n = n := by sorry',
-      'fixture_field_star (n : Nat) : n = n := by rfl'));
-    const source = f.project(f.task('Nat.fixture_field_star'), []).get('Submission.lean')!;
-    expect(source).toContain('theorem fixture_field_star');
-    expect(source).not.toContain('theorem fixture_field_zero');
-    expect(source).not.toContain('def fixtureFrozen');
-    expect(source).not.toContain('def fixtureFieldConsumer');
-    leanCheck(f, source, 'Nat.fixture_field_star');
-    expect(fs.readFileSync(f.file, 'utf8')).toContain('def fixtureFrozenChain');
-    expect(committedSource(f.receipt.workspaceRoot, f.commit, 'generated/problem/Submission.lean'))
-      .toBe(fs.readFileSync(f.file, 'utf8'));
-  });
+  it.skipIf(!newestLeanBinary())(
+    'removes unrelated frozen definitions and chained consumers of excluded original fields',
+    () => {
+      const f = fixture(
+        fieldSource,
+        fieldSource.replace(
+          'fixture_field_star (n : Nat) : n = n := by sorry',
+          'fixture_field_star (n : Nat) : n = n := by rfl',
+        ),
+      );
+      const source = f.project(f.task('Nat.fixture_field_star'), []).get('Submission.lean')!;
+      expect(source).toContain('theorem fixture_field_star');
+      expect(source).not.toContain('theorem fixture_field_zero');
+      expect(source).not.toContain('def fixtureFrozen');
+      expect(source).not.toContain('def fixtureFieldConsumer');
+      leanCheck(f, source, 'Nat.fixture_field_star');
+      expect(fs.readFileSync(f.file, 'utf8')).toContain('def fixtureFrozenChain');
+      expect(committedSource(f.receipt.workspaceRoot, f.commit, 'generated/problem/Submission.lean')).toBe(
+        fs.readFileSync(f.file, 'utf8'),
+      );
+    },
+  );
 
   it.skipIf(!newestLeanBinary())('removes old frozen callers when a target gets conditional binders', () => {
     const source = [
@@ -542,13 +775,24 @@ describe('owned source projection through dot notation', () => {
       'theorem fixture_field_star (n : Nat) : n = n := by sorry',
       'def fixtureFrozen (n : Nat) : {m : Nat // m = n} := ⟨n, n.fixture_field_star⟩',
       'def fixtureFrozenChain (n : Nat) : Nat := n.fixtureFrozen.val',
-      'end Nat', '',
+      'end Nat',
+      '',
     ].join('\n');
-    const solved = source.replace('by sorry', 'by exact fixture_premise n').replace('namespace Nat\n',
-      'namespace Nat\nlemma fixture_premise (n : Nat) : n = n := by sorry\n');
-    const f = fixture(source, solved), task = f.task('Nat.fixture_field_star');
-    const premise: CooperativeTask = { id: 'premise', kind: 'lemma', objective: 'Prove reflexivity.',
-      proofPath: 'Submission.lean', theoremName: 'Nat.fixture_premise', type: '∀ n : Nat, n = n', dependsOn: [], revision: 0 };
+    const solved = source
+      .replace('by sorry', 'by exact fixture_premise n')
+      .replace('namespace Nat\n', 'namespace Nat\nlemma fixture_premise (n : Nat) : n = n := by sorry\n');
+    const f = fixture(source, solved),
+      task = f.task('Nat.fixture_field_star');
+    const premise: CooperativeTask = {
+      id: 'premise',
+      kind: 'lemma',
+      objective: 'Prove reflexivity.',
+      proofPath: 'Submission.lean',
+      theoremName: 'Nat.fixture_premise',
+      type: '∀ n : Nat, n = n',
+      dependsOn: [],
+      revision: 0,
+    };
     const projected = f.project(task, [], [premise]).get('Submission.lean')!;
     expect(projected).toContain('theorem fixture_field_star : theorem_os_conditional_type%');
     expect(projected).toContain('∀ n : Nat, n = n');
@@ -565,7 +809,8 @@ describe('owned source projection through dot notation', () => {
       'noncomputable def frozen : Nat := witness.choose',
       'def frozenConsumer : Nat := frozen',
       'theorem goal : True := by sorry',
-      'end Fixture', '',
+      'end Fixture',
+      '',
     ].join('\n');
     const f = fixture(source, source.replace('goal : True := by sorry', 'goal : True := by trivial'));
     const projected = f.project(f.task('Fixture.goal'), []).get('Submission.lean')!;
@@ -575,20 +820,30 @@ describe('owned source projection through dot notation', () => {
   });
 
   it('emits the original-goal path through frozen definitions without retaining an unproved field', () => {
-    const source = fieldSource.replace('end Nat',
-      'theorem fixture_goal (n : Nat) : n.fixtureFrozenChain = n := by sorry\nend Nat');
-    const f = fixture(source), task = f.task('Nat.fixture_goal');
+    const source = fieldSource.replace(
+      'end Nat',
+      'theorem fixture_goal (n : Nat) : n.fixtureFrozenChain = n := by sorry\nend Nat',
+    );
+    const f = fixture(source),
+      task = f.task('Nat.fixture_goal');
     const hints = f.project.dependencyHints(task, []);
     expect(hints.map(hint => hint.path.map(item => item.name))).toContainEqual([
-      'Nat.fixture_goal', 'Nat.fixtureFrozenChain', 'Nat.fixtureFrozen', 'Nat.fixture_field_zero',
+      'Nat.fixture_goal',
+      'Nat.fixtureFrozenChain',
+      'Nat.fixtureFrozen',
+      'Nat.fixture_field_zero',
     ]);
-    expect(hints.every(hint => hint.proofAcceptance === 'not-assessed' && hint.authority === 'unambiguous-source-reference')).toBe(true);
+    expect(
+      hints.every(hint => hint.proofAcceptance === 'not-assessed' && hint.authority === 'unambiguous-source-reference'),
+    ).toBe(true);
     expect(f.project(task, []).get('Submission.lean')).not.toContain('theorem fixture_field_zero');
   });
 
   it.skipIf(!newestLeanBinary())('keeps an explicitly retained proved original and its frozen consumers', () => {
-    const source = fieldSource.replace('fixtureFieldConsumer (n : Nat) : {m : Nat // m = n} := ⟨n.fixtureFrozenChain, n.fixture_field_star⟩',
-      'fixtureFieldConsumer (n : Nat) : {m : Nat // m = n} := ⟨n.fixtureFrozenChain, n.fixture_field_zero⟩');
+    const source = fieldSource.replace(
+      'fixtureFieldConsumer (n : Nat) : {m : Nat // m = n} := ⟨n.fixtureFrozenChain, n.fixture_field_star⟩',
+      'fixtureFieldConsumer (n : Nat) : {m : Nat // m = n} := ⟨n.fixtureFrozenChain, n.fixture_field_zero⟩',
+    );
     const f = fixture(source, source.replaceAll('by sorry', 'by rfl'));
     const projected = f.project(f.task('Nat.fixture_field_star'), ['Nat.fixture_field_zero']).get('Submission.lean')!;
     expect(projected).toContain('theorem fixture_field_zero');
@@ -598,82 +853,124 @@ describe('owned source projection through dot notation', () => {
 
   it.each(['x', '(id x)'])('does not turn ambiguous receiver fields on %s into a unique dependency hint', receiver => {
     const source = [
-      'structure Left where', '  value : Nat',
-      'structure Right where', '  value : Nat',
-      'namespace Left', 'theorem left_input (x : Left) : x = x := by sorry',
-      'def field (x : Left) : x = x := left_input x', 'end Left',
-      'namespace Right', 'theorem right_input (x : Right) : x = x := by sorry',
-      'def field (x : Right) : x = x := right_input x', 'end Right',
+      'structure Left where',
+      '  value : Nat',
+      'structure Right where',
+      '  value : Nat',
+      'namespace Left',
+      'theorem left_input (x : Left) : x = x := by sorry',
+      'def field (x : Left) : x = x := left_input x',
+      'end Left',
+      'namespace Right',
+      'theorem right_input (x : Right) : x = x := by sorry',
+      'def field (x : Right) : x = x := right_input x',
+      'end Right',
       `def frozen (x : Right) : x = x := ${receiver}.field`,
-      'theorem goal (x : Right) : x = x := by sorry', '',
+      'theorem goal (x : Right) : x = x := by sorry',
+      '',
     ].join('\n');
-    const f = fixture(source, source.replace('goal (x : Right) : x = x := by sorry',
-      `goal (x : Right) : x = x := by exact ${receiver}.field`));
+    const f = fixture(
+      source,
+      source.replace('goal (x : Right) : x = x := by sorry', `goal (x : Right) : x = x := by exact ${receiver}.field`),
+    );
     expect(f.project(f.task('goal'), []).get('Submission.lean')).not.toContain('def frozen');
     expect(f.project.dependencyHints(f.task('goal'), [])).toEqual([]);
   });
 
-  it.skipIf(!newestLeanBinary()).each(['x', '(id x)'].flatMap(receiver => [false, true]
-    .map(helper => ({ receiver, helper }))))
-  ('discovers source context through ambiguous $receiver fields (helper: $helper)', ({ receiver, helper }) => {
-    const source = [
-      'structure Left where', '  value : Nat',
-      'structure Right where', '  value : Nat',
-      'namespace Left', 'theorem left_input (x : Left) : x = x := by sorry',
-      'def field (x : Left) : x = x := left_input x', 'end Left',
-      'namespace Right', 'theorem right_input (x : Right) : x = x := by sorry',
-      'def field (x : Right) : x = x := right_input x', 'end Right',
-      `def frozen (x : Right) : x = x := ${receiver}.field`,
-      'theorem goal (x : Right) : x = x := by sorry', '',
-    ].join('\n');
-    const solved = source.replace('goal (x : Right) : x = x := by sorry',
-      `goal (x : Right) : x = x := by exact ${helper ? 'frozen x' : `${receiver}.field`}`)
-      .replaceAll('by sorry', 'by rfl');
-    const f = fixture(source, solved), task = f.task('goal');
-    const records: TaskRecord[] = f.problem.targets.map(target => ({ task: f.task(target.theoremName),
-      status: 'pending', attempts: 0 }));
-    const expected = ['Left.left_input', 'Right.right_input'];
-    expect(f.project.dependencyHints(task, [])).toEqual([]);
-    expect(f.project.possibleContextGoals(task, []).map(root => root.name).sort()).toEqual(expected);
-    expect(projectedGoalInputs(f.project, task, records).map(record => record.task.theoremName).sort()).toEqual(expected);
-    // Discovery is advisory even though these particular candidate bodies are solved.
-    const missing = f.project(task, []).get('Submission.lean')!;
-    expect(missing).not.toContain('theorem left_input');
-    expect(missing).not.toContain('theorem right_input');
-    expect(missing).not.toContain('def frozen');
-    const partial = f.project(task, ['Right.right_input']).get('Submission.lean')!;
-    expect(partial).not.toContain('def frozen');
-    const retained = f.project(task, expected).get('Submission.lean')!;
-    expect(retained).toContain('def frozen');
-    expect(f.project.possibleContextGoals(task, expected)).toEqual([]);
-    leanCheck(f, retained, 'goal');
-    expect(fs.readFileSync(f.file, 'utf8')).toBe(solved);
-  });
+  it
+    .skipIf(!newestLeanBinary())
+    .each(['x', '(id x)'].flatMap(receiver => [false, true].map(helper => ({ receiver, helper }))))(
+    'discovers source context through ambiguous $receiver fields (helper: $helper)',
+    ({ receiver, helper }) => {
+      const source = [
+        'structure Left where',
+        '  value : Nat',
+        'structure Right where',
+        '  value : Nat',
+        'namespace Left',
+        'theorem left_input (x : Left) : x = x := by sorry',
+        'def field (x : Left) : x = x := left_input x',
+        'end Left',
+        'namespace Right',
+        'theorem right_input (x : Right) : x = x := by sorry',
+        'def field (x : Right) : x = x := right_input x',
+        'end Right',
+        `def frozen (x : Right) : x = x := ${receiver}.field`,
+        'theorem goal (x : Right) : x = x := by sorry',
+        '',
+      ].join('\n');
+      const solved = source
+        .replace(
+          'goal (x : Right) : x = x := by sorry',
+          `goal (x : Right) : x = x := by exact ${helper ? 'frozen x' : `${receiver}.field`}`,
+        )
+        .replaceAll('by sorry', 'by rfl');
+      const f = fixture(source, solved),
+        task = f.task('goal');
+      const records: TaskRecord[] = f.problem.targets.map(target => ({
+        task: f.task(target.theoremName),
+        status: 'pending',
+        attempts: 0,
+      }));
+      const expected = ['Left.left_input', 'Right.right_input'];
+      expect(f.project.dependencyHints(task, [])).toEqual([]);
+      expect(
+        f.project
+          .possibleContextGoals(task, [])
+          .map(root => root.name)
+          .sort(),
+      ).toEqual(expected);
+      expect(
+        projectedGoalInputs(f.project, task, records)
+          .map(record => record.task.theoremName)
+          .sort(),
+      ).toEqual(expected);
+      // Discovery is advisory even though these particular candidate bodies are solved.
+      const missing = f.project(task, []).get('Submission.lean')!;
+      expect(missing).not.toContain('theorem left_input');
+      expect(missing).not.toContain('theorem right_input');
+      expect(missing).not.toContain('def frozen');
+      const partial = f.project(task, ['Right.right_input']).get('Submission.lean')!;
+      expect(partial).not.toContain('def frozen');
+      const retained = f.project(task, expected).get('Submission.lean')!;
+      expect(retained).toContain('def frozen');
+      expect(f.project.possibleContextGoals(task, expected)).toEqual([]);
+      leanCheck(f, retained, 'goal');
+      expect(fs.readFileSync(f.file, 'utf8')).toBe(solved);
+    },
+  );
 
   it('keeps explicit namespace references distinct from unrelated declarations sharing their leaf', () => {
     const source = [
-      'namespace Other', 'theorem other_input (n : Nat) : n = n := by sorry',
-      'def same (n : Nat) : n = n := other_input n', 'end Other',
-      'namespace Nat', 'theorem nat_input (n : Nat) : n = n := by sorry',
+      'namespace Other',
+      'theorem other_input (n : Nat) : n = n := by sorry',
+      'def same (n : Nat) : n = n := other_input n',
+      'end Other',
+      'namespace Nat',
+      'theorem nat_input (n : Nat) : n = n := by sorry',
       'def same (n : Nat) : n = n := nat_input n',
       'def frozen (n : Nat) : n = n := Nat.same n',
-      'theorem goal (n : Nat) : n = n := by sorry', 'end Nat', '',
+      'theorem goal (n : Nat) : n = n := by sorry',
+      'end Nat',
+      '',
     ].join('\n');
-    const f = fixture(source, source.replace('goal (n : Nat) : n = n := by sorry',
-      'goal (n : Nat) : n = n := by exact frozen n'));
+    const f = fixture(
+      source,
+      source.replace('goal (n : Nat) : n = n := by sorry', 'goal (n : Nat) : n = n := by exact frozen n'),
+    );
     const hints = f.project.dependencyHints(f.task('Nat.goal'), []);
     expect(hints.map(hint => hint.root.name)).toEqual(['Nat.nat_input']);
     expect(hints[0]!.path.map(item => item.name)).toEqual(['Nat.goal', 'Nat.frozen', 'Nat.same', 'Nat.nat_input']);
   });
 
   it('propagates removal from a draft helper through an otherwise frozen definition', () => {
-    const source = [
-      'namespace Nat', 'theorem goal : True := by sorry', 'end Nat', '',
-    ].join('\n');
-    const solved = source.replace('theorem goal',
+    const source = ['namespace Nat', 'theorem goal : True := by sorry', 'end Nat', ''].join('\n');
+    const solved = source.replace(
+      'theorem goal',
       'lemma fixture_draft (n : Nat) : n = n := by sorry\n' +
-      'def fixtureFrozen (n : Nat) : n = n := n.fixture_draft\n' +
-      'theorem goal');
+        'def fixtureFrozen (n : Nat) : n = n := n.fixture_draft\n' +
+        'theorem goal',
+    );
     const f = fixture(source, solved);
     expect(f.project(f.task('Nat.goal'), []).get('Submission.lean')).not.toContain('def fixtureFrozen');
   });
@@ -682,13 +979,24 @@ describe('owned source projection through dot notation', () => {
 describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', () => {
   it.each(['Module.rep', 'A.Module.rep'])('preserves the independent dependency written as %s', reference => {
     const source = [
-      'namespace A', 'namespace Module', 'def rep : Nat := 0', 'end Module', 'end A',
-      'namespace B', 'theorem unrelated : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := unrelated; exact 0', 'end B',
-      'namespace C', 'open A', `def frozen : Nat := ${reference}`,
-      'theorem goal : frozen = 0 := by rfl', 'end C', '',
+      'namespace A',
+      'namespace Module',
+      'def rep : Nat := 0',
+      'end Module',
+      'end A',
+      'namespace B',
+      'theorem unrelated : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := unrelated; exact 0',
+      'end B',
+      'namespace C',
+      'open A',
+      `def frozen : Nat := ${reference}`,
+      'theorem goal : frozen = 0 := by rfl',
+      'end C',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('C.goal');
+    const f = fixture(source),
+      task = f.task('C.goal');
     leanCheck(f, source, 'C.goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).toContain(`def frozen : Nat := ${reference}`);
@@ -701,15 +1009,26 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
   it('recovers the unique original dependency through a relatively opened namespace', () => {
     const source = [
       'namespace Outer',
-      'namespace A', 'namespace Module',
+      'namespace A',
+      'namespace Module',
       'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end Module', 'end A',
-      'namespace B', 'theorem unrelated : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := unrelated; exact 0', 'end B',
-      'namespace C', 'open A', 'def frozen : Nat := Module.rep',
-      'theorem goal : frozen = 0 := by rfl', 'end C', 'end Outer', '',
+      'def rep : Nat := by have h := input; exact 0',
+      'end Module',
+      'end A',
+      'namespace B',
+      'theorem unrelated : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := unrelated; exact 0',
+      'end B',
+      'namespace C',
+      'open A',
+      'def frozen : Nat := Module.rep',
+      'theorem goal : frozen = 0 := by rfl',
+      'end C',
+      'end Outer',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('Outer.C.goal');
+    const f = fixture(source),
+      task = f.task('Outer.C.goal');
     leanCheck(f, source, 'Outer.C.goal');
     const excluded = f.project(task, []).get('Submission.lean')!;
     expect(excluded).not.toContain('theorem input');
@@ -717,7 +1036,10 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
     const hints = f.project.dependencyHints(task, []);
     expect(hints.map(hint => hint.root.name)).toEqual(['Outer.A.Module.input']);
     expect(hints[0]!.path.map(item => item.name)).toEqual([
-      'Outer.C.goal', 'Outer.C.frozen', 'Outer.A.Module.rep', 'Outer.A.Module.input',
+      'Outer.C.goal',
+      'Outer.C.frozen',
+      'Outer.A.Module.rep',
+      'Outer.A.Module.input',
     ]);
     const retained = f.project(task, ['Outer.A.Module.input']).get('Submission.lean')!;
     expect(retained).toContain('theorem input');
@@ -729,13 +1051,21 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
 
   it.each(['namespace', 'section'])('does not leak an open after its %s ends', kind => {
     const source = [
-      'namespace A', 'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end A',
-      'def rep : Nat := 0', `${kind} Scoped`, 'open A',
-      'def inside : Nat := A.rep', 'end Scoped',
-      'def frozen : Nat := rep', 'theorem goal : frozen = 0 := by rfl', '',
+      'namespace A',
+      'theorem input : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := input; exact 0',
+      'end A',
+      'def rep : Nat := 0',
+      `${kind} Scoped`,
+      'open A',
+      'def inside : Nat := A.rep',
+      'end Scoped',
+      'def frozen : Nat := rep',
+      'theorem goal : frozen = 0 := by rfl',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('goal');
+    const f = fixture(source),
+      task = f.task('goal');
     leanCheck(f, source, 'goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).not.toContain('theorem input');
@@ -747,14 +1077,24 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
 
   it('prefers the enclosing namespace over a same-named opened dependency', () => {
     const source = [
-      'namespace A', 'namespace Module',
+      'namespace A',
+      'namespace Module',
       'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end Module', 'end A',
-      'namespace C', 'namespace Module', 'def rep : Nat := 0', 'end Module',
-      'open A', 'def frozen : Nat := Module.rep',
-      'theorem goal : frozen = 0 := by rfl', 'end C', '',
+      'def rep : Nat := by have h := input; exact 0',
+      'end Module',
+      'end A',
+      'namespace C',
+      'namespace Module',
+      'def rep : Nat := 0',
+      'end Module',
+      'open A',
+      'def frozen : Nat := Module.rep',
+      'theorem goal : frozen = 0 := by rfl',
+      'end C',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('C.goal');
+    const f = fixture(source),
+      task = f.task('C.goal');
     leanCheck(f, source, 'C.goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).not.toContain('theorem input');
@@ -769,14 +1109,23 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
     ['renamed', 'open A renaming rep → chosen', 'chosen'],
   ])('recovers and rechecks a %s opened dependency', (_kind, command, reference) => {
     const source = [
-      'namespace A', 'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end A',
-      'namespace B', 'theorem unrelated : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := unrelated; exact 0', 'end B',
-      'namespace C', command, `def frozen : Nat := ${reference}`,
-      'theorem goal : frozen = 0 := by rfl', 'end C', '',
+      'namespace A',
+      'theorem input : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := input; exact 0',
+      'end A',
+      'namespace B',
+      'theorem unrelated : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := unrelated; exact 0',
+      'end B',
+      'namespace C',
+      command,
+      `def frozen : Nat := ${reference}`,
+      'theorem goal : frozen = 0 := by rfl',
+      'end C',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('C.goal');
+    const f = fixture(source),
+      task = f.task('C.goal');
     leanCheck(f, source, 'C.goal');
     expect(f.project(task, []).get('Submission.lean')).not.toContain('def frozen');
     const hints = f.project.dependencyHints(task, []);
@@ -791,12 +1140,18 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
 
   it('keeps a root dependency independent of a hidden excluded declaration', () => {
     const source = [
-      'namespace A', 'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end A',
-      'def rep : Nat := 0', 'open A hiding rep',
-      'def frozen : Nat := rep', 'theorem goal : frozen = 0 := by rfl', '',
+      'namespace A',
+      'theorem input : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := input; exact 0',
+      'end A',
+      'def rep : Nat := 0',
+      'open A hiding rep',
+      'def frozen : Nat := rep',
+      'theorem goal : frozen = 0 := by rfl',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('goal');
+    const f = fixture(source),
+      task = f.task('goal');
     leanCheck(f, source, 'goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).not.toContain('theorem input');
@@ -808,13 +1163,22 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
 
   it('does not transfer a command-local open when its declaration is removed', () => {
     const source = [
-      'namespace A', 'theorem input : (0 : Nat) = 0 := by rfl',
-      'namespace Module', 'def rep : Nat := by have h := input; exact 0', 'end Module',
-      'def rep : Nat := 1', 'end A',
-      'def rep : Nat := 0', 'open A in', 'def localFrozen : Nat := Module.rep',
-      'def frozen : Nat := rep', 'theorem goal : frozen = 0 := by rfl', '',
+      'namespace A',
+      'theorem input : (0 : Nat) = 0 := by rfl',
+      'namespace Module',
+      'def rep : Nat := by have h := input; exact 0',
+      'end Module',
+      'def rep : Nat := 1',
+      'end A',
+      'def rep : Nat := 0',
+      'open A in',
+      'def localFrozen : Nat := Module.rep',
+      'def frozen : Nat := rep',
+      'theorem goal : frozen = 0 := by rfl',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('goal');
+    const f = fixture(source),
+      task = f.task('goal');
     leanCheck(f, source, 'goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).not.toContain('theorem input');
@@ -826,13 +1190,21 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
 
   it('does not carry a proof-local open into later declarations', () => {
     const source = [
-      'namespace A', 'theorem input : (0 : Nat) = 0 := by rfl',
-      'def rep : Nat := by have h := input; exact 0', 'end A',
-      'def rep : Nat := 0', 'def localProof : True := by', '  exact',
-      '    open A in', '      True.intro',
-      'def frozen : Nat := rep', 'theorem goal : frozen = 0 := by rfl', '',
+      'namespace A',
+      'theorem input : (0 : Nat) = 0 := by rfl',
+      'def rep : Nat := by have h := input; exact 0',
+      'end A',
+      'def rep : Nat := 0',
+      'def localProof : True := by',
+      '  exact',
+      '    open A in',
+      '      True.intro',
+      'def frozen : Nat := rep',
+      'theorem goal : frozen = 0 := by rfl',
+      '',
     ].join('\n');
-    const f = fixture(source), task = f.task('goal');
+    const f = fixture(source),
+      task = f.task('goal');
     leanCheck(f, source, 'goal');
     const projected = f.project(task, []).get('Submission.lean')!;
     expect(projected).not.toContain('theorem input');

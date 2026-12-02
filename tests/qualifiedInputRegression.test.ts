@@ -8,14 +8,22 @@ import { temporaryDirectory } from './helpers/files';
 const roots: string[] = [];
 const workspace = () => {
   const root = temporaryDirectory('qualified-input-regression-');
-  roots.push(root); return path.join(root, 'workspace');
+  roots.push(root);
+  return path.join(root, 'workspace');
 };
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 
 const source = [
-  'namespace A', 'def value : Nat := 1', 'end A',
-  'namespace B', 'def value : Nat := 2', 'end B',
-  'theorem goal : A.value + B.value = 3 := by sorry', '',
+  'namespace A',
+  'def value : Nat := 1',
+  'end A',
+  'namespace B',
+  'def value : Nat := 2',
+  'end B',
+  'theorem goal : A.value + B.value = 3 := by sorry',
+  '',
 ].join('\n');
 
 describe('qualified Lean input names', () => {
@@ -36,10 +44,12 @@ describe('qualified Lean input names', () => {
 
   it('still rejects duplicate qualified declarations before creating a workspace', () => {
     const destination = workspace();
-    expect(() => bootstrapLeanTask(destination, {
-      source: source.replace('namespace B', 'namespace A').replace('end B', 'end A'),
-      task: 'Prove the original goal.',
-    })).toThrow('lean_task_declaration_names_ambiguous');
+    expect(() =>
+      bootstrapLeanTask(destination, {
+        source: source.replace('namespace B', 'namespace A').replace('end B', 'end A'),
+        task: 'Prove the original goal.',
+      }),
+    ).toThrow('lean_task_declaration_names_ambiguous');
     expect(fs.existsSync(destination)).toBe(false);
   });
 });

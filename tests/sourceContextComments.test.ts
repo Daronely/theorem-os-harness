@@ -7,16 +7,20 @@ import { assertSolverProjectSources, readSolverProblem, solverSourceConstraints 
 import { temporaryDirectory } from './helpers/files';
 
 const roots: string[] = [];
-const source = '/-! Original module notes. -/\nnamespace Safe\nsection Original\n' +
+const source =
+  '/-! Original module notes. -/\nnamespace Safe\nsection Original\n' +
   'set_option autoImplicit false\n#eval IO.println "literal -- /- data -/"\n' +
   'theorem target : True := by sorry\nend Original\nend Safe\n';
 function fixture() {
-  const directory = temporaryDirectory('source-comment-guard-'); roots.push(directory);
+  const directory = temporaryDirectory('source-comment-guard-');
+  roots.push(directory);
   const receipt = bootstrapLeanTask(path.join(directory, 'workspace'), { source, task: 'Prove True.' });
   const problem = readSolverProblem(receipt.workspaceRoot, receipt.activeProblemPath);
   return { receipt, problem, file: path.join(receipt.projectRoot, 'Submission.lean') };
 }
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 
 describe('comment-compatible frozen source context', () => {
   it.each([
@@ -25,7 +29,13 @@ describe('comment-compatible frozen source context', () => {
     ['line comment', source.replace('end Original', '-- namespace Bad; set_option autoImplicit true\nend Original')],
     ['inline block', source.replace('namespace Safe', 'namespace /- heading -/ Safe')],
     ['changed existing note', source.replace('Original module notes.', 'Updated explanatory note.')],
-    ['doc on helper', source.replace('theorem target', '/-- Explains a helper; not an attribute. -/\nlemma helper : True := by trivial\n\ntheorem target')],
+    [
+      'doc on helper',
+      source.replace(
+        'theorem target',
+        '/-- Explains a helper; not an attribute. -/\nlemma helper : True := by trivial\n\ntheorem target',
+      ),
+    ],
   ])('accepts inert %s while preserving the frozen legacy digest', (_label, candidate) => {
     const { receipt, problem, file } = fixture();
     const hashes = { ...problem.sourceStructure };
@@ -53,8 +63,15 @@ describe('comment-compatible frozen source context', () => {
   it('rejects a forged context preimage instead of trusting a replacement normalized context', () => {
     const { receipt, problem, file } = fixture();
     fs.writeFileSync(file, source.replace('autoImplicit false', 'autoImplicit true'));
-    const forged = { ...problem, sourceContexts: { 'Submission.lean': problem.sourceContexts!['Submission.lean']!
-      .replace('autoImplicit false', 'autoImplicit true') } };
+    const forged = {
+      ...problem,
+      sourceContexts: {
+        'Submission.lean': problem.sourceContexts!['Submission.lean']!.replace(
+          'autoImplicit false',
+          'autoImplicit true',
+        ),
+      },
+    };
     expect(() => assertSolverProjectSources(forged, receipt.projectRoot)).toThrow('math_original_context_changed');
   });
 

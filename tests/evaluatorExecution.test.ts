@@ -7,34 +7,61 @@ import type { SolverProblem } from '../src/solver/problem';
 const host = vi.hoisted(() => ({ run: vi.fn(), check: vi.fn(), git: vi.fn(), official: vi.fn() }));
 vi.mock('../src/math/verifier', () => ({ runMathematicsSandboxedCommand: host.run }));
 vi.mock('../src/solver/modules/evidence', () => ({ checkSolverProof: host.check }));
-vi.mock('../src/solver/problem', () => ({ git: host.git,
-  withSolverWorktree: (_workspace: string, _commit: string, run: (checkout: string) => Promise<unknown>) => run('/fixture/snapshot') }));
+vi.mock('../src/solver/problem', () => ({
+  git: host.git,
+  withSolverWorktree: (_workspace: string, _commit: string, run: (checkout: string) => Promise<unknown>) =>
+    run('/fixture/snapshot'),
+}));
 vi.mock('../src/math/leanEvalBootstrap', () => ({ runPersistedLeanEvalOfficialGate: host.official }));
 
 const commandResult = (changes: Partial<MathematicsSandboxCommandResult> = {}): MathematicsSandboxCommandResult => ({
-  started: true, exitCode: 1, signal: null, stdout: '', stderr: '', timedOut: false, aborted: false, durationMs: 1,
+  started: true,
+  exitCode: 1,
+  signal: null,
+  stdout: '',
+  stderr: '',
+  timedOut: false,
+  aborted: false,
+  durationMs: 1,
   ...changes,
 });
 const receipt = { passed: true, commit: 'candidate', sourceDigest: 'source', verification: {} } as ProofCheck;
-const problem = { kind: 'lean-task', workspace: '/fixture/main', projectRelative: 'generated/problem', baseCommit: 'base' } as SolverProblem;
-const evaluate = (input = problem) => evaluateSolverProof(input, receipt, {},
-  new AbortController().signal, { command: 'original-comparator comparator.json', timeoutMs: Infinity });
+const problem = {
+  kind: 'lean-task',
+  workspace: '/fixture/main',
+  projectRelative: 'generated/problem',
+  baseCommit: 'base',
+} as SolverProblem;
+const evaluate = (input = problem) =>
+  evaluateSolverProof(input, receipt, {}, new AbortController().signal, {
+    command: 'original-comparator comparator.json',
+    timeoutMs: Infinity,
+  });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  host.git.mockImplementation((_workspace, args) => args[0] === 'rev-parse' ? 'base' : '');
+  host.git.mockImplementation((_workspace, args) => (args[0] === 'rev-parse' ? 'base' : ''));
   host.check.mockResolvedValue(receipt);
 });
 
 describe('external evaluator execution failures', () => {
   it.each([
-    { started: false }, { exitCode: null }, { signal: 'SIGABRT' as const },
-    { exitCode: 126 }, { exitCode: 127 }, { aborted: true },
+    { started: false },
+    { exitCode: null },
+    { signal: 'SIGABRT' as const },
+    { exitCode: 126 },
+    { exitCode: 127 },
+    { aborted: true },
   ])('keeps execution failure %j separate from mathematical rejection', async changes => {
     const result = commandResult(changes);
     host.run.mockResolvedValue(result);
-    expect(await evaluate()).toEqual({ status: 'error', reason: 'math_evaluator_environment_unavailable',
-      method: 'external-command', official: false, result });
+    expect(await evaluate()).toEqual({
+      status: 'error',
+      reason: 'math_evaluator_environment_unavailable',
+      method: 'external-command',
+      official: false,
+      result,
+    });
     expect(host.check).toHaveBeenCalledOnce();
   });
 
@@ -44,8 +71,13 @@ describe('external evaluator execution failures', () => {
     "fatal: unable to access 'https://github.com/leanprover-community/mathlib4.git/': Could not resolve host: github.com\n",
     "cp: cannot create regular file '.lake/build/fixture': Read-only file system\n",
   ])('recognizes a fixed infrastructure diagnostic without accepting the submission', async stderr => {
-    const result = commandResult({ stderr }); host.run.mockResolvedValue(result);
-    expect(await evaluate()).toMatchObject({ status: 'error', reason: 'math_evaluator_environment_unavailable', result });
+    const result = commandResult({ stderr });
+    host.run.mockResolvedValue(result);
+    expect(await evaluate()).toMatchObject({
+      status: 'error',
+      reason: 'math_evaluator_environment_unavailable',
+      result,
+    });
   });
 
   it.each([
@@ -56,7 +88,8 @@ describe('external evaluator execution failures', () => {
     'arbitrary failure mentioning Read-only file system\n',
     'an unknown comparator rejection\n',
   ])('preserves a mathematical or unknown comparator exit as failed', async stderr => {
-    const result = commandResult({ stderr }); host.run.mockResolvedValue(result);
+    const result = commandResult({ stderr });
+    host.run.mockResolvedValue(result);
     expect(await evaluate()).toEqual({ status: 'failed', method: 'external-command', official: false, result });
   });
 
@@ -67,9 +100,15 @@ describe('external evaluator execution failures', () => {
   });
 
   it('retains timeout identity and the entire original process result', async () => {
-    const result = commandResult({ timedOut: true }); host.run.mockResolvedValue(result);
-    expect(await evaluate()).toEqual({ status: 'error', reason: 'math_evaluation_timeout',
-      method: 'external-command', official: false, result });
+    const result = commandResult({ timedOut: true });
+    host.run.mockResolvedValue(result);
+    expect(await evaluate()).toEqual({
+      status: 'error',
+      reason: 'math_evaluation_timeout',
+      method: 'external-command',
+      official: false,
+      result,
+    });
   });
 
   it('does not dispatch the external comparator when the integrated proof differs', async () => {
@@ -79,20 +118,35 @@ describe('external evaluator execution failures', () => {
   });
 
   it('applies the same failure distinction to the official gate', async () => {
-    const comparison = { status: 'failed', ...commandResult(),
-      stderrPreview: "could not execute external process 'lean'\n" };
+    const comparison = {
+      status: 'failed',
+      ...commandResult(),
+      stderrPreview: "could not execute external process 'lean'\n",
+    };
     host.official.mockResolvedValue({ comparison });
-    const value = await evaluateSolverProof({ ...problem, kind: 'lean-eval', sourceRepository: '/fixture/source' },
-      receipt, {}, new AbortController().signal, { timeoutMs: Infinity });
-    expect(value).toEqual({ status: 'error', reason: 'math_evaluator_environment_unavailable',
-      method: 'official-comparator', official: true, comparison });
+    const value = await evaluateSolverProof(
+      { ...problem, kind: 'lean-eval', sourceRepository: '/fixture/source' },
+      receipt,
+      {},
+      new AbortController().signal,
+      { timeoutMs: Infinity },
+    );
+    expect(value).toEqual({
+      status: 'error',
+      reason: 'math_evaluator_environment_unavailable',
+      method: 'official-comparator',
+      official: true,
+      comparison,
+    });
     expect(host.run).not.toHaveBeenCalled();
   });
 
   it('keeps a signal or an unstarted command from passing even when exitCode is zero', () => {
-    expect(evaluatorExecutionFailure(commandResult({ exitCode: 0, signal: 'SIGTERM' })))
-      .toBe('math_evaluator_environment_unavailable');
-    expect(evaluatorExecutionFailure(commandResult({ exitCode: 0, started: false })))
-      .toBe('math_evaluator_environment_unavailable');
+    expect(evaluatorExecutionFailure(commandResult({ exitCode: 0, signal: 'SIGTERM' }))).toBe(
+      'math_evaluator_environment_unavailable',
+    );
+    expect(evaluatorExecutionFailure(commandResult({ exitCode: 0, started: false }))).toBe(
+      'math_evaluator_environment_unavailable',
+    );
   });
 });

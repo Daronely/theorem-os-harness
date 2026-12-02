@@ -32,11 +32,11 @@ export function isAllowedMathProofSource(relative: string): boolean {
     normalized
       .split('/')
       .every(
-        (part) =>
+        part =>
           Boolean(part) &&
           part !== '.' &&
           part !== '..' &&
-          !excludedSegments.has(part.replace(/\.lean$/iu, '').toLowerCase())
+          !excludedSegments.has(part.replace(/\.lean$/iu, '').toLowerCase()),
       )
   );
 }

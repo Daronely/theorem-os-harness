@@ -32,18 +32,31 @@ const RULES = {
   /** Host advisory capacity expired with its frozen inputs. */
   expired: { from: ['pending', 'running', 'blocked', 'completed'], to: ['blocked'] },
   /** A retired route stops every unintegrated obligation on that branch. */
-  'route-retired': { from: ['pending', 'running', 'blocked', 'completed', 'conditional', 'delivered'], to: ['blocked'] },
+  'route-retired': {
+    from: ['pending', 'running', 'blocked', 'completed', 'conditional', 'delivered'],
+    to: ['blocked'],
+  },
   /** Offline reconstruction (continuation seeding, snapshot recovery) rebuilds statuses from checked evidence. */
-  reconstructed: { from: ['pending', 'running', 'blocked', 'conditional', 'delivered', 'integrated', 'completed'],
-    to: ['pending', 'blocked', 'conditional', 'integrated', 'completed'] },
+  reconstructed: {
+    from: ['pending', 'running', 'blocked', 'conditional', 'delivered', 'integrated', 'completed'],
+    to: ['pending', 'blocked', 'conditional', 'integrated', 'completed'],
+  },
 } as const satisfies Record<string, { from: readonly TaskStatus[]; to: readonly TaskStatus[] }>;
 
 export type TaskTransitionCause = keyof typeof RULES;
-export type InvalidTaskTransition = { taskId: string; from: TaskStatus; to: TaskStatus; cause: TaskTransitionCause; at: number };
+export type InvalidTaskTransition = {
+  taskId: string;
+  from: TaskStatus;
+  to: TaskStatus;
+  cause: TaskTransitionCause;
+  at: number;
+};
 export const MAX_INVALID_TASK_TRANSITIONS = 32;
 
 export const taskTransitionAllowed = (from: TaskStatus, to: TaskStatus, cause: TaskTransitionCause) =>
-  from === to || (RULES[cause].from as readonly TaskStatus[]).includes(from) && (RULES[cause].to as readonly TaskStatus[]).includes(to);
+  from === to ||
+  ((RULES[cause].from as readonly TaskStatus[]).includes(from) &&
+    (RULES[cause].to as readonly TaskStatus[]).includes(to));
 
 /** Apply the change and report whether its cause admits it; an unexpected transition is recorded, not hidden. */
 export function setTaskStatus(node: TaskRecord, to: TaskStatus, cause: TaskTransitionCause): boolean {

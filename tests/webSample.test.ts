@@ -9,12 +9,29 @@ describe('web sample run', () => {
   it('ships an accepted, self-consistent recording with no host details', () => {
     const sample = loadWebSample(file)!;
     expect(sample).toBeDefined();
-    expect(sample.run).toMatchObject({ id: webSampleRunId, status: 'completed', result: { status: 'evaluated_passed' }, archives: [] });
+    expect(sample.run).toMatchObject({
+      id: webSampleRunId,
+      status: 'completed',
+      result: { status: 'evaluated_passed' },
+      archives: [],
+    });
     expect(sample.observations.length).toBeGreaterThan(0);
     expect(sample.observations.every(observation => observation.webRunId === webSampleRunId)).toBe(true);
-    expect(sample.events.map(event => event.sequence)).toEqual([...sample.events.map(event => event.sequence)].sort((a, b) => a - b));
+    expect(sample.events.map(event => event.sequence)).toEqual(
+      [...sample.events.map(event => event.sequence)].sort((a, b) => a - b),
+    );
     const text = fs.readFileSync(file, 'utf8');
-    for (const leak of ['/home/', '/data/', 'theorem-os-worker', 'sha256:', '127.0.0.1', 'host.docker.internal', 'apiKey', 'WEB_COOPERATIVE_', 'Lean/S3'])
+    for (const leak of [
+      '/home/',
+      '/data/',
+      'theorem-os-worker',
+      'sha256:',
+      '127.0.0.1',
+      'host.docker.internal',
+      'apiKey',
+      'WEB_COOPERATIVE_',
+      'Lean/S3',
+    ])
       expect(text, leak).not.toContain(leak);
   });
 
@@ -25,14 +42,20 @@ describe('web sample run', () => {
       fs.writeFileSync(`${dir}/schema.json`, JSON.stringify({ ...sample, schema: 'other' }));
       fs.writeFileSync(`${dir}/id.json`, JSON.stringify({ ...sample, run: { ...sample.run, id: 'other' } }));
       fs.writeFileSync(`${dir}/broken.json`, '{');
-      for (const name of ['schema', 'id', 'broken', 'missing']) expect(loadWebSample(new URL(`file://${dir}/${name}.json`))).toBeUndefined();
-    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+      for (const name of ['schema', 'id', 'broken', 'missing'])
+        expect(loadWebSample(new URL(`file://${dir}/${name}.json`))).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('pages events by cursor and refuses an invalid one', () => {
     const sample = loadWebSample(file)!;
     const last = sample.events.at(-1)!.sequence;
-    const page = webSampleResponse(sample, 'events', 'GET', new URLSearchParams({ after: String(last - 1) })).body as { events: unknown[]; lastSequence: number };
+    const page = webSampleResponse(sample, 'events', 'GET', new URLSearchParams({ after: String(last - 1) })).body as {
+      events: unknown[];
+      lastSequence: number;
+    };
     expect(page.events).toHaveLength(1);
     expect(page.lastSequence).toBe(last);
     expect(webSampleResponse(sample, 'events', 'GET', new URLSearchParams({ after: '-1' })).status).toBe(400);
@@ -41,13 +64,17 @@ describe('web sample run', () => {
   });
 
   it('downloads the full read-only recording and names its smaller run snapshot separately', () => {
-    const sample = loadWebSample(file)!, query = new URLSearchParams();
-    const full = webSampleResponse(sample, 'download', 'GET', query), bundle = full.body as StoredWebArchiveV2;
+    const sample = loadWebSample(file)!,
+      query = new URLSearchParams();
+    const full = webSampleResponse(sample, 'download', 'GET', query),
+      bundle = full.body as StoredWebArchiveV2;
     expect(bundle.schema).toBe('theorem-os.web-archive.v2');
     expect(bundle.events).toEqual(sample.events);
     expect(readWebArchiveObservations(bundle)).toEqual({ run: sample.run, observations: sample.observations });
-    expect(bundle.actions).toEqual(sample.actions); expect(bundle.commands).toEqual([]);
-    expect(bundle.sources.length).toBeGreaterThan(0); expect(bundle.checks.length).toBeGreaterThan(0);
+    expect(bundle.actions).toEqual(sample.actions);
+    expect(bundle.commands).toEqual([]);
+    expect(bundle.sources.length).toBeGreaterThan(0);
+    expect(bundle.checks.length).toBeGreaterThan(0);
     const snapshot = webSampleResponse(sample, 'snapshot', 'GET', query);
     expect(snapshot.body).toEqual({ schema: 'theorem-os.web-export.v1', run: sample.run });
     expect(snapshot.filename).toBe(`theoremos-${sample.run.id}-snapshot.json`);

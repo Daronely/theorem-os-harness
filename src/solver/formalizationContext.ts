@@ -26,15 +26,21 @@ function observedKernelName(root: LeanStatementKernelName): string | undefined {
   let name = root;
   while (name !== null) {
     if (name[0] !== 'str' || name[2].includes('.') || !isSimpleLeanName(name[2])) return;
-    parts.push(name[2]); name = name[1];
+    parts.push(name[2]);
+    name = name[1];
   }
   return parts.reverse().join('.');
 }
 
-function directKernelConstants(context: LeanStatementContext): { names: Set<string>; unavailable: string[] } | undefined {
+function directKernelConstants(
+  context: LeanStatementContext,
+): { names: Set<string>; unavailable: string[] } | undefined {
   if (!context.semantic || !context.bindings || !context.references || !context.structures) return;
-  const names = new Set<string>(), stack: unknown[] = [context.semantic.kernelType,
-    ...context.semantic.localMeaningClosure.flatMap(entry => [entry.type, ...(entry.value ? [entry.value] : [])])];
+  const names = new Set<string>(),
+    stack: unknown[] = [
+      context.semantic.kernelType,
+      ...context.semantic.localMeaningClosure.flatMap(entry => [entry.type, ...(entry.value ? [entry.value] : [])]),
+    ];
   while (stack.length) {
     const value = stack.pop();
     if (!Array.isArray(value)) continue;
@@ -45,8 +51,11 @@ function directKernelConstants(context: LeanStatementContext): { names: Set<stri
     }
     stack.push(...value.filter(Array.isArray));
   }
-  const observed = new Set([...context.constants.map(entry => entry.name),
-    ...context.structures.entries.map(entry => entry.name), ...context.semantic.localMeaningClosure.map(entry => entry.name)]);
+  const observed = new Set([
+    ...context.constants.map(entry => entry.name),
+    ...context.structures.entries.map(entry => entry.name),
+    ...context.semantic.localMeaningClosure.map(entry => entry.name),
+  ]);
   const unavailable = [...names].filter(name => !observed.has(name)).sort();
   if (unavailable.some(name => !context.omitted.includes(name))) return;
   return { names, unavailable };
@@ -55,35 +64,54 @@ function directKernelConstants(context: LeanStatementContext): { names: Set<stri
 /** Keep complete target/local meaning inline; index transitive imported details in the unchanged file. */
 export function focusFormalizationContext(inputText: string, role: 'backtranslate' | 'compare'): string | undefined {
   if (Buffer.byteLength(inputText) <= 64 * 1024) return;
-  const input = JSON.parse(inputText), snapshot = role === 'backtranslate' ? input : input.observation?.snapshot;
+  const input = JSON.parse(inputText),
+    snapshot = role === 'backtranslate' ? input : input.observation?.snapshot;
   if (!snapshot?.targets?.length) return;
   const root = role === 'backtranslate' ? '$' : '$.observation.snapshot';
   const libraryCatalog = { constants: [] as unknown[], structures: [] as unknown[] };
   const catalogIndices = { constants: new Map<string, number>(), structures: new Map<string, number>() };
   const recordIndex = (kind: keyof typeof libraryCatalog, full: unknown) => {
-    const key = canonicalMathJson(full), prior = catalogIndices[kind].get(key);
+    const key = canonicalMathJson(full),
+      prior = catalogIndices[kind].get(key);
     if (prior !== undefined) return prior;
     const index = libraryCatalog[kind].push(full) - 1;
     catalogIndices[kind].set(key, index);
     return index;
   };
   for (const [targetIndex, target] of snapshot.targets.entries()) {
-    const context = target.context as LeanStatementContext, direct = directKernelConstants(context);
+    const context = target.context as LeanStatementContext,
+      direct = directKernelConstants(context);
     if (!direct) return;
     const { constants, structures, ...complete } = context;
     const base = `${root}.targets[${targetIndex}].context`;
-    target.context = { ...complete, importedLibrary: {
-      ...(direct.unavailable.length ? { unavailableDirectNames: direct.unavailable } : {}),
-      constants: { inputPath: base + '.constants', count: constants.length,
-        directEntries: constants.flatMap((entry, index) => direct.names.has(entry.name) ?
-          [{ index, catalogIndex: recordIndex('constants', entry) }] : []) },
-      structures: { schema: structures!.schema, inputPath: base + '.structures.entries', count: structures!.entries.length,
-        directEntries: structures!.entries.flatMap((entry, index) => direct.names.has(entry.name) ?
-          [{ index, catalogIndex: recordIndex('structures', entry) }] : []) },
-    } };
+    target.context = {
+      ...complete,
+      importedLibrary: {
+        ...(direct.unavailable.length ? { unavailableDirectNames: direct.unavailable } : {}),
+        constants: {
+          inputPath: base + '.constants',
+          count: constants.length,
+          directEntries: constants.flatMap((entry, index) =>
+            direct.names.has(entry.name) ? [{ index, catalogIndex: recordIndex('constants', entry) }] : [],
+          ),
+        },
+        structures: {
+          schema: structures!.schema,
+          inputPath: base + '.structures.entries',
+          count: structures!.entries.length,
+          directEntries: structures!.entries.flatMap((entry, index) =>
+            direct.names.has(entry.name) ? [{ index, catalogIndex: recordIndex('structures', entry) }] : [],
+          ),
+        },
+      },
+    };
   }
-  return canonicalMathJson({ schema: 'theorem-os.formalization-review-context.v3',
-    canonicalInputSha256: mathDigest(inputText), input, libraryCatalog });
+  return canonicalMathJson({
+    schema: 'theorem-os.formalization-review-context.v3',
+    canonicalInputSha256: mathDigest(inputText),
+    input,
+    libraryCatalog,
+  });
 }
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -107,8 +135,12 @@ export function shareFormalizationContext(inputText: string): string | undefined
   if (reservedKey) return;
   let dictionary: Json[] = [];
   const indices = new Map<string, number>();
-  const children = (value: Json): Json => Array.isArray(value) ? value.map(encode) :
-    value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, encode(child)])) : value;
+  const children = (value: Json): Json =>
+    Array.isArray(value)
+      ? value.map(encode)
+      : value && typeof value === 'object'
+        ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, encode(child)]))
+        : value;
   const encode = (value: Json): Json => {
     const text = JSON.stringify(value);
     if ((counts.get(text) ?? 0) < 2) return children(value);
@@ -116,7 +148,8 @@ export function shareFormalizationContext(inputText: string): string | undefined
     if (index === undefined) {
       const entry = children(value);
       index = dictionary.length;
-      dictionary.push(entry); indices.set(text, index);
+      dictionary.push(entry);
+      indices.set(text, index);
     }
     return { $ref: index };
   };
@@ -131,18 +164,33 @@ export function shareFormalizationContext(inputText: string): string | undefined
     }
   };
   for (const entry of [...dictionary, root]) countReferences(entry);
-  const replacements: Json[] = [], shared: Json[] = [];
-  const replace = (value: Json): Json => Array.isArray(value) ? value.map(replace) :
-    value && typeof value === 'object' ? Object.hasOwn(value, '$ref') ? replacements[value.$ref as number]! :
-      Object.fromEntries(Object.entries(value).map(([key, child]) => [key, replace(child)])) : value;
+  const replacements: Json[] = [],
+    shared: Json[] = [];
+  const replace = (value: Json): Json =>
+    Array.isArray(value)
+      ? value.map(replace)
+      : value && typeof value === 'object'
+        ? Object.hasOwn(value, '$ref')
+          ? replacements[value.$ref as number]!
+          : Object.fromEntries(Object.entries(value).map(([key, child]) => [key, replace(child)]))
+        : value;
   for (const [index, entry] of dictionary.entries()) {
     const value = replace(entry);
     replacements.push(uses[index]! > 1 ? { $ref: shared.push(value) - 1 } : value);
   }
-  root = replace(root); dictionary = shared;
-  const packed = canonicalMathJson({ schema: 'theorem-os.formalization-shared-context.v1',
-    canonicalInputSha256: mathDigest(inputText), dictionary, input: root });
-  if (Buffer.byteLength(packed) + Buffer.byteLength(SHARED_FORMALIZATION_CONTEXT_PROTOCOL) >= Buffer.byteLength(inputText) * 0.8) return;
+  root = replace(root);
+  dictionary = shared;
+  const packed = canonicalMathJson({
+    schema: 'theorem-os.formalization-shared-context.v1',
+    canonicalInputSha256: mathDigest(inputText),
+    dictionary,
+    input: root,
+  });
+  if (
+    Buffer.byteLength(packed) + Buffer.byteLength(SHARED_FORMALIZATION_CONTEXT_PROTOCOL) >=
+    Buffer.byteLength(inputText) * 0.8
+  )
+    return;
 
   const expanded: Json[] = [];
   const expand = (value: Json): Json => {

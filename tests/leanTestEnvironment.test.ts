@@ -19,12 +19,14 @@ describe('native Lean regression prerequisites', () => {
     vi.stubEnv('THEOREMOS_TEST_REQUIRE_LEAN', '');
   });
   afterEach(() => {
-    vi.restoreAllMocks(); vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
   it('checks the selected supported release even when a newer release candidate is installed', () => {
-    const expected = install('4.33.0'); install('4.35.0-rc3');
+    const expected = install('4.33.0');
+    install('4.35.0-rc3');
     vi.stubEnv('THEOREMOS_TEST_LEAN_VERSION', '4.33.0');
     expect(newestLeanBinary()).toBe(expected);
   });
@@ -45,8 +47,10 @@ describe('native Lean regression prerequisites', () => {
   });
 
   it('otherwise orders installed releases and release candidates by version', () => {
-    install('4.8.0'); install('4.34.1-rc2');
-    const expected = install('4.34.1'); install('4.33.0');
+    install('4.8.0');
+    install('4.34.1-rc2');
+    const expected = install('4.34.1');
+    install('4.33.0');
     expect(newestLeanBinary()).toBe(expected);
   });
 });

@@ -10,20 +10,45 @@ import { searchTheoremKnowledge } from '../src/solver/theoremKnowledge';
 import { temporaryDirectory } from './helpers/files';
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
 const file = 'Submission/Library/Auto/Bridge.lean';
 const lean = 'namespace TheoremOS.Auto.Bridge\ntheorem bridge : True := trivial\nend TheoremOS.Auto.Bridge\n';
-const documented = (summary = 'Transfers entropy contraction through finite probability kernels.', remaining = 'Prove the kernel normalization premise.') =>
-  withAutoLibraryHeader(lean, { name: 'Bridge', summary, sources: [], application: {
-    target: 'Original.entropy_goal', use: 'Use TheoremOS.Auto.Bridge.bridge after supplying the kernel hypotheses.', remaining: [remaining],
-  } });
+const documented = (
+  summary = 'Transfers entropy contraction through finite probability kernels.',
+  remaining = 'Prove the kernel normalization premise.',
+) =>
+  withAutoLibraryHeader(lean, {
+    name: 'Bridge',
+    summary,
+    sources: [],
+    application: {
+      target: 'Original.entropy_goal',
+      use: 'Use TheoremOS.Auto.Bridge.bridge after supplying the kernel hypotheses.',
+      remaining: [remaining],
+    },
+  });
 
 function fixture(source: string, moduleFile = file) {
-  const root = temporaryDirectory('library-knowledge-documentation-'); roots.push(root);
-  const workspace = path.join(root, 'workspace'), output = path.join(root, 'catalog.json');
-  const receipt = bootstrapLeanTask(workspace, { source: 'theorem current_goal : True := by sorry\n', task: 'Prove the current goal.',
-    libraryPack: { schema: LIBRARY_PACK_SCHEMA, modules: [{ file: moduleFile, source,
-      origin: { kind: 'run', runId: 'fixture-library', commit: 'a'.repeat(40), file: 'Submission.lean' } }] } });
+  const root = temporaryDirectory('library-knowledge-documentation-');
+  roots.push(root);
+  const workspace = path.join(root, 'workspace'),
+    output = path.join(root, 'catalog.json');
+  const receipt = bootstrapLeanTask(workspace, {
+    source: 'theorem current_goal : True := by sorry\n',
+    task: 'Prove the current goal.',
+    libraryPack: {
+      schema: LIBRARY_PACK_SCHEMA,
+      modules: [
+        {
+          file: moduleFile,
+          source,
+          origin: { kind: 'run', runId: 'fixture-library', commit: 'a'.repeat(40), file: 'Submission.lean' },
+        },
+      ],
+    },
+  });
   return { root, workspace, output, receipt };
 }
 
@@ -35,7 +60,8 @@ function catalog(input: ReturnType<typeof fixture>) {
 
 describe('frozen auto-library documentation in knowledge retrieval', () => {
   it('finds a declaration by its planned mathematical use while keeping its remaining obligations advisory', () => {
-    const input = fixture(documented()), { prepared, base } = catalog(input);
+    const input = fixture(documented()),
+      { prepared, base } = catalog(input);
     const result = searchTheoremKnowledge(base, 'entropy contraction');
     expect(result.hits.map(hit => hit.name)).toContain('TheoremOS.Auto.Bridge.bridge');
     const entry = base.entries.find(item => item.name === 'TheoremOS.Auto.Bridge.bridge')!;
@@ -51,26 +77,40 @@ describe('frozen auto-library documentation in knowledge retrieval', () => {
   });
 
   it('retains the full remaining-obligation text and points truncated search previews to the frozen source', () => {
-    const source = documented('An elementary auxiliary estimate. '.repeat(50), 'Construct the telescope witness before applying this estimate.');
-    const input = fixture(source), { base } = catalog(input);
+    const source = documented(
+      'An elementary auxiliary estimate. '.repeat(50),
+      'Construct the telescope witness before applying this estimate.',
+    );
+    const input = fixture(source),
+      { base } = catalog(input);
     const result = searchTheoremKnowledge(base, 'telescope witness');
     expect(result.hits).toHaveLength(1);
     expect(result.hits[0]!.description).toContain('Search previews may omit remaining obligations');
     expect(result.hits[0]!.description).toContain(file);
-    expect(base.entries[0]!.description).toContain('Remaining: Construct the telescope witness before applying this estimate.');
+    expect(base.entries[0]!.description).toContain(
+      'Remaining: Construct the telescope witness before applying this estimate.',
+    );
     expect(base.sources[base.contexts[base.entries[0]!.contextDigest]![file]!]).toBe(source);
   });
 
   it.each([
     { label: 'legacy module without the generated header', source: lean, moduleFile: file },
-    { label: 'hand library with a similarly named comment', source: documented(), moduleFile: 'Submission/Library/Fixture/Bridge.lean' },
+    {
+      label: 'hand library with a similarly named comment',
+      source: documented(),
+      moduleFile: 'Submission/Library/Fixture/Bridge.lean',
+    },
   ])('preserves the existing description for a $label', ({ source, moduleFile }) => {
     const { base } = catalog(fixture(source, moduleFile));
-    expect(base.entries[0]!.description).toBe(`Frozen library declaration from ${moduleFile.slice(0, -5).replaceAll('/', '.')}.`);
+    expect(base.entries[0]!.description).toBe(
+      `Frozen library declaration from ${moduleFile.slice(0, -5).replaceAll('/', '.')}.`,
+    );
   });
 
   it.each(['same-length', 'changed-length'])('rejects %s tampering with the frozen documentation object', mode => {
-    const input = fixture(documented()), { base } = catalog(input), entry = base.entries[0]!;
+    const input = fixture(documented()),
+      { base } = catalog(input),
+      entry = base.entries[0]!;
     const object = path.join(input.output + '.objects', base.contexts[entry.contextDigest]![file]!);
     const source = fs.readFileSync(object, 'utf8');
     fs.chmodSync(object, 0o600);

@@ -18,13 +18,20 @@ assert.equal(batch.status, 'kernel_verified');
 assert.ok(batch.results.length > 0);
 assert.ok(batch.results.every(item => item.status === 'kernel_verified' && item.sorryCount === 0));
 const evidence = {
-  schema: 'theoremos.site-replay-evidence.v1', runId: result.runId, status: result.status,
-  source: result.example.source, modelInvoked: result.example.modelInvoked,
-  method: result.evaluator.method, official: result.evaluator.official,
+  schema: 'theoremos.site-replay-evidence.v1',
+  runId: result.runId,
+  status: result.status,
+  source: result.example.source,
+  modelInvoked: result.example.modelInvoked,
+  method: result.evaluator.method,
+  official: result.evaluator.official,
   checkedAt: new Date(batch.checkedAt).toISOString(),
   targets: batch.results.map(item => ({
-    theorem: item.theoremName, declaration: item.elaboratedDeclarationType,
-    status: item.status, receiptId: item.receiptId, sorryCount: item.sorryCount,
+    theorem: item.theoremName,
+    declaration: item.elaboratedDeclarationType,
+    status: item.status,
+    receiptId: item.receiptId,
+    sorryCount: item.sorryCount,
   })),
 };
 const assets = path.join(root, 'docs/assets');
@@ -32,7 +39,11 @@ fs.mkdirSync(assets, { recursive: true });
 fs.writeFileSync(path.join(assets, 'replay.json'), JSON.stringify(evidence, null, 2) + '\n');
 const browser = await chromium.launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 640 }, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const page = await browser.newPage({
+    viewport: { width: 1100, height: 640 },
+    deviceScaleFactor: 1,
+    reducedMotion: 'reduce',
+  });
   const mark = fs.readFileSync(path.join(assets, 'mark.svg')).toString('base64');
   await page.setContent(`<img src="data:image/svg+xml;base64,${mark}" width="128" height="128" alt="">`);
   await page.locator('img').screenshot({ path: path.join(assets, 'mark.png'), omitBackground: true });
@@ -65,7 +76,9 @@ try {
   await page.screenshot({ path: path.join(assets, 'replay.png') });
   execFileSync('bun', ['run', 'build:site'], { cwd: root, stdio: 'inherit' });
   execFileSync('node', [path.join(root, 'scripts/capture-archive.mjs')], { cwd: root, stdio: 'inherit' });
-  console.log('Generated mark.png, replay.png, responsive archive previews, and replay.json from recorded local evidence.');
+  console.log(
+    'Generated mark.png, replay.png, responsive archive previews, and replay.json from recorded local evidence.',
+  );
 } finally {
   await browser.close();
 }

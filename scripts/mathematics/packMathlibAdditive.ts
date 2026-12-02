@@ -6,11 +6,13 @@ import { isSimpleLeanName } from '../../src/math/leanSyntax';
 import { mathDigest, readMathText } from '../../src/math/mathRuntimeIo';
 
 const [workspace, input, output] = process.argv.slice(2);
-if (!workspace || !input || !output) throw new Error('Usage: bun packMathlibAdditive.ts WORKSPACE LEAN_EXPORT_JSON OUTPUT_JSON');
+if (!workspace || !input || !output)
+  throw new Error('Usage: bun packMathlibAdditive.ts WORKSPACE LEAN_EXPORT_JSON OUTPUT_JSON');
 
 const sources = await captureInstalledLeanSources(workspace, ['mathlib']);
 const revision = sources[0]?.packageRevision;
-if (!revision || !sources.every(source => source.packageRevision === revision)) throw new Error('Mathlib revision unavailable');
+if (!revision || !sources.every(source => source.packageRevision === revision))
+  throw new Error('Mathlib revision unavailable');
 
 type Entry = [from: string, name: string, type: string];
 const translations = new Map<string, Entry[]>();

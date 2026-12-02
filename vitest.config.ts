@@ -10,6 +10,11 @@ const cacheRoot = fs.realpathSync(fs.mkdtempSync(path.join(temporaryRoot, 'theor
 
 export default defineConfig({
   define: tacticBatteryCacheTestDefines(path.join(cacheRoot, 'tactic-battery')),
-  test: { environment: 'node', include: ['tests/**/*.test.ts'], testTimeout: 15_000,
-    provide: { theoremosTestCacheRoot: cacheRoot }, globalSetup: ['./tests/setup/cacheCleanup.ts'] },
+  test: {
+    environment: 'node',
+    include: ['tests/**/*.test.ts'],
+    testTimeout: 15_000,
+    provide: { theoremosTestCacheRoot: cacheRoot },
+    globalSetup: ['./tests/setup/cacheCleanup.ts'],
+  },
 });

@@ -1,17 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { LOCAL_EXAMPLE_FAILED_PROOF, LOCAL_EXAMPLE_PROOF } from '../src/math/localExample';
-import { approvePracticePlan, changePracticePlan, currentPracticeGuidance, exportPracticeRecord, initialPracticeState,
-  practiceAcceptedSource, practiceFailedSource, practiceHasRepair, recordedPracticeEvidence, restorePracticeState,
-  savePracticeReceipt, sendPracticeGuidance } from '../apps/web/client/researchPracticeModel';
+import {
+  approvePracticePlan,
+  changePracticePlan,
+  currentPracticeGuidance,
+  exportPracticeRecord,
+  initialPracticeState,
+  practiceAcceptedSource,
+  practiceFailedSource,
+  practiceHasRepair,
+  recordedPracticeEvidence,
+  restorePracticeState,
+  savePracticeReceipt,
+  sendPracticeGuidance,
+} from '../apps/web/client/researchPracticeModel';
 
 const at = '2026-11-10T12:00:00.000Z';
 describe('an exercise keeps local decisions separate from original verification', () => {
   it('uses the canonical recorded tutorial sources and retains the original receipt identities and date', () => {
     expect(practiceFailedSource).toBe(LOCAL_EXAMPLE_FAILED_PROOF);
     expect(practiceAcceptedSource).toBe(LOCAL_EXAMPLE_PROOF);
-    expect(recordedPracticeEvidence.targets.map(item => item.theorem)).toEqual(['Tutorial.add_zero', 'Tutorial.zero_add']);
+    expect(recordedPracticeEvidence.targets.map(item => item.theorem)).toEqual([
+      'Tutorial.add_zero',
+      'Tutorial.zero_add',
+    ]);
     const record = exportPracticeRecord(initialPracticeState());
-    expect(record.modelInvoked).toBe(false); expect(record.leanInvoked).toBe(false);
+    expect(record.modelInvoked).toBe(false);
+    expect(record.leanInvoked).toBe(false);
     expect(record.originalRecording.evidence.checkedAt).toBe('2026-10-15T20:07:24.675Z');
   });
 
@@ -36,18 +51,29 @@ describe('an exercise keeps local decisions separate from original verification'
   });
 
   it('invalidates approval and current receipt links after a plan change while retaining earlier guidance', () => {
-    const completed = savePracticeReceipt(sendPracticeGuidance(approvePracticePlan(initialPracticeState()), 'use-lemma', '', at), at);
+    const completed = savePracticeReceipt(
+      sendPracticeGuidance(approvePracticePlan(initialPracticeState()), 'use-lemma', '', at),
+      at,
+    );
     const revised = changePracticePlan(completed, { route: 'split', note: 'Check the right goal first' });
-    expect(revised.revision).toBe(2); expect(revised.approvedRevision).toBeNull();
-    expect(revised.savedReceipt).toBeUndefined(); expect(practiceHasRepair(revised)).toBe(false);
-    expect(revised.guidance).toHaveLength(1); expect(currentPracticeGuidance(revised)).toEqual([]);
+    expect(revised.revision).toBe(2);
+    expect(revised.approvedRevision).toBeNull();
+    expect(revised.savedReceipt).toBeUndefined();
+    expect(practiceHasRepair(revised)).toBe(false);
+    expect(revised.guidance).toHaveLength(1);
+    expect(currentPracticeGuidance(revised)).toEqual([]);
     expect(practiceHasRepair(approvePracticePlan(revised))).toBe(false);
   });
 
   it('restores a completed exercise without generating new actions or a new verification date', () => {
-    const completed = savePracticeReceipt(sendPracticeGuidance(approvePracticePlan(initialPracticeState()), 'use-lemma', 'A note', at), at);
+    const completed = savePracticeReceipt(
+      sendPracticeGuidance(approvePracticePlan(initialPracticeState()), 'use-lemma', 'A note', at),
+      at,
+    );
     expect(restorePracticeState(JSON.stringify(completed))).toEqual(completed);
-    expect(exportPracticeRecord(restorePracticeState(JSON.stringify(completed))).originalRecording.evidence.checkedAt).not.toBe(at);
+    expect(
+      exportPracticeRecord(restorePracticeState(JSON.stringify(completed))).originalRecording.evidence.checkedAt,
+    ).not.toBe(at);
     expect(restorePracticeState('{broken')).toEqual(initialPracticeState());
     expect(restorePracticeState(JSON.stringify({ ...completed, revision: 2 }))).toEqual(initialPracticeState());
   });

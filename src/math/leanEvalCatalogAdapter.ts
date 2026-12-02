@@ -105,10 +105,10 @@ const text = (value: unknown): string | undefined =>
 const record = (value: unknown): JsonRecord | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as JsonRecord) : undefined;
 const stringList = (value: unknown): readonly string[] =>
-  Array.isArray(value) ? Object.freeze(value.flatMap((item) => (text(item) ? [text(item)!] : []))) : Object.freeze([]);
+  Array.isArray(value) ? Object.freeze(value.flatMap(item => (text(item) ? [text(item)!] : []))) : Object.freeze([]);
 /** `{ [key]: trimmed text }` when the value is non-blank text, otherwise no field. */
 const optionalText = <Key extends string>(key: Key, value: unknown): { [K in Key]?: string } =>
-  text(value) ? { [key]: text(value)! } as { [K in Key]: string } : {};
+  text(value) ? ({ [key]: text(value)! } as { [K in Key]: string }) : {};
 const positiveInt = (value: unknown, fallback = 1): number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : fallback;
 const safeRelativePath = (value: string, field: string): string => {
@@ -123,8 +123,11 @@ const assertNoSymlinkPath = (root: string, relativePath: string): void => {
   if (!isMathPathWithin(resolvedRoot, absolute)) {
     throw new Error(`LeanEval catalog path escapes the repository: ${relativePath}`);
   }
-  try { assertMathCanonicalPath(absolute); }
-  catch { throw new Error(`LeanEval catalog path must not traverse a symbolic link: ${relativePath}`); }
+  try {
+    assertMathCanonicalPath(absolute);
+  } catch {
+    throw new Error(`LeanEval catalog path must not traverse a symbolic link: ${relativePath}`);
+  }
 };
 
 const readFile = (root: string, relativePath: string): string => {
@@ -136,7 +139,9 @@ const readFile = (root: string, relativePath: string): string => {
 const gitText = (root: string, args: readonly string[]) => mathGitText(root, args, { maxBuffer: 2 * 1024 * 1024 });
 
 const assertCatalogSourceIntegrity = (root: string, benchmarkCommit: string, files: readonly string[]): void => {
-  const dirty = mathGitResult(root, ['diff', '--quiet', benchmarkCommit, '--', ...files], { maxBuffer: 2 * 1024 * 1024 });
+  const dirty = mathGitResult(root, ['diff', '--quiet', benchmarkCommit, '--', ...files], {
+    maxBuffer: 2 * 1024 * 1024,
+  });
   if (dirty.status !== 0) throw new Error('LeanEval catalog source files differ from the pinned benchmark commit.');
   for (const file of files) {
     assertNoSymlinkPath(root, file);
@@ -179,14 +184,17 @@ const normalizeCredit = (value: unknown): LeanEvalCatalogCredit | undefined => {
     ...optionalText('canonicalModelId', item?.canonical_model_id ?? item?.canonicalModelId),
     ...optionalText('submitter', item?.submitter),
     ...optionalText('acceptedAt', item?.accepted_at ?? item?.acceptedAt),
-    ...(typeof item?.first_solve === 'boolean' ? { firstSolve: item.first_solve }
-      : typeof item?.firstSolve === 'boolean' ? { firstSolve: item.firstSolve } : {}),
+    ...(typeof item?.first_solve === 'boolean'
+      ? { firstSolve: item.first_solve }
+      : typeof item?.firstSolve === 'boolean'
+        ? { firstSolve: item.firstSolve }
+        : {}),
   });
 };
 
 const readCredits = (credits: LeanEvalCatalogReadOptions['credits']): readonly LeanEvalCatalogCredit[] => {
   const seen = new Set<string>();
-  const normalized = (credits ?? []).flatMap((value) => {
+  const normalized = (credits ?? []).flatMap(value => {
     const credit = normalizeCredit(value);
     if (!credit) return [];
     const key = [
@@ -205,8 +213,8 @@ const readCredits = (credits: LeanEvalCatalogReadOptions['credits']): readonly L
       (left, right) =>
         left.problemId.localeCompare(right.problemId) ||
         left.statementRevision - right.statementRevision ||
-        (left.acceptedAt ?? '').localeCompare(right.acceptedAt ?? '')
-    )
+        (left.acceptedAt ?? '').localeCompare(right.acceptedAt ?? ''),
+    ),
   );
 };
 
@@ -238,7 +246,7 @@ export async function fetchLeanEvalLeaderboardCredits(
     timeoutMs?: number;
     /** Bypass the five-minute browsing cache for an authority decision. */
     forceRefresh?: boolean;
-  }> = {}
+  }> = {},
 ): Promise<
   Readonly<{
     credits: readonly LeanEvalCatalogCredit[];
@@ -296,7 +304,7 @@ const parseHoleMetadata = (root: string, generatedPath: string, problemId: strin
               ? 'theorem'
               : 'unknown';
       return [Object.freeze({ name, basename, kind })];
-    })
+    }),
   );
 };
 
@@ -337,21 +345,39 @@ const canonicalProblem = (problem: LeanEvalCatalogProblem): string =>
   });
 
 /** Public authors' warnings are evidence to review, not a measured difficulty score. */
-function selectionEvidence(root: string, generatedPath: string, notes?: string): NonNullable<LeanEvalCatalogProblem['selectionEvidence']> {
+function selectionEvidence(
+  root: string,
+  generatedPath: string,
+  notes?: string,
+): NonNullable<LeanEvalCatalogProblem['selectionEvidence']> {
   const file = `${generatedPath}/ChallengeDeps.lean`;
   const source = fs.existsSync(path.join(root, file)) ? readFile(root, file) : '';
   const publicGapNotes: { file: string; line: number; text: string }[] = [];
-  for (const [location, contents] of [[file, source], ['manifest.notes', notes ?? '']] as const) {
+  for (const [location, contents] of [
+    [file, source],
+    ['manifest.notes', notes ?? ''],
+  ] as const) {
     const lines = contents.split('\n');
     for (let index = 0; index < lines.length; index++) {
-      const plain = lines.slice(Math.max(0, index - 1), index + 3).join(' ').replaceAll('*', '');
-      if (!/(?:open formalization target|not (?:yet )?(?:been )?formalized|(?:not|missing|lacks?).{0,50}(?:mathlib|formaliz)|mathlib.{0,80}(?:does not|not available|missing|lacks?))/iu.test(plain)) continue;
+      const plain = lines
+        .slice(Math.max(0, index - 1), index + 3)
+        .join(' ')
+        .replaceAll('*', '');
+      if (
+        !/(?:open formalization target|not (?:yet )?(?:been )?formalized|(?:not|missing|lacks?).{0,50}(?:mathlib|formaliz)|mathlib.{0,80}(?:does not|not available|missing|lacks?))/iu.test(
+          plain,
+        )
+      )
+        continue;
       if (publicGapNotes.some(note => note.file === location && index + 1 - note.line < 4)) continue;
       publicGapNotes.push({ file: location, line: index + 1, text: plain.trim().slice(0, 1500) });
     }
   }
-  return Object.freeze({ libraryReview: 'unreviewed', publicGapNotes: Object.freeze(publicGapNotes),
-    publicSourceDigest: sha256(JSON.stringify({ source, notes: notes ?? '' })) });
+  return Object.freeze({
+    libraryReview: 'unreviewed',
+    publicGapNotes: Object.freeze(publicGapNotes),
+    publicSourceDigest: sha256(JSON.stringify({ source, notes: notes ?? '' })),
+  });
 }
 
 /** Read the official catalog without inspecting protected Solution.lean files. */
@@ -396,10 +422,10 @@ export function readLeanEvalCatalog(options: LeanEvalCatalogReadOptions): LeanEv
     const statementRevision = positiveInt(manifest.statement_revision ?? indexEntry?.statement_revision);
     const activeV1 = v1.get(id) === statementRevision;
     const problemCredits = (creditByProblem.get(id) ?? []).filter(
-      (credit) => credit.statementRevision === statementRevision
+      credit => credit.statementRevision === statementRevision,
     );
     const acceptedModelIds = [
-      ...new Set(problemCredits.flatMap((credit) => (credit.canonicalModelId ? [credit.canonicalModelId] : []))),
+      ...new Set(problemCredits.flatMap(credit => (credit.canonicalModelId ? [credit.canonicalModelId] : []))),
     ].toSorted();
     const eligibilityReasons: string[] = [];
     if (!activeV1) eligibilityReasons.push('not_in_v1');
@@ -418,7 +444,7 @@ export function readLeanEvalCatalog(options: LeanEvalCatalogReadOptions): LeanEv
         `${generatedPath}/lean-toolchain`,
         `${generatedPath}/README.md`,
         `${generatedPath}/WorkspaceTest.lean`,
-      ].filter((file) => fs.existsSync(path.join(root, file)))
+      ].filter(file => fs.existsSync(path.join(root, file))),
     );
     if (options.verifyGitCommit) assertCatalogSourceIntegrity(root, benchmarkCommit, sourceFiles);
     problems.push(
@@ -445,7 +471,7 @@ export function readLeanEvalCatalog(options: LeanEvalCatalogReadOptions): LeanEv
         eligibilityReasons: Object.freeze(eligibilityReasons),
         selectionEvidence: selectionEvidence(root, generatedPath, text(manifest.notes)),
         catalogEvidence: Object.freeze({ benchmarkCommit, sourceFiles, generatedAt }),
-      })
+      }),
     );
   }
   const orderedProblems = Object.freeze(problems.toSorted((left, right) => left.id.localeCompare(right.id)));
@@ -471,7 +497,7 @@ export function readLeanEvalCatalog(options: LeanEvalCatalogReadOptions): LeanEv
 
 export function findLeanEvalCatalogProblem(
   catalog: LeanEvalCatalog,
-  problemId: string
+  problemId: string,
 ): LeanEvalCatalogProblem | undefined {
-  return catalog.problems.find((problem) => problem.id === problemId);
+  return catalog.problems.find(problem => problem.id === problemId);
 }

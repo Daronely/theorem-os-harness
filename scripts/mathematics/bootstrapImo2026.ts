@@ -5,7 +5,11 @@ import fs from 'node:fs';
 import { parseFlags, required } from './arguments';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootstrapImo2026Problem, IMO2026_SUPPORTED_PROBLEMS, verifyImo2026BootstrapReceipt } from "../../src/math/imo2026Adapter";
+import {
+  bootstrapImo2026Problem,
+  IMO2026_SUPPORTED_PROBLEMS,
+  verifyImo2026BootstrapReceipt,
+} from '../../src/math/imo2026Adapter';
 
 const writeReceiptCopy = (file: string, receipt: unknown): void => {
   const resolved = path.resolve(file);
@@ -24,7 +28,7 @@ async function main(): Promise<void> {
   const flags = parseFlags(process.argv.slice(2), ['repo', 'problem', 'workspace', 'receipt']);
   if (flags.has('help')) {
     console.log(
-      `Usage: bun scripts/mathematics/bootstrapImo2026.ts --repo DIR --problem ID --workspace DIR [--receipt FILE]\nSupported IDs: ${IMO2026_SUPPORTED_PROBLEMS.join(', ')}`
+      `Usage: bun scripts/mathematics/bootstrapImo2026.ts --repo DIR --problem ID --workspace DIR [--receipt FILE]\nSupported IDs: ${IMO2026_SUPPORTED_PROBLEMS.join(', ')}`,
     );
     return;
   }
@@ -50,7 +54,7 @@ async function main(): Promise<void> {
       sourceCommit: receipt.sourceCommit,
       theoremNames: receipt.theoremNames,
       evaluator: receipt.evaluator,
-    })
+    }),
   );
 }
 

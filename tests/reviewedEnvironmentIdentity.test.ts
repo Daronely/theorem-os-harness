@@ -11,6 +11,10 @@ describe('previously reviewed dependency environments', () => {
     expect(environment.toolchain).toBe('leanprover/lean4:v4.34.1');
     expect(environment.mathlibRevision).toBe('d13f23b723b8a846827a245b89c10fc7d3f11612');
     expect(Object.keys(environment.files).filter(file => file.startsWith('OAI/'))).toHaveLength(supportFiles);
-    expect(Object.keys(environment.files).some(file => /\/(?:ProducedSolution|Solution|Submission|Challenge)\.lean$/u.test(file))).toBe(false);
+    expect(
+      Object.keys(environment.files).some(file =>
+        /\/(?:ProducedSolution|Solution|Submission|Challenge)\.lean$/u.test(file),
+      ),
+    ).toBe(false);
   });
 });

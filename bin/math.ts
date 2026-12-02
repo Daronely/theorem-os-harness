@@ -17,7 +17,9 @@ const commands: Readonly<Record<string, string>> = {
   'bootstrap-lean-eval': 'scripts/mathematics/bootstrapLeanEvalHeldOut.ts',
   'list-lean-eval': 'scripts/mathematics/listLeanEval.ts',
   'freeze-retrieval': 'scripts/mathematics/freezeMathRetrievalCorpus.ts',
-  'search-lean': fs.existsSync(path.join(root, 'out/main/search-lean.js')) ? 'out/main/search-lean.js' : 'scripts/mathematics/searchLean.ts',
+  'search-lean': fs.existsSync(path.join(root, 'out/main/search-lean.js'))
+    ? 'out/main/search-lean.js'
+    : 'scripts/mathematics/searchLean.ts',
   declarations: 'scripts/mathematics/readDeclarations.ts',
   knowledge: 'scripts/mathematics/theoremKnowledge.ts',
   hub: 'scripts/mathematics/huggingMath.ts',
@@ -88,7 +90,10 @@ Use theorem-os <command> --help for command arguments.`);
   console.error(`Unknown command: ${command}`);
   process.exitCode = 1;
 } else {
-  const env = { ...process.env, CODEX_HOME: process.env.CODEX_HOME || path.join(os.homedir(), '.config', 'deepscientist', 'math-sol-codex') };
+  const env = {
+    ...process.env,
+    CODEX_HOME: process.env.CODEX_HOME || path.join(os.homedir(), '.config', 'deepscientist', 'math-sol-codex'),
+  };
   // Argument arrays preserve literal task/evaluator arguments without a shell.
   const child = spawn(process.execPath, [path.join(root, commands[command]!), ...args], {
     cwd: process.cwd(),
@@ -100,7 +105,10 @@ Use theorem-os <command> --help for command arguments.`);
   const terminate = () => forward('SIGTERM');
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
-  child.once('error', (error) => { console.error(error.message); process.exitCode = 1; });
+  child.once('error', error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
   child.once('exit', (code, signal) => {
     process.removeListener('SIGINT', interrupt);
     process.removeListener('SIGTERM', terminate);

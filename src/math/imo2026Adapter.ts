@@ -5,7 +5,11 @@ import { mathGitBytes, mathGitText, mathGitResult } from './mathGit';
 import { mathDigest as sha256 } from './mathRuntimeIo';
 import { isMathPathWithin as isWithin } from './paths';
 import { inspectScopedLeanDeclarations } from './leanSource';
-import { canonicalMathProblemStatementPayloads, normalizeMathProblemContract, type MathProblemContract } from "./contracts";
+import {
+  canonicalMathProblemStatementPayloads,
+  normalizeMathProblemContract,
+  type MathProblemContract,
+} from './contracts';
 
 export const IMO2026_ADAPTER_ID = 'imo2026' as const;
 export const IMO2026_ADAPTER_VERSION = '1' as const;
@@ -132,26 +136,32 @@ const asProblemId = (value: string): ImoProblemId => {
   return value as ImoProblemId;
 };
 
-const git = (root: string, args: readonly string[]) => mathGitText(root, args,
-  { maxBuffer: 4 * 1024 * 1024, errorMessage: 'imo2026_git_identity_unavailable' });
+const git = (root: string, args: readonly string[]) =>
+  mathGitText(root, args, { maxBuffer: 4 * 1024 * 1024, errorMessage: 'imo2026_git_identity_unavailable' });
 
 /** Read an immutable input from Git without normalising its bytes. */
 const gitBlob = (cwd: string, commit: string, relativePath: string): Buffer => {
   const object = `${commit}:${relativePath}`;
   const tree = mathGitBytes(cwd, ['ls-tree', '-z', commit, '--', relativePath], {
-    maxBuffer: 1024 * 1024, errorMessage: 'imo2026_source_blob_unavailable',
+    maxBuffer: 1024 * 1024,
+    errorMessage: 'imo2026_source_blob_unavailable',
   });
   const entries = tree.toString('utf8').split('\0').filter(Boolean);
   if (entries.length !== 1) throw new Error('imo2026_source_blob_unavailable');
   const treeEntry = entries[0]!.match(/^(\d{6}) (blob|tree|commit) [0-9a-f]{40,64}\t(.+)$/u);
   if (!treeEntry || treeEntry[3] !== relativePath || treeEntry[1] !== '100644' || treeEntry[2] !== 'blob')
     throw new Error('imo2026_source_blob_unavailable');
-  if (mathGitText(cwd, ['cat-file', '-t', object],
-      { maxBuffer: 1024, errorMessage: 'imo2026_source_blob_unavailable' }) !== 'blob') {
+  if (
+    mathGitText(cwd, ['cat-file', '-t', object], {
+      maxBuffer: 1024,
+      errorMessage: 'imo2026_source_blob_unavailable',
+    }) !== 'blob'
+  ) {
     throw new Error('imo2026_source_blob_unavailable');
   }
   return mathGitBytes(cwd, ['cat-file', 'blob', object], {
-    maxBuffer: 16 * 1024 * 1024, errorMessage: 'imo2026_source_blob_unavailable',
+    maxBuffer: 16 * 1024 * 1024,
+    errorMessage: 'imo2026_source_blob_unavailable',
   });
 };
 
@@ -173,13 +183,18 @@ const assertRegularFile = (file: string, field: string): string => {
 };
 
 const theoremNamesFromSource = (source: string): readonly string[] => {
-  const names = [...source.matchAll(/^\s*theorem\s+([A-Za-z_][A-Za-z0-9_']*)/gmu)].map((match) => match[1]!);
+  const names = [...source.matchAll(/^\s*theorem\s+([A-Za-z_][A-Za-z0-9_']*)/gmu)].map(match => match[1]!);
   return Object.freeze([...new Set(names)]);
 };
 
 export const theoremQualifiedNamesFromSource = (source: string): readonly string[] => {
-  return Object.freeze([...new Set(inspectScopedLeanDeclarations(source).filter(declaration => declaration.kind === 'theorem')
-    .map(declaration => declaration.qualifiedName))]);
+  return Object.freeze([
+    ...new Set(
+      inspectScopedLeanDeclarations(source)
+        .filter(declaration => declaration.kind === 'theorem')
+        .map(declaration => declaration.qualifiedName),
+    ),
+  ]);
 };
 
 const sourceBytesFor = (repositoryRoot: string, relativePath: string): Buffer =>
@@ -242,7 +257,7 @@ const initializeGit = (workspaceRoot: string): string => {
   fs.appendFileSync(
     path.join(workspaceRoot, '.git', 'info', 'exclude'),
     '\n/active-problem.json\n/generated/*/.lake/\n',
-    'utf8'
+    'utf8',
   );
   return git(workspaceRoot, ['rev-parse', 'HEAD']);
 };
@@ -286,7 +301,7 @@ const evaluatorPolicy = (): Imo2026EvaluatorPolicy => {
 
 const contractDocumentFor = (
   problemId: ImoProblemId,
-  contract: MathProblemContract
+  contract: MathProblemContract,
 ): Readonly<Record<string, unknown>> =>
   Object.freeze({
     schema: 'deepscientist.imo2026.math-contract.v1',
@@ -332,7 +347,7 @@ export async function bootstrapImo2026Problem(options: Imo2026BootstrapOptions):
     throw new Error('imo2026_theorem_identity_mismatch');
 
   const workspaceRoot = ensureFreshWorkspace(
-    options.workspaceRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), `deepscientist-${problemId}-`))
+    options.workspaceRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), `deepscientist-${problemId}-`)),
   );
   const projectRoot = path.join(workspaceRoot, 'generated', problemId);
   fs.mkdirSync(projectRoot, { recursive: true, mode: 0o700 });
@@ -448,7 +463,9 @@ export function verifyImo2026BootstrapReceipt(receipt: Imo2026BootstrapReceipt):
   // The bootstrap commit is the trust baseline. Solver work is expected to
   // advance the workspace HEAD, so require the current history to descend
   // from that baseline rather than requiring an unchanged HEAD.
-  const ancestry = mathGitResult(workspace, ['merge-base', '--is-ancestor', receipt.baseCommit, 'HEAD'], { maxBuffer: 4 * 1024 * 1024 });
+  const ancestry = mathGitResult(workspace, ['merge-base', '--is-ancestor', receipt.baseCommit, 'HEAD'], {
+    maxBuffer: 4 * 1024 * 1024,
+  });
   if (ancestry.error) throw new Error('imo2026_git_identity_unavailable');
   if (ancestry.status !== 0) throw new Error('imo2026_workspace_commit_mismatch');
   if (sha256(fs.readFileSync(path.join(project, 'Challenge.lean')) as Buffer) !== receipt.sourceSha256)
@@ -469,7 +486,7 @@ export function verifyImo2026BootstrapReceipt(receipt: Imo2026BootstrapReceipt):
   let actualContractDocument: unknown;
   try {
     actualContractDocument = JSON.parse(
-      fs.readFileSync(path.join(project, 'docs/humanize/math-contract.json'), 'utf8')
+      fs.readFileSync(path.join(project, 'docs/humanize/math-contract.json'), 'utf8'),
     ) as unknown;
   } catch {
     throw new Error('imo2026_contract_document_invalid');

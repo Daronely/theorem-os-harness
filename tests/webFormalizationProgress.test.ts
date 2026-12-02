@@ -5,24 +5,54 @@ import { buildSolveProcess } from '../apps/web/client/solveProcess';
 import { formalizationProgress } from '../apps/web/client/ui/FormalizationProgress';
 
 const at = '2026-11-09T04:00:00Z';
-const item = (phase: NonNullable<WebFormalization['progress']>['phase'], patch: Partial<WebFormalization> = {}): WebFormalization => ({
-  id: 'statement-progress', original: 'Prove n + 0 = n.', environment: 'standard', model: 'fixture', effort: 'max',
-  status: 'running', reviewMode: 'direct', createdAt: at, updatedAt: at, progress: { phase }, ...patch,
+const item = (
+  phase: NonNullable<WebFormalization['progress']>['phase'],
+  patch: Partial<WebFormalization> = {},
+): WebFormalization => ({
+  id: 'statement-progress',
+  original: 'Prove n + 0 = n.',
+  environment: 'standard',
+  model: 'fixture',
+  effort: 'max',
+  status: 'running',
+  reviewMode: 'direct',
+  createdAt: at,
+  updatedAt: at,
+  progress: { phase },
+  ...patch,
 });
 const compile = (sequence: number, state: 'started' | 'failed' | 'passed'): WebFormalizationActivity => ({
-  sequence, at, type: 'step', step: { round: sequence < 3 ? 1 : 2, step: 'compile', state,
-    ...(state === 'started' ? { source: 'theorem addition (n : Nat) : n + 0 = n := by sorry' }
-      : { lean: { passed: state === 'passed', messages: state === 'passed' ? [] : [{ severity: 'error', text: 'type mismatch', line: 1 }] } }),
+  sequence,
+  at,
+  type: 'step',
+  step: {
+    round: sequence < 3 ? 1 : 2,
+    step: 'compile',
+    state,
+    ...(state === 'started'
+      ? { source: 'theorem addition (n : Nat) : n + 0 = n := by sorry' }
+      : {
+          lean: {
+            passed: state === 'passed',
+            messages: state === 'passed' ? [] : [{ severity: 'error', text: 'type mismatch', line: 1 }],
+          },
+        }),
   },
 });
 const progress = (formalization: WebFormalization, activity: WebFormalizationActivity[] = []) =>
   formalizationProgress(formalization, buildSolveProcess({ formalization, activity }));
-const activeStep = (value: ReturnType<typeof progress>) => value.steps.filter(step => step.tone === 'active').map(step => step.id);
+const activeStep = (value: ReturnType<typeof progress>) =>
+  value.steps.filter(step => step.tone === 'active').map(step => step.id);
 
 describe('formalization progress overview', () => {
   it('shows one current step from recorded phases without invented code or completion', () => {
-    for (const [phase, step] of [['queued', 'prepare'], ['preparing', 'prepare'], ['planning', 'write'],
-      ['generating', 'write'], ['compiling', 'compile']] as const) {
+    for (const [phase, step] of [
+      ['queued', 'prepare'],
+      ['preparing', 'prepare'],
+      ['planning', 'write'],
+      ['generating', 'write'],
+      ['compiling', 'compile'],
+    ] as const) {
       const value = progress(item(phase));
       expect(activeStep(value)).toEqual([step]);
       expect(value.ready).toBe(false);
@@ -39,7 +69,8 @@ describe('formalization progress overview', () => {
     expect(revision.failures).toBe(1);
     const next = progress(item('compiling'), [...activity, compile(3, 'started')]);
     expect(activeStep(next)).toEqual(['compile']);
-    expect(next.checks).toBe(2); expect(next.failures).toBe(1);
+    expect(next.checks).toBe(2);
+    expect(next.failures).toBe(1);
     expect(next.description).toContain('检查类型、定义和语法');
   });
 
@@ -54,8 +85,13 @@ describe('formalization progress overview', () => {
   it('keeps saved code ready through every independent background review state', () => {
     const report = { statement: 'theorem addition (n : Nat) : n + 0 = n := by sorry' } as WebFormalizationReport;
     for (const status of ['queued', 'running', 'changes_requested', 'error', 'approved'] as const) {
-      const value = progress(item('finishing', { status: 'confirmed', report,
-        backgroundReview: { status, evidenceSha256: 'e', sourceSha256: 's', queuedAt: at } }));
+      const value = progress(
+        item('finishing', {
+          status: 'confirmed',
+          report,
+          backgroundReview: { status, evidenceSha256: 'e', sourceSha256: 's', queuedAt: at },
+        }),
+      );
       expect(value.ready).toBe(true);
       expect(value.steps.every(step => step.tone === 'done')).toBe(true);
       expect(activeStep(value)).toEqual([]);

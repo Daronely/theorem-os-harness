@@ -1,8 +1,16 @@
 import { z } from 'zod';
-import { formalizationCandidateSchema, formalizationReviewSchema, formalizationTranslationSchema } from './formalization';
+import {
+  formalizationCandidateSchema,
+  formalizationReviewSchema,
+  formalizationTranslationSchema,
+} from './formalization';
 import { formalizationPlanSchema } from './formalizationPlan';
 import { formalizationRefutationOutputSchema } from './formalizationRefutation';
-import { structuredReviewDigest, structuredSemanticReviewValidator, type StructuredReviewInput } from './formalizationSemanticReview';
+import {
+  structuredReviewDigest,
+  structuredSemanticReviewValidator,
+  type StructuredReviewInput,
+} from './formalizationSemanticReview';
 
 const validators = Object.freeze({
   plan: formalizationPlanSchema,
@@ -14,18 +22,35 @@ const validators = Object.freeze({
 
 export type FormalizationOutputRole = keyof typeof validators;
 export type FormalizationOutputJsonSchema = {
-  $schema?: string; title?: string; description?: string; $comment?: string;
+  $schema?: string;
+  title?: string;
+  description?: string;
+  $comment?: string;
   type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean' | 'null';
-  properties?: Record<string, FormalizationOutputJsonSchema>; required?: string[]; additionalProperties?: boolean;
-  items?: FormalizationOutputJsonSchema; minItems?: number; maxItems?: number;
-  minLength?: number; maxLength?: number; pattern?: string; allOf?: FormalizationOutputJsonSchema[];
+  properties?: Record<string, FormalizationOutputJsonSchema>;
+  required?: string[];
+  additionalProperties?: boolean;
+  items?: FormalizationOutputJsonSchema;
+  minItems?: number;
+  maxItems?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  allOf?: FormalizationOutputJsonSchema[];
   anyOf?: FormalizationOutputJsonSchema[];
-  minimum?: number; maximum?: number; exclusiveMinimum?: number; exclusiveMaximum?: number;
-  enum?: string[]; const?: string | number | boolean | null;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  enum?: string[];
+  const?: string | number | boolean | null;
 };
 
-const unsupported = (detail: string): never => { throw new Error('formalization_role_output_schema_unsupported:' + detail); };
-const hostRefinements = 'The host still enforces the original Zod schema and every refinement, including nonempty text, valid Lean names, source spans, unique IDs and dependency references. This structural JSON Schema does not replace host acceptance. String length limits also remain subject to Zod UTF-16 checks.';
+const unsupported = (detail: string): never => {
+  throw new Error('formalization_role_output_schema_unsupported:' + detail);
+};
+const hostRefinements =
+  'The host still enforces the original Zod schema and every refinement, including nonempty text, valid Lean names, source spans, unique IDs and dependency references. This structural JSON Schema does not replace host acceptance. String length limits also remain subject to Zod UTF-16 checks.';
 
 /**
  * Small, deliberately closed Zod 3 exporter for the types in the role contracts.
@@ -39,8 +64,10 @@ export function deriveFormalizationRoleOutputJsonSchema(schema: z.ZodTypeAny): F
     case z.ZodFirstPartyTypeKind.ZodEffects: {
       const definition = (schema as z.ZodEffects<z.ZodTypeAny>)._def;
       if (definition.effect.type !== 'refinement') unsupported('effect_' + definition.effect.type);
-      result = { ...deriveFormalizationRoleOutputJsonSchema(definition.schema),
-        $comment: 'Structural inner schema only; the host still enforces the original Zod refinement.' };
+      result = {
+        ...deriveFormalizationRoleOutputJsonSchema(definition.schema),
+        $comment: 'Structural inner schema only; the host still enforces the original Zod refinement.',
+      };
       break;
     }
     case z.ZodFirstPartyTypeKind.ZodObject: {
@@ -50,9 +77,14 @@ export function deriveFormalizationRoleOutputJsonSchema(schema: z.ZodTypeAny): F
       const shape = definition.shape();
       // Optional/default/undefined fields are not among the supported types, so every
       // successfully exported property is required, exactly as in the current contracts.
-      result = { type: 'object', additionalProperties: false, required: Object.keys(shape),
-        properties: Object.fromEntries(Object.entries(shape).map(([name, child]) =>
-          [name, deriveFormalizationRoleOutputJsonSchema(child)])) };
+      result = {
+        type: 'object',
+        additionalProperties: false,
+        required: Object.keys(shape),
+        properties: Object.fromEntries(
+          Object.entries(shape).map(([name, child]) => [name, deriveFormalizationRoleOutputJsonSchema(child)]),
+        ),
+      };
       break;
     }
     case z.ZodFirstPartyTypeKind.ZodArray: {
@@ -67,8 +99,12 @@ export function deriveFormalizationRoleOutputJsonSchema(schema: z.ZodTypeAny): F
       break;
     }
     case z.ZodFirstPartyTypeKind.ZodNullable:
-      result = { anyOf: [deriveFormalizationRoleOutputJsonSchema((schema as z.ZodNullable<z.ZodTypeAny>)._def.innerType),
-        { type: 'null', const: null }] };
+      result = {
+        anyOf: [
+          deriveFormalizationRoleOutputJsonSchema((schema as z.ZodNullable<z.ZodTypeAny>)._def.innerType),
+          { type: 'null', const: null },
+        ],
+      };
       break;
     case z.ZodFirstPartyTypeKind.ZodString: {
       const definition = (schema as z.ZodString)._def;
@@ -116,18 +152,25 @@ export function deriveFormalizationRoleOutputJsonSchema(schema: z.ZodTypeAny): F
     case z.ZodFirstPartyTypeKind.ZodLiteral: {
       const value: unknown = (schema as z.ZodLiteral<string | number | boolean | null>)._def.value;
       if (value === null) result = { type: 'null', const: null };
-      else if (typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value))
+      else if (
+        typeof value === 'string' ||
+        typeof value === 'boolean' ||
+        (typeof value === 'number' && Number.isFinite(value))
+      )
         result = { type: typeof value as 'string' | 'boolean' | 'number', const: value };
       else return unsupported('literal');
       break;
     }
-    default: return unsupported(String(kind));
+    default:
+      return unsupported(String(kind));
   }
   if (schema.description !== undefined) result.description = schema.description;
   return result;
 }
 
-export function getFormalizationRoleOutputValidator<Role extends FormalizationOutputRole>(role: Role): typeof validators[Role] {
+export function getFormalizationRoleOutputValidator<Role extends FormalizationOutputRole>(
+  role: Role,
+): (typeof validators)[Role] {
   if (!Object.hasOwn(validators, role)) throw new Error('formalization_role_output_role_unsupported');
   return validators[role];
 }
@@ -137,19 +180,34 @@ export function getFormalizationRoleOutputSchema(role: FormalizationOutputRole):
   const schema = deriveFormalizationRoleOutputJsonSchema(getFormalizationRoleOutputValidator(role));
   if (role === 'generate') {
     const coverage = schema.properties!.coverage;
-    coverage.description = 'Bind original task excerpts to generated theorem/lemma targets. When INPUT.plan is present, create an item for every conclusion span using the corresponding plan.spans text and conclusion.targetNames; collectively preserve every full planned conclusion span for each target.';
+    coverage.description =
+      'Bind original task excerpts to generated theorem/lemma targets. When INPUT.plan is present, create an item for every conclusion span using the corresponding plan.spans text and conclusion.targetNames; collectively preserve every full planned conclusion span for each target.';
     const item = coverage.items!.properties!;
-    item.originalText.description = 'An exact substring of parsed INPUT.statement, including its original whitespace and punctuation. Copy plan.spans text verbatim when covering a planned conclusion span. Do not add punctuation, change TeX escaping or paraphrase. With a plan, supplemental excerpts must be contained in, or contain, a span of a conclusion mapped to that target.';
-    item.targetNames.description = 'Only generated theorem/lemma names, including their Lean namespace, exactly as listed in INPUT.plan.conclusions when a plan is present. Never put imported constants, classes, definitions or dependency names here. Explain those in assumptions or definitionsExplanation.';
+    item.originalText.description =
+      'An exact substring of parsed INPUT.statement, including its original whitespace and punctuation. Copy plan.spans text verbatim when covering a planned conclusion span. Do not add punctuation, change TeX escaping or paraphrase. With a plan, supplemental excerpts must be contained in, or contain, a span of a conclusion mapped to that target.';
+    item.targetNames.description =
+      'Only generated theorem/lemma names, including their Lean namespace, exactly as listed in INPUT.plan.conclusions when a plan is present. Never put imported constants, classes, definitions or dependency names here. Explain those in assumptions or definitionsExplanation.';
   }
-  return { ...schema,
-    $schema: 'https://json-schema.org/draft/2020-12/schema', title: 'TheoremOS ' + role + ' OUTPUT.json',
-    $comment: hostRefinements };
+  return {
+    ...schema,
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    title: 'TheoremOS ' + role + ' OUTPUT.json',
+    $comment: hostRefinements,
+  };
 }
 
 /** Shared by generated statements and benchmark review; identity is part of the actual role input. */
-export function getStructuredFormalizationReviewOutputSchema(input: StructuredReviewInput): FormalizationOutputJsonSchema {
+export function getStructuredFormalizationReviewOutputSchema(
+  input: StructuredReviewInput,
+): FormalizationOutputJsonSchema {
   const schema = deriveFormalizationRoleOutputJsonSchema(structuredSemanticReviewValidator(input));
-  return { ...schema, $schema: 'https://json-schema.org/draft/2020-12/schema', properties: { ...schema.properties,
-    caseId: { const: input.caseId }, inputDigest: { const: structuredReviewDigest(input) } } };
+  return {
+    ...schema,
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    properties: {
+      ...schema.properties,
+      caseId: { const: input.caseId },
+      inputDigest: { const: structuredReviewDigest(input) },
+    },
+  };
 }

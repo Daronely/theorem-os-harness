@@ -38,9 +38,16 @@ describe('Lean dependency snapshots', () => {
     const source = path.join(directory, 'changing');
     fs.writeFileSync(source, Buffer.alloc(2048));
     let checkpoints = 0;
-    expect(() => readLeanProbeSnapshotFile(source, () => {
-      if (++checkpoints === 2) fs.appendFileSync(source, 'changed');
-    }, undefined, Buffer.alloc(1024))).toThrow('dependency changed during snapshot creation');
+    expect(() =>
+      readLeanProbeSnapshotFile(
+        source,
+        () => {
+          if (++checkpoints === 2) fs.appendFileSync(source, 'changed');
+        },
+        undefined,
+        Buffer.alloc(1024),
+      ),
+    ).toThrow('dependency changed during snapshot creation');
   });
 
   it('rejects an existing destination without modifying it', () => {
@@ -62,9 +69,12 @@ describe('Lean dependency snapshots', () => {
 
     const inputs = listLeanProbePackageInputs(directory, () => {});
     expect(inputs.map(input => input.relative)).toEqual([
-      'absolute-alias/A.lean', 'absolute-alias/Z.lean',
-      'dependency/A.lean', 'dependency/Z.lean',
-      'relative-alias/A.lean', 'relative-alias/Z.lean',
+      'absolute-alias/A.lean',
+      'absolute-alias/Z.lean',
+      'dependency/A.lean',
+      'dependency/Z.lean',
+      'relative-alias/A.lean',
+      'relative-alias/Z.lean',
     ]);
     for (const input of inputs) {
       expect(input.source).toBe(path.join(dependency, path.basename(input.relative)));
@@ -74,9 +84,12 @@ describe('Lean dependency snapshots', () => {
 
   it('retains library sources and package metadata while excluding only generated Lake builds in the sources view', () => {
     const retained = [
-      'aesop/Aesop.lean', 'aesop/.lake/package-overrides.json',
-      'mathlib/Mathlib/FieldTheory/Basic.lean', 'mathlib/lake-manifest.json',
-      'mathlib/lakefile.lean', 'mathlib/.lake/package-overrides.json',
+      'aesop/Aesop.lean',
+      'aesop/.lake/package-overrides.json',
+      'mathlib/Mathlib/FieldTheory/Basic.lean',
+      'mathlib/lake-manifest.json',
+      'mathlib/lakefile.lean',
+      'mathlib/.lake/package-overrides.json',
       'mathlib/build/Source.lean',
     ];
     const generated = [
@@ -89,8 +102,9 @@ describe('Lean dependency snapshots', () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, relative);
     }
-    expect(listLeanProbePackageInputs(directory, () => {}, 'sources').map(input => input.relative))
-      .toEqual(retained.toSorted());
+    expect(listLeanProbePackageInputs(directory, () => {}, 'sources').map(input => input.relative)).toEqual(
+      retained.toSorted(),
+    );
     const complete = listLeanProbePackageInputs(directory, () => {}).map(input => input.relative);
     expect(complete).toEqual([...retained, ...generated].toSorted());
     expect(listLeanProbePackageInputs(directory, () => {}, 'complete').map(input => input.relative)).toEqual(complete);
@@ -102,21 +116,32 @@ describe('Lean dependency snapshots', () => {
     fs.mkdirSync(generated, { recursive: true });
     fs.writeFileSync(path.join(directory, 'mathlib', 'Public.lean'), 'theorem public : True := by trivial\n');
     fs.symlinkSync('/outside-authorized-packages', path.join(generated, 'unavailable-link'));
-    expect(listLeanProbePackageInputs(directory, () => {}, 'sources').map(input => input.relative))
-      .toEqual(['mathlib/Public.lean']);
+    expect(listLeanProbePackageInputs(directory, () => {}, 'sources').map(input => input.relative)).toEqual([
+      'mathlib/Public.lean',
+    ]);
     expect(() => listLeanProbePackageInputs(directory, () => {})).toThrow('escapes the authorized package root');
   });
 
-  it.each(['complete', 'sources'] as const)('excludes reference sources and artifacts from %s without changing the source cache', contents => {
-    for (const file of ['Solution.lean', '.lake/build/lib/lean/Solution.olean', '.lake/build/ir/Solution.c', 'Public.lean']) {
-      fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
-      fs.writeFileSync(path.join(directory, file), 'bytes');
-    }
-    expect(listLeanProbePackageInputs(directory, () => {}, contents).map(input => input.relative)).toEqual(['Public.lean']);
-    expect(fs.existsSync(path.join(directory, 'Solution.lean'))).toBe(true);
-    fs.symlinkSync('Solution.lean', path.join(directory, 'Alias.lean'));
-    expect(() => listLeanProbePackageInputs(directory, () => {}, contents)).toThrow('excluded reference module');
-  });
+  it.each(['complete', 'sources'] as const)(
+    'excludes reference sources and artifacts from %s without changing the source cache',
+    contents => {
+      for (const file of [
+        'Solution.lean',
+        '.lake/build/lib/lean/Solution.olean',
+        '.lake/build/ir/Solution.c',
+        'Public.lean',
+      ]) {
+        fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+        fs.writeFileSync(path.join(directory, file), 'bytes');
+      }
+      expect(listLeanProbePackageInputs(directory, () => {}, contents).map(input => input.relative)).toEqual([
+        'Public.lean',
+      ]);
+      expect(fs.existsSync(path.join(directory, 'Solution.lean'))).toBe(true);
+      fs.symlinkSync('Solution.lean', path.join(directory, 'Alias.lean'));
+      expect(() => listLeanProbePackageInputs(directory, () => {}, contents)).toThrow('excluded reference module');
+    },
+  );
 
   it('rejects a directory link to an ancestor', () => {
     const dependency = path.join(directory, 'dependency');
@@ -133,7 +158,11 @@ describe('Lean dependency snapshots', () => {
     const target = kind === 'escape' ? '../..' : kind === 'git' ? '.git' : '../alias/linked';
     fs.symlinkSync(target, path.join(dependency, 'linked'));
     expect(() => listLeanProbePackageInputs(directory, () => {})).toThrow(
-      kind === 'escape' ? 'escapes the authorized package root' : kind === 'git' ? 'excluded Git metadata' : 'link cycle'
+      kind === 'escape'
+        ? 'escapes the authorized package root'
+        : kind === 'git'
+          ? 'excluded Git metadata'
+          : 'link cycle',
     );
   });
 
@@ -145,11 +174,13 @@ describe('Lean dependency snapshots', () => {
       fs.writeFileSync(path.join(parent, 'A.lean'), 'original');
     }
     let checkpoints = 0;
-    expect(() => listLeanProbePackageInputs(directory, () => {
-      if (++checkpoints === 3) {
-        fs.rmSync(dependency, { recursive: true });
-        fs.symlinkSync('other', dependency);
-      }
-    })).toThrow('math_path_invalid');
+    expect(() =>
+      listLeanProbePackageInputs(directory, () => {
+        if (++checkpoints === 3) {
+          fs.rmSync(dependency, { recursive: true });
+          fs.symlinkSync('other', dependency);
+        }
+      }),
+    ).toThrow('math_path_invalid');
   });
 });

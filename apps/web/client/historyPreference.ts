@@ -8,7 +8,9 @@ export function readHistoryCollapsed(storage: () => Pick<Storage, 'getItem'>): b
   try {
     const saved = storage().getItem(historyStorageKey);
     return saved === null || saved === 'true';
-  } catch { return true; }
+  } catch {
+    return true;
+  }
 }
 
 export function markHistoryCollapsed(collapsed: boolean) {

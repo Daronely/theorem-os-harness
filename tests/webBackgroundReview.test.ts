@@ -1,25 +1,72 @@
 import type { ComponentChildren, VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
-import { BackgroundReview, backgroundReviewLabel, backgroundReviewPending, type BackgroundReviewState } from '../apps/web/client/backgroundReview';
+import {
+  BackgroundReview,
+  backgroundReviewLabel,
+  backgroundReviewPending,
+  type BackgroundReviewState,
+} from '../apps/web/client/backgroundReview';
 import { formalize } from '../apps/web/i18n/formalize';
 
 const statuses: BackgroundReviewState['status'][] = [
-  'queued', 'running', 'approved', 'changes_requested', 'unknown', 'error', 'cancelled', 'interrupted',
+  'queued',
+  'running',
+  'approved',
+  'changes_requested',
+  'unknown',
+  'error',
+  'cancelled',
+  'interrupted',
 ];
-const review = (status: BackgroundReviewState['status'], result?: BackgroundReviewState['result']): BackgroundReviewState => ({
-  status, evidenceSha256: 'a'.repeat(64), sourceSha256: 'b'.repeat(64), queuedAt: '2026-11-09T04:00:00Z', ...(result ? { result } : {}),
+const review = (
+  status: BackgroundReviewState['status'],
+  result?: BackgroundReviewState['result'],
+): BackgroundReviewState => ({
+  status,
+  evidenceSha256: 'a'.repeat(64),
+  sourceSha256: 'b'.repeat(64),
+  queuedAt: '2026-11-09T04:00:00Z',
+  ...(result ? { result } : {}),
 });
 const result: NonNullable<BackgroundReviewState['result']> = {
-  schema: 'theorem-os.formalization-audit.v1', evidenceSha256: 'a'.repeat(64), sourceSha256: 'b'.repeat(64),
-  snapshotDigest: 'c'.repeat(64), originalSha256: 'd'.repeat(64), environmentDigest: 'e'.repeat(64),
-  model: 'test-model', effort: 'max', startedAt: '2026-11-09T04:00:01Z', finishedAt: '2026-11-09T04:00:02Z',
-  session: { threadId: 'independent-review-fixture', turnId: 'review-turn', status: 'completed',
-    inputDigest: 'f'.repeat(64), outputDigest: '0'.repeat(64), usage: {} },
-  review: { verdict: 'changes_requested', summary: 'The statement omits the characteristic-zero assumption.',
-    checks: { domains: true, assumptions: false, conclusions: true, definitions: true,
-      quantifierScope: true, instanceCoherence: true },
-    issues: [{ aspect: 'assumptions', originalFragment: 'Let K have characteristic 0.', leanFragment: 'variable (K : Type*) [Field K]',
-      explanation: 'The Lean statement also permits fields of positive characteristic.' }] },
+  schema: 'theorem-os.formalization-audit.v1',
+  evidenceSha256: 'a'.repeat(64),
+  sourceSha256: 'b'.repeat(64),
+  snapshotDigest: 'c'.repeat(64),
+  originalSha256: 'd'.repeat(64),
+  environmentDigest: 'e'.repeat(64),
+  model: 'test-model',
+  effort: 'max',
+  startedAt: '2026-11-09T04:00:01Z',
+  finishedAt: '2026-11-09T04:00:02Z',
+  session: {
+    threadId: 'independent-review-fixture',
+    turnId: 'review-turn',
+    status: 'completed',
+    inputDigest: 'f'.repeat(64),
+    outputDigest: '0'.repeat(64),
+    usage: {},
+  },
+  review: {
+    verdict: 'changes_requested',
+    summary: 'The statement omits the characteristic-zero assumption.',
+    checks: {
+      domains: true,
+      assumptions: false,
+      conclusions: true,
+      definitions: true,
+      quantifierScope: true,
+      instanceCoherence: true,
+    },
+    issues: [
+      {
+        aspect: 'assumptions',
+        originalFragment: 'Let K have characteristic 0.',
+        leanFragment: 'variable (K : Type*) [Field K]',
+        explanation: 'The Lean statement also permits fields of positive characteristic.',
+      },
+    ],
+  },
 };
 
 /** Inspect the Preact output without a browser or a server/model fixture. */
@@ -87,7 +134,8 @@ describe('background formalization review UI', () => {
       ['formalization_token_limit', '后台审核已用完设置的 Token 预算。'],
     ]) {
       const output = text(BackgroundReview({ review: { ...review('error'), reason } }));
-      expect(output).toContain(explanation); expect(output).not.toContain(reason);
+      expect(output).toContain(explanation);
+      expect(output).not.toContain(reason);
     }
   });
 });

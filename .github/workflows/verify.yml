@@ -31,6 +31,7 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
+      - run: bun run format:check
       - run: bun run typecheck && bun run typecheck:web && bun run typecheck:site
       - name: Verify account, job, persistence and operations boundaries without models
         run: bunx vitest run --maxWorkers=4 tests/webAuth.test.ts tests/webSignup.test.ts tests/webAuthPolicy.test.ts tests/webQuota.test.ts tests/webAdmission.test.ts tests/webAdmissionRace.test.ts tests/webProviderCheck.test.ts tests/webI18n.test.ts tests/webFonts.test.ts tests/webKeyVault.test.ts tests/webJobs.test.ts tests/webLifecyclePersistence.test.ts tests/webCollaboration.test.ts tests/webConversations.test.ts tests/webExplain.test.ts tests/webPersistence.test.ts tests/webFormalizations.test.ts tests/webExplanation.test.ts tests/webExplanationServer.test.ts tests/webServer.test.ts tests/webRunStream.test.ts tests/webRunner.test.ts tests/webPrecheck.test.ts tests/webOperations.test.ts tests/webOperationsApi.test.ts tests/webOperationsScheduled.test.ts tests/webOperationsMonitor.test.ts
@@ -46,15 +47,15 @@ jobs:
       - run: bunx playwright install --with-deps chromium
       - name: Verify proof progress in the default simple reading
         timeout-minutes: 5
-        run: bun scripts/test-web-proof-thinking.ts --simple-reading
+        run: bun scripts/e2e/test-web-proof-thinking.ts --simple-reading
       - name: Verify login and the first research flow with local fixtures
         run: bun run test:web-login && bun run test:web-natural-first
       - name: Verify native team creation, approval and library continuation with local fixtures
-        run: bun scripts/test-web-native-team.ts && bun run test:web-plan-approval && bunx vitest run tests/webLibraryResearch.test.ts
+        run: bun scripts/e2e/test-web-native-team.ts && bun run test:web-plan-approval && bunx vitest run tests/webLibraryResearch.test.ts
       - name: Verify paper drafting and download with local fixtures
-        run: bun scripts/test-web-paper.ts
+        run: bun scripts/e2e/test-web-paper.ts
       - name: Verify formalization progress and background review in the browser
-        run: bun scripts/test-web-formalization-progress.ts && bunx vitest run tests/webBackgroundReviewWorkflow.test.ts
+        run: bun scripts/e2e/test-web-formalization-progress.ts && bunx vitest run tests/webBackgroundReviewWorkflow.test.ts
       - name: Verify chat, saved keys, proof runs and explanations in the browser
         if: github.event_name == 'workflow_dispatch' || inputs.full
         run: bun run test:web-chat-session && bun run test:web-chat-cancel-recovery && bun run test:web-key-memory && bun run test:web-saved-key && bun run test:web-solve-process && bun run test:web-review-regressions && bun run test:web-explain && bun run test:web-explain-recovery
@@ -78,7 +79,7 @@ jobs:
         run: bun run test:frontend-round10
       - name: Verify the complete proof thinking workflow in the browser
         if: github.event_name == 'workflow_dispatch' || inputs.full
-        run: bun scripts/test-web-proof-thinking.ts
+        run: bun scripts/e2e/test-web-proof-thinking.ts
 
   verify-research-workflows:
     runs-on: ubuntu-24.04

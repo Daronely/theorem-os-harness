@@ -7,10 +7,20 @@ import type { ProofCheck } from '../src/solver/modules/evidence';
 import { solverProofFeedback } from '../src/solver/feedback';
 
 function failed(sourceDigest: string, line = 10, goal = '⊢ x > 0'): ProofCheck {
-  return { passed: false, sourceDigest, verification: { status: 'failed', results: ['first', 'second'].map(theoremName => ({
-    proofPath: 'Submission.lean', theoremName, status: 'failed', error: 'lean_compilation_failed',
-    stdoutPreview: `Submission.lean:${line}:2: error: unsolved goals\nx : ℝ\nh : x ≥ 0\n${goal}\n`,
-  })) } } as ProofCheck;
+  return {
+    passed: false,
+    sourceDigest,
+    verification: {
+      status: 'failed',
+      results: ['first', 'second'].map(theoremName => ({
+        proofPath: 'Submission.lean',
+        theoremName,
+        status: 'failed',
+        error: 'lean_compilation_failed',
+        stdoutPreview: `Submission.lean:${line}:2: error: unsolved goals\nx : ℝ\nh : x ≥ 0\n${goal}\n`,
+      })),
+    },
+  } as ProofCheck;
 }
 
 describe('proof progress feedback', () => {
@@ -23,7 +33,9 @@ describe('proof progress feedback', () => {
     expect(preview).toContain(`Checked commit: ${current.verification.targetCommit}`);
     expect(preview).toContain('diagnostic locations refer to the checked source (including any projection)');
     expect(preview).toContain('may differ from the candidate/current working files');
-    expect(preview).toContain(`From the Lean project directory, inspect the checked file with: git show '${current.verification.targetCommit}:./Submission.lean'`);
+    expect(preview).toContain(
+      `From the Lean project directory, inspect the checked file with: git show '${current.verification.targetCommit}:./Submission.lean'`,
+    );
     expect(feedback.indexOf('Checked commit:')).toBeLessThan(feedback.indexOf('First blocking Lean message:'));
     expect(feedback).toContain('Submission.lean:229:2: error: unsolved goals');
   });
@@ -50,26 +62,66 @@ describe('proof progress feedback', () => {
       const git = (args: string[]) => execFileSync('git', args, { cwd: workspace, encoding: 'utf8' }).trim();
       git(['init', '--quiet']);
       git(['add', '.']);
-      git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'checked source']);
+      git([
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--quiet',
+        '-m',
+        'checked source',
+      ]);
       const checkedCommit = git(['rev-parse', 'HEAD']);
       fs.writeFileSync(file, 'theorem candidate : True := by trivial\n');
       git(['add', '.']);
-      git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'candidate source']);
+      git([
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        '-c',
+        'commit.gpgsign=false',
+        'commit',
+        '--quiet',
+        '-m',
+        'candidate source',
+      ]);
       const current = { ...failed('source'), commit: git(['rev-parse', 'HEAD']) };
       current.verification.targetCommit = checkedCommit;
-      current.verification.results.forEach(result => { result.proofPath = proofPath; });
+      current.verification.results.forEach(result => {
+        result.proofPath = proofPath;
+      });
       const feedback = solverProofFeedback(current);
-      const readCommand = feedback.split('\n').find(line => line.startsWith('From the Lean project directory,'))!.split('with: ')[1]!;
+      const readCommand = feedback
+        .split('\n')
+        .find(line => line.startsWith('From the Lean project directory,'))!
+        .split('with: ')[1]!;
       expect(execSync(readCommand, { cwd: project, encoding: 'utf8' })).toBe('theorem checked : True := by trivial\n');
       expect(fs.readFileSync(file, 'utf8')).toBe('theorem candidate : True := by trivial\n');
-    } finally { fs.rmSync(workspace, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
   });
 
   it('reads Lean JSON messages, retains goal text and stable failure identity as locations move', () => {
-    const previous = failed('old-source'), current = failed('new-source');
-    for (const [check, line] of [[previous, 10], [current, 30]] as const) {
-      check.verification.results.forEach(result => { result.stdoutPreview = JSON.stringify({ severity: 'error',
-        data: 'unsolved goals\nx : Nat\nh : x > 0\n\u22a2 x > 1', fileName: 'Submission.lean', pos: { line, column: 3 }, kind: 'Tactic.unsolvedGoals' }); });
+    const previous = failed('old-source'),
+      current = failed('new-source');
+    for (const [check, line] of [
+      [previous, 10],
+      [current, 30],
+    ] as const) {
+      check.verification.results.forEach(result => {
+        result.stdoutPreview = JSON.stringify({
+          severity: 'error',
+          data: 'unsolved goals\nx : Nat\nh : x > 0\n\u22a2 x > 1',
+          fileName: 'Submission.lean',
+          pos: { line, column: 3 },
+          kind: 'Tactic.unsolvedGoals',
+        });
+      });
     }
     const feedback = solverProofFeedback(current, previous);
     expect(feedback).toContain('First blocking Lean message:');
@@ -82,11 +134,15 @@ describe('proof progress feedback', () => {
   it('preserves coded Lean errors before their dependent unsolved goals', () => {
     const previous = failed('old-source');
     previous.verification.results.forEach(result => {
-      result.stdoutPreview = 'Submission.lean:9:17: error(lean.unknownIdentifier): Unknown identifier `lower_bound`\n' + result.stdoutPreview;
+      result.stdoutPreview =
+        'Submission.lean:9:17: error(lean.unknownIdentifier): Unknown identifier `lower_bound`\n' +
+        result.stdoutPreview;
     });
     const current = structuredClone(previous);
     current.sourceDigest = 'new-source';
-    current.verification.results.forEach(result => { result.stdoutPreview = result.stdoutPreview!.replace(':9:17:', ':19:17:').replace(':10:2:', ':20:2:'); });
+    current.verification.results.forEach(result => {
+      result.stdoutPreview = result.stdoutPreview!.replace(':9:17:', ':19:17:').replace(':10:2:', ':20:2:');
+    });
     const feedback = solverProofFeedback(current, previous);
     expect(feedback).toContain('Submission.lean:19:17: error(lean.unknownIdentifier)');
     expect(feedback.indexOf('Unknown identifier')).toBeLessThan(feedback.indexOf('unsolved goals'));
@@ -106,7 +162,9 @@ describe('proof progress feedback', () => {
     const goal = failed('new-source', 24, '⊢ x ≥ 0');
     expect(solverProofFeedback(goal, previous)).not.toContain('same Lean errors and goal contexts');
     const assumption = failed('new-source', 24);
-    assumption.verification.results.forEach(result => { result.stdoutPreview = result.stdoutPreview!.replace('h : x ≥ 0', 'h : x > 0'); });
+    assumption.verification.results.forEach(result => {
+      result.stdoutPreview = result.stdoutPreview!.replace('h : x ≥ 0', 'h : x > 0');
+    });
     expect(solverProofFeedback(assumption, previous)).not.toContain('same Lean errors and goal contexts');
   });
 
@@ -118,14 +176,18 @@ describe('proof progress feedback', () => {
 
   it('keeps errors in different files distinct', () => {
     const current = failed('new-source');
-    current.verification.results.forEach(result => { result.stdoutPreview = result.stdoutPreview!.replace('Submission.lean:', 'Helper.lean:'); });
+    current.verification.results.forEach(result => {
+      result.stdoutPreview = result.stdoutPreview!.replace('Submission.lean:', 'Helper.lean:');
+    });
     expect(solverProofFeedback(current, failed('old-source'))).not.toContain('same Lean errors and goal contexts');
   });
 
   it('does not infer repeated proof failures from missing diagnostics or infrastructure failures', () => {
     const previous = failed('old-source');
     for (const check of [previous, failed('new-source')]) {
-      check.verification.results.forEach(result => { result.stdoutPreview = undefined; });
+      check.verification.results.forEach(result => {
+        result.stdoutPreview = undefined;
+      });
       expect(solverProofFeedback(check, previous)).not.toContain('same Lean errors and goal contexts');
     }
     const unavailable = failed('new-source');

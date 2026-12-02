@@ -13,7 +13,9 @@ export class AgentTeamOperations {
     }
   }
 
-  get(key: string): OperationReceipt | undefined { return this.byKey.get(key); }
+  get(key: string): OperationReceipt | undefined {
+    return this.byKey.get(key);
+  }
 
   append(receipt: OperationReceipt): void {
     this.receipts.push(receipt);

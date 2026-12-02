@@ -3,8 +3,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readMathAgentSkill } from '../src/runtime/agentSkills';
 import { mathDigest } from '../src/math/mathRuntimeIo';
-import { agentTeamProfileEvidenceSchema, agentTeamProfileSection, agentTeamProfileSelection,
-  resolveAgentTeamProfiles } from '../src/solver/agentTeamProfiles';
+import {
+  agentTeamProfileEvidenceSchema,
+  agentTeamProfileSection,
+  agentTeamProfileSelection,
+  resolveAgentTeamProfiles,
+} from '../src/solver/agentTeamProfiles';
 
 const skill = readMathAgentSkill(path.resolve('skills/theoremos-research/SKILL.md'));
 const record = (text: string) => JSON.parse(text.split('\n')[1]!);
@@ -12,8 +16,12 @@ const record = (text: string) => JSON.parse(text.split('\n')[1]!);
 describe('Lead-selected professional knowledge', () => {
   it('loads domain knowledge and responsibility while exposing collected reading on demand', () => {
     const { text } = agentTeamProfileSection(skill, 'Profiles: D006, prover\nStudy the specified representation.');
-    expect(record(text)).toMatchObject({ skillDigest: skill.digest, selected: ['D006', 'prover'],
-      loaded: ['D006', 'prover'], unresolved: [] });
+    expect(record(text)).toMatchObject({
+      skillDigest: skill.digest,
+      selected: ['D006', 'prover'],
+      loaded: ['D006', 'prover'],
+      unresolved: [],
+    });
     expect(text).toContain('references/domain-experts/algebra.md');
     expect(text).toContain('references/domain-materials/algebra.md#representation-theory');
     expect(text).toContain('Maschke');
@@ -43,13 +51,22 @@ describe('Lead-selected professional knowledge', () => {
   it('selects only from the explicit opening line, not a mathematical reference or example in the task', () => {
     expect(agentTeamProfileSelection('Use D006 as a reading reference.\nProfiles: D041')).toEqual([]);
     expect(agentTeamProfileSelection('Discuss real-analysis and engineering.')).toEqual([]);
-    expect(agentTeamProfileSelection('  Profiles: D041, prover, D041\r\nCurrent assignment')).toEqual(['D041', 'prover']);
+    expect(agentTeamProfileSelection('  Profiles: D041, prover, D041\r\nCurrent assignment')).toEqual([
+      'D041',
+      'prover',
+    ]);
   });
 
   it('keeps custom expertise explicit and does not invent loaded catalogue knowledge', () => {
-    const { text } = agentTeamProfileSection(skill, 'Profiles: custom-specialty, engineer\nQuestion and custom background.');
-    expect(record(text)).toMatchObject({ selected: ['custom-specialty', 'engineer'], loaded: ['engineer'],
-      unresolved: ['custom-specialty'] });
+    const { text } = agentTeamProfileSection(
+      skill,
+      'Profiles: custom-specialty, engineer\nQuestion and custom background.',
+    );
+    expect(record(text)).toMatchObject({
+      selected: ['custom-specialty', 'engineer'],
+      loaded: ['engineer'],
+      unresolved: ['custom-specialty'],
+    });
     const unselected = agentTeamProfileSection(skill, 'A general research assignment.').text;
     expect(record(unselected)).toMatchObject({ selected: [], loaded: [], unresolved: [] });
   });
@@ -66,18 +83,28 @@ describe('Lead-selected professional knowledge', () => {
     expect(agentTeamProfileEvidenceSchema.parse(JSON.parse(JSON.stringify(evidence)))).toEqual(evidence);
     expect(record(section.text)).toEqual(evidence);
     expect(evidence.sources.map(source => [source.profileId, source.kind])).toEqual([
-      ['D041', 'profile'], ['D041', 'collected-reading'], ['prover', 'profile'],
+      ['D041', 'profile'],
+      ['D041', 'collected-reading'],
+      ['prover', 'profile'],
     ]);
     for (const source of evidence.sources) {
       const text = fs.readFileSync(path.join(path.dirname(skill.path), source.file), 'utf8');
-      const passage = text.split('\n').slice(source.firstLine - 1, source.lastLine).join('\n').trim();
+      const passage = text
+        .split('\n')
+        .slice(source.firstLine - 1, source.lastLine)
+        .join('\n')
+        .trim();
       expect(mathDigest(text)).toBe(source.fileDigest);
       expect(mathDigest(passage)).toBe(source.digest);
       if (source.loading === 'available-on-demand') expect(section.text).not.toContain(passage);
       else expect(section.text).toContain(passage);
     }
-    expect(evidence.sources[0]).toMatchObject({ file: 'references/domain-experts/analysis.md',
-      anchor: 'real-analysis', heading: 'real-analysis', loading: 'injected' });
+    expect(evidence.sources[0]).toMatchObject({
+      file: 'references/domain-experts/analysis.md',
+      anchor: 'real-analysis',
+      heading: 'real-analysis',
+      loading: 'injected',
+    });
     expect(evidence.sources[1]).toMatchObject({ kind: 'collected-reading', loading: 'available-on-demand' });
     const historical = structuredClone(evidence);
     for (const source of historical.sources) delete source.loading;
@@ -89,8 +116,11 @@ describe('Lead-selected professional knowledge', () => {
     const resumed = resolveAgentTeamProfiles(skill, 'Profiles: D041, prover').evidence;
     const amended = resolveAgentTeamProfiles(skill, 'Profiles: D006, custom-specialty, engineer').evidence;
     expect(resumed).toEqual(old);
-    expect(amended).toMatchObject({ selected: ['D006', 'custom-specialty', 'engineer'],
-      loaded: ['D006', 'engineer'], unresolved: ['custom-specialty'] });
+    expect(amended).toMatchObject({
+      selected: ['D006', 'custom-specialty', 'engineer'],
+      loaded: ['D006', 'engineer'],
+      unresolved: ['custom-specialty'],
+    });
     expect(amended.sources.every(source => source.profileId !== 'D041')).toBe(true);
     expect(amended.sources.every(source => source.profileId !== 'custom-specialty')).toBe(true);
     expect(old.loaded).toEqual(['D041', 'prover']);
@@ -105,10 +135,14 @@ describe('Lead-selected professional knowledge', () => {
       fs.mkdirSync(path.join(directory, 'references/domain-materials'), { recursive: true });
       const entry = path.join(directory, 'SKILL.md');
       fs.writeFileSync(entry, '---\nname: example\ndescription: Load mathematical example knowledge.\n---\n');
-      fs.writeFileSync(path.join(directory, 'references/domain-experts.md'),
-        '| D041 | [实分析专家](domain-experts/analysis.md#real-analysis) | Real Analysis | `real-analysis` |\n');
-      fs.writeFileSync(path.join(directory, 'references/domain-experts/analysis.md'),
-        '## real-analysis\nBackground.\nReading: [Collected](../domain-materials/analysis.md#real-analysis).\n');
+      fs.writeFileSync(
+        path.join(directory, 'references/domain-experts.md'),
+        '| D041 | [实分析专家](domain-experts/analysis.md#real-analysis) | Real Analysis | `real-analysis` |\n',
+      );
+      fs.writeFileSync(
+        path.join(directory, 'references/domain-experts/analysis.md'),
+        '## real-analysis\nBackground.\nReading: [Collected](../domain-materials/analysis.md#real-analysis).\n',
+      );
       const reading = path.join(directory, 'references/domain-materials/analysis.md');
       fs.writeFileSync(reading, '## real-analysis\nOriginal material.\n');
       const first = resolveAgentTeamProfiles(readMathAgentSkill(entry), 'Profiles: D041').evidence;
@@ -118,6 +152,8 @@ describe('Lead-selected professional knowledge', () => {
       expect(first.sources[0]).toEqual(next.sources[0]);
       expect(first.sources[1]!.digest).not.toBe(next.sources[1]!.digest);
       expect(first.sources[1]!.fileDigest).not.toBe(next.sources[1]!.fileDigest);
-    } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

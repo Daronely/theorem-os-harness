@@ -66,11 +66,20 @@ function normalizeStatementIdentity(input: MathProblemContract | MathOfficialPro
   const leanStatementHash = requiredHash(input.leanStatementHash, `${field}.leanStatementHash`);
   const leanNegationHash = optionalText(input.leanNegationHash);
   if (Boolean(formalNegationStatement) !== Boolean(leanNegationHash)) {
-    throw new TypeError(`${field === 'officialManifest' ? field : `Mathematics ${field}`} formal negation statement and hash must be supplied together`);
+    throw new TypeError(
+      `${field === 'officialManifest' ? field : `Mathematics ${field}`} formal negation statement and hash must be supplied together`,
+    );
   }
-  return { problemId, informalStatement, formalStatement,
-    ...(formalNegationStatement ? { formalNegationStatement } : {}), assumptions, statementHash, leanStatementHash,
-    ...(leanNegationHash ? { leanNegationHash: requiredHash(leanNegationHash, `${field}.leanNegationHash`) } : {}) };
+  return {
+    problemId,
+    informalStatement,
+    formalStatement,
+    ...(formalNegationStatement ? { formalNegationStatement } : {}),
+    assumptions,
+    statementHash,
+    leanStatementHash,
+    ...(leanNegationHash ? { leanNegationHash: requiredHash(leanNegationHash, `${field}.leanNegationHash`) } : {}),
+  };
 }
 
 export function normalizeMathOfficialProblemManifest(input: MathOfficialProblemManifest): MathOfficialProblemManifest {
@@ -79,7 +88,7 @@ export function normalizeMathOfficialProblemManifest(input: MathOfficialProblemM
   const identity = normalizeStatementIdentity(input, 'officialManifest');
   const officialVerificationCommand = requiredText(
     input.officialVerificationCommand,
-    'officialManifest.officialVerificationCommand'
+    'officialManifest.officialVerificationCommand',
   );
   const repositoryUrl = requiredText(input.repositoryUrl, 'officialManifest.repositoryUrl');
   if (!/^(?:https:\/\/[^\s]+|ssh:\/\/[^\s]+|git@[^\s:]+:[^\s]+)$/u.test(repositoryUrl)) {
@@ -92,7 +101,7 @@ export function normalizeMathOfficialProblemManifest(input: MathOfficialProblemM
   const benchmarkAdapterId = requiredText(input.benchmarkAdapterId, 'officialManifest.benchmarkAdapterId');
   const benchmarkAdapterVersion = requiredText(
     input.benchmarkAdapterVersion,
-    'officialManifest.benchmarkAdapterVersion'
+    'officialManifest.benchmarkAdapterVersion',
   );
   if (!Array.isArray(input.trackedFiles) || input.trackedFiles.length < 1 || input.trackedFiles.length > 1024) {
     throw new TypeError('officialManifest.trackedFiles must contain 1-1024 official file hashes');
@@ -100,14 +109,17 @@ export function normalizeMathOfficialProblemManifest(input: MathOfficialProblemM
   const trackedFilePathSet = new Set<string>();
   const trackedFiles = Object.freeze(
     input.trackedFiles.map((file, index) => {
-      const filePath = repositoryRelativePath(requiredText(file.path, `officialManifest.trackedFiles[${index}].path`), true);
+      const filePath = repositoryRelativePath(
+        requiredText(file.path, `officialManifest.trackedFiles[${index}].path`),
+        true,
+      );
       if (!filePath) throw new TypeError(`officialManifest.trackedFiles[${index}].path must be repository-relative`);
       trackedFilePathSet.add(filePath);
       return Object.freeze({
         path: filePath,
         sha256: requiredHash(file.sha256, `officialManifest.trackedFiles[${index}].sha256`),
       });
-    })
+    }),
   );
   if (trackedFilePathSet.size !== trackedFiles.length) {
     throw new TypeError('officialManifest.trackedFiles paths must be unique');
@@ -133,7 +145,7 @@ export function normalizeMathOfficialProblemManifest(input: MathOfficialProblemM
 
 export function assertMathProblemContractMatchesOfficialManifest(
   contract: MathProblemContract,
-  manifest: MathOfficialProblemManifest
+  manifest: MathOfficialProblemManifest,
 ): void {
   const normalizedContract = normalizeMathProblemContract(contract);
   const normalizedManifest = normalizeMathOfficialProblemManifest(manifest);
@@ -166,7 +178,7 @@ export function assertMathProblemContractMatchesOfficialManifest(
 
 /** Canonical bytes hashed by trusted process boundaries for statement identity. */
 export function canonicalMathProblemStatementPayloads(
-  input: Pick<MathProblemContract, 'informalStatement' | 'formalStatement' | 'assumptions'>
+  input: Pick<MathProblemContract, 'informalStatement' | 'formalStatement' | 'assumptions'>,
 ): Readonly<{ informal: string; lean: string }> {
   const assumptions = textList(input.assumptions, 'problemContract.assumptions');
   return Object.freeze({
@@ -184,7 +196,7 @@ export function canonicalMathProblemStatementPayloads(
 }
 
 export function canonicalMathProblemNegationPayload(
-  input: Pick<MathProblemContract, 'formalNegationStatement' | 'assumptions'>
+  input: Pick<MathProblemContract, 'formalNegationStatement' | 'assumptions'>,
 ): string | undefined {
   const formalNegationStatement = optionalText(input.formalNegationStatement);
   if (!formalNegationStatement) return undefined;
@@ -264,7 +276,7 @@ export function normalizeMathProblemContract(input: MathProblemContract): MathPr
     acceptanceCriteria,
     officialVerificationCommand: requiredText(
       input.officialVerificationCommand,
-      'problemContract.officialVerificationCommand'
+      'problemContract.officialVerificationCommand',
     ),
     ...(officialManifestId ? { officialManifestId } : {}),
     ...(officialManifestHash

@@ -4,8 +4,14 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { MATH_PROOF_ENVIRONMENT_SANDBOX_ENV } from '../src/math/mathProofEnvironment';
-import { openPantographSession, PANTOGRAPH_DIGEST_ENV, PANTOGRAPH_MANIFEST_ENV, PANTOGRAPH_SOURCE_COMMIT,
-  readPantographBackend, type ProofSearchSession } from '../src/math/pantographSession';
+import {
+  openPantographSession,
+  PANTOGRAPH_DIGEST_ENV,
+  PANTOGRAPH_MANIFEST_ENV,
+  PANTOGRAPH_SOURCE_COMMIT,
+  readPantographBackend,
+  type ProofSearchSession,
+} from '../src/math/pantographSession';
 
 const lease = vi.hoisted(() => ({ acquire: vi.fn(), release: vi.fn() }));
 vi.mock('../src/math/mathProofEnvironment', () => ({
@@ -40,33 +46,57 @@ let directory: string, project: string, packages: string, manifestPath: string, 
 let sessions: ProofSearchSession[];
 function manifest(overrides: Record<string, unknown> = {}) {
   const value = {
-    schema: 'theorem-os.pantograph-backend.v1', sourceCommit: PANTOGRAPH_SOURCE_COMMIT,
-    toolchain: 'leanprover/lean4:v4.33.1', executable: 'fixture.mjs', libraryDirectories: ['lib'],
-    files: ['fixture.mjs', 'lib/Fake.olean'].map(file => ({ path: file, sha256: mathDigest(fs.readFileSync(path.join(directory, file))) })),
+    schema: 'theorem-os.pantograph-backend.v1',
+    sourceCommit: PANTOGRAPH_SOURCE_COMMIT,
+    toolchain: 'leanprover/lean4:v4.33.1',
+    executable: 'fixture.mjs',
+    libraryDirectories: ['lib'],
+    files: ['fixture.mjs', 'lib/Fake.olean'].map(file => ({
+      path: file,
+      sha256: mathDigest(fs.readFileSync(path.join(directory, file))),
+    })),
     ...overrides,
   };
   fs.writeFileSync(manifestPath, canonicalMathJson(value));
   return value;
 }
 function environment(mode = 'echo'): NodeJS.ProcessEnv {
-  return { ...process.env, [PANTOGRAPH_MANIFEST_ENV]: manifestPath, [PANTOGRAPH_DIGEST_ENV]: undefined,
-    [MATH_PROOF_ENVIRONMENT_SANDBOX_ENV]: 'fixture', DEEPSCIENTIST_MATH_LEAN_LOCK: undefined,
-    FIXTURE_PID: path.join(directory, 'child.pid'), FIXTURE_MODE: mode };
+  return {
+    ...process.env,
+    [PANTOGRAPH_MANIFEST_ENV]: manifestPath,
+    [PANTOGRAPH_DIGEST_ENV]: undefined,
+    [MATH_PROOF_ENVIRONMENT_SANDBOX_ENV]: 'fixture',
+    DEEPSCIENTIST_MATH_LEAN_LOCK: undefined,
+    FIXTURE_PID: path.join(directory, 'child.pid'),
+    FIXTURE_MODE: mode,
+  };
 }
 async function open(mode = 'echo', timeoutMs = 5000, controller = new AbortController()) {
-  const env = environment(mode), backend = readPantographBackend(env)!;
-  const session = await openPantographSession({ project, backend, env, signal: controller.signal,
-    deadlineAt: Date.now() + timeoutMs });
-  sessions.push(session); return session;
+  const env = environment(mode),
+    backend = readPantographBackend(env)!;
+  const session = await openPantographSession({
+    project,
+    backend,
+    env,
+    signal: controller.signal,
+    deadlineAt: Date.now() + timeoutMs,
+  });
+  sessions.push(session);
+  return session;
 }
 beforeEach(() => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pantograph-session-'));
-  project = path.join(directory, 'project'); packages = path.join(directory, 'packages');
-  fs.mkdirSync(project); fs.mkdirSync(packages); fs.mkdirSync(path.join(directory, 'lib'));
-  executable = path.join(directory, 'fixture.mjs'); manifestPath = path.join(directory, 'backend.json');
+  project = path.join(directory, 'project');
+  packages = path.join(directory, 'packages');
+  fs.mkdirSync(project);
+  fs.mkdirSync(packages);
+  fs.mkdirSync(path.join(directory, 'lib'));
+  executable = path.join(directory, 'fixture.mjs');
+  manifestPath = path.join(directory, 'backend.json');
   fs.writeFileSync(executable, `#!${process.execPath}\n` + program, { mode: 0o700 });
   fs.writeFileSync(path.join(directory, 'lib/Fake.olean'), 'fixture bytes, not a compiled module');
-  manifest(); sessions = [];
+  manifest();
+  sessions = [];
   lease.release.mockReset().mockResolvedValue(undefined);
   lease.acquire.mockReset().mockResolvedValue({ packagesRoot: packages, release: lease.release });
 });
@@ -97,10 +127,13 @@ describe('pinned Pantograph artifact manifest', () => {
 
   it('requires explicit configuration and binds the manifest and every listed artifact', () => {
     expect(readPantographBackend({})).toBeUndefined();
-    const env = environment(), backend = readPantographBackend(env)!;
+    const env = environment(),
+      backend = readPantographBackend(env)!;
     expect(backend.executable).toBe(executable);
     expect(readPantographBackend({ ...env, [PANTOGRAPH_DIGEST_ENV]: backend.digest })!.digest).toBe(backend.digest);
-    expect(() => readPantographBackend({ ...env, [PANTOGRAPH_DIGEST_ENV]: '0'.repeat(64) })).toThrow('proof_search_backend_identity_changed');
+    expect(() => readPantographBackend({ ...env, [PANTOGRAPH_DIGEST_ENV]: '0'.repeat(64) })).toThrow(
+      'proof_search_backend_identity_changed',
+    );
     fs.appendFileSync(path.join(directory, 'lib/Fake.olean'), ' changed');
     expect(() => backend.verify()).toThrow('proof_search_backend_changed');
   });
@@ -109,7 +142,8 @@ describe('pinned Pantograph artifact manifest', () => {
     const backend = readPantographBackend(environment())!;
     fs.appendFileSync(manifestPath, '\n');
     expect(() => backend.verify()).toThrow('proof_search_backend_changed');
-    manifest(); fs.writeFileSync(path.join(directory, 'lib/Unlisted.olean'), 'unexpected');
+    manifest();
+    fs.writeFileSync(path.join(directory, 'lib/Unlisted.olean'), 'unexpected');
     expect(() => readPantographBackend(environment())).toThrow('proof_search_backend_unlisted_artifact');
     manifest({ executable: '../fixture.mjs' });
     expect(() => readPantographBackend(environment())).toThrow();
@@ -120,7 +154,8 @@ describe('pinned Pantograph artifact manifest', () => {
     expect(() => readPantographBackend(environment())).toThrow();
     manifest();
     const original = path.join(directory, 'original.mjs');
-    fs.renameSync(executable, original); fs.symlinkSync(original, executable);
+    fs.renameSync(executable, original);
+    fs.symlinkSync(original, executable);
     expect(() => readPantographBackend(environment())).toThrow();
   });
 });
@@ -129,7 +164,8 @@ describe('bounded Pantograph stdio session', () => {
   it('decodes split UTF-8 and continues after a normal backend command error', async () => {
     const session = await open('split');
     expect(await session.request('goal.print', { stateId: 0 })).toMatchObject({
-      echoed: { cmd: 'goal.print', payload: { stateId: 0 } }, text: '∀ α → α',
+      echoed: { cmd: 'goal.print', payload: { stateId: 0 } },
+      text: '∀ α → α',
     });
     await expect(session.request('error', {})).rejects.toThrow('fixture tactic failed');
     expect(await session.request('stat', {})).toMatchObject({ echoed: { cmd: 'stat' } });
@@ -157,7 +193,8 @@ describe('bounded Pantograph stdio session', () => {
   it('bounds a pending response and shares cleanup among simultaneous close callers', async () => {
     const session = await open('silent', 500);
     await expect(session.request('goal.tactic', {})).rejects.toThrow('proof_search_deadline');
-    const first = session.close(), second = session.close();
+    const first = session.close(),
+      second = session.close();
     expect(first).toBe(second);
     await first;
     expect(lease.release).toHaveBeenCalledTimes(1);
@@ -179,10 +216,13 @@ describe('bounded Pantograph stdio session', () => {
   });
 
   it('cancels a pending request and releases the process lease', async () => {
-    const controller = new AbortController(), session = await open('silent', 5000, controller);
+    const controller = new AbortController(),
+      session = await open('silent', 5000, controller);
     const pending = session.request('goal.tactic', {});
     const rejected = expect(pending).rejects.toThrow();
-    controller.abort(); await rejected;
-    await session.close(); expect(lease.release).toHaveBeenCalledTimes(1);
+    controller.abort();
+    await rejected;
+    await session.close();
+    expect(lease.release).toHaveBeenCalledTimes(1);
   });
 });

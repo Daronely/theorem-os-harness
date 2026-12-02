@@ -19,8 +19,7 @@
  */
 
 /** Characters that make a parenthesised group something other than a product. */
-const NOT_A_PRODUCT = new Set(
-  '+-/=≤≥≠<>∑∏⋃⋂∧∨→↔¬λ^×≃·⊓⊔↦:{},()[]|&!?%$@#"`~');
+const NOT_A_PRODUCT = new Set('+-/=≤≥≠<>∑∏⋃⋂∧∨→↔¬λ^×≃·⊓⊔↦:{},()[]|&!?%$@#"`~');
 
 const SUBOBJECT_WORDS = ['Subspace', 'Submodule', 'Ideal', 'Subgroup', 'Submonoid'];
 
@@ -36,16 +35,21 @@ export interface ShapeHit {
 
 /** What to write instead, phrased for a replanning message rather than a log. */
 export const claimShapeAdvice: Readonly<Record<string, string>> = {
-  R1_grouping_in_product_chain: 'Do not group a subproduct with parentheses inside a product chain; '
-    + 'write the chain flat, or name the conjugating or commuting element the source itself names.',
-  R2_finset_of_subobjects: 'Do not encode a finite family of subspaces, submodules, ideals or subgroups '
-    + 'as a Finset of subobjects; use an index type with a map into the subobjects, as the source does.',
-  R3_derived_operation: 'Do not state an equality of a derived operation on a subobject (center, prod) when '
-    + 'the source asks for an isomorphism or a membership; write the statement the source makes.',
-  R4_ambient_existential: 'Do not existentially quantify over the ambient ring or group and then coerce into the '
-    + 'subobject; quantify over the subobject, as the source does.',
-  R5_bundled_relation: 'Do not use a bundled relation such as IsConj in place of the witness the source gives; '
-    + 'spell out the conjugating element.',
+  R1_grouping_in_product_chain:
+    'Do not group a subproduct with parentheses inside a product chain; ' +
+    'write the chain flat, or name the conjugating or commuting element the source itself names.',
+  R2_finset_of_subobjects:
+    'Do not encode a finite family of subspaces, submodules, ideals or subgroups ' +
+    'as a Finset of subobjects; use an index type with a map into the subobjects, as the source does.',
+  R3_derived_operation:
+    'Do not state an equality of a derived operation on a subobject (center, prod) when ' +
+    'the source asks for an isomorphism or a membership; write the statement the source makes.',
+  R4_ambient_existential:
+    'Do not existentially quantify over the ambient ring or group and then coerce into the ' +
+    'subobject; quantify over the subobject, as the source does.',
+  R5_bundled_relation:
+    'Do not use a bundled relation such as IsConj in place of the witness the source gives; ' +
+    'spell out the conjugating element.',
 };
 
 /**
@@ -88,8 +92,8 @@ function finsetOfSubobjects(text: string): string | undefined {
 
 /** A derived operation on a subobject, where the source writes the subobject itself. */
 function derivedOperation(text: string): string | undefined {
-  if (text.includes('.prod') &&
-    (text.includes('center') || SUBOBJECT_WORDS.some(word => text.includes(word)))) return '.prod';
+  if (text.includes('.prod') && (text.includes('center') || SUBOBJECT_WORDS.some(word => text.includes(word))))
+    return '.prod';
   return undefined;
 }
 
@@ -143,7 +147,9 @@ export type ClaimShapePlan = {
  * prototype measured them; objects, assumptions and spans are excluded because
  * the prototype never measured them. */
 export function formalizationClaimText(plan: ClaimShapePlan): string {
-  return (plan.conclusions ?? []).map(item => (item.mathematics ?? '').split(/\s+/u).filter(Boolean).join(' ')).join(' | ');
+  return (plan.conclusions ?? [])
+    .map(item => (item.mathematics ?? '').split(/\s+/u).filter(Boolean).join(' '))
+    .join(' | ');
 }
 
 /**
@@ -158,8 +164,10 @@ export function formalizationClaimText(plan: ClaimShapePlan): string {
 export function claimShapeRejection(plan: ClaimShapePlan): string | undefined {
   const hits = claimShapeHits(formalizationClaimText(plan));
   if (!hits.length) return undefined;
-  return 'formalization_plan_claim_shape: planned conclusions use Lean shapes the official '
-    + 'definitional-equality check cannot link to the source, so rewrite the plan in the shape the source '
-    + 'states (this is a linking prediction, not a claim that the mathematics is wrong):\n'
-    + hits.map(hit => '- ' + hit.rule + ' near "' + hit.fragment + '": ' + claimShapeAdvice[hit.rule]).join('\n');
+  return (
+    'formalization_plan_claim_shape: planned conclusions use Lean shapes the official ' +
+    'definitional-equality check cannot link to the source, so rewrite the plan in the shape the source ' +
+    'states (this is a linking prediction, not a claim that the mathematics is wrong):\n' +
+    hits.map(hit => '- ' + hit.rule + ' near "' + hit.fragment + '": ' + claimShapeAdvice[hit.rule]).join('\n')
+  );
 }

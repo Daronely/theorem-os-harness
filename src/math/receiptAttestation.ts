@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
-import { normalizeMathOfficialGateReceipt, type MathOfficialGateReceipt, type MathReceiptAttestation } from "./contracts";
-import { readMathReceiptMasterSecret } from "./receiptKey";
+import {
+  normalizeMathOfficialGateReceipt,
+  type MathOfficialGateReceipt,
+  type MathReceiptAttestation,
+} from './contracts';
+import { readMathReceiptMasterSecret } from './receiptKey';
 import { canonicalMathJson } from './mathRuntimeIo';
 
 type UnsignedOfficialReceipt = Omit<MathOfficialGateReceipt, 'attestation'>;
@@ -31,7 +35,7 @@ const sign = (domain: string, value: unknown, secret: string): MathReceiptAttest
 
 export const signMathOfficialGateReceipt = (
   receipt: UnsignedOfficialReceipt,
-  secret: string
+  secret: string,
 ): MathOfficialGateReceipt => {
   // Normalize before signing so the signer and verifier canonicalize hashes,
   // whitespace, and optional fields identically.

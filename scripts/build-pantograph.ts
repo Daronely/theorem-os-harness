@@ -22,19 +22,33 @@ const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-pantograph-')
 const source = path.join(temporary, 'source');
 fs.mkdirSync(source);
 const sha256 = (file: string) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const json = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { mode: 0o444 });
-const run = (command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; capture?: boolean } = {}) => {
-  const result = spawnSync(command, args, { cwd: options.cwd ?? source, env: options.env ?? process.env,
-    encoding: 'utf8', stdio: options.capture ? 'pipe' : 'inherit', maxBuffer: 16 * 1024, timeout: 30 * 60 * 1000 });
-  if (result.error || result.status !== 0) throw new Error(`Pantograph build failed: ${command}${options.capture ? `\n${result.stderr ?? ''}` : ''}`);
+const json = (file: string, value: unknown) =>
+  fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { mode: 0o444 });
+const run = (
+  command: string,
+  args: string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv; capture?: boolean } = {},
+) => {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd ?? source,
+    env: options.env ?? process.env,
+    encoding: 'utf8',
+    stdio: options.capture ? 'pipe' : 'inherit',
+    maxBuffer: 16 * 1024,
+    timeout: 30 * 60 * 1000,
+  });
+  if (result.error || result.status !== 0)
+    throw new Error(`Pantograph build failed: ${command}${options.capture ? `\n${result.stderr ?? ''}` : ''}`);
   return result.stdout?.trim() ?? '';
 };
 const files: { path: string; sha256: string }[] = [];
 const collect = (directory: string) => {
   for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) { collect(file); fs.chmodSync(file, 0o555); }
-    else if (entry.isFile() && fs.statSync(file).nlink === 1) {
+    if (entry.isDirectory()) {
+      collect(file);
+      fs.chmodSync(file, 0o555);
+    } else if (entry.isFile() && fs.statSync(file).nlink === 1) {
       const relative = path.relative(output, file).split(path.sep).join('/');
       fs.chmodSync(file, relative === 'bin/repl' ? 0o555 : 0o444);
       files.push({ path: relative, sha256: sha256(file) });
@@ -63,8 +77,12 @@ try {
     throw new Error(`Pantograph requires the installed Lean ${versionNumber} toolchain.`);
   const sysroot = run('lean', ['--print-prefix'], { capture: true });
   const bin = path.join(sysroot, 'bin');
-  const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
-    LEAN_SYSROOT: sysroot, LEAN_NUM_THREADS: '2' };
+  const env = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    LEAN_SYSROOT: sysroot,
+    LEAN_NUM_THREADS: '2',
+  };
   // Populate the fixed build dependency without asking Lake to resolve newer revisions.
   const manifest = fs.readFileSync(path.join(source, 'lake-manifest.json'), 'utf8');
   const packages = JSON.parse(manifest).packages as { name: string; url: string; rev: string }[];
@@ -77,7 +95,8 @@ try {
     if (bundleRoot) {
       if (!/^[A-Za-z0-9_-]+$/u.test(item.name)) throw new Error('Invalid dependency name.');
       run('git', ['fetch', path.resolve(bundleRoot, `${item.name}.bundle`), 'HEAD'], { cwd: directory });
-    } else run('git', ['-c', 'protocol.file.allow=never', 'fetch', '--depth=1', 'origin', item.rev], { cwd: directory });
+    } else
+      run('git', ['-c', 'protocol.file.allow=never', 'fetch', '--depth=1', 'origin', item.rev], { cwd: directory });
     run('git', ['checkout', '--detach', '--quiet', 'FETCH_HEAD'], { cwd: directory });
     if (run('git', ['rev-parse', 'HEAD'], { cwd: directory, capture: true }) !== item.rev)
       throw new Error('Pantograph build dependency revision changed.');
@@ -88,19 +107,46 @@ try {
   const executable = path.join(source, '.lake/build/bin/repl');
   const version = run(executable, ['--version'], { env, capture: true });
   if (version !== '0.3.19') throw new Error('Pantograph version changed.');
-  fs.mkdirSync(path.join(output, 'bin'), { recursive: true }); createdOutput = true;
+  fs.mkdirSync(path.join(output, 'bin'), { recursive: true });
+  createdOutput = true;
   fs.copyFileSync(executable, path.join(output, 'bin/repl'));
   fs.cpSync(path.join(source, '.lake/build/lib/lean'), path.join(output, 'lib/lean'), { recursive: true });
   fs.copyFileSync(path.join(source, 'LICENSE'), path.join(output, 'LICENSE'));
-  json(path.join(output, 'provenance.json'), { schema: 'theorem-os.pantograph-build.v1', sourceCommit, sourceUrl,
-    sourceArchiveSha256, upstreamToolchain, toolchain, leanVersion, version, sourcePatches,
-    buildCommand: ['lake', '--no-cache', 'build', 'repl'], packages: packages.map(({ name, url, rev }) => ({ name, url, rev })) });
+  json(path.join(output, 'provenance.json'), {
+    schema: 'theorem-os.pantograph-build.v1',
+    sourceCommit,
+    sourceUrl,
+    sourceArchiveSha256,
+    upstreamToolchain,
+    toolchain,
+    leanVersion,
+    version,
+    sourcePatches,
+    buildCommand: ['lake', '--no-cache', 'build', 'repl'],
+    packages: packages.map(({ name, url, rev }) => ({ name, url, rev })),
+  });
   collect(output);
-  json(path.join(output, 'manifest.json'), { schema: 'theorem-os.pantograph-backend.v1', sourceCommit, toolchain,
-    executable: 'bin/repl', libraryDirectories: ['lib/lean'], files });
+  json(path.join(output, 'manifest.json'), {
+    schema: 'theorem-os.pantograph-backend.v1',
+    sourceCommit,
+    toolchain,
+    executable: 'bin/repl',
+    libraryDirectories: ['lib/lean'],
+    files,
+  });
   fs.chmodSync(output, 0o555);
-  console.log(JSON.stringify({ manifest: path.join(output, 'manifest.json'), sourceCommit, toolchain, version, files: files.length }));
+  console.log(
+    JSON.stringify({
+      manifest: path.join(output, 'manifest.json'),
+      sourceCommit,
+      toolchain,
+      version,
+      files: files.length,
+    }),
+  );
 } catch (error) {
   if (createdOutput) fs.rmSync(output, { recursive: true, force: true });
   throw error;
-} finally { fs.rmSync(temporary, { recursive: true, force: true }); }
+} finally {
+  fs.rmSync(temporary, { recursive: true, force: true });
+}

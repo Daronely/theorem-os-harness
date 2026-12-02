@@ -12,11 +12,20 @@ import { LOCAL_EXAMPLE_FAILED_PROOF, LOCAL_EXAMPLE_PROOF } from '../src/math/loc
 export function classicsNavigation(english: boolean, workbench: string) {
   const language = english ? '?lang=en' : '?lang=zh';
   const links = english
-    ? [['workspace.html', 'My research'], ['people.html', 'Mathematicians'], ['library.html', 'Library']]
-    : [['workspace.html', '我的研究'], ['people.html', '数学家'], ['library.html', '数学库']];
+    ? [
+        ['workspace.html', 'My research'],
+        ['people.html', 'Mathematicians'],
+        ['library.html', 'Library'],
+      ]
+    : [
+        ['workspace.html', '我的研究'],
+        ['people.html', '数学家'],
+        ['library.html', '数学库'],
+      ];
   const items = links.map(([page, label]) => `<a href="${workbench}${page}${language}">${label}</a>`).join('');
   const help = `<a href="${workbench}workspace.html${language}&amp;tab=help">${english ? 'Help' : '帮助'}</a>`;
-  const other = english ? '<a class="lang-link" href="../archive.html" hreflang="zh-CN" lang="zh-CN" aria-label="中文版">中文</a>'
+  const other = english
+    ? '<a class="lang-link" href="../archive.html" hreflang="zh-CN" lang="zh-CN" aria-label="中文版">中文</a>'
     : '<a class="lang-link" href="en/archive.html" hreflang="en" lang="en" aria-label="English version">English</a>';
   return `<nav class="classics-nav" aria-label="${english ? 'Research space' : '研究空间'}"><a href="${workbench}${language}">${english ? '← Workbench' : '← 工作台'}</a><a href="${workbench}theorems.html${language}" aria-current="page">${english ? 'Theorems' : '定理'}</a></nav>${other}<button type="button" class="theme-toggle" data-theme-toggle aria-label="${english ? 'Switch theme' : '切换明暗主题'}" title="${english ? 'Switch theme' : '切换明暗主题'}"><span aria-hidden="true">◐</span></button><details class="classics-more"><summary aria-label="${english ? 'More pages' : '更多页面'}">⋯<span>${english ? 'Menu' : '菜单'}</span></summary><nav aria-label="${english ? 'More pages' : '更多页面'}">${items}${help}</nav></details>`;
 }
@@ -24,9 +33,15 @@ export function classicsNavigation(english: boolean, workbench: string) {
 /** A shared, read-only library shipped with the web image, independent of account-owned runs. */
 export async function buildWorkbenchClassics(root: string, webOutput: string) {
   const campaign = campaignRecords(root);
-  if (!campaign.records.length) throw new Error('No verified classic problems; import the campaign results before building the workbench.');
-  const catalog: ArchiveCatalog = { schema: 'theoremos.public-archive.v1', repository: siteRepository, archiveRevision: 'main',
-    snapshotAt: campaign.capturedAt!, records: campaign.records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };
+  if (!campaign.records.length)
+    throw new Error('No verified classic problems; import the campaign results before building the workbench.');
+  const catalog: ArchiveCatalog = {
+    schema: 'theoremos.public-archive.v1',
+    repository: siteRepository,
+    archiveRevision: 'main',
+    snapshotAt: campaign.capturedAt!,
+    records: campaign.records.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+  };
   const output = path.join(webOutput, 'classics');
   await buildArchive(root, output, catalog);
   const themeBundle = path.join(output, 'theme.js');
@@ -43,7 +58,9 @@ export async function buildWorkbenchClassics(root: string, webOutput: string) {
       target: ['es2022'],
     });
   }
-  fs.appendFileSync(path.join(output, 'site.js'), `
+  fs.appendFileSync(
+    path.join(output, 'site.js'),
+    `
 document.addEventListener('click', event => {
   const menu = document.querySelector('.classics-more[open]');
   if (menu && !menu.contains(event.target)) menu.removeAttribute('open');
@@ -73,39 +90,69 @@ if (themeToggle) {
     syncThemeToggle();
   });
 }
-`);
-  fs.writeFileSync(path.join(output, 'process.css'), fs.readFileSync(path.join(root, 'docs/process.css'), 'utf8')
-    + '\n' + fs.readFileSync(path.join(root, 'apps/web/solutionRoute.css'), 'utf8')
-    + '\n' + fs.readFileSync(path.join(root, 'apps/web/math.css'), 'utf8'));
+`,
+  );
+  fs.writeFileSync(
+    path.join(output, 'process.css'),
+    fs.readFileSync(path.join(root, 'docs/process.css'), 'utf8') +
+      '\n' +
+      fs.readFileSync(path.join(root, 'apps/web/solutionRoute.css'), 'utf8') +
+      '\n' +
+      fs.readFileSync(path.join(root, 'apps/web/math.css'), 'utf8'),
+  );
   const archiveVersions = archiveAssetVersions(output);
   const replay = JSON.parse(fs.readFileSync(path.join(root, 'docs/assets/replay.json'), 'utf8'));
-  for (const [locale, directory] of [['zh', ''], ['en', 'en']] as const) {
-    const english = locale === 'en', workbench = english ? '../../' : '../', home = `https://theoremos.top/${english ? 'en/' : ''}`;
+  for (const [locale, directory] of [
+    ['zh', ''],
+    ['en', 'en'],
+  ] as const) {
+    const english = locale === 'en',
+      workbench = english ? '../../' : '../',
+      home = `https://theoremos.top/${english ? 'en/' : ''}`;
     let page = archiveCounts(fs.readFileSync(path.join(root, 'docs', directory, 'archive.html'), 'utf8'), catalog)
       .replace('<meta name="theme-color" content="#fafbfc">', '<meta name="theme-color" content="#f5f4ee">')
-      .replace(`<link rel="stylesheet" href="${english ? '../' : ''}site.css">`, `<script src="${english ? '../' : ''}theme.js"></script>\n  <link rel="stylesheet" href="${english ? '../' : ''}site.css">`)
-      .replace('<!-- research-replay -->', researchReplay(LOCAL_EXAMPLE_FAILED_PROOF, LOCAL_EXAMPLE_PROOF, replay, locale, 'archive'))
+      .replace(
+        `<link rel="stylesheet" href="${english ? '../' : ''}site.css">`,
+        `<script src="${english ? '../' : ''}theme.js"></script>\n  <link rel="stylesheet" href="${english ? '../' : ''}site.css">`,
+      )
+      .replace(
+        '<!-- research-replay -->',
+        researchReplay(LOCAL_EXAMPLE_FAILED_PROOF, LOCAL_EXAMPLE_PROOF, replay, locale, 'archive'),
+      )
       .replace('<body>', `<body class="shared-classics" data-workbench-root="${workbench}">`)
       .replaceAll('href="index.html"', `href="${workbench}"`)
       .replaceAll('href="index.html#start"', `href="${workbench}"`)
       .replaceAll('href="feedback.html"', `href="${home}feedback.html"`)
       .replaceAll('href="privacy.html"', `href="${home}privacy.html"`)
-      .replace(/<p class="page-description">[\s\S]*?<\/p>/u, `<p class="page-description">${english
-        ? 'Classic problems, proofs and research processes shared by all accounts. No API key needed.'
-        : '所有账户共享的经典题目、证明与解题过程。无需 API Key。'}</p>`)
+      .replace(
+        /<p class="page-description">[\s\S]*?<\/p>/u,
+        `<p class="page-description">${
+          english
+            ? 'Classic problems, proofs and research processes shared by all accounts. No API key needed.'
+            : '所有账户共享的经典题目、证明与解题过程。无需 API Key。'
+        }</p>`,
+      )
       .replace(/<link rel="alternate"[^>]+>/gu, '')
       // Proofs belong to the theorem pages, so the reader keeps the same research navigation instead of the landing site's links.
       .replace(/<span class="preview-tag">[^<]*<\/span>/u, '')
       .replace(/<nav class="header-links"[\s\S]*?<\/nav>/u, classicsNavigation(english, workbench));
     page = english
-      ? page.replaceAll('Proof archive', 'Classic problems').replaceAll('proof archive', 'classic problem library')
-        .replace('>Request access<', '>Research workbench<').replace('aria-label="TheoremOS home"', 'aria-label="Back to workbench"')
-      : page.replaceAll('证明档案', '经典题库').replace('>申请内测<', '>研究工作台<').replace('aria-label="TheoremOS 首页"', 'aria-label="返回工作台"');
+      ? page
+          .replaceAll('Proof archive', 'Classic problems')
+          .replaceAll('proof archive', 'classic problem library')
+          .replace('>Request access<', '>Research workbench<')
+          .replace('aria-label="TheoremOS home"', 'aria-label="Back to workbench"')
+      : page
+          .replaceAll('证明档案', '经典题库')
+          .replace('>申请内测<', '>研究工作台<')
+          .replace('aria-label="TheoremOS 首页"', 'aria-label="返回工作台"');
     fs.mkdirSync(path.join(output, directory), { recursive: true });
     fs.writeFileSync(path.join(output, directory, 'archive.html'), versionArchivePage(page, archiveVersions));
   }
   // Zero official/snapshot counts stay in the DOM for the shared archive renderer, without empty filters in this library.
-  const css = fs.readFileSync(path.join(root, 'docs/site.css'), 'utf8') + `
+  const css =
+    fs.readFileSync(path.join(root, 'docs/site.css'), 'utf8') +
+    `
 .shared-classics .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .shared-classics .metric:has(#accepted-count), .shared-classics .metric:has(#progress-count),
 .shared-classics .status-filter label:has(input[value="accepted"]), .shared-classics .status-filter label:has(input[value="progress"]) { display: none; }
@@ -152,7 +199,8 @@ if (themeToggle) {
   fs.copyFileSync(path.join(root, 'docs/replay.css'), path.join(output, 'replay.css'));
   fs.mkdirSync(path.join(output, 'assets'), { recursive: true });
   fs.cpSync(path.join(root, 'docs/assets/fonts'), path.join(output, 'assets/fonts'), { recursive: true });
-  for (const file of ['mark.svg', 'favicon.svg', 'replay.png', 'replay.json']) fs.copyFileSync(path.join(root, 'docs/assets', file), path.join(output, 'assets', file));
+  for (const file of ['mark.svg', 'favicon.svg', 'replay.png', 'replay.json'])
+    fs.copyFileSync(path.join(root, 'docs/assets', file), path.join(output, 'assets', file));
   fs.copyFileSync(path.join(root, 'node_modules/lucide/LICENSE'), path.join(output, 'lucide-LICENSE.txt'));
   return catalog.records.length;
 }

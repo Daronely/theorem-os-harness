@@ -8,11 +8,18 @@ type TypedTask = Pick<CooperativeTask, 'id' | 'kind' | 'type'>;
 export function taskTypeContractError(task: TypedTask): string | undefined {
   if (task.kind !== 'lemma' || typeof task.type !== 'string') return;
   const type = maskLeanCommentsAndStrings(task.type).trimStart();
-  if (!/^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|nonrec|unsafe|partial|public|meta)\s+)*(?:theorem|lemma|def|abbrev|example)(?=\s|$)/u.test(type)) return;
-  return `Task ${task.id}: helper type starts with a Lean declaration command. Supply a closed type term, ` +
+  if (
+    !/^(?:@\[[^\]]*\]\s*)*(?:(?:private|protected|noncomputable|nonrec|unsafe|partial|public|meta)\s+)*(?:theorem|lemma|def|abbrev|example)(?=\s|$)/u.test(
+      type,
+    )
+  )
+    return;
+  return (
+    `Task ${task.id}: helper type starts with a Lean declaration command. Supply a closed type term, ` +
     'for example `∀ (n : Nat), n = n`, instead of `theorem name (n : Nat) : n = n`. ' +
     'Keep the declaration name in theoremName and explicitly quantify every parameter and instance in type. ' +
-    'Revise the task contract; the host has not changed its statement or inferred missing binders.';
+    'Revise the task contract; the host has not changed its statement or inferred missing binders.'
+  );
 }
 
 export function assertTaskTypeContract(task: TypedTask): void {
@@ -21,7 +28,10 @@ export function assertTaskTypeContract(task: TypedTask): void {
 }
 
 /** Unchanged legacy contracts remain readable so a plan revision can repair them without losing the run. */
-export function assertPlanTaskTypeContracts(tasks: readonly CooperativeTask[], previousTasks: readonly CooperativeTask[] = []): void {
+export function assertPlanTaskTypeContracts(
+  tasks: readonly CooperativeTask[],
+  previousTasks: readonly CooperativeTask[] = [],
+): void {
   const previous = new Map(previousTasks.map(task => [task.id, task]));
   for (const task of tasks) {
     const before = previous.get(task.id);

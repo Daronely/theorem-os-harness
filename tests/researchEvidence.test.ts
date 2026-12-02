@@ -2,12 +2,29 @@ import { expect, it } from 'vitest';
 import { checkpointCandidate } from '../src/solver/researchEvidence';
 import type { DeliveryArtifactManifest } from '../src/solver/deliveryArtifacts';
 
-const notes = (summary: string, evidenceRefs = ['saved-experiment']) => JSON.stringify({ summary, evidenceRefs, conclusion: 'inconclusive' });
+const notes = (summary: string, evidenceRefs = ['saved-experiment']) =>
+  JSON.stringify({ summary, evidenceRefs, conclusion: 'inconclusive' });
 const artifact = (sha256 = 'code', offset = 1): DeliveryArtifactManifest => ({
-  schema: 'theorem-os.delivery-artifacts.v1', scope: 'advisory-unverified', problemReceiptDigest: 'problem', taskId: 'task',
-  taskDigest: 'version', seedCommit: 'seed', commit: `commit-${offset}`, artifacts: [{ id: `artifact-${offset}`, kind: 'notes-lean',
-    file: 'RESEARCH.md', fileSha256: `notes-${offset}`, sha256, bytes: 100, startOffset: offset, endOffset: offset + 100,
-    declarations: [{ name: 'candidate', header: 'lemma candidate : True', sha256, draft: true }] }],
+  schema: 'theorem-os.delivery-artifacts.v1',
+  scope: 'advisory-unverified',
+  problemReceiptDigest: 'problem',
+  taskId: 'task',
+  taskDigest: 'version',
+  seedCommit: 'seed',
+  commit: `commit-${offset}`,
+  artifacts: [
+    {
+      id: `artifact-${offset}`,
+      kind: 'notes-lean',
+      file: 'RESEARCH.md',
+      fileSha256: `notes-${offset}`,
+      sha256,
+      bytes: 100,
+      startOffset: offset,
+      endOffset: offset + 100,
+      declarations: [{ name: 'candidate', header: 'lemma candidate : True', sha256, draft: true }],
+    },
+  ],
 });
 
 it('does not turn a rephrased summary or moved code block into a new candidate', () => {
@@ -27,10 +44,23 @@ it('keeps prose and incomplete structured notes unclassified without rejecting t
 });
 
 it('tracks negative findings and exact proposals without using their explanatory prose as identity', () => {
-  const response = { summary: 'A local counterexample', conclusion: 'refuted',
+  const response = {
+    summary: 'A local counterexample',
+    conclusion: 'refuted',
     blockers: [{ blockerId: 'blocker_123', mechanism: 'first phrasing', scope: 'local step' }],
-    lemmaRequests: [{ id: 'bridge', kind: 'lemma', objective: 'first explanation', theoremName: 'bridge', type: 'True',
-      proofPath: 'Submission.lean', dependsOn: [], revision: 0 }] };
+    lemmaRequests: [
+      {
+        id: 'bridge',
+        kind: 'lemma',
+        objective: 'first explanation',
+        theoremName: 'bridge',
+        type: 'True',
+        proofPath: 'Submission.lean',
+        dependsOn: [],
+        revision: 0,
+      },
+    ],
+  };
   const first = checkpointCandidate(JSON.stringify(response));
   expect(first.status).toBe('structured-candidate');
   response.summary = 'The same negative finding';

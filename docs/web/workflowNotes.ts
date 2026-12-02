@@ -31,5 +31,5 @@ const notes: Record<string, string> = {
 };
 
 export function workflowNote(deliveryId: string, locale: Locale): string | undefined {
-  return locale === 'zh' ? notes[deliveryId] ?? additionalWorkflowNote(deliveryId, locale) : undefined;
+  return locale === 'zh' ? (notes[deliveryId] ?? additionalWorkflowNote(deliveryId, locale)) : undefined;
 }

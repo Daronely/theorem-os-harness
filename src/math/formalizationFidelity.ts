@@ -1,29 +1,51 @@
 import { z } from 'zod';
 import type { FormalizationReferenceInput } from './formalizationReference';
 import { formalizationReferenceInputSchema } from './formalizationReference';
-import { eraseFormalizationProofs, FORMALIZATION_SOURCE_MAX_BYTES, formalizationTargets, hasErasedFormalizationProofs } from './formalizationSource';
+import {
+  eraseFormalizationProofs,
+  FORMALIZATION_SOURCE_MAX_BYTES,
+  formalizationTargets,
+  hasErasedFormalizationProofs,
+} from './formalizationSource';
 import type { LeanStatementBindings } from './leanStatementContext';
 import type { LeanTaskEnvironment } from './leanTaskEnvironment';
 import { isSimpleLeanName } from './leanSyntax';
 import type { LibraryPack } from './libraryPacks';
 
-const text = z.string().min(1).refine(value => value.trim().length > 0);
+const text = z
+  .string()
+  .min(1)
+  .refine(value => value.trim().length > 0);
 const targetName = text.refine(isSimpleLeanName);
 const binderId = z.string().regex(/^b(?:0|[1-9][0-9]*)$/u);
 
 export const fidelityPolicySchema = z.enum(['task-preserving-v1', 'task-preserving-v2']);
-export const formalizationFidelitySchema = z.object({
-  policy: fidelityPolicySchema,
-  targets: z.array(z.object({
-    targetName, originalFragment: text, sourceClaim: text, candidateClaim: text,
-    hypothesisScope: text, quantifierOrder: text,
-    binderIds: z.array(binderId), conclusionDependencies: z.array(binderId),
-  }).strict()),
-  sourceContract: z.object({
-    source: z.string().min(1).max(FORMALIZATION_SOURCE_MAX_BYTES),
-    pairs: z.array(z.object({ candidateTarget: targetName, referenceTarget: targetName }).strict()),
-  }).strict().nullable(),
-}).strict();
+export const formalizationFidelitySchema = z
+  .object({
+    policy: fidelityPolicySchema,
+    targets: z.array(
+      z
+        .object({
+          targetName,
+          originalFragment: text,
+          sourceClaim: text,
+          candidateClaim: text,
+          hypothesisScope: text,
+          quantifierOrder: text,
+          binderIds: z.array(binderId),
+          conclusionDependencies: z.array(binderId),
+        })
+        .strict(),
+    ),
+    sourceContract: z
+      .object({
+        source: z.string().min(1).max(FORMALIZATION_SOURCE_MAX_BYTES),
+        pairs: z.array(z.object({ candidateTarget: targetName, referenceTarget: targetName }).strict()),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
 export type FormalizationFidelity = z.infer<typeof formalizationFidelitySchema>;
 
 export type FormalizationFidelitySnapshot = {
@@ -39,18 +61,34 @@ type FidelityInput = {
 const same = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((value, index) => value === right[index]);
 const sameNames = (left: readonly string[], right: readonly string[]) =>
-  new Set(left).size === left.length && new Set(right).size === right.length &&
+  new Set(left).size === left.length &&
+  new Set(right).size === right.length &&
   same([...left].sort(), [...right].sort());
 
 function assertTargetCoverage(snapshot: FormalizationFidelitySnapshot, fidelity: FormalizationFidelity): void {
   const names = snapshot.targets.map(target => target.name);
-  if (!names.length || !sameNames(fidelity.targets.map(target => target.targetName), names) ||
-      !sameNames(formalizationTargets(snapshot.source).map(target => target.name), names))
+  if (
+    !names.length ||
+    !sameNames(
+      fidelity.targets.map(target => target.targetName),
+      names,
+    ) ||
+    !sameNames(
+      formalizationTargets(snapshot.source).map(target => target.name),
+      names,
+    )
+  )
     throw new Error('formalization_fidelity_target_coverage_invalid');
   for (const target of fidelity.targets) {
     const bindings = snapshot.targets.find(item => item.name === target.targetName)!.context.bindings;
-    if (!bindings || !same(target.binderIds, bindings.binders.map(binder => binder.id)) ||
-        !same(target.conclusionDependencies, bindings.conclusionDependencies))
+    if (
+      !bindings ||
+      !same(
+        target.binderIds,
+        bindings.binders.map(binder => binder.id),
+      ) ||
+      !same(target.conclusionDependencies, bindings.conclusionDependencies)
+    )
       throw new Error('formalization_fidelity_binding_evidence_invalid:' + target.targetName);
   }
   const contract = fidelity.sourceContract;
@@ -58,8 +96,16 @@ function assertTargetCoverage(snapshot: FormalizationFidelitySnapshot, fidelity:
   if (!hasErasedFormalizationProofs(contract.source))
     throw new Error('formalization_fidelity_source_contract_not_erased');
   const sourceNames = formalizationTargets(contract.source).map(target => target.name);
-  if (!sameNames(contract.pairs.map(pair => pair.candidateTarget), names) ||
-      !sameNames(contract.pairs.map(pair => pair.referenceTarget), sourceNames))
+  if (
+    !sameNames(
+      contract.pairs.map(pair => pair.candidateTarget),
+      names,
+    ) ||
+    !sameNames(
+      contract.pairs.map(pair => pair.referenceTarget),
+      sourceNames,
+    )
+  )
     throw new Error('formalization_fidelity_source_contract_mapping_invalid');
 }
 
@@ -68,9 +114,13 @@ function assertTargetCoverage(snapshot: FormalizationFidelitySnapshot, fidelity:
  * This validates coverage and linkage, not the mathematics of the prose or its
  * source contract. Approval additionally needs a host-run guarded reference check.
  */
-export function assertFormalizationFidelity(input: FidelityInput,
-  reviewVerdict: 'approved' | 'changes_requested' | 'unknown', value: unknown): FormalizationFidelity {
-  const fidelity = formalizationFidelitySchema.parse(value), snapshot = input.observation.snapshot;
+export function assertFormalizationFidelity(
+  input: FidelityInput,
+  reviewVerdict: 'approved' | 'changes_requested' | 'unknown',
+  value: unknown,
+): FormalizationFidelity {
+  const fidelity = formalizationFidelitySchema.parse(value),
+    snapshot = input.observation.snapshot;
   if (reviewVerdict === 'approved' && !fidelity.sourceContract)
     throw new Error('formalization_fidelity_source_contract_required');
   if (!snapshot) {
@@ -87,14 +137,18 @@ export function assertFormalizationFidelity(input: FidelityInput,
 }
 
 /** Construct the exact existing comparison request; never accept model bridge proofs. */
-export function fidelityReferenceInput(snapshot: FormalizationFidelitySnapshot,
-  value: FormalizationFidelity, libraryPack?: LibraryPack): FormalizationReferenceInput {
+export function fidelityReferenceInput(
+  snapshot: FormalizationFidelitySnapshot,
+  value: FormalizationFidelity,
+  libraryPack?: LibraryPack,
+): FormalizationReferenceInput {
   const fidelity = formalizationFidelitySchema.parse(value);
   if (!fidelity.sourceContract) throw new Error('formalization_fidelity_source_contract_required');
   assertTargetCoverage(snapshot, fidelity);
   return formalizationReferenceInputSchema.parse({
     candidateSource: eraseFormalizationProofs(snapshot.source),
-    referenceSource: fidelity.sourceContract.source, environment: snapshot.environment,
+    referenceSource: fidelity.sourceContract.source,
+    environment: snapshot.environment,
     pairs: fidelity.sourceContract.pairs,
     ...(libraryPack ? { libraryPack } : {}),
     purpose: fidelity.policy === 'task-preserving-v2' ? 'task-fidelity-v2' : 'task-fidelity-v1',
@@ -113,6 +167,7 @@ export const FIDELITY_REVIEW_INSTRUCTIONS = [
 ].join('\n');
 
 export function fidelityReviewInstructions(policy: 'task-preserving-v1' | 'task-preserving-v2'): string {
-  return policy === 'task-preserving-v2' ? FIDELITY_REVIEW_INSTRUCTIONS :
-    FIDELITY_REVIEW_INSTRUCTIONS.replace('task-preserving-v2', 'task-preserving-v1');
+  return policy === 'task-preserving-v2'
+    ? FIDELITY_REVIEW_INSTRUCTIONS
+    : FIDELITY_REVIEW_INSTRUCTIONS.replace('task-preserving-v2', 'task-preserving-v1');
 }

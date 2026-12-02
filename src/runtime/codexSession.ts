@@ -90,7 +90,10 @@ export const MATH_WORKER_PERMISSION_PROFILE = 'math-worker';
  */
 export function mathWorkerPermissionConfig(workspace: string, hiddenRoots: readonly string[] = [],
   privateRoots: readonly string[] = hostPrivateRoots([workspace], harnessReadRoots(process.env, [workspace]))): Json {
-  const hidden = ['/run', '/tmp', ...hiddenRoots, ...privateRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
+  const candidates = ['/run', '/tmp', ...hiddenRoots, ...privateRoots].filter(root => workspace !== root && !workspace.startsWith(`${root}/`));
+  // A root below another hidden root (a home symlink into /tmp, say) is already covered, and the sandbox
+  // cannot create its mount point inside the hidden parent, so only the outermost roots are kept.
+  const hidden = [...new Set(candidates)].filter(root => !candidates.some(parent => parent !== root && isMathPathWithin(parent, root)));
   return {
     default_permissions: MATH_WORKER_PERMISSION_PROFILE,
     [`permissions.${MATH_WORKER_PERMISSION_PROFILE}.filesystem`]: {

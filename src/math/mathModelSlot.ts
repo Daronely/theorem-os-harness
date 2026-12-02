@@ -44,18 +44,31 @@ export function configuredMathModelSlots(env: NodeJS.ProcessEnv = process.env): 
 async function tryTakeSlot(directory: string, index: number, signal?: AbortSignal): Promise<MathModelSlot | undefined> {
   const file = path.join(directory, 'slot-' + index + '.lock');
   const descriptor = fs.openSync(file, fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
-  const close = () => { try { fs.closeSync(descriptor); } catch { /* already closed */ } };
+  const close = () => {
+    try {
+      fs.closeSync(descriptor);
+    } catch {
+      /* already closed */
+    }
+  };
   const stat = fs.fstatSync(descriptor);
   if (!stat.isFile() || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600) {
-    close(); throw new Error('math_model_slot_integrity');
+    close();
+    throw new Error('math_model_slot_integrity');
   }
   const held = await new Promise<boolean>((resolve, reject) => {
-    const child = spawn(SLOT_FLOCK, ['--exclusive', '--nonblock', '--conflict-exit-code', '73', '3'],
-      { stdio: ['ignore', 'ignore', 'ignore', descriptor], windowsHide: true });
+    const child = spawn(SLOT_FLOCK, ['--exclusive', '--nonblock', '--conflict-exit-code', '73', '3'], {
+      stdio: ['ignore', 'ignore', 'ignore', descriptor],
+      windowsHide: true,
+    });
     let failed = false;
-    const abort = () => { child.kill('SIGKILL'); };
+    const abort = () => {
+      child.kill('SIGKILL');
+    };
     signal?.addEventListener('abort', abort, { once: true });
-    child.once('error', () => { failed = true; });
+    child.once('error', () => {
+      failed = true;
+    });
     child.once('close', code => {
       signal?.removeEventListener('abort', abort);
       if (failed) reject(new Error('math_model_slot_unavailable'));
@@ -64,10 +77,24 @@ async function tryTakeSlot(directory: string, index: number, signal?: AbortSigna
       else if (code === 73) resolve(false);
       else reject(new Error('math_model_slot_unavailable'));
     });
-  }).catch(error => { close(); throw error; });
-  if (!held) { close(); return undefined; }
+  }).catch(error => {
+    close();
+    throw error;
+  });
+  if (!held) {
+    close();
+    return undefined;
+  }
   let released = false;
-  return { index, release: async () => { if (!released) { released = true; close(); } } };
+  return {
+    index,
+    release: async () => {
+      if (!released) {
+        released = true;
+        close();
+      }
+    },
+  };
 }
 
 /**
@@ -75,12 +102,18 @@ async function tryTakeSlot(directory: string, index: number, signal?: AbortSigna
  * because flock exposes no "wait for any of n"; the probe interval is short
  * relative to a role session, so a freed slot is reused promptly.
  */
-export async function acquireMathModelSlot(configuration: MathModelSlotConfiguration,
-  options: Readonly<{ signal?: AbortSignal; wait?: (delayMs: number, signal?: AbortSignal) => Promise<void> }> = {}): Promise<MathModelSlot> {
+export async function acquireMathModelSlot(
+  configuration: MathModelSlotConfiguration,
+  options: Readonly<{ signal?: AbortSignal; wait?: (delayMs: number, signal?: AbortSignal) => Promise<void> }> = {},
+): Promise<MathModelSlot> {
   if (process.platform !== 'linux') throw new Error('math_model_slots_require_linux');
-  const { signal } = options, waitFor = options.wait ?? ((delayMs: number, signal?: AbortSignal) => wait(delayMs, undefined, { signal }));
+  const { signal } = options,
+    waitFor = options.wait ?? ((delayMs: number, signal?: AbortSignal) => wait(delayMs, undefined, { signal }));
   fs.mkdirSync(configuration.directory, { recursive: true, mode: 0o700 });
-  if (!fs.lstatSync(configuration.directory).isDirectory() || fs.realpathSync(configuration.directory) !== configuration.directory)
+  if (
+    !fs.lstatSync(configuration.directory).isDirectory() ||
+    fs.realpathSync(configuration.directory) !== configuration.directory
+  )
     throw new Error('math_model_slot_directory_invalid');
   const start = Math.floor(Math.random() * configuration.capacity);
   for (let round = 0; ; round++) {

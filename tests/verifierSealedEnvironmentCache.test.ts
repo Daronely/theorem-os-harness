@@ -6,13 +6,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { runLeanProcess, type MathProcessResult } from '../src/math/mathProcess';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { MATH_RECEIPT_SECRET_ENV } from '../src/math/receiptKey';
-import { MATH_PROOF_ENVIRONMENT_ENV, prepareMathProofEnvironment, resolveMathProofEnvironment } from '../src/math/mathProofEnvironment';
+import {
+  MATH_PROOF_ENVIRONMENT_ENV,
+  prepareMathProofEnvironment,
+  resolveMathProofEnvironment,
+} from '../src/math/mathProofEnvironment';
 import { checkManyFormalVerifications, type MathematicsVerifierBatchRequest } from '../src/math/verifier';
 
 // Git, real sealed images, descriptor validation and lease handoff stay intact.
 // Only the final compiler launcher is replaced; no Lean toolchain is required.
 vi.mock('../src/math/mathProcess', async original => ({
-  ...await original<typeof import('../src/math/mathProcess')>(), runLeanProcess: vi.fn(),
+  ...(await original<typeof import('../src/math/mathProcess')>()),
+  runLeanProcess: vi.fn(),
 }));
 
 const launcher = vi.mocked(runLeanProcess);
@@ -22,8 +27,11 @@ const payload = path.join('dependency', 'Dependency.lean');
 type PreparedEnvironment = Awaited<ReturnType<typeof prepareMathProofEnvironment>>;
 
 const git = (root: string, args: string[]) => {
-  const result = spawnSync('git', ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', ...args],
-    { encoding: 'utf8', timeout: 5000 });
+  const result = spawnSync(
+    'git',
+    ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', ...args],
+    { encoding: 'utf8', timeout: 5000 },
+  );
   if (result.status !== 0) throw result.error ?? new Error(result.stderr);
   return result.stdout.trim();
 };
@@ -35,8 +43,18 @@ const commit = (root: string) => {
 };
 const compilerResult = (passed: boolean): MathProcessResult => {
   const stderr = passed ? '' : 'Submission.lean:2:43: error: tactic rfl failed\n';
-  return { started: true, exitCode: passed ? 0 : 1, signal: null, stdout: '', stderr,
-    stdoutSha256: mathDigest(''), stderrSha256: mathDigest(stderr), timedOut: false, aborted: false, durationMs: 1 };
+  return {
+    started: true,
+    exitCode: passed ? 0 : 1,
+    signal: null,
+    stdout: '',
+    stderr,
+    stdoutSha256: mathDigest(''),
+    stderrSha256: mathDigest(stderr),
+    timedOut: false,
+    aborted: false,
+    durationMs: 1,
+  };
 };
 
 describe.skipIf(process.platform !== 'linux')('formal receipt package environment binding', () => {
@@ -51,13 +69,20 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
     fs.writeFileSync(path.join(root, '.gitignore'), '.lake/\n');
     fs.writeFileSync(path.join(root, 'lean-toolchain'), 'leanprover/lean4:v4.35.0-rc3\n');
     fs.writeFileSync(path.join(root, 'lakefile.toml'), 'name = "sealed_cache_fixture"\n');
-    fs.writeFileSync(path.join(root, 'lake-manifest.json'), JSON.stringify({ name: 'sealed_cache_fixture',
-      packages: [{ name: 'dependency', rev: revision }] }) + '\n');
-    fs.writeFileSync(path.join(root, 'Submission.lean'), 'import Dependency\nexample : dependencyValue = 1 := by rfl\n');
+    fs.writeFileSync(
+      path.join(root, 'lake-manifest.json'),
+      JSON.stringify({ name: 'sealed_cache_fixture', packages: [{ name: 'dependency', rev: revision }] }) + '\n',
+    );
+    fs.writeFileSync(
+      path.join(root, 'Submission.lean'),
+      'import Dependency\nexample : dependencyValue = 1 := by rfl\n',
+    );
   };
   const check = (environment = env) => checkManyFormalVerifications(request, { env: environment });
-  const cacheHit = (result: Awaited<ReturnType<typeof check>>) => result.events.some(event =>
-    event.kind === 'diagnostic.emitted' && event.payload.message === 'Formal verification cache hit.');
+  const cacheHit = (result: Awaited<ReturnType<typeof check>>) =>
+    result.events.some(
+      event => event.kind === 'diagnostic.emitted' && event.payload.message === 'Formal verification cache hit.',
+    );
 
   beforeAll(() => {
     directory = fs.realpathSync(fs.mkdtempSync(path.join('/var/tmp', 'verifier-sealed-cache-')));
@@ -76,9 +101,14 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
     fs.mkdirSync(path.join(toolchain, 'lib', 'lean'), { recursive: true });
     for (const command of ['lean', 'lake', 'bwrap'])
       fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 71\n', { mode: 0o700 });
-    env = { PATH: `${bin}:${process.env.PATH || '/usr/bin:/bin'}`, ELAN_HOME: toolchain,
-      DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS: toolchain, DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap',
-      DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SANDBOX: '', DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'missing.env') };
+    env = {
+      PATH: `${bin}:${process.env.PATH || '/usr/bin:/bin'}`,
+      ELAN_HOME: toolchain,
+      DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS: toolchain,
+      DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap',
+      DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SANDBOX: '',
+      DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'missing.env'),
+    };
     vi.stubEnv('DEEPSCIENTIST_CACHE_DIR', path.join(directory, 'receipt-cache'));
     vi.stubEnv(MATH_RECEIPT_SECRET_ENV, 'verifier-sealed-cache-fixture-key');
   });
@@ -87,8 +117,12 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
     projects.push(project);
     configure(project);
     fs.cpSync(packagesA, path.join(project, '.lake', 'packages'), { recursive: true });
-    request = { projectRoot: project, targetCommit: commit(project), timeoutMs: 5000,
-      items: [{ proofPath: 'Submission.lean', statementHash: 'a'.repeat(64) }] };
+    request = {
+      projectRoot: project,
+      targetCommit: commit(project),
+      timeoutMs: 5000,
+      items: [{ proofPath: 'Submission.lean', statementHash: 'a'.repeat(64) }],
+    };
     observedSources.length = 0;
     launcher.mockReset();
     launcher.mockImplementation(async (_command, args, options) => {
@@ -98,7 +132,9 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
         // Read the actual verified FD passed to bwrap, not the mutable source cache.
         packages = `/proc/self/fd/${fd}`;
       } else {
-        const bind = args.findIndex((argument, index) => argument === '--ro-bind' && args[index + 2] === '/workspace/.lake/packages');
+        const bind = args.findIndex(
+          (argument, index) => argument === '--ro-bind' && args[index + 2] === '/workspace/.lake/packages',
+        );
         expect(bind).toBeGreaterThanOrEqual(0);
         packages = args[bind + 1]!;
       }
@@ -133,21 +169,28 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
 
   describe.skipIf(process.env.DEEPSCIENTIST_TEST_FUSE !== '1')('real tiny sealed snapshots', () => {
     let snapshotA: PreparedEnvironment | undefined, snapshotB: PreparedEnvironment | undefined;
-    const environment = (snapshot: PreparedEnvironment) => ({ ...env, [MATH_PROOF_ENVIRONMENT_ENV]: snapshot.environmentValue });
-    const prepare = (root: string, packages: string) => prepareMathProofEnvironment(root, packages,
-      { env, deadlineAt: Date.now() + 15_000 });
+    const environment = (snapshot: PreparedEnvironment) => ({
+      ...env,
+      [MATH_PROOF_ENVIRONMENT_ENV]: snapshot.environmentValue,
+    });
+    const prepare = (root: string, packages: string) =>
+      prepareMathProofEnvironment(root, packages, { env, deadlineAt: Date.now() + 15_000 });
 
     beforeAll(async () => {
       const template = path.join(directory, 'template');
       configure(template);
       snapshotA = await prepare(template, packagesA);
       snapshotB = await prepare(template, packagesB);
-      expect(resolveMathProofEnvironment(template, environment(snapshotA))!.identity)
-        .not.toBe(resolveMathProofEnvironment(template, environment(snapshotB))!.identity);
+      expect(resolveMathProofEnvironment(template, environment(snapshotA))!.identity).not.toBe(
+        resolveMathProofEnvironment(template, environment(snapshotB))!.identity,
+      );
     }, 35_000);
     afterAll(async () => {
-      try { await snapshotB?.dispose(); }
-      finally { await snapshotA?.dispose(); }
+      try {
+        await snapshotB?.dispose();
+      } finally {
+        await snapshotA?.dispose();
+      }
     });
 
     it('hits the same seal cache but reruns verification after switching to a different valid seal', async () => {
@@ -189,7 +232,9 @@ describe.skipIf(process.platform !== 'linux')('formal receipt package environmen
         expect(() => resolveMathProofEnvironment(project, closed)).toThrow();
         await expect(check(closed)).rejects.toThrow();
         expect(launcher).toHaveBeenCalledTimes(1);
-      } finally { await snapshot.dispose(); }
+      } finally {
+        await snapshot.dispose();
+      }
     }, 20_000);
   });
 });

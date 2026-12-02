@@ -26,24 +26,37 @@ export type MathProcessResult = {
 const PROCESS_STOP_GRACE_MS = 1_000;
 
 /** Share a compile slot across solver processes; waiting uses the normal cancellation and deadline. */
-export function runLeanProcess(command: string, args: string[], options: Parameters<typeof runMathProcess>[2] & {
-  onLockProgress?: (event: 'lean_lock_waiting' | 'lean_lock_acquired') => void;
-}) {
+export function runLeanProcess(
+  command: string,
+  args: string[],
+  options: Parameters<typeof runMathProcess>[2] & {
+    onLockProgress?: (event: 'lean_lock_waiting' | 'lean_lock_acquired') => void;
+  },
+) {
   const lock = (options.env ?? process.env).DEEPSCIENTIST_MATH_LEAN_LOCK;
   if (!lock) return runMathProcess(command, args, options);
-  if (process.platform !== 'linux' || !path.isAbsolute(lock)) throw new Error('math_lean_lock_requires_absolute_linux_path');
+  if (process.platform !== 'linux' || !path.isAbsolute(lock))
+    throw new Error('math_lean_lock_requires_absolute_linux_path');
   const progress = options.onLockProgress ?? (event => console.error(JSON.stringify({ event, at: Date.now() })));
   if (!options.signal?.aborted) progress('lean_lock_waiting');
   // A separate pipe reports acquisition without changing Lean output or inherited input descriptors.
   const descriptor = 3 + (options.inheritedFds?.length ?? 0);
-  return runMathProcess('/usr/bin/flock', ['--exclusive', lock, '/bin/sh', '-c',
-    `printf 1 >&${descriptor}; exec "$@"`, 'math-lean-lock', command, ...args], {
-    ...options, onExtraPipe: stream => stream.once('data', () => progress('lean_lock_acquired')),
-  });
+  return runMathProcess(
+    '/usr/bin/flock',
+    ['--exclusive', lock, '/bin/sh', '-c', `printf 1 >&${descriptor}; exec "$@"`, 'math-lean-lock', command, ...args],
+    {
+      ...options,
+      onExtraPipe: stream => stream.once('data', () => progress('lean_lock_acquired')),
+    },
+  );
 }
 
 /** Bound UTF-8 bytes without introducing a partial character at either edge. */
-export function limitMathOutput(value: string, limit = MATH_PROCESS_OUTPUT_LIMIT, capture: 'head' | 'tail' = 'tail'): string {
+export function limitMathOutput(
+  value: string,
+  limit = MATH_PROCESS_OUTPUT_LIMIT,
+  capture: 'head' | 'tail' = 'tail',
+): string {
   if (Buffer.byteLength(value) <= limit) return value;
   const bytes = Buffer.from(value);
   if (capture === 'head') return new StringDecoder('utf8').write(bytes.subarray(0, limit));
@@ -69,9 +82,19 @@ export const stopMathProcess = (child: ChildProcess, signal: NodeJS.Signals): vo
   }
 };
 
-export type MathProcessStopReceipt = Readonly<{ status: 'stopped' } | { status: 'unconfirmed';
-  reason: 'process-exit-unconfirmed' | 'process-identity-unavailable' | 'unsupported-platform' |
-    'process-group-active' | 'process-group-unavailable' | 'process-session-active' }>;
+export type MathProcessStopReceipt = Readonly<
+  | { status: 'stopped' }
+  | {
+      status: 'unconfirmed';
+      reason:
+        | 'process-exit-unconfirmed'
+        | 'process-identity-unavailable'
+        | 'unsupported-platform'
+        | 'process-group-active'
+        | 'process-group-unavailable'
+        | 'process-session-active';
+    }
+>;
 
 const sessionExitTicks = new WeakMap<ChildProcess, number>();
 const trackedSessions = new WeakSet<ChildProcess>();
@@ -81,8 +104,11 @@ const noteSessionExit = (child: ChildProcess): void => {
   // /proc/uptime and /proc/<pid>/stat starttime share the boot clock; Linux USER_HZ is 100.
   // Parse centiseconds as digits: 329484.29 * 100 is 32948428.99... in floating point.
   let uptime: RegExpExecArray | null = null;
-  try { uptime = /^(\d+)\.(\d\d)\s/u.exec(fs.readFileSync('/proc/uptime', 'utf8')); }
-  catch { /* Without a clock reading no member can prove session continuity. */ }
+  try {
+    uptime = /^(\d+)\.(\d\d)\s/u.exec(fs.readFileSync('/proc/uptime', 'utf8'));
+  } catch {
+    /* Without a clock reading no member can prove session continuity. */
+  }
   if (uptime) sessionExitTicks.set(child, Number(uptime[1]) * 100 + Number(uptime[2]));
 };
 
@@ -98,7 +124,11 @@ export function trackMathProcessSession(child: ChildProcess): void {
 type SessionMember = { pid: number; start: string };
 const readSessionMember = (pid: string, sid: number) => {
   let stat: string;
-  try { stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); } catch { return undefined; }
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch {
+    return undefined;
+  }
   const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
   return Number(fields[3]) === sid ? { state: fields[0], ppid: Number(fields[1]), start: fields[19] } : undefined;
 };
@@ -118,7 +148,11 @@ function leakedSessionMembers(child: ChildProcess): SessionMember[] {
   const exitTicks = sessionExitTicks.get(child);
   if (exitTicks === undefined) return [];
   let entries: string[];
-  try { entries = fs.readdirSync('/proc'); } catch { return []; }
+  try {
+    entries = fs.readdirSync('/proc');
+  } catch {
+    return [];
+  }
   const members: SessionMember[] = [];
   let continuous = false;
   for (const entry of entries) {
@@ -135,12 +169,19 @@ const killSessionMembers = (child: ChildProcess, members: readonly SessionMember
   for (const member of members) {
     // Re-read identity right before the signal so a recycled pid is never hit.
     if (readSessionMember(String(member.pid), child.pid!)?.start !== member.start) continue;
-    try { process.kill(member.pid, 'SIGKILL'); } catch { /* Already exited. */ }
+    try {
+      process.kill(member.pid, 'SIGKILL');
+    } catch {
+      /* Already exited. */
+    }
   }
 };
 
 /** A bounded close is cleanup, not proof that the owned writer process group has exited. */
-export async function confirmMathProcessStopped(child: ChildProcess, timeoutMs = 1000): Promise<MathProcessStopReceipt> {
+export async function confirmMathProcessStopped(
+  child: ChildProcess,
+  timeoutMs = 1000,
+): Promise<MathProcessStopReceipt> {
   if (process.platform === 'win32') return { status: 'unconfirmed', reason: 'unsupported-platform' };
   if (!Number.isSafeInteger(child.pid) || child.pid! <= 0)
     return { status: 'unconfirmed', reason: 'process-identity-unavailable' };
@@ -149,8 +190,10 @@ export async function confirmMathProcessStopped(child: ChildProcess, timeoutMs =
   for (;;) {
     const exited = typeof child.exitCode === 'number' || typeof child.signalCode === 'string';
     let group: 'absent' | 'active';
-    try { process.kill(-child.pid!, 0); group = 'active'; }
-    catch (error) {
+    try {
+      process.kill(-child.pid!, 0);
+      group = 'active';
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
         return { status: 'unconfirmed', reason: 'process-group-unavailable' };
       group = 'absent';
@@ -159,8 +202,15 @@ export async function confirmMathProcessStopped(child: ChildProcess, timeoutMs =
     if (exited && group === 'absent' && !members.length) return { status: 'stopped' };
     killSessionMembers(child, members);
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return { status: 'unconfirmed',
-      reason: !exited ? 'process-exit-unconfirmed' : group === 'active' ? 'process-group-active' : 'process-session-active' };
+    if (remaining <= 0)
+      return {
+        status: 'unconfirmed',
+        reason: !exited
+          ? 'process-exit-unconfirmed'
+          : group === 'active'
+            ? 'process-group-active'
+            : 'process-session-active',
+      };
     await delay(Math.min(25, remaining));
   }
 }
@@ -171,20 +221,24 @@ export function closeMathProcess(child: ChildProcess, gracefulInput = false, gra
   return new Promise(resolve => {
     let force: NodeJS.Timeout | undefined, fallback: NodeJS.Timeout | undefined;
     const finish = () => {
-      clearTimeout(force); clearTimeout(fallback);
+      clearTimeout(force);
+      clearTimeout(fallback);
       child.off('close', finish);
       stopMathProcess(child, 'SIGKILL');
       killSessionMembers(child, leakedSessionMembers(child));
       resolve();
     };
-    if ((child.exitCode !== null || child.signalCode !== null) && child.stdout?.closed && child.stderr?.closed) return finish();
+    if ((child.exitCode !== null || child.signalCode !== null) && child.stdout?.closed && child.stderr?.closed)
+      return finish();
     child.once('close', finish);
     if (gracefulInput) child.stdin?.end();
     else stopMathProcess(child, 'SIGTERM');
     force = setTimeout(() => {
       stopMathProcess(child, 'SIGKILL');
       fallback = setTimeout(() => {
-        child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy();
+        child.stdin?.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
         finish();
       }, PROCESS_STOP_GRACE_MS);
     }, graceMs);
@@ -208,24 +262,29 @@ export const runMathProcess = (
     onOutput?: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => void;
     inheritedFds?: readonly number[];
     onExtraPipe?: (stream: Readable) => void;
-  }
+  },
 ): Promise<MathProcessResult> =>
-  new Promise((resolve) => {
+  new Promise(resolve => {
     const startedAt = Date.now();
     let child: ChildProcess;
     let extraPipe: Readable | undefined;
-    let stdout: Buffer = Buffer.alloc(0), stderr: Buffer = Buffer.alloc(0);
+    let stdout: Buffer = Buffer.alloc(0),
+      stderr: Buffer = Buffer.alloc(0);
     const capture = (current: Buffer, chunk: Buffer | string): Buffer => {
       const bytes = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
       const limit = options.outputLimit ?? MATH_PROCESS_OUTPUT_LIMIT;
-      if (options.outputCapture === 'head') return current.length >= limit ? current :
-        Buffer.concat([current, bytes.subarray(0, limit - current.length)]);
+      if (options.outputCapture === 'head')
+        return current.length >= limit ? current : Buffer.concat([current, bytes.subarray(0, limit - current.length)]);
       return Buffer.from(Buffer.concat([current, bytes]).subarray(-limit));
     };
     const decode = (bytes: Buffer): string => {
       let start = 0;
       if (options.outputCapture !== 'head') while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++;
-      return limitMathOutput(new StringDecoder('utf8').write(bytes.subarray(start)), options.outputLimit ?? MATH_PROCESS_OUTPUT_LIMIT, options.outputCapture);
+      return limitMathOutput(
+        new StringDecoder('utf8').write(bytes.subarray(start)),
+        options.outputLimit ?? MATH_PROCESS_OUTPUT_LIMIT,
+        options.outputCapture,
+      );
     };
     const stdoutHash = crypto.createHash('sha256');
     const stderrHash = crypto.createHash('sha256');
@@ -242,7 +301,10 @@ export const runMathProcess = (
     const finish = (exitCode: number | null, signal: NodeJS.Signals | null): void => {
       if (settled) return;
       settled = true;
-      if (stopping) { stopMathProcess(child, 'SIGKILL'); killSessionMembers(child, leakedSessionMembers(child)); }
+      if (stopping) {
+        stopMathProcess(child, 'SIGKILL');
+        killSessionMembers(child, leakedSessionMembers(child));
+      }
       if (timeout) clearTimeout(timeout);
       if (forceStopTimeout) clearTimeout(forceStopTimeout);
       if (fallbackTimeout) clearTimeout(fallbackTimeout);
@@ -270,7 +332,9 @@ export const runMathProcess = (
       forceStopTimeout = setTimeout(() => {
         stopMathProcess(child, 'SIGKILL');
         fallbackTimeout = setTimeout(() => {
-          child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy();
+          child.stdin?.destroy();
+          child.stdout?.destroy();
+          child.stderr?.destroy();
           extraPipe?.destroy();
           finish(child.exitCode, child.signalCode);
         }, PROCESS_STOP_GRACE_MS);
@@ -314,7 +378,9 @@ export const runMathProcess = (
       stderr = capture(stderr, chunk);
     });
     trackMathProcessSession(child);
-    child.once('spawn', () => { started = true; });
+    child.once('spawn', () => {
+      started = true;
+    });
     child.once('error', (error: NodeJS.ErrnoException) => {
       processError = error;
     });
@@ -343,8 +409,9 @@ export const runMathProcess = (
       options.onDuplexSpawn(child);
       return;
     }
-    if (Number.isFinite(options.timeoutMs)) timeout = setTimeout(() => {
-      timedOut = true;
-      requestStop();
-    }, options.timeoutMs);
+    if (Number.isFinite(options.timeoutMs))
+      timeout = setTimeout(() => {
+        timedOut = true;
+        requestStop();
+      }, options.timeoutMs);
   });

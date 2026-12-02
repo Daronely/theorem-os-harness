@@ -6,14 +6,21 @@ import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { z } from 'zod';
-import { assertMathCanonicalPath } from "./paths";
-import { canonicalMathJson, mathDigest, withMathRuntimeLease } from "./mathRuntimeIo";
-import { listLeanProbePackageInputs, readLeanProbeSnapshotFile } from "./leanProbeSnapshot";
-import { MATH_SEALED_ENVIRONMENT_HELPER } from "./mathSealedEnvironmentHelper";
-import { openMathProofEnvironmentCache } from "./mathProofEnvironmentCache";
-import { MATH_PROOF_ENVIRONMENT_METADATA as METADATA, MATH_PROOF_ENVIRONMENT_SEED_ENV, MATH_PROOF_ENVIRONMENT_SOURCE_SEED_ENV,
-  mathProofEnvironmentConfiguration as projectConfiguration, mathProofEnvironmentMetadata as metadataSchema,
-  mathProofEnvironmentStatistics as statistics, mathProofEnvironmentSeedContentDigest, readMathProofEnvironmentSeed } from './mathProofEnvironmentSeed';
+import { assertMathCanonicalPath } from './paths';
+import { canonicalMathJson, mathDigest, withMathRuntimeLease } from './mathRuntimeIo';
+import { listLeanProbePackageInputs, readLeanProbeSnapshotFile } from './leanProbeSnapshot';
+import { MATH_SEALED_ENVIRONMENT_HELPER } from './mathSealedEnvironmentHelper';
+import { openMathProofEnvironmentCache } from './mathProofEnvironmentCache';
+import {
+  MATH_PROOF_ENVIRONMENT_METADATA as METADATA,
+  MATH_PROOF_ENVIRONMENT_SEED_ENV,
+  MATH_PROOF_ENVIRONMENT_SOURCE_SEED_ENV,
+  mathProofEnvironmentConfiguration as projectConfiguration,
+  mathProofEnvironmentMetadata as metadataSchema,
+  mathProofEnvironmentStatistics as statistics,
+  mathProofEnvironmentSeedContentDigest,
+  readMathProofEnvironmentSeed,
+} from './mathProofEnvironmentSeed';
 
 /** Host-generated reference, retained in the existing frozen run environment. */
 export const MATH_PROOF_ENVIRONMENT_ENV = 'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT';
@@ -48,7 +55,10 @@ const descriptorSchema = z
   .strict();
 
 export class MathProofEnvironmentLeaseTimeoutError extends Error {
-  constructor(readonly kind: 'handshake' | 'operation-deadline', message: string) {
+  constructor(
+    readonly kind: 'handshake' | 'operation-deadline',
+    message: string,
+  ) {
     super(message);
     this.name = 'MathProofEnvironmentLeaseTimeoutError';
   }
@@ -66,7 +76,7 @@ const sandboxMappingSchema = z
 /** The mapping applies only to the exact descriptor it was created for. */
 function readSandboxMapping(
   descriptor: z.infer<typeof descriptorSchema>,
-  env: NodeJS.ProcessEnv
+  env: NodeJS.ProcessEnv,
 ): z.infer<typeof sandboxMappingSchema> | undefined {
   const encoded = env[MATH_PROOF_ENVIRONMENT_SANDBOX_ENV] ?? process.env[MATH_PROOF_ENVIRONMENT_SANDBOX_ENV];
   if (!encoded) return undefined;
@@ -75,26 +85,38 @@ function readSandboxMapping(
 }
 
 function proofEnvironmentBlocked(message: unknown): Error {
-  const reason = [
-    'requires Linux',
-    'insufficient available disk',
-    'requires squashfuse, fusermount, and mksquashfs',
-    'mksquashfs failed',
-    'squashfuse failed',
-    'could not detach immutable mount',
-    'image is not squashfs',
-    'cached image digest changed',
-  ].find(known => String(message ?? '').includes(known)) ?? 'helper failed before publication';
+  const reason =
+    [
+      'requires Linux',
+      'insufficient available disk',
+      'requires squashfuse, fusermount, and mksquashfs',
+      'mksquashfs failed',
+      'squashfuse failed',
+      'could not detach immutable mount',
+      'image is not squashfs',
+      'cached image digest changed',
+    ].find(known => String(message ?? '').includes(known)) ?? 'helper failed before publication';
   return new Error(`Proof environment blocked: ${reason}.`);
 }
-type JsonLineRead<T> = Readonly<{ data: NodeJS.EventEmitter; owner: NodeJS.EventEmitter; end: 'close' | 'exit'; limit: number;
-  timeoutMs?: number; signal?: AbortSignal; timedOut: () => Error; aborted: () => Error; ended: string; invalid: string;
-  accept: (value: Record<string, unknown> | null) => T }>;
+type JsonLineRead<T> = Readonly<{
+  data: NodeJS.EventEmitter;
+  owner: NodeJS.EventEmitter;
+  end: 'close' | 'exit';
+  limit: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  timedOut: () => Error;
+  aborted: () => Error;
+  ended: string;
+  invalid: string;
+  accept: (value: Record<string, unknown> | null) => T;
+}>;
 
 /** First newline-terminated JSON value on `data`; every outcome detaches the listeners, timer and abort hook it added. */
 function readJsonLine<T>(read: JsonLineRead<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    let text = '', settled = false;
+    let text = '',
+      settled = false;
     const finish = (error?: Error, value?: T) => {
       if (settled) return;
       settled = true;
@@ -102,20 +124,32 @@ function readJsonLine<T>(read: JsonLineRead<T>): Promise<T> {
       read.signal?.removeEventListener('abort', aborted);
       read.data.off('data', data);
       read.owner.off('error', finish).off(read.end, ended);
-      if (error) reject(error); else resolve(value!);
+      if (error) reject(error);
+      else resolve(value!);
     };
-    const ended = () => finish(new Error(read.ended)), aborted = () => finish(read.aborted());
+    const ended = () => finish(new Error(read.ended)),
+      aborted = () => finish(read.aborted());
     // Unlimited preparation passes Infinity; native timers would turn it into a 1 ms deadline.
-    const timer = read.timeoutMs !== undefined && Number.isFinite(read.timeoutMs)
-      ? setTimeout(() => finish(read.timedOut()), read.timeoutMs) : undefined;
+    const timer =
+      read.timeoutMs !== undefined && Number.isFinite(read.timeoutMs)
+        ? setTimeout(() => finish(read.timedOut()), read.timeoutMs)
+        : undefined;
     const data = (chunk: Buffer) => {
       text += chunk.toString();
       if (text.length > read.limit) return finish(new Error(read.invalid));
       const newline = text.indexOf('\n');
       if (newline < 0) return;
       let value: Record<string, unknown> | null;
-      try { value = JSON.parse(text.slice(0, newline)); } catch { return finish(new Error(read.invalid)); }
-      try { finish(undefined, read.accept(value)); } catch (error) { finish(error as Error); }
+      try {
+        value = JSON.parse(text.slice(0, newline));
+      } catch {
+        return finish(new Error(read.invalid));
+      }
+      try {
+        finish(undefined, read.accept(value));
+      } catch (error) {
+        finish(error as Error);
+      }
     };
     read.data.on('data', data);
     read.owner.on('error', finish).on(read.end, ended);
@@ -153,7 +187,7 @@ function consumerConfiguration(config: Record<string, string | null>): Record<st
 export function resolveMathProofEnvironment(
   projectRoot: string,
   env: NodeJS.ProcessEnv = process.env,
-  allowedContents: 'complete' | 'sources' = 'complete'
+  allowedContents: 'complete' | 'sources' = 'complete',
 ): MathProofEnvironment | undefined {
   const encoded = env[MATH_PROOF_ENVIRONMENT_ENV];
   if (encoded === undefined) return undefined;
@@ -205,12 +239,15 @@ export function mathProofEnvironmentWorkerEnvironment(projectRoot: string, env: 
   const environment = resolveMathProofEnvironment(projectRoot, env);
   if (!environment) return env;
   const descriptor = descriptorSchema.parse(JSON.parse(env[MATH_PROOF_ENVIRONMENT_ENV]!));
-  const mapped = { ...env, [MATH_PROOF_ENVIRONMENT_SANDBOX_ENV]: JSON.stringify({
-    schema: 'deepscientist.math.proof-environment-sandbox.v1',
-    identity: environment.identity,
-    rootPath: fs.realpathSync(environment.packagesRoot),
-    leaseSocket: descriptor.leaseSocket,
-  }) };
+  const mapped = {
+    ...env,
+    [MATH_PROOF_ENVIRONMENT_SANDBOX_ENV]: JSON.stringify({
+      schema: 'deepscientist.math.proof-environment-sandbox.v1',
+      identity: environment.identity,
+      rootPath: fs.realpathSync(environment.packagesRoot),
+      leaseSocket: descriptor.leaseSocket,
+    }),
+  };
   // The attached path must still name the exact verified immutable root.
   resolveMathProofEnvironment(projectRoot, mapped);
   return mapped;
@@ -222,7 +259,7 @@ export async function acquireMathProofEnvironmentLease(
   env: NodeJS.ProcessEnv = process.env,
   signal?: AbortSignal,
   deadlineAt?: number,
-  allowedContents: 'complete' | 'sources' = 'complete'
+  allowedContents: 'complete' | 'sources' = 'complete',
 ): Promise<Readonly<{ packagesRoot: string; release: () => Promise<void> }> | undefined> {
   const environment = resolveMathProofEnvironment(projectRoot, env, allowedContents);
   if (!environment) return undefined;
@@ -235,13 +272,27 @@ export async function acquireMathProofEnvironmentLease(
   const operationDeadlineIsFirst = remainingMs <= 5000;
   try {
     socket.once('connect', () => socket.write(`${JSON.stringify({ token: descriptor.leaseToken })}\n`));
-    await readJsonLine({ data: socket, owner: socket, end: 'close', limit: 1024, signal,
+    await readJsonLine({
+      data: socket,
+      owner: socket,
+      end: 'close',
+      limit: 1024,
+      signal,
       timeoutMs: Math.max(1, Math.min(5000, remainingMs)),
-      timedOut: () => new MathProofEnvironmentLeaseTimeoutError(operationDeadlineIsFirst ? 'operation-deadline' : 'handshake',
-        operationDeadlineIsFirst ? 'Proof environment lease deadline exceeded.' : 'Proof environment lease handshake timed out.'),
+      timedOut: () =>
+        new MathProofEnvironmentLeaseTimeoutError(
+          operationDeadlineIsFirst ? 'operation-deadline' : 'handshake',
+          operationDeadlineIsFirst
+            ? 'Proof environment lease deadline exceeded.'
+            : 'Proof environment lease handshake timed out.',
+        ),
       aborted: () => new DOMException('Proof environment lease cancelled.', 'AbortError'),
-      ended: 'Proof environment lease closed before acknowledgement.', invalid: 'Invalid proof environment lease acknowledgement.',
-      accept: value => { if (value?.ok !== true) throw new Error('Proof environment lease was rejected.'); } });
+      ended: 'Proof environment lease closed before acknowledgement.',
+      invalid: 'Invalid proof environment lease acknowledgement.',
+      accept: value => {
+        if (value?.ok !== true) throw new Error('Proof environment lease was rejected.');
+      },
+    });
     environment.verify();
     signal?.throwIfAborted();
     socket.on('error', () => {});
@@ -249,7 +300,7 @@ export async function acquireMathProofEnvironmentLease(
       packagesRoot: environment.packagesRoot,
       release: async () => {
         if (socket.destroyed) return;
-        const closed = new Promise<void>((resolve) => socket.once('close', () => resolve()));
+        const closed = new Promise<void>(resolve => socket.once('close', () => resolve()));
         socket.destroy();
         await closed;
       },
@@ -271,7 +322,11 @@ type PreparationOptions = Readonly<{
   onProgress?: (phase: string, details: Readonly<Record<string, number | boolean>>) => void;
 }>;
 
-export function prepareMathProofEnvironment(projectRoot: string, authorizedPackagesRoot: string, options: PreparationOptions = {}) {
+export function prepareMathProofEnvironment(
+  projectRoot: string,
+  authorizedPackagesRoot: string,
+  options: PreparationOptions = {},
+) {
   return prepareEnvironment(projectRoot, authorizedPackagesRoot, options);
 }
 
@@ -279,7 +334,7 @@ async function prepareEnvironment(
   projectRoot: string,
   authorizedPackagesRoot: string,
   options: PreparationOptions,
-  lockedFingerprint?: string
+  lockedFingerprint?: string,
 ): Promise<Readonly<{ environmentValue: string; dispose: () => Promise<void>; stats: z.infer<typeof statistics> }>> {
   const checkpoint = () => {
     options.signal?.throwIfAborted();
@@ -301,19 +356,19 @@ async function prepareEnvironment(
   report('enumerating_dependencies');
   const config = projectConfiguration(projectRoot);
   const inputs = listLeanProbePackageInputs(authorizedPackagesRoot, checkpoint, options.contents);
-  if (inputs.some((input) => input.relative === METADATA)) throw new Error('Reserved proof environment metadata path.');
+  if (inputs.some(input => input.relative === METADATA)) throw new Error('Reserved proof environment metadata path.');
   if (
     inputs.some(
       ({ relative }) =>
         path.isAbsolute(relative) ||
-        relative.split(/[\\/]/u).some((part) => !part || part === '.' || part === '..' || part === 'Solution.lean')
+        relative.split(/[\\/]/u).some(part => !part || part === '.' || part === '..' || part === 'Solution.lean'),
     )
   )
     throw new Error('Lean probe snapshot contains an unauthorized path.');
   const bytes = inputs.reduce((sum, input) => sum + fs.statSync(input.source).size, 0);
   const sourceFingerprint = (
     packageInputs = listLeanProbePackageInputs(authorizedPackagesRoot, checkpoint, options.contents),
-    configuration = projectConfiguration(projectRoot)
+    configuration = projectConfiguration(projectRoot),
   ) =>
     mathDigest(
       canonicalMathJson({
@@ -321,16 +376,16 @@ async function prepareEnvironment(
         ...(options.contents ? { contents: options.contents } : {}),
         sourceCacheRoot: authorizedPackagesRoot,
         config: configuration,
-        inputs: packageInputs.map((input) => ({
+        inputs: packageInputs.map(input => ({
           ...input,
           // links already contains each link's path, metadata, and target.
-          identities: [input.source].map((file) => {
+          identities: [input.source].map(file => {
             checkpoint();
             const stat = fs.lstatSync(file, { bigint: true });
             return [stat.dev, stat.ino, stat.size, stat.mode, stat.mtimeNs, stat.ctimeNs].map(String);
           }),
         })),
-      })
+      }),
     );
   const cache = options.cacheRoot ? openMathProofEnvironmentCache(options.cacheRoot) : undefined;
   // Reuse the inventory just checked above. The final fingerprint still takes
@@ -345,9 +400,14 @@ async function prepareEnvironment(
     for (;;) {
       checkpoint();
       try {
-        return await withMathRuntimeLease({ lockPath: path.join(options.cacheRoot!, `${fingerprint}.lock`),
-          flockExecutable: '/usr/bin/flock', signal: options.signal },
-        () => prepareEnvironment(projectRoot, authorizedPackagesRoot, options, fingerprint));
+        return await withMathRuntimeLease(
+          {
+            lockPath: path.join(options.cacheRoot!, `${fingerprint}.lock`),
+            flockExecutable: '/usr/bin/flock',
+            signal: options.signal,
+          },
+          () => prepareEnvironment(projectRoot, authorizedPackagesRoot, options, fingerprint),
+        );
       } catch (error) {
         if (!(error instanceof Error) || error.message !== 'math_runtime_lease_busy') throw error;
         report('waiting_for_cached_image');
@@ -356,27 +416,45 @@ async function prepareEnvironment(
     }
   }
   report(cached ? 'cache_hit' : 'cache_miss', { files: inputs.length, bytes, cacheHit: Boolean(cached) });
-  const seed = cached ? undefined : readMathProofEnvironmentSeed(
-    options.seedManifestPath ?? (options.env ?? process.env)[options.contents === 'sources'
-      ? MATH_PROOF_ENVIRONMENT_SOURCE_SEED_ENV : MATH_PROOF_ENVIRONMENT_SEED_ENV], config, options.contents);
+  const seed = cached
+    ? undefined
+    : readMathProofEnvironmentSeed(
+        options.seedManifestPath ??
+          (options.env ?? process.env)[
+            options.contents === 'sources' ? MATH_PROOF_ENVIRONMENT_SOURCE_SEED_ENV : MATH_PROOF_ENVIRONMENT_SEED_ENV
+          ],
+        config,
+        options.contents,
+      );
   if (seed) report('seed_selected', { imageBytes: seed.imageBytes });
   const fingerprintedSeed = Boolean(seed && fingerprint);
-  const preflight = spawnSync('/usr/bin/python3', [
-    '-c', MATH_SEALED_ENVIRONMENT_HELPER, '--check-tools', cached || seed ? 'mount' : 'build',
-  ], {
-    env: options.env ?? process.env, encoding: 'utf8', maxBuffer: 4096,
-    timeout: Math.max(1, Math.min(5000, (options.deadlineAt ?? Infinity) - Date.now())),
-  });
+  const preflight = spawnSync(
+    '/usr/bin/python3',
+    ['-c', MATH_SEALED_ENVIRONMENT_HELPER, '--check-tools', cached || seed ? 'mount' : 'build'],
+    {
+      env: options.env ?? process.env,
+      encoding: 'utf8',
+      maxBuffer: 4096,
+      timeout: Math.max(1, Math.min(5000, (options.deadlineAt ?? Infinity) - Date.now())),
+    },
+  );
   let readiness: { state?: unknown; error?: unknown } | null;
-  try { readiness = JSON.parse(preflight.stdout || ''); }
-  catch { throw proofEnvironmentBlocked(undefined); }
+  try {
+    readiness = JSON.parse(preflight.stdout || '');
+  } catch {
+    throw proofEnvironmentBlocked(undefined);
+  }
   if (preflight.error || preflight.status !== 0 || readiness?.state !== 'ready')
     throw proofEnvironmentBlocked(readiness?.error);
   checkpoint();
   // Source staging and its immutable disk image may coexist. This is a preparation
   // resource check, independent from the unchanged private editable-source quota.
   const capacity = fs.statfsSync('/var/tmp', { bigint: true });
-  const requiredBytes = cached ? BigInt(cached.imageBytes) : seed ? BigInt(seed.imageBytes) * BigInt(cache ? 2 : 1) : BigInt(bytes) * BigInt(cache ? 3 : 2);
+  const requiredBytes = cached
+    ? BigInt(cached.imageBytes)
+    : seed
+      ? BigInt(seed.imageBytes) * BigInt(cache ? 2 : 1)
+      : BigInt(bytes) * BigInt(cache ? 3 : 2);
   if (requiredBytes + BigInt(64 * 1024 * 1024) > capacity.bavail * capacity.bsize)
     throw new Error('Insufficient disk capacity for complete proof environment preparation.');
   const temporary = fs.realpathSync(fs.mkdtempSync(path.join('/var/tmp', 'math-proof-environment-')));
@@ -386,30 +464,34 @@ async function prepareEnvironment(
   let disposal: Promise<void> | undefined;
   let published = false;
   const exportedImage = cache && fingerprint && !cached ? cache.createImagePath(fingerprint) : undefined;
-  const dispose = () => disposal ??= (async () => {
-    if (child) await closeMathProcess(child, published);
-    fs.rmSync(temporary, { recursive: true, force: true });
-    if (!published && exportedImage) fs.rmSync(exportedImage, { force: true });
-  })();
+  const dispose = () =>
+    (disposal ??= (async () => {
+      if (child) await closeMathProcess(child, published);
+      fs.rmSync(temporary, { recursive: true, force: true });
+      if (!published && exportedImage) fs.rmSync(exportedImage, { force: true });
+    })());
   try {
     const buffer = Buffer.alloc(1024 * 1024);
-    const readInput = (file: string, target?: string) =>
-      readLeanProbeSnapshotFile(file, checkpoint, target, buffer);
+    const readInput = (file: string, target?: string) => readLeanProbeSnapshotFile(file, checkpoint, target, buffer);
     const files: { path: string; digest: string; identity: string; mode: number }[] = [];
     for (const [index, input] of (cached ? [] : inputs).entries()) {
       report(seed ? 'hashing_dependencies' : 'copying_dependencies', { files: index, bytes });
       const target = seed ? undefined : path.join(source, input.relative);
       const copied = readInput(input.source, target);
       files.push({ path: input.relative, digest: copied.digest, identity: copied.identity, mode: copied.mode });
-      if (index % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (index % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
     }
     const stats = cached?.stats ?? { files: files.length, bytes, publications: 1 as const };
-    if (seed && (seed.metadata.sourceIdentity !== mathProofEnvironmentSeedContentDigest(files) ||
-        canonicalMathJson(seed.metadata.stats) !== canonicalMathJson(stats)))
+    if (
+      seed &&
+      (seed.metadata.sourceIdentity !== mathProofEnvironmentSeedContentDigest(files) ||
+        canonicalMathJson(seed.metadata.stats) !== canonicalMathJson(stats))
+    )
       throw new Error('Proof environment seed does not match the authorized source.');
     const verifySource = async () => {
       if (
-        canonicalMathJson(listLeanProbePackageInputs(authorizedPackagesRoot, checkpoint, options.contents)) !== canonicalMathJson(inputs)
+        canonicalMathJson(listLeanProbePackageInputs(authorizedPackagesRoot, checkpoint, options.contents)) !==
+        canonicalMathJson(inputs)
       )
         throw new Error('Proof environment dependency set changed during preparation.');
       for (const [index, input] of inputs.entries()) {
@@ -417,7 +499,7 @@ async function prepareEnvironment(
         const current = readInput(input.source);
         if (current.digest !== files[index].digest || current.identity !== files[index].identity)
           throw new Error('Proof environment dependency changed during preparation.');
-        if (index % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+        if (index % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
       }
       if (canonicalMathJson(projectConfiguration(projectRoot)) !== canonicalMathJson(config))
         throw new Error('Proof environment project configuration changed during preparation.');
@@ -426,14 +508,16 @@ async function prepareEnvironment(
     // after comparing that content and the complete mounted bytes below may the
     // current sourceFingerprint be signed into this container's private cache.
     const metadataBytes = Buffer.from(
-      canonicalMathJson(seed?.metadata ?? {
-        schema: 'deepscientist.math.proof-environment-inputs.v1',
-        sourceCacheRoot: authorizedPackagesRoot,
-        config,
-        sourceIdentity: mathDigest(canonicalMathJson(files)),
-        stats,
-        ...(options.contents ? { contents: options.contents } : {}),
-      })
+      canonicalMathJson(
+        seed?.metadata ?? {
+          schema: 'deepscientist.math.proof-environment-inputs.v1',
+          sourceCacheRoot: authorizedPackagesRoot,
+          config,
+          sourceIdentity: mathDigest(canonicalMathJson(files)),
+          stats,
+          ...(options.contents ? { contents: options.contents } : {}),
+        },
+      ),
     );
     if (!cached) {
       if (!seed) fs.writeFileSync(path.join(source, METADATA), metadataBytes, { flag: 'wx', mode: 0o400 });
@@ -456,26 +540,42 @@ async function prepareEnvironment(
         MATH_SEALED_ENVIRONMENT_HELPER,
         ...(cached
           ? ['--image', cache!.imagePath(cached), '--expected-image-sha256', cached.imageSha256]
-          : [...(seed ? ['--image', seed.imagePath, '--expected-image-sha256', seed.imageSha256] : ['--source', source]),
-            ...(exportedImage ? ['--export-image', exportedImage] : [])]),
+          : [
+              ...(seed
+                ? ['--image', seed.imagePath, '--expected-image-sha256', seed.imageSha256]
+                : ['--source', source]),
+              ...(exportedImage ? ['--export-image', exportedImage] : []),
+            ]),
       ],
       {
         env: options.env ?? process.env,
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],
-      }
+      },
     );
     trackMathProcessSession(child);
     // Heartbeats keep long image builds visible; stdout keeps draining shutdown diagnostics without retaining them.
     const heartbeat = setInterval(() => report(imagePhase, { cacheHit: Boolean(cached) }), 5000);
     child.stderr.resume();
-    const ready = await readJsonLine({ data: child.stdout, owner: child, end: 'exit', limit: 64 * 1024, signal: options.signal,
+    const ready = await readJsonLine({
+      data: child.stdout,
+      owner: child,
+      end: 'exit',
+      limit: 64 * 1024,
+      signal: options.signal,
       timeoutMs: options.deadlineAt === undefined ? undefined : Math.max(1, options.deadlineAt - Date.now()),
       timedOut: () => new Error('Proof environment preparation deadline exceeded.'),
       aborted: () => new Error('Proof environment preparation cancelled.'),
-      ended: 'Proof environment helper exited before readiness.', invalid: 'Invalid proof environment helper response.',
-      accept: value => { if (value?.state !== 'ready') throw proofEnvironmentBlocked(value?.error); return value; },
-    }).finally(() => { clearInterval(heartbeat); child!.stdout.resume(); });
+      ended: 'Proof environment helper exited before readiness.',
+      invalid: 'Invalid proof environment helper response.',
+      accept: value => {
+        if (value?.state !== 'ready') throw proofEnvironmentBlocked(value?.error);
+        return value;
+      },
+    }).finally(() => {
+      clearInterval(heartbeat);
+      child!.stdout.resume();
+    });
     checkpoint();
     if (ready.pid !== child.pid)
       throw new Error('Proof environment helper process identity does not match its launcher.');
@@ -503,7 +603,11 @@ async function prepareEnvironment(
       leaseToken: ready.leaseToken,
     });
     const environmentValue = JSON.stringify(descriptor);
-    const sealed = resolveMathProofEnvironment(projectRoot, { [MATH_PROOF_ENVIRONMENT_ENV]: environmentValue }, options.contents)!;
+    const sealed = resolveMathProofEnvironment(
+      projectRoot,
+      { [MATH_PROOF_ENVIRONMENT_ENV]: environmentValue },
+      options.contents,
+    )!;
     // The staging directory is not an authority. Verify the actual immutable
     // mounted bytes against the complete source manifest before publication.
     const sealedPaths: string[] = [];
@@ -521,14 +625,14 @@ async function prepareEnvironment(
     if (!cached) visitSealed('');
     if (
       !cached &&
-      canonicalMathJson(sealedPaths.toSorted()) !== canonicalMathJson(files.map((file) => file.path).toSorted())
+      canonicalMathJson(sealedPaths.toSorted()) !== canonicalMathJson(files.map(file => file.path).toSorted())
     )
       throw new Error('Sealed proof environment input set differs from the authorized source.');
     for (const [index, file] of files.entries()) {
       report('verifying_mounted_dependencies', { files: index, bytes });
       const fd = fs.openSync(
         path.join(sealed.packagesRoot, file.path),
-        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW,
       );
       try {
         const sealedMode = fs.fstatSync(fd).mode & 0o777;
@@ -544,7 +648,7 @@ async function prepareEnvironment(
       } finally {
         fs.closeSync(fd);
       }
-      if (index % 64 === 0) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (index % 64 === 0) await new Promise<void>(resolve => setImmediate(resolve));
     }
     sealed.verify();
     if (cached || fingerprintedSeed) {

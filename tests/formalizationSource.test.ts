@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { eraseFormalizationProofs, formalizationTargets, hasErasedFormalizationProofs } from '../src/math/formalizationSource';
+import {
+  eraseFormalizationProofs,
+  formalizationTargets,
+  hasErasedFormalizationProofs,
+} from '../src/math/formalizationSource';
 
 const source = [
   'import Mathlib',
@@ -29,7 +33,9 @@ describe('formalization source admission', () => {
     const targets = formalizationTargets(input);
     expect(targets.map(target => target.name)).toEqual(['数学.測試.恒等', '全域']);
     expect(targets.every(target => /^[a-f0-9]{64}$/u.test(target.declarationHash))).toBe(true);
-    expect(formalizationTargets(input.replace('x = x', 'x ≠ x'))[0]!.declarationHash).not.toBe(targets[0]!.declarationHash);
+    expect(formalizationTargets(input.replace('x = x', 'x ≠ x'))[0]!.declarationHash).not.toBe(
+      targets[0]!.declarationHash,
+    );
   });
 
   it('accepts complete theorem proofs and ignores comments and ordinary string/character contents', () => {
@@ -37,8 +43,8 @@ describe('formalization source admission', () => {
       '/- axiom hidden /- run_cmd -/ #eval -/',
       'def label : String := "sorry admit unsafe deriving ? _ #eval"',
       'def literalMacroName : String := "s!"',
-      'def question : Char := \'?\'',
-      'def underscore : Char := \'_\'',
+      "def question : Char := '?'",
+      "def underscore : Char := '_'",
       'def answer : Option Nat := [1].head?',
       source.replace(':= by sorry', ':= by\n  rfl'),
     ].join('\n');
@@ -79,13 +85,14 @@ describe('formalization source admission', () => {
     expect(() => formalizationTargets(declaration + '\n' + source)).toThrow('formalization_unsupported_declaration');
   });
 
-  it.each([
-    'by run_tac IO.println "unexpected"',
-    'by run_meta pure ()',
-    'by exact Lean.sorryAx _ true',
-  ])('rejects unsafe constructs even in a proof that would later be erased: %s', proof => {
-    expect(() => formalizationTargets(source.replaceAll('by sorry', proof))).toThrow('formalization_unsupported_declaration');
-  });
+  it.each(['by run_tac IO.println "unexpected"', 'by run_meta pure ()', 'by exact Lean.sorryAx _ true'])(
+    'rejects unsafe constructs even in a proof that would later be erased: %s',
+    proof => {
+      expect(() => formalizationTargets(source.replaceAll('by sorry', proof))).toThrow(
+        'formalization_unsupported_declaration',
+      );
+    },
+  );
 
   it.each([
     ['def unknown : Nat := by sorry\n' + source],
@@ -99,10 +106,11 @@ describe('formalization source admission', () => {
   });
 
   it('reports the submitted source position of inferable placeholders without counting holes in comments or strings', () => {
-    const input = '-- _ ignored\r\ndef label : String := "_ ? sorry"\r\n' +
-      'def identity (n : Nat) : Nat := @id _ n\r\n' + source;
+    const input =
+      '-- _ ignored\r\ndef label : String := "_ ? sorry"\r\n' + 'def identity (n : Nat) : Nat := @id _ n\r\n' + source;
     expect(() => formalizationTargets(input)).toThrow(
-      'formalization_placeholder_outside_proof: "_" at line 3, column 37 (UTF-16)');
+      'formalization_placeholder_outside_proof: "_" at line 3, column 37 (UTF-16)',
+    );
   });
 
   it('keeps unfinished tactic proofs separate from unfinished definitions and statement types', () => {
@@ -111,30 +119,44 @@ describe('formalization source admission', () => {
   });
 
   it.each(['sorry', 'admit', '_', '?unfinished', '(show True from sorry)'])(
-    'accepts placeholders in erased theorem term proofs: %s', proof => {
+    'accepts placeholders in erased theorem term proofs: %s',
+    proof => {
       const input = `theorem unfinished : True := ${proof}\n`;
       expect(eraseFormalizationProofs(input)).toBe('theorem unfinished : True := by sorry\n');
       expect(formalizationTargets(input)).toEqual(formalizationTargets(eraseFormalizationProofs(input)));
-    });
+    },
+  );
 
   it('does not mistake a later indented variable command for part of a theorem proof', () => {
-    expect(() => formalizationTargets('theorem first : True := by sorry\n  variable (x : _)\n' + source))
-      .toThrow('formalization_placeholder_outside_proof');
+    expect(() => formalizationTargets('theorem first : True := by sorry\n  variable (x : _)\n' + source)).toThrow(
+      'formalization_placeholder_outside_proof',
+    );
   });
 
   it('rejects ambiguous names across namespaces and unsupported inline declaration layouts', () => {
-    expect(() => formalizationTargets([
-      'namespace A', 'theorem same : True := by sorry', 'end A',
-      'namespace B', 'theorem same : True := by sorry', 'end B',
-    ].join('\n'))).toThrow('formalization_declarations_ambiguous');
-    expect(() => formalizationTargets('theorem first : True := by sorry; theorem second : True := by sorry'))
-      .toThrow('formalization_unsupported_declaration');
+    expect(() =>
+      formalizationTargets(
+        [
+          'namespace A',
+          'theorem same : True := by sorry',
+          'end A',
+          'namespace B',
+          'theorem same : True := by sorry',
+          'end B',
+        ].join('\n'),
+      ),
+    ).toThrow('formalization_declarations_ambiguous');
+    expect(() => formalizationTargets('theorem first : True := by sorry; theorem second : True := by sorry')).toThrow(
+      'formalization_unsupported_declaration',
+    );
   });
 
   it.each(['', 'def only : Nat := 0\n', source + '\0', source + '\ud800', source + ' '.repeat(128 * 1024)])(
-    'rejects missing targets or malformed and oversized source', input => {
+    'rejects missing targets or malformed and oversized source',
+    input => {
       expect(() => formalizationTargets(input)).toThrow(/^formalization_(?:source_invalid|targets_missing)$/u);
-    });
+    },
+  );
 });
 
 describe('proof erasure for formalization snapshots', () => {
@@ -208,7 +230,11 @@ describe('proof erasure for formalization snapshots', () => {
   });
 
   it('does not sanitize forbidden input into an apparently admitted snapshot', () => {
-    expect(() => eraseFormalizationProofs('axiom hidden : False\n' + source)).toThrow('formalization_unsupported_declaration');
-    expect(() => eraseFormalizationProofs('def unknown : Nat := by sorry\n' + source)).toThrow('formalization_placeholder_outside_proof');
+    expect(() => eraseFormalizationProofs('axiom hidden : False\n' + source)).toThrow(
+      'formalization_unsupported_declaration',
+    );
+    expect(() => eraseFormalizationProofs('def unknown : Nat := by sorry\n' + source)).toThrow(
+      'formalization_placeholder_outside_proof',
+    );
   });
 });

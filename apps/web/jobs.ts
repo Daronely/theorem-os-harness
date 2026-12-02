@@ -2,7 +2,17 @@ import { webProviderExecutionDigest, webProviderHarness, webHarnessResearchError
 import crypto from 'node:crypto';
 import type { WebConfig } from './config';
 import type { WebRunner } from './runner';
-import type { WebEvent, WebEventDetails, WebProvider, WebResult, WebWorkerProvider, WebRun, WebRunInput, WorkerInput, WorkerMessage } from './shared';
+import type {
+  WebEvent,
+  WebEventDetails,
+  WebProvider,
+  WebResult,
+  WebWorkerProvider,
+  WebRun,
+  WebRunInput,
+  WorkerInput,
+  WorkerMessage,
+} from './shared';
 import { webResearchModeError, webDefaultSkillLoading } from './researchMode';
 import { normalizeWebTeamPreferences } from './nativeTeamProfiles';
 import { personalExpertCardsDigest } from '../../src/solver/personalExperts';
@@ -17,14 +27,22 @@ import { WebStorageError } from './storage';
 import { isAcceptedRun, isStatementReviewed } from './presentation';
 import { projectStoredObservationChecks } from './observationChecks';
 
-type Job = { owner: string; run: WebRun; input: WebRunInput; provider: WebWorkerProvider; controller: AbortController;
+type Job = {
+  owner: string;
+  run: WebRun;
+  input: WebRunInput;
+  provider: WebWorkerProvider;
+  controller: AbortController;
   formalization?: WorkerInput['formalization'];
   compiledFormalization?: WorkerInput['compiledFormalization'];
   researchConfiguration?: WorkerInput['researchConfiguration'];
-  continuation?: WorkerInput['continuation'] };
+  continuation?: WorkerInput['continuation'];
+};
 const terminal = (run: WebRun) => ['completed', 'cancelled', 'error'].includes(run.status);
-const clean = <T>(value: T, key: string): T => JSON.parse(key ? JSON.stringify(value).replaceAll(
-  JSON.stringify(key).slice(1, -1), '[REDACTED]') : JSON.stringify(value));
+const clean = <T>(value: T, key: string): T =>
+  JSON.parse(
+    key ? JSON.stringify(value).replaceAll(JSON.stringify(key).slice(1, -1), '[REDACTED]') : JSON.stringify(value),
+  );
 
 export class WebJobs {
   private jobs = new Map<string, Job>();
@@ -44,12 +62,25 @@ export class WebJobs {
   private readonly onAccepted?: (owner: string) => void;
   private readonly onFinished?: (owner: string, run: WebRun) => void;
   private readonly onPlanWaiting?: (owner: string, run: WebRun) => void;
-  private readonly onProofAccepted?: (owner: string, run: WebRun, credentials: { apiKey: string; provider: WebProvider }) => void;
+  private readonly onProofAccepted?: (
+    owner: string,
+    run: WebRun,
+    credentials: { apiKey: string; provider: WebProvider },
+  ) => void;
   private readonly onStatementReview?: (owner: string, run: WebRun) => void;
-  constructor(private readonly runner: WebRunner, private readonly config: Pick<WebConfig, 'concurrency' | 'queueLimit'>,
-    options: { storage?: WebStorage; knowledge?: WebKnowledgeService; onAccepted?: (owner: string) => void;
-      onFinished?: (owner: string, run: WebRun) => void; onPlanWaiting?: (owner: string, run: WebRun) => void;
-      onProofAccepted?: WebJobs['onProofAccepted']; onStatementReview?: WebJobs['onStatementReview'] } = {}) {
+  constructor(
+    private readonly runner: WebRunner,
+    private readonly config: Pick<WebConfig, 'concurrency' | 'queueLimit'>,
+    options: {
+      storage?: WebStorage;
+      knowledge?: WebKnowledgeService;
+      onAccepted?: (owner: string) => void;
+      onFinished?: (owner: string, run: WebRun) => void;
+      onPlanWaiting?: (owner: string, run: WebRun) => void;
+      onProofAccepted?: WebJobs['onProofAccepted'];
+      onStatementReview?: WebJobs['onStatementReview'];
+    } = {},
+  ) {
     this.onAccepted = options.onAccepted;
     this.onFinished = options.onFinished;
     this.onPlanWaiting = options.onPlanWaiting;
@@ -64,7 +95,7 @@ export class WebJobs {
       const recoveredObservation = tail.observation && this.applyObservation(run, tail.observation);
       if (tail.actionCount !== undefined) run.actions = { ...run.actions, count: tail.actionCount };
       this.jobs.set(run.id, { owner, run, provider, input: { ...run, apiKey: '' }, controller: new AbortController() });
-      if (run.result && (!terminal(run) || run.phase === 'interrupted' && run.result.status === 'evaluated_passed')) {
+      if (run.result && (!terminal(run) || (run.phase === 'interrupted' && run.result.status === 'evaluated_passed'))) {
         if (run.phase === 'interrupted') {
           delete run.error;
           delete run.failure;
@@ -73,7 +104,9 @@ export class WebJobs {
         const last = run.events.at(-1);
         this.finishResult(run, run.result, last?.type === 'finished' ? last.at : run.updatedAt);
       } else if (!terminal(run)) {
-        run.status = 'error'; run.phase = 'interrupted'; run.finishedAt = new Date().toISOString();
+        run.status = 'error';
+        run.phase = 'interrupted';
+        run.finishedAt = new Date().toISOString();
         run.error = '服务已重启；保留最后观测与已有证据。本次运行未恢复执行。';
         run.failure = { kind: 'interrupted' };
         delete run.queue;
@@ -91,7 +124,10 @@ export class WebJobs {
     return { running: this.running, queued: queued.length, ...(oldestQueuedAt ? { oldestQueuedAt } : {}) };
   }
   list(owner: string): WebRun[] {
-    return [...this.jobs.values()].filter(job => job.owner === owner).map(job => job.run).reverse();
+    return [...this.jobs.values()]
+      .filter(job => job.owner === owner)
+      .map(job => job.run)
+      .reverse();
   }
   get(owner: string, id: string): WebRun | undefined {
     const job = this.jobs.get(id);
@@ -103,7 +139,7 @@ export class WebJobs {
   }
   subscribe(owner: string, listener: (version: string) => void): () => void {
     let listeners = this.listeners.get(owner);
-    if (!listeners) this.listeners.set(owner, listeners = new Set());
+    if (!listeners) this.listeners.set(owner, (listeners = new Set()));
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
@@ -111,15 +147,38 @@ export class WebJobs {
     };
   }
   private creation(input: WebRunInput, provider: WebWorkerProvider, requestId: string): WebCreation {
-    const normalized = webProviderHarness(provider) === 'codex' ? input : { ...input, researchMode: input.researchMode ?? 'skill',
-      skillLoading: input.skillLoading ?? 'file' };
+    const normalized =
+      webProviderHarness(provider) === 'codex'
+        ? input
+        : { ...input, researchMode: input.researchMode ?? 'skill', skillLoading: input.skillLoading ?? 'file' };
     const { apiKey: _key, ...visible } = normalized;
-    return { schema: 'theorem-os.web-creation.v1', requestId, digest: crypto.createHash('sha256').update(canonicalMathJson({
-      input: { ...visible, environment: input.environment ?? 'standard' }, provider: { id: provider.id, baseUrl: provider.baseUrl,
-        ...(provider.harness || provider.execution ? { executionDigest: webProviderExecutionDigest(provider) } : {}) },
-    })).digest('hex') };
+    return {
+      schema: 'theorem-os.web-creation.v1',
+      requestId,
+      digest: crypto
+        .createHash('sha256')
+        .update(
+          canonicalMathJson({
+            input: { ...visible, environment: input.environment ?? 'standard' },
+            provider: {
+              id: provider.id,
+              baseUrl: provider.baseUrl,
+              ...(provider.harness || provider.execution
+                ? { executionDigest: webProviderExecutionDigest(provider) }
+                : {}),
+            },
+          }),
+        )
+        .digest('hex'),
+    };
   }
-  replay(owner: string, input: WebRunInput, provider: WebWorkerProvider, requestId?: string, legacyEnvironmentOmitted = false): WebRun | undefined {
+  replay(
+    owner: string,
+    input: WebRunInput,
+    provider: WebWorkerProvider,
+    requestId?: string,
+    legacyEnvironmentOmitted = false,
+  ): WebRun | undefined {
     if (!requestId) return;
     if (!/^[A-Za-z0-9_-]{1,128}$/u.test(requestId)) throw new WebStorageError(400, '提交请求标识无效。');
     const stored = this.creations.get(JSON.stringify([owner, requestId]));
@@ -130,20 +189,30 @@ export class WebJobs {
     const expected = this.creation(input, provider, requestId);
     // Older HTTP clients could omit the environment when its default was standard.
     // Match that frozen identity only on a replay; new submissions keep the current default.
-    if (previous.digest !== expected.digest && (!legacyEnvironmentOmitted ||
-        previous.digest !== this.creation({ ...input, environment: 'standard' }, provider, requestId).digest))
+    if (
+      previous.digest !== expected.digest &&
+      (!legacyEnvironmentOmitted ||
+        previous.digest !== this.creation({ ...input, environment: 'standard' }, provider, requestId).digest)
+    )
       throw new WebStorageError(409, '同一提交请求不能使用不同的题目或配置。');
     const run = stored && this.get(owner, stored.runId);
     if (!run) throw new WebStorageError(410, '这次提交对应的运行已删除，请发起新研究。');
     return run;
   }
   /** The source goes only to the worker; its exact host-resolved identity stays with the visible run. */
-  create(owner: string, input: WebRunInput, provider: WebWorkerProvider, continuation?: WorkerInput['continuation'], requestId?: string,
+  create(
+    owner: string,
+    input: WebRunInput,
+    provider: WebWorkerProvider,
+    continuation?: WorkerInput['continuation'],
+    requestId?: string,
     formalization?: { evidence?: unknown; compiled?: unknown; provenance: NonNullable<WebRun['formalization']> },
-    researchConfiguration?: WorkerInput['researchConfiguration'], creationInput: WebRunInput = input): WebRun {
+    researchConfiguration?: WorkerInput['researchConfiguration'],
+    creationInput: WebRunInput = input,
+  ): WebRun {
     input = normalizeWebTeamPreferences(input);
-    if (webProviderHarness(provider) !== 'codex') input = { ...input, researchMode: input.researchMode ?? 'skill',
-      skillLoading: input.skillLoading ?? 'file' };
+    if (webProviderHarness(provider) !== 'codex')
+      input = { ...input, researchMode: input.researchMode ?? 'skill', skillLoading: input.skillLoading ?? 'file' };
     const modeError = webResearchModeError(input, provider);
     const harnessError = webHarnessResearchError(provider, input);
     if (harnessError) throw new WebStorageError(400, harnessError);
@@ -152,69 +221,139 @@ export class WebJobs {
     if (previous) return previous;
     if (this.closing) throw new Error('服务正在停止，请稍后重试。');
     const count = (status: string) => [...this.jobs.values()].filter(job => job.run.status === status).length;
-    const active = count('running'), waiting = count('queued');
+    const active = count('running'),
+      waiting = count('queued');
     if (active + waiting >= this.config.queueLimit)
       throw new Error(`运行队列已满：${active} 个任务正在运行，${waiting} 个在排队。草稿已保留，请等几分钟后再提交。`);
     if (this.list(owner).length >= webLimits.maxRuns)
       throw new Error(`已达到 ${webLimits.maxRuns} 条运行记录的上限。请先下载需要的档案，删除已结束的记录后重试。`);
     const now = new Date().toISOString();
-    const knowledgeDigest = input.knowledgeDigest === undefined
-      ? continuation ? this.get(owner, continuation.runId)?.knowledgeDigest : this.knowledge.latestReusableCatalog(owner)?.digest
-      : input.knowledgeDigest;
+    const knowledgeDigest =
+      input.knowledgeDigest === undefined
+        ? continuation
+          ? this.get(owner, continuation.runId)?.knowledgeDigest
+          : this.knowledge.latestReusableCatalog(owner)?.digest
+        : input.knowledgeDigest;
     if (knowledgeDigest && !this.knowledge.getCatalog(owner, knowledgeDigest))
       throw new WebStorageError(404, '所选知识目录不存在或不属于当前会话。');
-    const pinnedInput: WebRunInput = { ...input, environment: input.environment ?? 'standard',
-      autoExplain: input.autoExplain ?? true, explanationLanguage: input.explanationLanguage ?? 'zh' };
-    if (researchConfiguration && !input.nativeTeamCapacity) pinnedInput.modulePlan = structuredClone(researchConfiguration.modulePlan);
+    const pinnedInput: WebRunInput = {
+      ...input,
+      environment: input.environment ?? 'standard',
+      autoExplain: input.autoExplain ?? true,
+      explanationLanguage: input.explanationLanguage ?? 'zh',
+    };
+    if (researchConfiguration && !input.nativeTeamCapacity)
+      pinnedInput.modulePlan = structuredClone(researchConfiguration.modulePlan);
     if (input.researchMode === 'skill') pinnedInput.skillLoading ??= webDefaultSkillLoading(provider);
     if (knowledgeDigest) pinnedInput.knowledgeDigest = knowledgeDigest;
     else delete pinnedInput.knowledgeDigest;
     const { apiKey, knowledgeDigest: _selectedKnowledgeDigest, ...visible } = pinnedInput;
     const environment = input.environment ?? 'standard';
-    const run: WebRun = { ...clean(visible, apiKey), ...(knowledgeDigest !== undefined ? { knowledgeDigest } : {}),
-      environment, id: crypto.randomUUID(),
-      title: '', status: 'queued',
-      phase: 'queued', createdAt: now, updatedAt: now, timings: {}, events: [], modules: {} };
-    if (input.continueFrom && continuation) run.continueFrom = clean({ ...input.continueFrom,
-      ...(continuation.taskVersion ? { taskVersion: continuation.taskVersion } : {}),
-      ...(continuation.sourceDigest ? { sourceDigest: continuation.sourceDigest } : {}),
-      ...(continuation.environmentDigest ? { environmentDigest: continuation.environmentDigest } : {}), file: continuation.file }, apiKey);
+    const run: WebRun = {
+      ...clean(visible, apiKey),
+      ...(knowledgeDigest !== undefined ? { knowledgeDigest } : {}),
+      environment,
+      id: crypto.randomUUID(),
+      title: '',
+      status: 'queued',
+      phase: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      timings: {},
+      events: [],
+      modules: {},
+    };
+    if (input.continueFrom && continuation)
+      run.continueFrom = clean(
+        {
+          ...input.continueFrom,
+          ...(continuation.taskVersion ? { taskVersion: continuation.taskVersion } : {}),
+          ...(continuation.sourceDigest ? { sourceDigest: continuation.sourceDigest } : {}),
+          ...(continuation.environmentDigest ? { environmentDigest: continuation.environmentDigest } : {}),
+          file: continuation.file,
+        },
+        apiKey,
+      );
     if (formalization) run.formalization = formalization.provenance;
     if (researchConfiguration) run.researchConfiguration = structuredClone(researchConfiguration);
     run.title = (formalization?.provenance.original.trim() || run.task).split('\n')[0].slice(0, 60) || 'Lean 研究';
-    if (provider.harness || provider.execution) { run.harness = webProviderHarness(provider); run.harnessConfigurationDigest = webProviderExecutionDigest(provider); }
-    if (input.researchMode !== 'skill' || input.workers > 1 || input.modulePlan) run.moduleConfiguration = freezeModuleConfiguration(run.modulePlan, run.coordination, run.workers, provider.harness);
-    const creation = requestId ? this.creation(normalizeWebTeamPreferences(creationInput), provider, requestId) : undefined;
+    if (provider.harness || provider.execution) {
+      run.harness = webProviderHarness(provider);
+      run.harnessConfigurationDigest = webProviderExecutionDigest(provider);
+    }
+    if (input.researchMode !== 'skill' || input.workers > 1 || input.modulePlan)
+      run.moduleConfiguration = freezeModuleConfiguration(
+        run.modulePlan,
+        run.coordination,
+        run.workers,
+        provider.harness,
+      );
+    const creation = requestId
+      ? this.creation(normalizeWebTeamPreferences(creationInput), provider, requestId)
+      : undefined;
     this.event(run, 'queued', '任务已进入队列');
     // Persist the identity and initial run atomically before a worker can be queued.
     this.storage.saveRun(owner, run, creation);
     if (creation) this.creations.set(JSON.stringify([owner, requestId]), { ...creation, runId: run.id });
-    this.jobs.set(run.id, { owner, input: pinnedInput, provider: structuredClone(provider), run, controller: new AbortController(),
+    this.jobs.set(run.id, {
+      owner,
+      input: pinnedInput,
+      provider: structuredClone(provider),
+      run,
+      controller: new AbortController(),
       ...(researchConfiguration ? { researchConfiguration: structuredClone(researchConfiguration) } : {}),
       ...(formalization ? { formalization: formalization.evidence } : {}),
       ...(formalization?.compiled ? { compiledFormalization: formalization.compiled } : {}),
-      ...(continuation ? { continuation } : {}) });
+      ...(continuation ? { continuation } : {}),
+    });
     this.reindex();
     queueMicrotask(() => this.pump());
     return run;
   }
   /** Review updates only the Web provenance; the solver's frozen task and Lean receipt never change. */
-  reviewFormalization(owner: string, id: string, candidateDigest: string,
+  reviewFormalization(
+    owner: string,
+    id: string,
+    candidateDigest: string,
     confirmation: NonNullable<WebRun['formalization']>['confirmation'],
-    approved?: { evidenceSha256: string; confirmedAt: string; sourceSha256: string; environment: WebRun['environment'] }) {
-    const job = this.jobs.get(id), provenance = job?.run.formalization;
+    approved?: {
+      evidenceSha256: string;
+      confirmedAt: string;
+      sourceSha256: string;
+      environment: WebRun['environment'];
+    },
+  ) {
+    const job = this.jobs.get(id),
+      provenance = job?.run.formalization;
     if (!job || job.owner !== owner || !provenance || provenance.candidateDigest !== candidateDigest) return;
     const reviewed = isStatementReviewed(job.run);
     if (confirmation === 'interrupted' && provenance.confirmation !== 'pending') return;
-    if (approved && !['automatic', 'manual'].includes(confirmation ?? '')) throw new Error('formalization_binding_changed');
-    if (approved && (crypto.createHash('sha256').update(job.run.source).digest('hex') !== approved.sourceSha256 ||
-        job.run.environment !== approved.environment)) throw new Error('formalization_binding_changed');
-    Object.assign(provenance, { confirmation }, approved ? { evidenceSha256: approved.evidenceSha256, confirmedAt: approved.confirmedAt } : {});
-    try { this.onStatementReview?.(owner, job.run); } catch { /* Explanation failures never change proof acceptance. */ }
-    const message = confirmation === 'automatic' ? '后台审核通过，已关联同一份固定 Lean 陈述。'
-      : confirmation === 'rejected' ? '后台审核要求修改陈述，已停止旧候选的证明。'
-        : confirmation === 'superseded' ? '陈述已更新，旧候选的证明与新版本分开保留。'
-          : '原题含义审核已停止；现有代码与 Lean 验收结果保留。';
+    if (approved && !['automatic', 'manual'].includes(confirmation ?? ''))
+      throw new Error('formalization_binding_changed');
+    if (
+      approved &&
+      (crypto.createHash('sha256').update(job.run.source).digest('hex') !== approved.sourceSha256 ||
+        job.run.environment !== approved.environment)
+    )
+      throw new Error('formalization_binding_changed');
+    Object.assign(
+      provenance,
+      { confirmation },
+      approved ? { evidenceSha256: approved.evidenceSha256, confirmedAt: approved.confirmedAt } : {},
+    );
+    try {
+      this.onStatementReview?.(owner, job.run);
+    } catch {
+      /* Explanation failures never change proof acceptance. */
+    }
+    const message =
+      confirmation === 'automatic'
+        ? '后台审核通过，已关联同一份固定 Lean 陈述。'
+        : confirmation === 'rejected'
+          ? '后台审核要求修改陈述，已停止旧候选的证明。'
+          : confirmation === 'superseded'
+            ? '陈述已更新，旧候选的证明与新版本分开保留。'
+            : '原题含义审核已停止；现有代码与 Lean 验收结果保留。';
     this.event(job.run, 'statement_review_updated', message);
     if (!['automatic', 'manual', 'pending'].includes(confirmation ?? '')) this.cancel(owner, id);
     if (approved && !reviewed && isAcceptedRun(job.run)) {
@@ -228,12 +367,18 @@ export class WebJobs {
     // The worker reports Lean acceptance before the runner finishes Docker cleanup.
     if (!terminal(job.run) && job.run.result?.status !== 'evaluated_passed') {
       const queued = job.run.status === 'queued';
-      job.run.status = 'cancelled'; job.run.phase = 'cancelled'; job.run.finishedAt = new Date().toISOString();
+      job.run.status = 'cancelled';
+      job.run.phase = 'cancelled';
+      job.run.finishedAt = new Date().toISOString();
       delete job.run.queue;
-      try { this.event(job.run, 'cancelled', '运行已取消'); }
-      finally {
+      try {
+        this.event(job.run, 'cancelled', '运行已取消');
+      } finally {
         job.controller.abort();
-        job.input.apiKey = ''; delete job.continuation; delete job.formalization; delete job.compiledFormalization;
+        job.input.apiKey = '';
+        delete job.continuation;
+        delete job.formalization;
+        delete job.compiledFormalization;
         if (queued) this.reindex();
       }
     }
@@ -251,17 +396,31 @@ export class WebJobs {
   forget(owner: string) {
     let removed = false;
     let failure: unknown;
-    for (const [id, job] of this.jobs) if (job.owner === owner) {
-      // Detach before abort: final worker observations must not write a deleted owner's records.
-      this.jobs.delete(id);
-      if (!terminal(job.run)) { job.run.status = 'cancelled'; job.run.phase = 'cancelled'; job.run.finishedAt = new Date().toISOString(); }
-      job.controller.abort();
-      job.input.apiKey = ''; delete job.continuation; delete job.formalization; delete job.compiledFormalization;
-      removed = true;
-      try { this.storage.deleteRun(owner, id); }
-      catch (error) { failure ??= error; }
+    for (const [id, job] of this.jobs)
+      if (job.owner === owner) {
+        // Detach before abort: final worker observations must not write a deleted owner's records.
+        this.jobs.delete(id);
+        if (!terminal(job.run)) {
+          job.run.status = 'cancelled';
+          job.run.phase = 'cancelled';
+          job.run.finishedAt = new Date().toISOString();
+        }
+        job.controller.abort();
+        job.input.apiKey = '';
+        delete job.continuation;
+        delete job.formalization;
+        delete job.compiledFormalization;
+        removed = true;
+        try {
+          this.storage.deleteRun(owner, id);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+    if (removed) {
+      this.reindex();
+      this.changed(owner);
     }
-    if (removed) { this.reindex(); this.changed(owner); }
     if (failure) throw failure;
   }
   async close() {
@@ -270,8 +429,11 @@ export class WebJobs {
     for (const timer of this.pendingActions.values()) clearTimeout(timer);
     this.pendingActions.clear();
     for (const job of this.jobs.values()) {
-      try { this.cancel(job.owner, job.run.id); }
-      catch (error) { this.closeError ??= error; }
+      try {
+        this.cancel(job.owner, job.run.id);
+      } catch (error) {
+        this.closeError ??= error;
+      }
     }
     while (this.running) await new Promise(resolve => setTimeout(resolve, 25));
     this.jobs.clear();
@@ -281,8 +443,14 @@ export class WebJobs {
   private persist(run: WebRun) {
     const job = this.jobs.get(run.id);
     const pending = this.pendingActions.get(run.id);
-    if (pending) { clearTimeout(pending); this.pendingActions.delete(run.id); }
-    if (job) { this.storage.saveRun(job.owner, run); this.changed(job.owner); }
+    if (pending) {
+      clearTimeout(pending);
+      this.pendingActions.delete(run.id);
+    }
+    if (job) {
+      this.storage.saveRun(job.owner, run);
+      this.changed(job.owner);
+    }
   }
   /**
    * An Agent acts several times a second, and each save tells every open page to reload its run list; the action
@@ -294,8 +462,12 @@ export class WebJobs {
       this.pendingActions.delete(run.id);
       const job = this.jobs.get(run.id);
       if (job?.run !== run) return;
-      try { this.persist(run); }
-      catch { run.error = '运行状态未能保存；服务恢复后请重新查看。'; this.changed(job.owner); }
+      try {
+        this.persist(run);
+      } catch {
+        run.error = '运行状态未能保存；服务恢复后请重新查看。';
+        this.changed(job.owner);
+      }
     }, 2_000);
     timer.unref?.();
     this.pendingActions.set(run.id, timer);
@@ -311,11 +483,21 @@ export class WebJobs {
     });
   }
   private libraryRestart(job: Job, message: WebLibraryRestart) {
-    const current = job.run.solverAttempt ?? (job.run.observation && {
-      solverRunId: job.run.observation.solverRunId, round: 0, sequence: job.run.observation.sequence });
-    if (!current || current.solverRunId !== message.previousSolverRunId ||
-        message.solverRunId === message.previousSolverRunId || !Number.isSafeInteger(message.round) ||
-        message.round <= current.round) return;
+    const current =
+      job.run.solverAttempt ??
+      (job.run.observation && {
+        solverRunId: job.run.observation.solverRunId,
+        round: 0,
+        sequence: job.run.observation.sequence,
+      });
+    if (
+      !current ||
+      current.solverRunId !== message.previousSolverRunId ||
+      message.solverRunId === message.previousSolverRunId ||
+      !Number.isSafeInteger(message.round) ||
+      message.round <= current.round
+    )
+      return;
     job.run.solverAttempt = { solverRunId: message.solverRunId, round: message.round, sequence: current.sequence };
     delete job.run.observation;
     this.persist(job.run);
@@ -324,39 +506,83 @@ export class WebJobs {
     if (this.applyObservation(job.run, observation)) this.persist(job.run);
   }
   private applyObservation(run: WebRun, observation: WebObservation) {
-    const current = run.solverAttempt ?? (run.observation && {
-      solverRunId: run.observation.solverRunId, round: 0, sequence: run.observation.sequence });
-    if (observation.webRunId !== run.id || observation.snapshot.runId !== observation.solverRunId ||
-        current && (current.solverRunId !== observation.solverRunId || current.sequence >= observation.sequence)) return;
+    const current =
+      run.solverAttempt ??
+      (run.observation && {
+        solverRunId: run.observation.solverRunId,
+        round: 0,
+        sequence: run.observation.sequence,
+      });
+    if (
+      observation.webRunId !== run.id ||
+      observation.snapshot.runId !== observation.solverRunId ||
+      (current && (current.solverRunId !== observation.solverRunId || current.sequence >= observation.sequence))
+    )
+      return;
     const configuration = observation.inspection.configuration;
-    const actualHarness = configuration?.agentHarness, expectedHarness = run.harness ?? 'codex';
-    if (actualHarness && actualHarness.id !== expectedHarness || expectedHarness !== 'codex' && !actualHarness ||
-        run.agentHarness && canonicalMathJson(run.agentHarness) !== canonicalMathJson(actualHarness)) return;
+    const actualHarness = configuration?.agentHarness,
+      expectedHarness = run.harness ?? 'codex';
+    if (
+      (actualHarness && actualHarness.id !== expectedHarness) ||
+      (expectedHarness !== 'codex' && !actualHarness) ||
+      (run.agentHarness && canonicalMathJson(run.agentHarness) !== canonicalMathJson(actualHarness))
+    )
+      return;
     if ((configuration?.researchMode ?? 'legacy') !== (run.researchMode ?? 'legacy')) return;
-    if ((configuration?.researchDelegation?.mode === 'team' ? configuration.researchDelegation.maxAgents : undefined)
-        !== run.nativeTeamCapacity) return;
-    if (canonicalMathJson(configuration?.researchDelegation?.preferredProfiles ?? []) !== canonicalMathJson(run.nativeTeamPreferredProfiles ?? [])) return;
+    if (
+      (configuration?.researchDelegation?.mode === 'team' ? configuration.researchDelegation.maxAgents : undefined) !==
+      run.nativeTeamCapacity
+    )
+      return;
+    if (
+      canonicalMathJson(configuration?.researchDelegation?.preferredProfiles ?? []) !==
+      canonicalMathJson(run.nativeTeamPreferredProfiles ?? [])
+    )
+      return;
     const cards = run.researchConfiguration?.personalExperts;
-    if (configuration?.researchDelegation?.personalExperts?.digest !== (cards?.length ? personalExpertCardsDigest(cards) : undefined)) return;
+    if (
+      configuration?.researchDelegation?.personalExperts?.digest !==
+      (cards?.length ? personalExpertCardsDigest(cards) : undefined)
+    )
+      return;
     if (run.researchMode === 'skill') {
-      const skill = configuration?.researchSkill, frozen = run.researchSkill;
-      if (!skill || skill.loading !== (run.skillLoading ?? 'native') ||
-          frozen && (skill.name !== frozen.name || skill.digest !== frozen.digest || skill.loading !== frozen.loading)) return;
+      const skill = configuration?.researchSkill,
+        frozen = run.researchSkill;
+      if (
+        !skill ||
+        skill.loading !== (run.skillLoading ?? 'native') ||
+        (frozen && (skill.name !== frozen.name || skill.digest !== frozen.digest || skill.loading !== frozen.loading))
+      )
+        return;
       run.researchSkill = { ...skill };
     }
     if (actualHarness) run.agentHarness = { ...actualHarness };
     const approval = observation.inspection.planApproval;
-    if (run.nativeTeamCapacity && run.planApproval && !run.initialPlanApproval && (current?.round ?? 0) === 0 &&
-        approval?.status === 'approved' && approval.approvedId && approval.approvedVersion && approval.approvedAt !== undefined)
+    if (
+      run.nativeTeamCapacity &&
+      run.planApproval &&
+      !run.initialPlanApproval &&
+      (current?.round ?? 0) === 0 &&
+      approval?.status === 'approved' &&
+      approval.approvedId &&
+      approval.approvedVersion &&
+      approval.approvedAt !== undefined
+    )
       run.initialPlanApproval = { solverRunId: observation.solverRunId, receipt: approval };
-    run.solverAttempt = { solverRunId: observation.solverRunId, round: current?.round ?? 0, sequence: observation.sequence };
+    run.solverAttempt = {
+      solverRunId: observation.solverRunId,
+      round: current?.round ?? 0,
+      sequence: observation.sequence,
+    };
     run.observation = projectStoredObservationChecks(observation);
     run.updatedAt = observation.observedAt;
     return true;
   }
   guidance(owner: string, runId: string, id: string) {
     const run = this.get(owner, runId);
-    return run?.observation?.guidance.find(item => item.id === id) ?? this.storage.getCommand(owner, runId, id)?.guidance;
+    return (
+      run?.observation?.guidance.find(item => item.id === id) ?? this.storage.getCommand(owner, runId, id)?.guidance
+    );
   }
   /** Resolve a saved command against observed host receipts without sending or changing anything. */
   commandReceipt(owner: string, runId: string, id: string): WebCommandResult | undefined {
@@ -368,18 +594,35 @@ export class WebJobs {
     const guidance = run.observation?.guidance.find(item => item.id === id);
     if (guidance) return { ...saved, status: guidance.status, reason: guidance.reason, guidance };
     const edit = run.observation?.inspection.edits.find(item => item.id === id);
-    if (edit) return { ...saved, status: edit.status, reason: edit.reason,
-      baseVersion: edit.baseVersion ?? saved.baseVersion, planVersion: edit.planVersion,
-      affectedTaskIds: edit.affectedTasks ?? saved.affectedTaskIds, edit };
+    if (edit)
+      return {
+        ...saved,
+        status: edit.status,
+        reason: edit.reason,
+        baseVersion: edit.baseVersion ?? saved.baseVersion,
+        planVersion: edit.planVersion,
+        affectedTaskIds: edit.affectedTasks ?? saved.affectedTaskIds,
+        edit,
+      };
     // An approval is settled once the running solver records it as the approval, or rejects it.
     const approval = run.observation?.inspection.planApproval;
     const approved = [run.initialPlanApproval?.receipt, approval].find(item => item?.approvedId === id);
     if (approved) return { ...saved, status: 'approved', reason: undefined, planVersion: approved.approvedVersion };
     const rejected = approval?.rejections.find(item => item.id === id);
-    if (rejected) return { ...saved, status: 'rejected', reason: rejected.reason, planVersion: rejected.planVersion ?? saved.planVersion };
+    if (rejected)
+      return {
+        ...saved,
+        status: 'rejected',
+        reason: rejected.reason,
+        planVersion: rejected.planVersion ?? saved.planVersion,
+      };
     return saved;
   }
-  async command(owner: string, runId: string, command: Extract<WebCommand, { type: 'plan-approval' }>): Promise<WebCommandResult> {
+  async command(
+    owner: string,
+    runId: string,
+    command: Extract<WebCommand, { type: 'plan-approval' }>,
+  ): Promise<WebCommandResult> {
     const job = this.jobs.get(runId);
     if (!job || job.owner !== owner) throw new Error('运行不存在或不属于当前会话。');
     if (command.type !== 'plan-approval' || !job.run.nativeTeamCapacity || !job.run.planApproval)
@@ -411,19 +654,33 @@ export class WebJobs {
         this.storage.saveCommand(owner, runId, id, { ...receipt, commandDigest: digest });
         if (receipt.status === 'queued') {
           try {
-            this.event(job.run, 'plan_approval_queued', '计划批准已提交；运行确认后 Agent 才开始工作，未生效会另行记录。');
-          } catch { job.run.error = '运行状态未能保存；服务恢复后请重新查看。'; this.changed(owner); }
+            this.event(
+              job.run,
+              'plan_approval_queued',
+              '计划批准已提交；运行确认后 Agent 才开始工作，未生效会另行记录。',
+            );
+          } catch {
+            job.run.error = '运行状态未能保存；服务恢复后请重新查看。';
+            this.changed(owner);
+          }
         }
         return this.commandReceipt(owner, runId, id) ?? receipt;
       } catch (error) {
         // Deleted runs/accounts must stay deleted even when a transport fails after removal.
         if (this.jobs.get(runId) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
         const reason = clean(error instanceof Error ? error.message : '命令回执暂不可用。', apiKey);
-        const receipt = { id, status: 'unknown', reason, commandDigest: digest,
-          ...(job.run.observation ? { observation: job.run.observation } : {}) };
+        const receipt = {
+          id,
+          status: 'unknown',
+          reason,
+          commandDigest: digest,
+          ...(job.run.observation ? { observation: job.run.observation } : {}),
+        };
         this.storage.saveCommand(owner, runId, id, receipt);
         return this.commandReceipt(owner, runId, id) ?? receipt;
-      } finally { this.commands.delete(key); }
+      } finally {
+        this.commands.delete(key);
+      }
     };
     const promise = run();
     this.commands.set(key, { digest, promise });
@@ -449,13 +706,25 @@ export class WebJobs {
   private event(run: WebRun, type: string, message: string, rawDetails?: WebEventDetails) {
     const sequence = (run.events.at(-1)?.sequence ?? 0) + 1;
     run.updatedAt = new Date().toISOString();
-    const timing = type === 'preparing' ? 'preparing' : type === 'solve_started' ? 'solving'
-      : type === 'evaluation_started' ? 'evaluating' : undefined;
+    const timing =
+      type === 'preparing'
+        ? 'preparing'
+        : type === 'solve_started'
+          ? 'solving'
+          : type === 'evaluation_started'
+            ? 'evaluating'
+            : undefined;
     // Keep phase boundaries even after the bounded activity log has rotated.
     if (timing) (run.timings ??= {})[timing] ??= run.updatedAt;
     const details = sanitizeWebEventDetails(rawDetails);
     if (isProgressEvent(type, details)) run.progressAt = run.updatedAt;
-    const event: WebEvent = { sequence, at: run.updatedAt, type, message: message.slice(0, 2_000), ...(details ? { details } : {}) };
+    const event: WebEvent = {
+      sequence,
+      at: run.updatedAt,
+      type,
+      message: message.slice(0, 2_000),
+      ...(details ? { details } : {}),
+    };
     recordWebModuleEvent(run, event);
     run.events.push(event);
     if (run.events.length > webRunEventLimit) run.events.shift();
@@ -465,9 +734,14 @@ export class WebJobs {
     while (!this.closing && this.running < this.config.concurrency) {
       const job = [...this.jobs.values()].find(item => item.run.status === 'queued');
       if (!job) break;
-      this.running++; job.run.status = 'running'; job.run.phase = 'preparing';
+      this.running++;
+      job.run.status = 'running';
+      job.run.phase = 'preparing';
       delete job.run.queue;
-      void this.execute(job).finally(() => { this.running--; this.pump(); });
+      void this.execute(job).finally(() => {
+        this.running--;
+        this.pump();
+      });
     }
     this.reindex();
   }
@@ -477,7 +751,8 @@ export class WebJobs {
     queued.forEach((job, index) => {
       const queue = { position: index + 1, ahead: index, running: this.running, slots: this.config.concurrency };
       const previous = job.run.queue;
-      if (previous && Object.entries(queue).every(([key, value]) => previous[key as keyof typeof queue] === value)) return;
+      if (previous && Object.entries(queue).every(([key, value]) => previous[key as keyof typeof queue] === value))
+        return;
       job.run.queue = queue;
       this.changed(job.owner);
     });
@@ -488,21 +763,34 @@ export class WebJobs {
     run.finishedAt ??= finishedAt;
     delete run.queue;
     beforeFinished?.();
-    if (run.events.at(-1)?.type === 'finished') { this.persist(run); return; }
-    const acceptance = !run.formalization ? '完整原题通过独立 Lean 验收'
-      : !isStatementReviewed(run) ? '候选 Lean 陈述通过独立验收；原题含义尚未审核通过。'
-      : run.formalization.confirmation === 'manual' ? 'Lean 陈述通过独立 Lean 验收；原题含义已由你确认。Lean 验收不能替代自然语言原意核对。'
-        : run.formalization.confirmation === 'automatic' ? 'Lean 陈述通过独立 Lean 验收；原题含义仅经模型审核，未经人工确认。Lean 验收不能替代自然语言原意核对。'
-          : 'Lean 陈述通过独立 Lean 验收；原题含义未记录确认方式，请核对 Lean 陈述。Lean 验收不能替代自然语言原意核对。';
+    if (run.events.at(-1)?.type === 'finished') {
+      this.persist(run);
+      return;
+    }
+    const acceptance = !run.formalization
+      ? '完整原题通过独立 Lean 验收'
+      : !isStatementReviewed(run)
+        ? '候选 Lean 陈述通过独立验收；原题含义尚未审核通过。'
+        : run.formalization.confirmation === 'manual'
+          ? 'Lean 陈述通过独立 Lean 验收；原题含义已由你确认。Lean 验收不能替代自然语言原意核对。'
+          : run.formalization.confirmation === 'automatic'
+            ? 'Lean 陈述通过独立 Lean 验收；原题含义仅经模型审核，未经人工确认。Lean 验收不能替代自然语言原意核对。'
+            : 'Lean 陈述通过独立 Lean 验收；原题含义未记录确认方式，请核对 Lean 陈述。Lean 验收不能替代自然语言原意核对。';
     this.event(run, 'finished', result.status === 'evaluated_passed' ? acceptance : '运行结束，请查看验收状态');
   }
   private async execute(job: Job) {
     const key = job.input.apiKey;
     let messageError: unknown;
     const handle = (raw: WorkerMessage) => {
-      if (messageError || this.jobs.get(job.run.id) !== job || terminal(job.run) &&
-          raw.type !== 'observation' && raw.type !== 'catalog' &&
-          !(job.run.status === 'cancelled' && raw.type === 'library_restart')) return;
+      if (
+        messageError ||
+        this.jobs.get(job.run.id) !== job ||
+        (terminal(job.run) &&
+          raw.type !== 'observation' &&
+          raw.type !== 'catalog' &&
+          !(job.run.status === 'cancelled' && raw.type === 'library_restart'))
+      )
+        return;
       try {
         const message = clean(raw, key);
         if (message.type === 'progress') {
@@ -510,14 +798,22 @@ export class WebJobs {
           this.event(job.run, message.event, message.message, message.details);
           // The solver asks once per run, when its first plan is accepted; the owner may be away from the page.
           if (message.event === 'plan_approval_requested')
-            try { this.onPlanWaiting?.(job.owner, job.run); } catch { /* Telling the owner never changes the run. */ }
+            try {
+              this.onPlanWaiting?.(job.owner, job.run);
+            } catch {
+              /* Telling the owner never changes the run. */
+            }
         } else if (message.type === 'action') {
           // Kept apart from the 200-event activity log; past the per-run limit only the count grows.
-          const tally = job.run.actions ??= { count: 0 };
+          const tally = (job.run.actions ??= { count: 0 });
           if (tally.count >= webAgentActionLimits.perRun) tally.dropped = (tally.dropped ?? 0) + 1;
           else {
             const sequence = tally.count + 1;
-            this.storage.saveAction(job.owner, job.run.id, { ...message.action, sequence, at: new Date().toISOString() });
+            this.storage.saveAction(job.owner, job.run.id, {
+              ...message.action,
+              sequence,
+              at: new Date().toISOString(),
+            });
             tally.count = sequence;
           }
           this.actionsChanged(job.run);
@@ -531,8 +827,12 @@ export class WebJobs {
         } else if (message.type === 'observation') {
           this.observe(job, message.observation);
         } else if (message.type === 'catalog') {
-          try { job.run.knowledgeCatalogDigest = this.knowledge.importCatalog(job.owner, message.catalog).digest; this.persist(job.run); }
-          catch { this.event(job.run, 'archive_failed', '本次知识材料未能保存；已有证明验收状态不变。'); }
+          try {
+            job.run.knowledgeCatalogDigest = this.knowledge.importCatalog(job.owner, message.catalog).digest;
+            this.persist(job.run);
+          } catch {
+            this.event(job.run, 'archive_failed', '本次知识材料未能保存；已有证明验收状态不变。');
+          }
         } else if (message.type === 'result') {
           job.run.result = message.result;
           const failure = parseWebFailure(message.result.report.failure);
@@ -546,38 +846,65 @@ export class WebJobs {
           job.run.updatedAt = new Date().toISOString();
           this.persist(job.run);
         }
-      } catch (error) { messageError = error; job.controller.abort(); }
+      } catch (error) {
+        messageError = error;
+        job.controller.abort();
+      }
     };
     try {
       this.event(job.run, 'preparing', '正在准备独立运行环境');
       // Project provenance remains on the visible run; preserve the input object whose key is cleared on cancellation and completion.
       delete job.input.budgetOrigin;
       delete job.input.libraryProposalOrigin;
-      await this.runner.run({ id: job.run.id, input: job.input, provider: job.provider,
-        ...(job.researchConfiguration ? { researchConfiguration: job.researchConfiguration } : {}),
-        ...(job.formalization ? { formalization: job.formalization } : {}),
-        ...(job.compiledFormalization ? { compiledFormalization: job.compiledFormalization } : {}),
-        ...(job.input.knowledgeDigest ? { knowledgeCatalog: this.knowledge.getCatalog(job.owner, job.input.knowledgeDigest) } : {}),
-        ...(job.continuation ? { continuation: job.continuation } : {}) }, handle, job.controller.signal);
+      await this.runner.run(
+        {
+          id: job.run.id,
+          input: job.input,
+          provider: job.provider,
+          ...(job.researchConfiguration ? { researchConfiguration: job.researchConfiguration } : {}),
+          ...(job.formalization ? { formalization: job.formalization } : {}),
+          ...(job.compiledFormalization ? { compiledFormalization: job.compiledFormalization } : {}),
+          ...(job.input.knowledgeDigest
+            ? { knowledgeCatalog: this.knowledge.getCatalog(job.owner, job.input.knowledgeDigest) }
+            : {}),
+          ...(job.continuation ? { continuation: job.continuation } : {}),
+        },
+        handle,
+        job.controller.signal,
+      );
       if (messageError) throw messageError;
       if (!terminal(job.run)) {
         if (!job.run.result) throw new Error(job.run.error || '没有收到运行结果。');
         const accepted = job.run.result.status === 'evaluated_passed';
-        this.finishResult(job.run, job.run.result, new Date().toISOString(), accepted ? () => {
-          // The explanation queue receives credentials before the solver releases them.
-          try { this.onProofAccepted?.(job.owner, job.run, { apiKey: job.input.apiKey, provider: job.provider }); }
-          catch { this.event(job.run, 'explanation_queue_failed', '证明已验收，自动讲解未能保存；请稍后重试。'); }
-        } : undefined);
+        this.finishResult(
+          job.run,
+          job.run.result,
+          new Date().toISOString(),
+          accepted
+            ? () => {
+                // The explanation queue receives credentials before the solver releases them.
+                try {
+                  this.onProofAccepted?.(job.owner, job.run, { apiKey: job.input.apiKey, provider: job.provider });
+                } catch {
+                  this.event(job.run, 'explanation_queue_failed', '证明已验收，自动讲解未能保存；请稍后重试。');
+                }
+              }
+            : undefined,
+        );
         if (accepted && isStatementReviewed(job.run)) this.onAccepted?.(job.owner);
       }
     } catch (error) {
       if (!terminal(job.run)) {
-        job.run.status = 'error'; job.run.phase = 'error';
+        job.run.status = 'error';
+        job.run.phase = 'error';
         const failure = messageError ?? error;
         job.run.error = clean(failure instanceof Error ? failure.message : '运行失败。', key);
         job.run.failure ??= { kind: 'environment' };
-        try { this.event(job.run, 'error', job.run.error); }
-        catch { /* The final save retries below, after credentials are released. */ }
+        try {
+          this.event(job.run, 'error', job.run.error);
+        } catch {
+          /* The final save retries below, after credentials are released. */
+        }
       }
     } finally {
       job.input.apiKey = '';
@@ -585,12 +912,20 @@ export class WebJobs {
       delete job.formalization;
       delete job.compiledFormalization;
       job.run.finishedAt ??= new Date().toISOString();
-      try { this.persist(job.run); }
-      catch (error) {
+      try {
+        this.persist(job.run);
+      } catch (error) {
         if (this.closing) this.closeError ??= error;
-        else { job.run.error = '运行状态未能保存；服务恢复后请重新查看。'; job.run.failure ??= { kind: 'environment' }; }
+        else {
+          job.run.error = '运行状态未能保存；服务恢复后请重新查看。';
+          job.run.failure ??= { kind: 'environment' };
+        }
       }
-      try { this.onFinished?.(job.owner, job.run); } catch { /* Telling the owner never changes the run. */ }
+      try {
+        this.onFinished?.(job.owner, job.run);
+      } catch {
+        /* Telling the owner never changes the run. */
+      }
     }
   }
 }

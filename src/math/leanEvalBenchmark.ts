@@ -25,28 +25,60 @@ export function historicalLeanEvalManifest(rootLock: string, lakefile: string, t
   if (toolchain.trim() !== 'leanprover/lean4:v4.34.1') throw new Error('lean_eval_historical_toolchain_changed');
   const config = parseToml(lakefile);
   const requirements = config.require;
-  if (typeof config.name !== 'string' || !/^[A-Za-z0-9_.-]+$/u.test(config.name) ||
-      !Array.isArray(requirements) || requirements.length !== 1)
+  if (
+    typeof config.name !== 'string' ||
+    !/^[A-Za-z0-9_.-]+$/u.test(config.name) ||
+    !Array.isArray(requirements) ||
+    requirements.length !== 1
+  )
     throw new Error('lean_eval_historical_project_dependencies_changed');
   const requirement = requirements[0] as Record<string, unknown>;
-  if (!requirement || Object.keys(requirement).sort().join() !== 'git,name,rev' ||
-      requirement.name !== 'mathlib' || requirement.git !== 'https://github.com/leanprover-community/mathlib4.git' ||
-      requirement.rev !== mathlib) throw new Error('lean_eval_historical_project_dependencies_changed');
+  if (
+    !requirement ||
+    Object.keys(requirement).sort().join() !== 'git,name,rev' ||
+    requirement.name !== 'mathlib' ||
+    requirement.git !== 'https://github.com/leanprover-community/mathlib4.git' ||
+    requirement.rev !== mathlib
+  )
+    throw new Error('lean_eval_historical_project_dependencies_changed');
   const manifest = JSON.parse(rootLock);
   // The exact root hash above authenticates both the omitted build tool and all retained revisions.
   const packages = manifest.packages.filter((item: { name: string }) => item.name !== '«lean-eval-generator»');
-  return canonicalMathJson({ ...manifest, packages, name: config.name, lakeDir: '.lake', packagesDir: '.lake/packages' });
+  return canonicalMathJson({
+    ...manifest,
+    packages,
+    name: config.name,
+    lakeDir: '.lake',
+    packagesDir: '.lake/packages',
+  });
 }
 
 export function readHistoricalLeanEvalInputs(root: string, commit: string, project: string) {
   if (commit !== LEAN_EVAL_4341_COMMIT || !/^generated\/[A-Za-z0-9_.-]+$/u.test(project))
     throw new Error('lean_eval_historical_source_identity_changed');
-  const read = (file: string) => mathGitBytes(root, ['--no-replace-objects', 'show', `${commit}:${file}`],
-    { maxBuffer: 2 * 1024 * 1024, timeout: 30_000 }).toString('utf8');
-  const conflicting = mathGitBytes(root, ['--no-replace-objects', 'ls-tree', '--name-only', commit, '--',
-    `${project}/lake-manifest.json`, `${project}/lakefile.lean`], { maxBuffer: 4096, timeout: 30_000 }).toString().trim();
+  const read = (file: string) =>
+    mathGitBytes(root, ['--no-replace-objects', 'show', `${commit}:${file}`], {
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: 30_000,
+    }).toString('utf8');
+  const conflicting = mathGitBytes(
+    root,
+    [
+      '--no-replace-objects',
+      'ls-tree',
+      '--name-only',
+      commit,
+      '--',
+      `${project}/lake-manifest.json`,
+      `${project}/lakefile.lean`,
+    ],
+    { maxBuffer: 4096, timeout: 30_000 },
+  )
+    .toString()
+    .trim();
   if (conflicting) throw new Error('lean_eval_historical_project_configuration_changed');
-  const lakefile = read(`${project}/lakefile.toml`), toolchain = read(`${project}/lean-toolchain`);
+  const lakefile = read(`${project}/lakefile.toml`),
+    toolchain = read(`${project}/lean-toolchain`);
   const manifest = historicalLeanEvalManifest(read('lake-manifest.json'), lakefile, toolchain);
   if (JSON.parse(manifest).name !== project.slice('generated/'.length))
     throw new Error('lean_eval_historical_project_identity_changed');
