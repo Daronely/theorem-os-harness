@@ -1210,7 +1210,10 @@ describe('persistent conversations use saved owned task context', () => {
     Object.assign(stored, { title: run.source.replace(/\s+/gu, ' ').slice(0, 80) });
     stored.messages[0]!.text = run.source;
     storage.saveRecord(['owners', mathDigest('alice'), 'conversations', `${created.id}.json`], stored);
+    // Listing shows the rewritten title without writing; opening the conversation persists the rewrite.
     expect(service.list('alice')[0]?.title).toBe('帮我证明高斯定理');
+    expect(storedConversation(storage, created.id).messages[0]?.text).toBe(run.source);
+    expect(service.read('alice', created.id).title).toBe('帮我证明高斯定理');
     expect(storedConversation(storage, created.id).messages[0]?.text).toBe(created.messages[0]?.text);
     // A title that was not flattened from the source stays.
     Object.assign(stored, { title: 'My own name' });
