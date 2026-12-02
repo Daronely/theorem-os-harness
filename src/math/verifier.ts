@@ -1727,6 +1727,7 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
           outputCapture: input.outputCapture,
           outputLimit: input.outputLimit,
           onDuplexSpawn: input.onDuplexSpawn,
+          bwrapPidNamespace: backend.kind === 'bwrap',
           ...(captures
             ? { onOutput: (stream: 'stdout' | 'stderr', chunk: Buffer | string) => captures[stream].append(chunk) }
             : {}),

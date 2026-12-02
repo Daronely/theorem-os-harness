@@ -3,12 +3,12 @@ import {
   closeMathProcess,
   confirmMathProcessStopped,
   trackMathProcessSession,
+  watchMathProcessNamespace,
   type MathProcessStopReceipt,
 } from '../math/mathProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { mathProofEnvironmentWorkerEnvironment } from '../math/mathProofEnvironment';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
@@ -24,11 +24,9 @@ import { assertMathAgentSkillsCurrent, assertMathAgentSkillsDiscovered } from '.
 import { planMathAgentSession } from './agentSessionPlan';
 import { MathAgentToolDispatcher } from './agentTeamTools';
 import {
-  confirmHarnessProcessStopped,
   harnessReadRoots,
   hostPrivateRoots,
   prepareHarnessProcess,
-  readHarnessProcessIdentity,
   type HarnessProcessIdentity,
 } from './harnessProcess';
 import { runHarnessLeanHealthCheck } from './leanHealthCheck';
@@ -231,46 +229,7 @@ class CodexRpc {
     trackMathProcessSession(this.child);
     const infoDescriptor = launch?.infoDescriptor;
     this.processIdentity =
-      infoDescriptor === undefined
-        ? Promise.resolve(undefined)
-        : new Promise((resolve, reject) => {
-            const pipe = this.child.stdio[infoDescriptor] as NodeJS.ReadableStream;
-            let bytes = '',
-              finished = false;
-            const timer = setTimeout(() => finish(new Error('math_harness_process_identity_unavailable')), 10_000);
-            const finish = (error?: Error, identity?: HarnessProcessIdentity) => {
-              if (finished) return;
-              finished = true;
-              clearTimeout(timer);
-              if (error) reject(error);
-              else resolve(identity);
-            };
-            this.child.once('error', () => finish(new Error('math_harness_process_identity_unavailable')));
-            this.child.once('exit', () => finish(new Error('math_harness_process_identity_unavailable')));
-            pipe.on('data', chunk => {
-              if (finished) return;
-              bytes += chunk.toString();
-              if (bytes.length > 4096) {
-                finish(new Error('math_harness_process_identity_invalid'));
-                return;
-              }
-              let info: unknown;
-              try {
-                info = JSON.parse(bytes);
-              } catch {
-                return;
-              }
-              try {
-                finish(undefined, readHarnessProcessIdentity(object(info)));
-              } catch {
-                finish(new Error('math_harness_process_identity_invalid'));
-              }
-            });
-            pipe.once('end', () => {
-              if (!finished) finish(new Error('math_harness_process_identity_unavailable'));
-            });
-            pipe.once('error', () => finish(new Error('math_harness_process_identity_unavailable')));
-          });
+      infoDescriptor === undefined ? Promise.resolve(undefined) : watchMathProcessNamespace(this.child, infoDescriptor);
     void this.processIdentity.catch(() => {});
     // Do not forward provider diagnostics, which can contain credentials or task text.
     this.child.stderr.resume();
@@ -439,19 +398,9 @@ class CodexRpc {
     const receipt = await confirmMathProcessStopped(this.child);
     if (receipt.status !== 'stopped') return receipt;
     try {
-      const identity = await this.processIdentity;
-      if (!identity) return receipt;
-      // The outer bwrap process can close its pipes before its namespace init
-      // exits. Confirm that final exit instead of quarantining a stopped writer
-      // on one observation during concurrent team shutdown.
-      const deadline = Date.now() + 1000;
-      for (;;) {
-        const namespace = confirmHarnessProcessStopped(identity);
-        const remaining = deadline - Date.now();
-        if (namespace.status === 'stopped' || namespace.reason !== 'process-group-active' || remaining <= 0)
-          return namespace;
-        await delay(Math.min(25, remaining));
-      }
+      // An isolated writer must have reported its identity even on a clean launcher exit.
+      await this.processIdentity;
+      return receipt;
     } catch {
       return { status: 'unconfirmed', reason: 'process-identity-unavailable' };
     }
