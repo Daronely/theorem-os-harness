@@ -15,6 +15,7 @@ const guides = [
   'docs/solver-modules.md',
   'examples/README.md',
   'examples/getting-started/README.md',
+  'examples/getting-started/README.en.md',
   'examples/dimitrov/README.md',
 ];
 const requested = process.argv.slice(2);

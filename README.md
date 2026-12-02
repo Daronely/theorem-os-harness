@@ -16,7 +16,7 @@ TheoremOS is a Lean 4 research workbench from [WestlakeNLP, Westlake University]
 
 ## Quick start
 
-Run a proof check on your own machine without a model key or Mathlib. The example needs Linux, Git, Bun (1.4.0 in CI), Node.js 22+, Python 3, util-linux, Bubblewrap with user namespaces enabled, and Elan. See the [setup and replay guide](examples/getting-started/README.md) for details.
+Run a proof check on your own machine without a model key or Mathlib. The example needs Linux, Git, Bun (1.4.0 in CI), Node.js 22+, Python 3, util-linux, Bubblewrap with user namespaces enabled, and Elan. See the [setup and replay guide](examples/getting-started/README.en.md) for details.
 
 ```bash
 git clone https://github.com/HuggingMath/theorem-os.git
@@ -31,7 +31,7 @@ bun run math example replay --dir "$THEOREMOS_REPLAY"
 bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`; the candidates are supplied by the example (`modelInvoked: false`). To have a model write a proof, follow the [agent run instructions](examples/getting-started/README.md#再让-agent-自己证明).
+Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`; the candidates are supplied by the example (`modelInvoked: false`). To have a model write a proof, follow the [agent run instructions](examples/getting-started/README.en.md#run-with-a-model).
 
 ## Find your way around
 

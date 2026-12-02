@@ -1,5 +1,7 @@
 # 跑通第一个例子
 
+[English](README.en.md) · 简体中文
+
 这个例子证明两件小事：自然数加上零不变，零加上自然数也不变。
 只使用 Lean 标准库，不下载 Mathlib，也不需要 FUSE。
 
@@ -30,6 +32,8 @@ bun run math doctor --lean-only
 bun run math example replay --dir "$THEOREMOS_REPLAY"
 ```
 
+此处尚未给 `doctor` 指定项目，出现 `No project selected` 提示是预期行为；若有检查失败，请先按提示修复。
+
 这条命令会构建并固定运行时、准备题目，然后提交两个预设候选：
 
 1. 两个目标都尝试 `rfl`，第二个目标应被 Lean 拒绝。
@@ -42,6 +46,8 @@ bun run math example replay --dir "$THEOREMOS_REPLAY"
 ```bash
 bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
+
+`inspect` 只读取已存结果，不会重跑 Lean。报告里显示的模型名是配置值；是否真的调用模型，以 `summary.json` 中的 `modelInvoked` 为准。
 
 ## 再让 Agent 自己证明
 

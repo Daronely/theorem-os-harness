@@ -2,7 +2,7 @@
 
 ## Start here
 
-[Replay a first proof](getting-started/README.md) to see Lean reject a candidate, check a repair and verify both original goals. The replay needs Linux, the pinned Lean toolchain and Bubblewrap. It uses the standard library and preset candidates, so it needs neither Mathlib nor a model key. The same guide covers starting from unfinished proofs with a configured model.
+[Replay a first proof](getting-started/README.en.md) to see Lean reject a candidate, check a repair and verify both original goals. The replay needs Linux, the pinned Lean toolchain and Bubblewrap. It uses the standard library and preset candidates, so it needs neither Mathlib nor a model key. The same guide covers starting from unfinished proofs with a configured model.
 
 ## Benchmarks
 
