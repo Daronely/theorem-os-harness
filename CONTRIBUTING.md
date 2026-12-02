@@ -27,13 +27,15 @@ Native proof checks need Lean. On Linux x86_64 or aarch64, [install-elan.sh](scr
 
 ## Check a change
 
+Pull requests to `main` must pass three GitHub Actions checks: `verify` (including type checks and the CLI build), `verify-solver (4.34.1)` and `verify-solver (4.36.0)` (native Lean tests). If you rename a required job or change the Lean matrix, update the [main branch rules](https://github.com/HuggingMath/theorem-os/rules?ref=refs%2Fheads%2Fmain) as part of the change.
+
 During development, run the closest test file, for example `bunx vitest run tests/webFonts.test.ts`. Before submitting code, run:
 
 ```bash
 bun run check
 ```
 
-This checks formatting, type-checks the CLI, workbench and website, then runs Vitest. Use `bun run format` to apply [Prettier](.prettierrc.json) to the source paths listed in [package.json](package.json). Builds, native solver checks and browser scenarios have separate commands:
+This checks local Markdown file links in the main guides, checks formatting, type-checks the CLI, workbench and website, then runs Vitest. For a documentation edit, run `bun run check:docs`; append a Markdown path to check just that page. This does not check external sites or section anchors. Use `bun run format` to apply [Prettier](.prettierrc.json) to the source paths listed in [package.json](package.json). Builds, native solver checks and browser scenarios have separate commands:
 
 | When the change affects… | Additional check |
 | --- | --- |
@@ -52,3 +54,9 @@ CI runs selected Vitest suites, builds, native checks and browser scenarios. Ext
 - Keep the wrappers [web-scenario.ts](scripts/web-scenario.ts) and [web-ui-controls.ts](scripts/web-ui-controls.ts): the archived [reproduction script](theoremos-review/web-main/reproduce.ts) imports those paths.
 
 For maintenance, reproduce issues in isolation and fix the shared mechanism. Leave active proofs, researcher assignments, run progress and submissions to the solver unless explicitly authorized. Keep credentials out of commits.
+
+## Security reports and upgrades
+
+Use the [private reporting instructions](SECURITY.md) for suspected vulnerabilities.
+
+Before upgrading, check [GitHub Releases](https://github.com/HuggingMath/theorem-os/releases) for tagged versions. The [v0.1.0 notes](docs/releases/v0.1.0.md) describe the research preview and the CLI names retained after the project was renamed. For a workbench deployment, consult the [dated release records](docs/releases/) for the relevant build.

@@ -138,7 +138,8 @@
     "test:frontend-product-four": "bunx vitest run --maxWorkers=4 tests/firstResearchBudgetValidation.test.ts tests/researchOverviewVerifiedRuns.test.ts tests/personalApprovalStore.test.ts && bun scripts/e2e/test-web-first-budget-corrections.ts && bun scripts/e2e/test-web-journey-project-navigation.ts && bun scripts/e2e/test-web-personal-approval-continuity.ts && bun scripts/e2e/test-web-brief-export-continuity.ts",
     "format": "prettier --write \"{src,apps,tests,scripts,docs/web}/**/*.{ts,tsx,mts,cts,js,mjs,cjs,css}\" \"docs/*.css\" bin/math.ts vitest.config.ts",
     "format:check": "prettier --check \"{src,apps,tests,scripts,docs/web}/**/*.{ts,tsx,mts,cts,js,mjs,cjs,css}\" \"docs/*.css\" bin/math.ts vitest.config.ts",
-    "check": "bun run format:check && bun run typecheck && bun run typecheck:web && bun run typecheck:site && vitest run"
+    "check:docs": "bun scripts/check-doc-links.ts",
+    "check": "bun run check:docs && bun run format:check && bun run typecheck && bun run typecheck:web && bun run typecheck:site && vitest run"
   },
   "dependencies": {
     "eventsource-parser": "3.0.6",

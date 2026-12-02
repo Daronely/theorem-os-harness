@@ -50,7 +50,7 @@ Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` 
 
 | Collection | What was verified |
 | --- | --- |
-| [Lean-Eval](accepted/README.md) | Ten archived submissions have official passing responses. The index links each response and identifies the system that produced the proof. |
+| [Lean-Eval](accepted/README.md) | Ten archived submissions have official passing responses. The index links each response and identifies the system that produced the proof. To check one yourself, [reproduce the Dimitrov proof](examples/dimitrov/README.md) without a model key. |
 | [IMO 2026](examples/imo2026/RESULTS.md) | TheoremOS + GPT-5.6 passed local Lean checks on all 15 goals across six formalized problems. The report gives the proof sources and explains how time was counted. |
 | [Public proof archive](https://theoremos.top/en/archive.html) | Browse the OpenAI Math trajectories and their local checks. The [in-repository evidence](results/openai-math/README.md) documents individual targets and their provenance. |
 
