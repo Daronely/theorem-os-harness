@@ -20,6 +20,10 @@ then use a fresh directory.
 ./bin/theorem-os example replay --dir ./replay
 ```
 
+Use `./bin/theorem-os example prepare --dir ./tutorial` to prepare a new
+single-agent tutorial. The installed CLI creates a Rust build manifest for the
+tutorial and saves it with the case.
+
 Single-agent online runs also need Codex and a provider profile. Teams need the
 patched TheoremOS Codex backend. Build it from its pinned source, keep `codex`
 and `codex-code-mode-host` together, and select its `codex` executable with

@@ -56,6 +56,11 @@ jobs:
           export PATH="$HOME/.elan/bin:/usr/bin:/bin"
           ./bin/theorem-os --help
           ./bin/theorem-os-agent --help
+          prepared="$RUNNER_TEMP/package-prepare"
+          ./bin/theorem-os example prepare --dir "$prepared"
+          jq -e '.mode == "model" and .noExplanations == true' "$prepared/case.json"
+          manifest=$(jq -er '.buildManifestRef' "$prepared/case.json")
+          jq -e '.schema == "theorem-os.native-build-manifest.v1"' "$manifest"
           ./bin/theorem-os example replay --dir "$RUNNER_TEMP/package-replay"
           jq -e '.status == "evaluated_passed" and .modelInvoked == false' "$RUNNER_TEMP/package-replay/summary.json"
           echo "THEOREMOS_TEST_CLI=$install_dir/bin/theorem-os" >> "$GITHUB_ENV"

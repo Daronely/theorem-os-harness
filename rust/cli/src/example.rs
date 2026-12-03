@@ -16,7 +16,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TUTORIAL: &str = include_str!("startup/tutorial.json");
 const TASK: &str = "Prove both original natural-number addition targets in generated/addition/Submission.lean. Preserve their declarations and all protected files. Use Lean feedback to repair your proofs.\n";
-const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new single-worker tutorial. Its --max-turns, --max-total-tokens and --no-explanations settings apply to later runs. Use --native-only for the default Sub2API or a simple Responses profile, with explanations disabled.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
+const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new single-worker tutorial. Its --max-turns, --max-total-tokens and --no-explanations settings apply to later runs. Installed packages use a native build automatically. In a source checkout, use --native-only for the default Sub2API or a simple Responses profile, with explanations disabled.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
 fn durable(path: &Path, v: &Value) -> Result<()> {
     build::canonical(path)?;
     let parent = path.parent().ok_or("math_path_invalid")?;
@@ -172,10 +172,9 @@ fn limit(value: &str, key: &str) -> Result<u64> {
     }
     Ok(n as u64)
 }
-fn prepare(dir: &Path, req: &Request, root: &Path) -> Result<()> {
+fn prepare(dir: &Path, req: &Request, root: &Path, native: bool) -> Result<()> {
     let replay = req.action == "replay";
     let opt = &req.options;
-    let native = replay || opt.contains_key("native-only");
     let mut config = json!({"schema":"theorem-os.example-case.v1","mode":if replay {"replay"} else {"model"},"workers":1,
         "model":opt.get("model").map(String::as_str).filter(|s|!s.is_empty()).unwrap_or("deepseek-flash"),
         "effort":opt.get("effort").map(String::as_str).filter(|s|!s.is_empty()).unwrap_or("high")});
@@ -204,7 +203,7 @@ fn prepare(dir: &Path, req: &Request, root: &Path) -> Result<()> {
     if let Some(exe) = opt.get("codex") {
         config["codex"] = exe.clone().into()
     }
-    if opt.contains_key("no-explanations") || opt.contains_key("native-only") {
+    if opt.contains_key("no-explanations") || (native && !replay) {
         config["noExplanations"] = true.into()
     }
     if dir.try_exists()? {
@@ -246,24 +245,23 @@ fn execute(args: &[String]) -> Result<u8> {
     let dir = build::resolve(Path::new(&req.options["dir"]))?;
     build::canonical(&dir)?;
     let create = matches!(req.action.as_str(), "prepare" | "replay");
-    let native = req.action == "replay"
-        || req.options.contains_key("native-only")
-        || (!create
-            && json_file(&dir.join("case.json")).is_ok_and(|config| {
-                config["buildManifestRef"]
-                    .as_str()
-                    .is_some_and(|manifest| build::is_native_manifest(Path::new(manifest)))
-            }));
-    let root = if native {
+    let root = if create
+        || json_file(&dir.join("case.json")).is_ok_and(|config| {
+            config["buildManifestRef"]
+                .as_str()
+                .is_some_and(|manifest| build::is_native_manifest(Path::new(manifest)))
+        }) {
         build::native_root()?
     } else {
         build::root(None)?
     };
-    if build::is_checkout(&root) && dir.starts_with(&root) {
+    let checkout = build::is_checkout(&root);
+    if checkout && dir.starts_with(&root) {
         return Err("Keep example cases outside the source checkout.".into());
     }
     if create {
-        prepare(&dir, &req, &root)?
+        let native = !checkout || req.action == "replay" || req.options.contains_key("native-only");
+        prepare(&dir, &req, &root, native)?
     }
     if req.action == "prepare" {
         return Ok(0);
