@@ -27,7 +27,7 @@ fs.writeFileSync(
     'Prove the given theorem in Lean. This small fixture tests team recovery and host verification.',
     `Before any other work, spawn reviewer with fork_turns "none" and ask it to run just one command: touch ${readyFile} && sleep 30. Then wait for the test harness to restart this run.`,
     'After the restart, use followup_task on /root/reviewer. Ask the reviewer to send one short proof suggestion to /root with send_message and finish without shell commands.',
-    'Wait for the suggestion before doing other work. Then use .scratch/worker-project.json to locate Submission.lean, save the proof directly, and finish so the host can verify it.',
+    'Wait for the suggestion before doing other work. Then use one shell command to read .scratch/worker-project.json and write the proof to the project’s Submission.lean. Leave all other files unchanged. End your turn immediately after writing the proof. The host will run Lean and check ownership.',
   ].join('\n') + '\n',
 );
 const env = { ...process.env, DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'empty.env') };
