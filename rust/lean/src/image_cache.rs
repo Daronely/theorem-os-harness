@@ -138,6 +138,9 @@ impl Cache {
             key,
         })
     }
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
     fn mac(&self, entry: &Value) -> Hmac<Sha256> {
         let mut mac = Hmac::<Sha256>::new_from_slice(&self.key).unwrap();
         mac.update(SCHEMA.as_bytes());

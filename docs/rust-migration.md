@@ -82,6 +82,9 @@ kernel replays the candidate declarations against the sealed Mathlib base.
 Keep the package tree and saved image available when resuming. The first run
 creates the image in the run directory. You can reuse it across runs with
 `--proof-environment-cache-dir /absolute/path/to/private/cache`.
+The Rust verifier also stages the package files and temporary image on that
+cache's disk. Choose a cache on a larger volume if the system disk is short on
+space. For standalone statement checks, the disposable cache follows `TMPDIR`.
 For a task with explicit imports that depend on Lake build artifacts, pass
 `--compiled-mathlib` at run time and again on resume. It uses the same trusted
 compiled image. For example, a candidate can add `Mathlib.Data.Nat.Init` even

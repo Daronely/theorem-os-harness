@@ -79,6 +79,7 @@ fn emit(value: Value) -> io::Result<()> {
 struct Request<'a> {
     source: Option<&'a Path>,
     image: Option<&'a Path>,
+    scratch: Option<&'a Path>,
     tools: Option<&'a str>,
     expected: Option<&'a str>,
     export: Option<&'a Path>,
@@ -92,6 +93,7 @@ impl<'a> Request<'a> {
             match pair[0].as_str() {
                 "--source" => req.source = Some(value.as_ref()),
                 "--image" => req.image = Some(value.as_ref()),
+                "--scratch-dir" => req.scratch = Some(value.as_ref()),
                 "--export-image" => req.export = Some(value.as_ref()),
                 "--expected-image-sha256" => req.expected = Some(value),
                 "--check-tools" if matches!(value, "mount" | "build") => req.tools = Some(value),
@@ -315,13 +317,18 @@ fn run(args: &[String]) -> io::Result<()> {
         libc::signal(libc::SIGINT, release as *const () as libc::sighandler_t);
     }
     active()?;
-    // FUSE requires a disk-backed directory. This is the same root used by image preparation.
+    // Keep the FUSE mount and lease socket on a short path. Image bytes can
+    // live on the disk selected by the caller.
     let temp = tempfile::Builder::new()
         .prefix("math-sealed-environment-")
         .tempdir_in("/var/tmp")?;
     let point = temp.path().join("mount");
     fs::create_dir(&point)?;
-    let (image, hash) = image(&req, temp.path(), compressor.as_deref())?;
+    let (image, hash) = image(
+        &req,
+        req.scratch.unwrap_or_else(|| temp.path()),
+        compressor.as_deref(),
+    )?;
     let fd = image.as_raw_fd();
     let mut command = tool(&fuse);
     command

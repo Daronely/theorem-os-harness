@@ -10,9 +10,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-async fn start(args: &[&str]) -> (Child, Value) {
+async fn start(scratch: &Path, args: &[&str]) -> (Child, Value) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_theorem-os"))
         .arg("__sealed-environment")
+        .arg("--scratch-dir")
+        .arg(scratch)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -36,13 +38,18 @@ async fn exports_and_reopens_an_image_and_keeps_it_mounted_for_a_reader() {
         let source = temp.path().join("package");
         fs::create_dir(&source).unwrap();
         fs::write(source.join("Fixture.lean"), b"-- published\n").unwrap();
+        let scratch = temp.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
         let image = temp.path().join("cache.squashfs");
-        let (mut builder, publication) = start(&[
-            "--source",
-            source.to_str().unwrap(),
-            "--export-image",
-            image.to_str().unwrap(),
-        ])
+        let (mut builder, publication) = start(
+            &scratch,
+            &[
+                "--source",
+                source.to_str().unwrap(),
+                "--export-image",
+                image.to_str().unwrap(),
+            ],
+        )
         .await;
         assert_eq!(publication["state"], "ready", "{publication}");
         let bytes = fs::read(&image).unwrap();
@@ -54,27 +61,37 @@ async fn exports_and_reopens_an_image_and_keeps_it_mounted_for_a_reader() {
         assert!(builder.wait().await.unwrap().success());
         fs::remove_dir_all(&source).unwrap();
 
-        let (mut rejected, error) = start(&[
-            "--image",
-            image.to_str().unwrap(),
-            "--expected-image-sha256",
-            &"0".repeat(64),
-        ])
+        let (mut rejected, error) = start(
+            &scratch,
+            &[
+                "--image",
+                image.to_str().unwrap(),
+                "--expected-image-sha256",
+                &"0".repeat(64),
+            ],
+        )
         .await;
         assert_eq!(error["state"], "blocked", "{error}");
         assert!(error["error"].as_str().unwrap().contains("digest changed"));
         assert!(!rejected.wait().await.unwrap().success());
 
-        let (mut holder, ready) = start(&[
-            "--image",
-            image.to_str().unwrap(),
-            "--expected-image-sha256",
-            &digest,
-        ])
+        let (mut holder, ready) = start(
+            &scratch,
+            &[
+                "--image",
+                image.to_str().unwrap(),
+                "--expected-image-sha256",
+                &digest,
+            ],
+        )
         .await;
         assert_eq!(ready["state"], "ready", "{ready}");
         let pid = holder.id().unwrap();
         assert_eq!(ready["pid"], pid);
+        let image_fd = ready["imageFd"].as_u64().unwrap();
+        let backing_file = fs::read_link(format!("/proc/{pid}/fd/{image_fd}")).unwrap();
+        assert!(backing_file.starts_with(&scratch));
+        assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
         let root = Path::new(ready["rootPath"].as_str().unwrap());
         let root_fd = ready["rootFd"].as_u64().unwrap();
         assert_eq!(root, Path::new(&format!("/proc/{pid}/fd/{root_fd}")));

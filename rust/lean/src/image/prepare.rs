@@ -7,6 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    ffi::CString,
     fs,
     io::Write,
     os::{
@@ -52,9 +53,11 @@ fn lock(root: &Path, pin: &str, check: &impl Fn() -> Result<()>) -> Result<fs::F
     }
     Ok(file)
 }
-fn capacity(required: u128) -> Result<()> {
+fn capacity(directory: &Path, required: u128) -> Result<()> {
+    let path = CString::new(directory.as_os_str().as_encoded_bytes())
+        .map_err(|error| error.to_string())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    if unsafe { libc::statvfs(c"/var/tmp".as_ptr(), stat.as_mut_ptr()) } != 0 {
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
         return Err(err(std::io::Error::last_os_error()));
     }
     let stat = unsafe { stat.assume_init() };
@@ -227,14 +230,21 @@ async fn warm_once(
     };
     let previous = cached.or(seed.as_ref());
     holder::preflight(helper, env, previous.is_some()).await?;
-    capacity(if let Some(entry) = previous {
+    let native_holder = helper == HELPER && super::custodian::enabled();
+    let scratch = if native_holder {
+        cache.root()
+    } else {
+        Path::new("/var/tmp")
+    };
+    let required = if let Some(entry) = previous {
         u128::from(entry["imageBytes"].as_u64().unwrap()) * if cached.is_some() { 1 } else { 2 }
     } else {
         u128::from(input.bytes) * 3
-    })?;
+    };
+    capacity(scratch, required)?;
     let temporary = tempfile::Builder::new()
         .prefix("math-proof-environment-")
-        .tempdir_in("/var/tmp")
+        .tempdir_in(scratch)
         .map_err(err)?;
     let source = temporary.path().join("packages");
     fs::create_dir(&source).map_err(err)?;
@@ -299,6 +309,12 @@ async fn warm_once(
         verify_source(&mut buffer)?;
     }
     let mut args = Vec::new();
+    if native_holder {
+        args.extend([
+            "--scratch-dir".into(),
+            temporary.path().to_str().ok_or("math_path_invalid")?.into(),
+        ]);
+    }
     if let Some(entry) = previous {
         let image = if cached.is_some() {
             cache.image_path(entry)?
