@@ -1,3 +1,4 @@
+import './helpers/nativeReferenceAddon';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
@@ -6,6 +7,9 @@ import {
   type FormalizationReferenceInput,
 } from '../src/math/formalizationReference';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
+import { formalizationReferenceFiles as firstFiles } from '../src/math/formalizationReferenceV2';
+import { formalizationReferenceFiles as secondFiles } from '../src/math/formalizationReferenceV3';
+import { supersededLeanTaskEnvironments } from '../src/math/leanTaskEnvironment';
 
 // Real native Lean receipt from finite-family-v4-fixed, proofnet_test_003 /
 // Artin|exercise_3_7_2. Sources come from the original approved campaign state
@@ -96,4 +100,46 @@ describe('saved finite-family correspondence method compatibility', () => {
     receipt.evidence.artifacts[0].digest = mathDigest(receipt.evidence.artifacts[0].text);
     expect(() => assertFormalizationReferenceResult(input, receipt)).toThrow();
   });
+});
+
+describe('first two archived methods on their original Lean pin', () => {
+  it.each([
+    [1, 'bounded-binder-correspondence-v2', firstFiles],
+    [2, 'representation-correspondence-v3', secondFiles],
+  ] as const)(
+    'rebuilds files for an unavailable v%i comparison and rejects a substituted carrier',
+    (v, method, writer) => {
+      const env = supersededLeanTaskEnvironments.find(e => e.id === 'standard')!;
+      const input = {
+        candidateSource: 'namespace N\ntheorem α (n : Nat) : n = n := by rfl\nend N\n',
+        referenceSource: 'theorem β (n : Nat) : n = n := by sorry\n',
+        environment: 'standard' as const,
+        pairs: [{ candidateTarget: 'N.α', referenceTarget: 'β' }],
+      };
+      const direction = { status: 'not-established', reason: 'comparison-unavailable' };
+      const result = {
+        schema: 'theoremos.formalization-reference.v' + v,
+        method,
+        authority: 'advisory-lean-process',
+        status: 'not-established',
+        proofVerified: false,
+        semanticEquivalenceClaimed: false,
+        modelInvoked: false,
+        inputDigest: mathDigest(canonicalMathJson(input)),
+        candidateSourceSha256: mathDigest(input.candidateSource),
+        referenceSourceSha256: mathDigest(input.referenceSource),
+        environment: env.id,
+        environmentDigest: env.dependencyDigest,
+        limits: { timeoutMs: 0, maxPairs: 16, maxHeartbeats: 100000 },
+        pairs: input.pairs.map(p => ({ ...p, candidateToReference: direction, referenceToCandidate: direction })),
+        ...(v === 2 && { check: 'unavailable', reason: 'comparison-unavailable' }),
+        files: Object.entries(writer(input, env)).map(([file, text]) => ({ file, text, sha256: mathDigest(text) })),
+      };
+      expect(() => assertFormalizationReferenceResult(input, result, env.dependencyDigest)).not.toThrow();
+      const carrier = result.files.find(f => f.file === 'ReferenceGold.lean')!;
+      carrier.text += '\n';
+      carrier.sha256 = mathDigest(carrier.text);
+      expect(() => assertFormalizationReferenceResult(input, result, env.dependencyDigest)).toThrow();
+    },
+  );
 });

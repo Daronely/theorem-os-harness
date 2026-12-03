@@ -63,7 +63,7 @@ export function unwrapShell(command: string) {
 export function createAgentPathMask(context: AgentActionContext) {
   const rules: RegExp[] = [];
   const tool = context.tool
-    ? new RegExp(String.raw`\bbun\s+'?${escape(path.resolve(context.tool))}'?`, 'gu')
+    ? new RegExp(String.raw`(?:\bbun\s+)?'?${escape(path.resolve(context.tool))}'?`, 'gu')
     : undefined;
   const own = new RegExp(escape(path.resolve(context.worktree)) + notName, 'gu');
   for (const root of [...new Set(context.hidden.map(item => path.resolve(item)))].sort((a, b) => b.length - a.length))

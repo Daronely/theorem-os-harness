@@ -1,0 +1,11 @@
+Usage: theorem-os first-proof --phase catalog|draft|import|check|prepare|summarize [options]
+Every phase is offline and never calls a model. The fixed dataset is First Proof Batch 3 (10 problems).
+--source-root DIR defaults to the bundled official statements; --formalizations-root DIR selects authored Lean material.
+catalog: inventory all ten, including missing and invalid formalizations.
+draft: --problem ID --statement-file FILE --notes-file JSON --formalizations-root DIR [--environment mathlib|standard]; creates UNREVIEWED material.
+import: --problem ID --artifact DIR --formalizations-root DIR; imports complete recorded model formalization evidence, offline.
+check: [--problem ID]; validates source, review, targets and environment bindings; exits 2 if any selected item is blocked.
+prepare: --problem ID --directory CAMPAIGN --build-manifest FILE [--case attempt-01]; requires a bound human approval or complete model review evidence.
+summarize: --directory CAMPAIGN; reads saved cases and S3 evidence, does not replay Lean.
+--output FILE exclusively writes a new JSON report. Existing output files are never replaced.
+See examples/first-proof/README.md for review requirements and the separate real-Lean offline fixture.

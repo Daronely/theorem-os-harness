@@ -1,3 +1,4 @@
+import { nextTeamMember } from './teamMemberSchedule';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -6,21 +7,14 @@ import type { MathAgentSession, MathAgentTools } from '../runtime/agentSession';
 import { confirmHarnessProcessStopped } from '../runtime/harnessProcess';
 import { NativeAgentControlInputError } from '../runtime/nativeAgentControl';
 import { planApprovalStatus, publishNativeApprovalPlan } from './planApproval';
-import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
+import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { bindLeanPackages } from '../math/leanDiagnostics';
 import { inspectLeanSource, inspectScopedLeanDeclarations } from '../math/leanSource';
 import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { SolverRunState } from './archive';
 import type { WorkerAccess } from './research';
 import type { SolverModules } from './modules';
-import {
-  git,
-  committedSource,
-  commitSolverSources,
-  solverSourceConstraints,
-  SolverSourceError,
-  withSolverWorktree,
-} from './problem';
+import { git, committedSource, commitSolverSources, SolverSourceError, withSolverWorktree } from './problem';
 import { solverSourceFeedback } from './feedback';
 import { prepareResearchSkill } from './researchSkill';
 import { buildSkillResearchContext, teamTurnTiming } from './skillResearchContext';
@@ -58,7 +52,7 @@ import { ownedSourceDigest } from './cooperativeProof';
 import { saveAgentTeamResearchArtifact, inspectAgentTeamResearchArtifact } from './agentTeamResearch';
 import { agentTeamRouteSummary, agentTeamTaskHistory } from './agentTeamViews';
 import { agentTeamProfileSelection, resolveNewMemberProfiles, resolveAgentTeamProfiles } from './agentTeamProfiles';
-import { writeWorkerProject } from './workerProject';
+import { prepareWorkerProject, writeWorkerProject } from './workerProject';
 import {
   agentTeamRequestSchema as request,
   agentTeamToolDefinition as teamTool,
@@ -1190,13 +1184,7 @@ export class AgentResearchTeam {
     let access: WorkerAccess;
     if (this.input.prepareWorker) access = await this.input.prepareWorker(worker.id, worker.worktree);
     else {
-      const project = path.join(worker.worktree, state.problem.projectRelative);
-      fs.mkdirSync(path.join(project, '.lake'), { recursive: true });
-      writeMathJsonDurable(
-        path.join(project, '.lake/source-constraints.json'),
-        solverSourceConstraints(state.problem),
-        0o400,
-      );
+      const project = prepareWorkerProject(worker.worktree, state.problem);
       const packages = path.join(state.worktree, state.problem.projectRelative, '.lake/packages');
       if (fs.existsSync(packages)) bindLeanPackages(project, packages);
       const skill = prepareResearchSkill(this.input.root, worker.worktree, state.researchSkill!, state.problem);
@@ -1286,27 +1274,20 @@ export class AgentResearchTeam {
         await this.flushHelperSubmissions(worker);
         if (worker.pendingDelivery) await this.finishDelivery(worker);
         await this.flushAdoptions(worker.id);
-        while (!this.stopping && !abort.signal.aborted && worker.status !== 'stopped') {
-          // A native followup chooses and supplies input for one particular task.
-          // A parked draft on another route does not block that dispatch.
-          const task = worker.tasks.find(item => item.status === 'queued');
-          if (!task) break;
-          const { state, maxTurns } = this.input;
-          if (!modelDispatchAllowed(state.tokenBudget!)) {
-            this.pauseForBudget(
-              worker,
-              task,
-              state.tokenBudget!.status === 'usage-unavailable'
-                ? 'math_model_usage_unavailable'
-                : 'math_total_token_limit',
-            );
+        for (;;) {
+          const step = nextTeamMember({
+            stopped: this.stopping || abort.signal.aborted || worker.status === 'stopped',
+            tasks: worker.tasks.map(task => task.status),
+            budget: this.input.state.tokenBudget!.status,
+            turnsLeft: this.input.state.turns < this.input.maxTurns,
+            timeLeft: this.input.remainingMs() > 0,
+          });
+          if (step.action === 'stop') break;
+          const task = worker.tasks[step.index]!;
+          if (step.action === 'pause') {
+            this.pauseForBudget(worker, task, step.reason);
             break;
           }
-          if (state.turns >= maxTurns) {
-            this.pauseForBudget(worker, task, 'math_team_total_turn_limit');
-            break;
-          }
-          if (this.input.remainingMs() <= 0) break;
           await this.flushAdoptions(worker.id);
           await this.runTask(worker, task, entry, access);
         }

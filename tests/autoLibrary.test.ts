@@ -1,6 +1,8 @@
 import fs from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   autoLibraryPackFor,
   autoLibraryTheorems,
@@ -327,6 +329,63 @@ describe('auto-library destination packs and usage', () => {
   const clash = record('Clash', SPARE.replaceAll('Spare', 'Clash'));
   const challenge =
     'namespace TheoremOS.Auto.Clash\ntheorem spare : True := trivial\nend TheoremOS.Auto.Clash\n\ntheorem target : True := by\n  sorry\n';
+
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'the standalone CLI selects in publication order and rejects a changed record before publishing',
+    () => {
+      const root = temporaryDirectory('auto-pack-native-');
+      try {
+        const pool = path.join(root, 'pool'),
+          modules = path.join(pool, 'modules');
+        const challengeFile = path.join(root, 'Challenge.lean'),
+          output = path.join(root, 'pack.json'),
+          baseFile = path.join(root, 'base.json');
+        fs.mkdirSync(modules, { recursive: true });
+        fs.writeFileSync(challengeFile, challenge);
+        fs.writeFileSync(baseFile, JSON.stringify(base()));
+        const digest = getLeanTaskEnvironment('standard').dependencyDigest;
+        for (const original of [octuple, quadruple, elsewhere, stale, clash]) {
+          const item = original === elsewhere ? original : { ...original, environment: { id: 'standard', digest } };
+          fs.writeFileSync(path.join(modules, item.name + '.json'), JSON.stringify(item));
+        }
+        const args = [
+          'auto-library',
+          '--phase=pack',
+          '--environment',
+          'standard',
+          '--pool',
+          pool,
+          '--base-pack',
+          baseFile,
+          '--challenge-file',
+          challengeFile,
+          '--output',
+          output,
+        ];
+        const expected = autoLibraryPackFor({
+          base: base(),
+          records: readAutoLibraryPool(pool),
+          environmentDigest: digest,
+          challengeSource: challenge,
+        });
+        const actual = JSON.parse(execFileSync(process.env.THEOREMOS_TEST_BINARY!, args, { encoding: 'utf8' }));
+        expect(actual).toMatchObject({ included: expected.included, skipped: expected.skipped });
+        expect(actual.included).toEqual(['Quadruple', 'Octuple']);
+        expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toEqual(expected.pack);
+        fs.unlinkSync(output);
+        fs.writeFileSync(
+          path.join(modules, 'Octuple.json'),
+          JSON.stringify({ ...octuple, sourceDigest: '0'.repeat(64) }),
+        );
+        const failed = spawnSync(process.env.THEOREMOS_TEST_BINARY!, args, { encoding: 'utf8' });
+        expect(failed.status).toBe(1);
+        expect(failed.stderr).toContain('sourceDigest does not match the source');
+        expect(fs.existsSync(output)).toBe(false);
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('adds records built for the same environment whose requirements and names fit, in publication order', () => {
     const records = [quadruple, octuple, elsewhere, stale, clash];
@@ -662,4 +721,12 @@ describe('auto-library planner contract', () => {
       'The solver run did not prove the module:\n- a',
     );
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

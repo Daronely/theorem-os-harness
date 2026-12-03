@@ -15,6 +15,7 @@ export class WebKeyVault {
   constructor(
     private readonly secret: Buffer,
     private readonly storage: WebStorage,
+    private readonly writer?: (message: object) => unknown,
   ) {}
 
   private path(accountId: string) {
@@ -49,6 +50,10 @@ export class WebKeyVault {
     });
   }
   save(accountId: string, providerId: string, baseUrl: string, key: string) {
+    if (this.writer) {
+      this.writer({ op: 'vault', account: accountId, provider: providerId, url: baseUrl, key });
+      return;
+    }
     const iv = crypto.randomBytes(12),
       cipher = crypto.createCipheriv('aes-256-gcm', this.secret, iv);
     cipher.setAAD(this.aad(accountId, providerId, baseUrl));
@@ -63,6 +68,10 @@ export class WebKeyVault {
     this.storage.saveRecord(this.path(accountId), record);
   }
   forget(accountId: string, providerId: string) {
+    if (this.writer) {
+      this.writer({ op: 'vault', account: accountId, provider: providerId });
+      return;
+    }
     const record = this.read(accountId);
     if (!record.providers[providerId]) return;
     delete record.providers[providerId];
@@ -70,6 +79,10 @@ export class WebKeyVault {
     else this.storage.deleteRecord(this.path(accountId));
   }
   forgetAccount(accountId: string) {
+    if (this.writer) {
+      this.writer({ op: 'vault', account: accountId });
+      return;
+    }
     this.storage.deleteRecord(this.path(accountId));
   }
 }

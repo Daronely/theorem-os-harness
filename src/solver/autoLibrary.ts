@@ -1,3 +1,5 @@
+import { nativeProcess } from '../math/nativeProcess';
+import { autoBuildAdmission, autoBuildOperation, nextAutoBuildStep } from './autoLibraryControl';
 import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFiles } from './workflowSession';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,7 +75,7 @@ import { checkAutoLibraryApplication, autoLibraryApplicationCheckSchema } from '
  */
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const limit = z.number().int().nonnegative();
-const requestSchema = z
+export const autoRequestSchema = z
   .object({
     schema: z.literal('theorem-os.auto-library-build.v1'),
     buildId: z.string().uuid(),
@@ -120,7 +122,7 @@ const requestSchema = z
     demand: autoLibraryDemandSchema.optional(),
   })
   .strict();
-export type AutoLibraryRequest = z.infer<typeof requestSchema>;
+export type AutoLibraryRequest = z.infer<typeof autoRequestSchema>;
 
 /** Freeze one build: the triggering challenge, environment, hand library, pool, models and limits. */
 export function prepareAutoLibraryBuild(
@@ -155,7 +157,7 @@ export function prepareAutoLibraryBuild(
   if (libraryHostConfigPath() && baseInput) throw new Error('library_host_sources_conflict');
   const effective = resolveAutoLibraryBase(input.challengeId, environment.id, directory);
   const basePack = effective ? (effective.pack ?? undefined) : baseInput && parseLibraryPack(baseInput);
-  const request = requestSchema.parse({
+  const request = autoRequestSchema.parse({
     ...rest,
     schema: 'theorem-os.auto-library-build.v1',
     buildId: crypto.randomUUID(),
@@ -194,7 +196,7 @@ export function readAutoLibraryRequest(directoryInput: string): {
   effective?: EffectiveLibraryPack;
 } {
   const directory = path.resolve(directoryInput);
-  const request = requestSchema.parse(
+  const request = autoRequestSchema.parse(
     JSON.parse(readMathText(path.join(directory, 'request.json'), 4 * LEAN_TASK_SOURCE_MAX_BYTES)),
   );
   if (getLeanTaskEnvironment(request.environment as LeanTaskEnvironment).dependencyDigest !== request.environmentDigest)
@@ -283,7 +285,7 @@ const moduleSchema = z
     published: z.string().optional(),
   })
   .strict();
-const stateSchema = z
+export const autoStateSchema = z
   .object({
     schema: z.literal('theorem-os.auto-library-state.v1'),
     requestDigest: hash,
@@ -299,7 +301,7 @@ type Session = Omit<z.infer<typeof sessionSchema>, 'turns' | 'usageAccounting'> 
   turns: number;
   usageAccounting: UsageAccounting;
 };
-type State = Omit<z.infer<typeof stateSchema>, 'sessions'> & { sessions: Session[] };
+type State = Omit<z.infer<typeof autoStateSchema>, 'sessions'> & { sessions: Session[] };
 type Round = z.infer<typeof roundSchema>;
 type RunOrigin = {
   kind: 'run';
@@ -317,6 +319,7 @@ export type AutoLibrarySolve = (
   purpose: { phase: 'check' | 'prove' | 'verify'; module: number; round: number; name: string },
 ) => Promise<number>;
 type Options = {
+  nativeHost?: string;
   openSession?: (options: MathAgentOptions) => Promise<MathAgentSession>;
   /** Solver runs; the default is runSolver from this checkout. */
   solve?: AutoLibrarySolve;
@@ -451,7 +454,7 @@ export type AutoLibrarySummary = ReturnType<typeof summarize>;
 export function readAutoLibraryState(directory: string): State | undefined {
   const file = path.join(directory, 'state.json');
   return fs.existsSync(file)
-    ? (stateSchema.parse(JSON.parse(readMathText(file, 64 * 1024 * 1024))) as State)
+    ? (autoStateSchema.parse(JSON.parse(readMathText(file, 64 * 1024 * 1024))) as State)
     : undefined;
 }
 
@@ -549,17 +552,23 @@ async function build(context: {
     detail: { module?: number; round?: number; name?: string; outcome?: string; error?: string } = {},
   ) => options.onEvent?.({ event: name, ...detail });
   const spent = () => sum(plannerTokens(state.sessions), proverTokens(state.modules.flatMap(module => module.rounds)));
-  const remainingTokens = () => {
-    if (!request.maxTotalTokens) return Infinity;
-    const used = spent();
-    return used === null ? 0 : request.maxTotalTokens - used;
-  };
-  // Limits stop new planning and proving; a proved module is still extracted, rechecked and published.
+  const admission = () =>
+    autoBuildAdmission(
+      {
+        elapsedMs: elapsed(),
+        used: request.maxTotalTokens ? spent() : null,
+        maxRunSeconds: request.maxRunSeconds,
+        maxTotalTokens: request.maxTotalTokens,
+        proverSeconds: request.prover.maxRunSeconds,
+        proverTokens: request.prover.maxTotalTokens,
+      },
+      directory,
+      options.nativeHost,
+    );
   const checkLimits = () => {
     lease.signal.throwIfAborted();
-    if (remainingMs() <= 0) throw new BuildLimit('auto_library_time_limit');
-    if (remainingTokens() <= 0)
-      throw new BuildLimit(spent() === null ? 'auto_library_usage_unavailable' : 'auto_library_token_limit');
+    const { reason } = admission();
+    if (reason) throw new BuildLimit(reason);
   };
   const environment = getLeanTaskEnvironment(request.environment as LeanTaskEnvironment);
   const records = (names: readonly string[]) => {
@@ -587,6 +596,14 @@ async function build(context: {
     });
   };
   const roundPack = (round: Round) => {
+    if (options.nativeHost) {
+      const result = autoBuildOperation<{ pack: LibraryPack | null }>(options.nativeHost, directory, 'snapshot', {
+        requestDigest: context.requestDigest,
+        pool: round.pool,
+        poolDigests: round.poolDigests,
+      });
+      return result.pack ?? undefined;
+    }
     const pool = records(round.pool);
     if (
       (request.libraryBinding && !round.poolDigests) ||
@@ -602,6 +619,18 @@ async function build(context: {
       throw new Error('auto_library_pool_changed');
     return selected.pack;
   };
+  const openSnapshot = (): Pick<Round, 'pool' | 'poolDigests'> => {
+    if (options.nativeHost)
+      return autoBuildOperation(options.nativeHost, directory, 'snapshot', { requestDigest: context.requestDigest });
+    const candidates = readAutoLibraryPool(request.pool);
+    const pool = currentSelection(candidates).included;
+    const poolDigests = Object.fromEntries(
+      candidates
+        .filter(record => pool.includes(record.name))
+        .map(record => [record.name, mathDigest(canonicalLibraryJson(record))]),
+    );
+    return { pool, poolDigests };
+  };
   if (terminalStatus) {
     for (const module of state.modules) for (const round of module.rounds) roundPack(round);
     state.status = terminalStatus;
@@ -614,6 +643,12 @@ async function build(context: {
           provenance: { requestDigest: context.requestDigest, poolDigests: round.poolDigests },
         }
       : undefined;
+  const bootstrapTask = (...args: Parameters<typeof bootstrapAutoLibraryTask>) => {
+    const [workspace, task, authorization] = args;
+    if (options.nativeHost && !authorization)
+      return autoBuildOperation(options.nativeHost, directory, 'bootstrap-task', { workspace, task });
+    return bootstrapAutoLibraryTask(...args);
+  };
   // The pack modules a source imports, transitively: what its proof project installs.
   const closurePack = (pack: LibraryPack | undefined, source: string): LibraryPack | undefined => {
     const files = new Set(libraryImportClosure(pack, source));
@@ -877,22 +912,13 @@ async function build(context: {
     checkLimits();
     const pack = roundPack(round),
       previous = module.rounds.at(-2);
-    const library = (pack?.modules ?? []).map(item => ({
-      module: item.file.slice(0, -5).replaceAll('/', '.'),
-      file: item.file,
-      auto: item.file.startsWith('Submission/Library/Auto/'),
-      declarations: autoLibraryTheorems(item.source).length,
-      theorems: item.file.startsWith('Submission/Library/Auto/') ? autoLibraryTheorems(item.source) : [],
-      summary: autoLibraryModuleSummary(item.source),
-    }));
-    const input = autoLibraryPlannerInput({
+    const plannerData = {
       challengeId: request.challengeId,
       challenge: request.challengeSource,
       task: request.task,
       ...(request.definitionTargets ? { definitionTargets: request.definitionTargets } : {}),
       ...(request.demand ? { demand: request.demand } : {}),
       environment: request.environment,
-      library,
       taken: round.taken,
       module: module.index,
       round: round.round,
@@ -910,7 +936,30 @@ async function build(context: {
             },
           }
         : {}),
-    });
+    };
+    const raw = { ...plannerData, modules: (pack?.modules ?? []).map(({ file, source }) => ({ file, source })) };
+    const nativeInput = options.nativeHost
+      ? autoBuildOperation<ReturnType<typeof autoLibraryPlannerInput> | null>(
+          options.nativeHost,
+          directory,
+          'planner-input',
+          JSON.stringify(raw),
+        )
+      : nativeProcess?.autoLibraryPlannerInput(JSON.stringify(raw));
+    const input =
+      nativeInput ??
+      autoLibraryPlannerInput({
+        ...plannerData,
+        library: (pack?.modules ?? []).map(item => ({
+          module: item.file.slice(0, -5).replaceAll('/', '.'),
+          file: item.file,
+          auto: item.file.startsWith('Submission/Library/Auto/'),
+          declarations: autoLibraryTheorems(item.source).length,
+          theorems: item.file.startsWith('Submission/Library/Auto/') ? autoLibraryTheorems(item.source) : [],
+          summary: autoLibraryModuleSummary(item.source),
+        })),
+      });
+
     const output = await planner(module, round, input, pack);
     const parsed = autoLibraryPlanSchema.safeParse(output);
     if (parsed.success) {
@@ -930,7 +979,13 @@ async function build(context: {
           });
     if (problems.length) return finish(module, round, 'rejected', autoLibraryRejectionFeedback(problems));
     if (round.plan!.decision === 'none') return finish(module, round, 'none');
-    if (!(await reserveAutoLibraryName(request.pool, round.plan!.name!, request.buildId)))
+    const reserved = options.nativeHost
+      ? autoBuildOperation<boolean>(options.nativeHost, directory, 'reserve', {
+          requestDigest: context.requestDigest,
+          name: round.plan!.name!,
+        })
+      : await reserveAutoLibraryName(request.pool, round.plan!.name!, request.buildId);
+    if (!reserved)
       return finish(
         module,
         round,
@@ -957,7 +1012,7 @@ async function build(context: {
         flag: 'wx',
       });
       try {
-        bootstrapAutoLibraryTask(
+        bootstrapTask(
           path.join(proveDirectory, 'workspace'),
           {
             source: spec,
@@ -1013,18 +1068,21 @@ async function build(context: {
       proveDirectory = path.join(directory, 'modules', String(module.index), `round-${round.round}`, round.prove!);
     const output = path.join(proveDirectory, 'result.json');
     let result = readResult(output);
-    const seconds = Math.min(request.prover.maxRunSeconds || Infinity, Math.floor(remainingMs() / 1000));
-    const tokens = Math.min(request.prover.maxTotalTokens || Infinity, remainingTokens());
+    const { seconds, tokens } = admission();
     // Phase prove is left only after a solve returned while this build still ran, so a saved result in this phase
     // belongs to a run this build stopped (or never wrote one): resume it. Finished proofs return at once.
-    if (!['evaluated_passed', 'evaluated_failed'].includes(result?.status ?? '') && seconds >= 1 && tokens > 0) {
+    if (
+      !['evaluated_passed', 'evaluated_failed'].includes(result?.status ?? '') &&
+      (seconds === null || seconds >= 1) &&
+      (tokens === null || tokens > 0)
+    ) {
       await context.solve(
         runArgs(proveDirectory, 'prove', [
           '--resume',
           '--max-run-seconds',
-          String(Number.isFinite(seconds) ? seconds : 0),
+          String(seconds ?? 0),
           '--max-total-tokens',
-          String(Number.isFinite(tokens) ? tokens : 0),
+          String(tokens ?? 0),
         ]),
         { phase: 'prove', module: module.index, round: round.round, name },
       );
@@ -1061,7 +1119,7 @@ async function build(context: {
       for (const commit of commits) {
         let extracted;
         try {
-          extracted = extractRunLibraryModules({
+          const selection = {
             stateFile,
             files: ['Submission.lean'],
             commit,
@@ -1069,7 +1127,10 @@ async function build(context: {
             dropUnproved: true,
             modulePaths: { 'Submission.lean': autoLibraryFile(name) },
             ...(pack ? { base: pack } : {}),
-          });
+          };
+          extracted = options.nativeHost
+            ? autoBuildOperation<LibraryPack>(options.nativeHost, directory, 'extract', selection)
+            : extractRunLibraryModules(selection);
         } catch (cause) {
           failures.push(errorText(cause));
           continue;
@@ -1160,7 +1221,7 @@ async function build(context: {
         modules: [{ file: autoLibraryFile(name), source: item.source, origin: item.origin }],
       };
       try {
-        bootstrapAutoLibraryTask(
+        bootstrapTask(
           path.join(verifyDirectory, 'workspace'),
           {
             source: 'theorem auto_library_installed : True := trivial\n',
@@ -1367,66 +1428,71 @@ async function build(context: {
         throw new Error('auto_library_record_provenance_changed');
       hostAutoEvidence('records', mathDigest(canonicalLibraryJson(record)), record, directory, true);
     }
-    await publishAutoLibraryRecord(request.pool, record);
+    if (options.nativeHost)
+      autoBuildOperation(options.nativeHost, directory, 'publish', {
+        requestDigest: context.requestDigest,
+        module: module.index,
+        round: round.round,
+        recordDigest: mathDigest(canonicalMathJson(record)),
+      });
+    else await publishAutoLibraryRecord(request.pool, record);
     module.published = name;
     finish(module, round, 'published');
   };
   try {
     for (;;) {
-      let module = state.modules.at(-1);
-      if (!module || module.status === 'published') {
-        if (state.modules.length >= request.maxModules) break;
+      const module = state.modules.at(-1);
+      const last = module?.rounds.at(-1);
+      const next = nextAutoBuildStep(
+        {
+          modules: state.modules.length,
+          maxModules: request.maxModules,
+          status: module?.status,
+          rounds: module?.rounds.length ?? 0,
+          maxRounds: request.maxRounds,
+          phase: last?.phase,
+          outcome: last?.outcome,
+          published: state.modules.some(item => item.published),
+        },
+        directory,
+        options.nativeHost,
+      );
+      if (next.action === 'finish') {
+        state.status = next.status;
+        break;
+      }
+      if (next.action === 'module') {
         checkLimits();
-        module = { index: state.modules.length, status: 'open', openedAtMs: Math.round(elapsed()), rounds: [] };
-        state.modules.push(module);
+        state.modules.push({
+          index: state.modules.length,
+          status: 'open',
+          openedAtMs: Math.round(elapsed()),
+          rounds: [],
+        });
         save();
-      }
-      if (module.status !== 'open') break;
-      const last = module.rounds.at(-1);
-      if (last?.phase === 'done') {
-        if (last.outcome === 'published') {
-          module.status = 'published';
-          save();
-          continue;
-        }
-        if (last.outcome === 'none') {
-          module.status = 'none';
-          save();
-          break;
-        }
-        if (module.rounds.length >= request.maxRounds) {
-          module.status = 'exhausted';
-          save();
-          break;
-        }
-      }
-      let round = last?.phase === 'done' || !last ? undefined : last;
-      if (!round) {
+      } else if (next.action === 'close') {
+        module!.status = next.status;
+        save();
+      } else if (next.action === 'round') {
         checkLimits();
-        const candidates = readAutoLibraryPool(request.pool),
-          pool = currentSelection(candidates).included;
-        const poolDigests = Object.fromEntries(
-          candidates
-            .filter(record => pool.includes(record.name))
-            .map(record => [record.name, mathDigest(canonicalLibraryJson(record))]),
-        );
-        round = {
-          round: module.rounds.length + 1,
+        const round: Round = {
+          round: module!.rounds.length + 1,
           phase: 'plan',
-          pool,
-          poolDigests,
-          taken: takenAutoLibraryNames(request.pool, request.buildId),
+          ...openSnapshot(),
+          taken: options.nativeHost
+            ? autoBuildOperation<string[]>(options.nativeHost, directory, 'taken', {
+                requestDigest: context.requestDigest,
+              })
+            : takenAutoLibraryNames(request.pool, request.buildId),
         };
-        module.rounds.push(round);
+        module!.rounds.push(round);
         save();
-        event('auto_library_round_started', { module: module.index, round: round.round });
+        event('auto_library_round_started', { module: module!.index, round: round.round });
+      } else if (next.action === 'execute') {
+        roundPack(last!);
+        await { plan, check, prove, extract, verify, publish }[next.phase](module!, last!);
       }
-      roundPack(round); // Every resumed phase revalidates the frozen pool and current host policy.
-      const step = { plan, check, prove, extract, verify, publish }[round.phase as Exclude<Round['phase'], 'done'>];
-      await step(module, round);
     }
-    const published = state.modules.some(module => module.published);
-    state.status = published ? 'built' : state.modules.at(-1)?.status === 'none' ? 'none' : 'exhausted';
     save(false);
     event('auto_library_finished', { outcome: state.status });
   } catch (cause) {

@@ -6,6 +6,13 @@ import { bindLeanPackages, prepareLeanDiagnosticOverrides, runLeanDiagnostics } 
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { parseLeanReferences } from '../src/math/leanReferences';
 import { MathProofEnvironmentLeaseTimeoutError } from '../src/math/mathProofEnvironment';
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const { run, lease, readiness, environment } = vi.hoisted(() => ({
   run: vi.fn(),

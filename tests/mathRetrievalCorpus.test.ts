@@ -10,10 +10,19 @@ import {
   searchMathRetrievalCorpusBatch,
 } from '../src/math/mathRetrievalCorpus';
 import { mathDigest } from '../src/math/mathRuntimeIo';
+import { nativeProcess } from '../src/math/nativeProcess';
 import * as verifier from '../src/math/leanSource';
 import * as installedPackageSearch from '../src/math/installedPackageSearch';
 import * as additiveIndex from '../src/math/mathlibAdditiveIndex';
 import { goalPremiseKeys, matchedGoalPremises } from '../src/math/leanGoalPremises';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: { ...handle.exports } };
+});
 
 describe('frozen Lean declaration lookup', () => {
   let root: string;
@@ -46,7 +55,8 @@ describe('frozen Lean declaration lookup', () => {
     fs.rmSync(`${root}.cache`, { recursive: true, force: true });
   });
 
-  it.each(['source text', 'package revision', 'file selection'])(
+  // The injected mutation hooks target the asynchronous TypeScript capture.
+  it.skipIf(Boolean(nativeProcess)).each(['source text', 'package revision', 'file selection'])(
     'rejects changes to %s between corpus captures',
     async change => {
       const capture = installedPackageSearch.captureInstalledLeanSources;
@@ -662,29 +672,33 @@ describe('frozen Lean declaration lookup', () => {
     ]);
   });
 
-  it('searches the additive statement and reports the original file location for a generated theorem', async () => {
-    const module = 'Mathlib.Algebra.Order.Archimedean';
-    const original = 'lemma norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖ := by sorry';
-    const generatedType = '∀ {E : Type u} [inst : SeminormedAddGroup E] (a b : E), ‖a + b‖ ≤ ‖a‖ + ‖b‖';
-    fs.writeFileSync(source, original);
-    vi.spyOn(additiveIndex, 'mathlibAdditiveTheorems').mockImplementation((_revision, actualModule, hash) =>
-      actualModule === module && hash === mathDigest(original)
-        ? [{ from: 'norm_mul_le', name: 'norm_add_le', type: generatedType }]
-        : undefined,
-    );
-    const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
-    const name = searchMathRetrievalCorpus(root, corpus, 'norm_add_le', 1).results[0];
-    const goal = 'E : Type u\ninst : SeminormedAddGroup E\nx y : E\n⊢ ‖x + y‖ ≤ ‖x‖ + ‖y‖';
-    const byGoal = searchMathRetrievalCorpus(root, corpus, '', 1, goal).results[0];
-    expect(name).toMatchObject({
-      qualifiedName: 'norm_add_le',
-      sourceModule: module,
-      sourceLine: 1,
-      sourceHeader: 'norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖',
-      generation: { from: 'norm_mul_le', type: generatedType, typeTruncated: false },
-    });
-    expect(byGoal?.generation).toEqual(name.generation);
-  });
+  // This fixture substitutes its invented Mathlib snapshot through a TS module spy.
+  it.skipIf(Boolean(nativeProcess))(
+    'searches the additive statement and reports the original file location for a generated theorem',
+    async () => {
+      const module = 'Mathlib.Algebra.Order.Archimedean';
+      const original = 'lemma norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖ := by sorry';
+      const generatedType = '∀ {E : Type u} [inst : SeminormedAddGroup E] (a b : E), ‖a + b‖ ≤ ‖a‖ + ‖b‖';
+      fs.writeFileSync(source, original);
+      vi.spyOn(additiveIndex, 'mathlibAdditiveTheorems').mockImplementation((_revision, actualModule, hash) =>
+        actualModule === module && hash === mathDigest(original)
+          ? [{ from: 'norm_mul_le', name: 'norm_add_le', type: generatedType }]
+          : undefined,
+      );
+      const corpus = await createMathRetrievalCorpus(root, ['mathlib']);
+      const name = searchMathRetrievalCorpus(root, corpus, 'norm_add_le', 1).results[0];
+      const goal = 'E : Type u\ninst : SeminormedAddGroup E\nx y : E\n⊢ ‖x + y‖ ≤ ‖x‖ + ‖y‖';
+      const byGoal = searchMathRetrievalCorpus(root, corpus, '', 1, goal).results[0];
+      expect(name).toMatchObject({
+        qualifiedName: 'norm_add_le',
+        sourceModule: module,
+        sourceLine: 1,
+        sourceHeader: 'norm_mul_le (a b : G) : ‖a * b‖ ≤ ‖a‖ + ‖b‖',
+        generation: { from: 'norm_mul_le', type: generatedType, typeTruncated: false },
+      });
+      expect(byGoal?.generation).toEqual(name.generation);
+    },
+  );
 
   it('matches renamed sum indices while preserving the summation set and free variables', async () => {
     fs.writeFileSync(
@@ -927,9 +941,9 @@ describe('frozen Lean declaration lookup', () => {
     expect(searchMathRetrievalCorpus(root, corpus, 'Order.exists_lt_nsmul').results[0].qualifiedName).toBe(
       'Order.exists_lt_nsmul',
     );
-    expect(inspect).toHaveBeenCalledTimes(1);
-    expect(inspect).not.toHaveBeenCalledWith(unrelated);
-    expect(reads.mock.calls.some(call => call[0] === other)).toBe(true);
+    if (!nativeProcess) expect(inspect).toHaveBeenCalledTimes(1);
+    if (!nativeProcess) expect(inspect).not.toHaveBeenCalledWith(unrelated);
+    if (!nativeProcess) expect(reads.mock.calls.some(call => call[0] === other)).toBe(true);
     fs.appendFileSync(other, '\n-- changed');
     expect(() => searchMathRetrievalCorpus(root, corpus, 'Order.exists_lt_nsmul')).toThrow(
       'math_corpus_source_changed',
@@ -1015,7 +1029,7 @@ describe('frozen Lean declaration lookup', () => {
     const result = searchMathRetrievalCorpusBatch(root, corpus, queries);
     expect(result.queries).toEqual(expected);
     expect(result.queries[0].results[0]).not.toBe(result.queries[4].results[0]);
-    expect(reads.mock.calls.filter(call => call[0] === source)).toHaveLength(1);
+    if (!nativeProcess) expect(reads.mock.calls.filter(call => call[0] === source)).toHaveLength(1);
     for (const queries of [[], Array(9).fill('helper')])
       expect(() => searchMathRetrievalCorpusBatch(root, corpus, queries)).toThrow('math_search_invalid_queries');
     expect(() => searchMathRetrievalCorpusBatch(root, corpus, ['helper', '---'])).toThrow('math_search_invalid_query');
@@ -1031,10 +1045,10 @@ describe('frozen Lean declaration lookup', () => {
     const inspect = vi.spyOn(verifier, 'inspectLeanDeclarations');
     const lookup = () => searchMathRetrievalCorpus(root, corpus, 'exists_lt_nsmul', 15, undefined, cache);
     const expected = lookup();
-    expect(inspect).toHaveBeenCalledOnce();
+    if (!nativeProcess) expect(inspect).toHaveBeenCalledOnce();
     inspect.mockClear();
     expect(lookup()).toEqual(expected);
-    expect(inspect).not.toHaveBeenCalled();
+    if (!nativeProcess) expect(inspect).not.toHaveBeenCalled();
     const file = path.join(cache.directory, fs.readdirSync(cache.directory)[0]);
     const stat = fs.statSync(file);
     const corpusFile = path.join(root, 'corpus.json');
@@ -1054,7 +1068,7 @@ describe('frozen Lean declaration lookup', () => {
     changed.payload = changed.payload.replaceAll('exists_lt_nsmul', 'forged_name');
     fs.writeFileSync(file, JSON.stringify(changed));
     expect(lookup()).toEqual(expected);
-    expect(inspect).toHaveBeenCalledOnce();
+    if (!nativeProcess) expect(inspect).toHaveBeenCalledOnce();
     inspect.mockClear();
     expect(
       searchMathRetrievalCorpus(root, corpus, 'exists_lt_nsmul', 15, undefined, {
@@ -1062,7 +1076,7 @@ describe('frozen Lean declaration lookup', () => {
         implementation: mathDigest('updated-parser'),
       }),
     ).toEqual(expected);
-    expect(inspect).toHaveBeenCalledOnce();
+    if (!nativeProcess) expect(inspect).toHaveBeenCalledOnce();
     fs.appendFileSync(source, '\n-- changed');
     expect(lookup).toThrow('math_corpus_source_changed');
   });

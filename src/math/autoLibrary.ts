@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -129,6 +130,7 @@ export function inspectAutoLibrarySource(input: {
     Buffer.from(source, 'utf8').toString('utf8') !== source
   )
     return ['source must be UTF-8 text without control characters'];
+  if (nativeProcess) return nativeProcess.inspectAutoModule(name, source, [...input.libraryModules], input.allowSorry);
   try {
     for (const span of mathConstructionImportSpans(source)) {
       const imported = plainName(span.name);
@@ -219,7 +221,7 @@ export const autoLibraryTheorems = (source: string): string[] =>
 const hash = z.string().regex(/^[a-f0-9]{64}$/u),
   oid = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
 const tokens = z.number().int().nonnegative().nullable();
-const recordSchema = z
+export const autoRecordFields = z
   .object({
     schema: z.literal(AUTO_LIBRARY_RECORD_SCHEMA),
     name: z.string().regex(NAME),
@@ -266,37 +268,36 @@ const recordSchema = z
     buildDigest: hash,
     publishedAt: z.string().datetime(),
   })
-  .strict()
-  .superRefine((record, context) => {
-    if (record.file !== autoLibraryFile(record.name))
-      context.addIssue({ code: 'custom', path: ['file'], message: 'does not match the name' });
-    if (record.sourceDigest !== mathDigest(record.source))
-      context.addIssue({ code: 'custom', path: ['sourceDigest'], message: 'does not match the source' });
-    if (
-      record.visible.some((file, index) => index > 0 && record.visible[index - 1]! >= file) ||
-      record.visible.includes(record.file)
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['visible'],
-        message: 'must be sorted, unique and exclude the module itself',
-      });
-    if (
-      record.provenance &&
-      (canonicalLibraryJson(record.provenance.visible.map(item => item.file)) !==
-        canonicalLibraryJson(record.visible) ||
-        record.requires.some(
-          item => record.provenance!.visible.find(visible => visible.file === item.file)?.digest !== item.digest,
-        ))
-    )
-      context.addIssue({
-        code: 'custom',
-        path: ['provenance'],
-        message: 'must bind every visible and required source',
-      });
-    else if (record.requires.some(item => !record.visible.includes(item.file)))
-      context.addIssue({ code: 'custom', path: ['visible'], message: 'must contain every required file' });
-  });
+  .strict();
+const recordSchema = autoRecordFields.superRefine((record, context) => {
+  if (record.file !== autoLibraryFile(record.name))
+    context.addIssue({ code: 'custom', path: ['file'], message: 'does not match the name' });
+  if (record.sourceDigest !== mathDigest(record.source))
+    context.addIssue({ code: 'custom', path: ['sourceDigest'], message: 'does not match the source' });
+  if (
+    record.visible.some((file, index) => index > 0 && record.visible[index - 1]! >= file) ||
+    record.visible.includes(record.file)
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['visible'],
+      message: 'must be sorted, unique and exclude the module itself',
+    });
+  if (
+    record.provenance &&
+    (canonicalLibraryJson(record.provenance.visible.map(item => item.file)) !== canonicalLibraryJson(record.visible) ||
+      record.requires.some(
+        item => record.provenance!.visible.find(visible => visible.file === item.file)?.digest !== item.digest,
+      ))
+  )
+    context.addIssue({
+      code: 'custom',
+      path: ['provenance'],
+      message: 'must bind every visible and required source',
+    });
+  else if (record.requires.some(item => !record.visible.includes(item.file)))
+    context.addIssue({ code: 'custom', path: ['visible'], message: 'must contain every required file' });
+});
 export type AutoLibraryRecord = z.infer<typeof recordSchema>;
 
 export function parseAutoLibraryRecord(value: unknown): AutoLibraryRecord {
@@ -623,21 +624,23 @@ export function autoLibraryRunUsage(input: { records: readonly AutoLibraryRecord
   };
 }
 
+export const liveUsageStateSchema = z
+  .object({
+    runId: z.string(),
+    worktree: z.string(),
+    problem: z.object({ projectRelative: z.string(), baseCommit: oid, frozenFiles: z.record(hash).optional() }),
+    check: z.object({ commit: oid, passed: z.boolean() }).passthrough().optional(),
+    cooperation: z.object({ canonicalCommit: oid.optional() }).passthrough().optional(),
+    workers: z.array(z.object({ id: z.string(), worktree: z.string() }).passthrough()).optional(),
+    knowledgeUses: z.array(z.unknown()).optional(),
+  })
+  .passthrough();
+export const liveKnowledgeUseSchema = knowledgeUseSchema.extend({ workerId: z.string(), commit: z.string() });
+
 /** Read-only observations of the installed pack, live drafts and fixed commits. Imports are lexical evidence. */
 export function autoLibraryLiveUsage(input: { records: readonly AutoLibraryRecord[]; stateFile: string }) {
   const raw = readMathText(path.resolve(input.stateFile), 64 * 1024 * 1024);
-  const state = z
-    .object({
-      runId: z.string(),
-      worktree: z.string(),
-      problem: z.object({ projectRelative: z.string(), baseCommit: oid, frozenFiles: z.record(hash).optional() }),
-      check: z.object({ commit: oid, passed: z.boolean() }).passthrough().optional(),
-      cooperation: z.object({ canonicalCommit: oid.optional() }).passthrough().optional(),
-      workers: z.array(z.object({ id: z.string(), worktree: z.string() }).passthrough()).optional(),
-      knowledgeUses: z.array(z.unknown()).optional(),
-    })
-    .passthrough()
-    .parse(JSON.parse(raw));
+  const state = liveUsageStateSchema.parse(JSON.parse(raw));
   const project = state.problem.projectRelative;
   if (path.posix.isAbsolute(project) || project.split('/').includes('..'))
     throw new Error('auto_library_usage_state_invalid');
@@ -720,7 +723,7 @@ export function autoLibraryLiveUsage(input: { records: readonly AutoLibraryRecor
     }),
   );
   const knowledgeApplications = (state.knowledgeUses ?? []).flatMap(value => {
-    const use = knowledgeUseSchema.extend({ workerId: z.string(), commit: z.string() }).safeParse(value);
+    const use = liveKnowledgeUseSchema.safeParse(value);
     return use.success && use.data.application ? [use.data] : [];
   });
   return {

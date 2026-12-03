@@ -1,9 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   eraseFormalizationProofs,
   formalizationTargets,
   hasErasedFormalizationProofs,
 } from '../src/math/formalizationSource';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const source = [
   'import Mathlib',
@@ -111,6 +119,15 @@ describe('formalization source admission', () => {
     expect(() => formalizationTargets(input)).toThrow(
       'formalization_placeholder_outside_proof: "_" at line 3, column 37 (UTF-16)',
     );
+  });
+
+  it('keeps UTF-16 columns and masking widths through non-BMP comments and string literals', () => {
+    const prefix = 'def data := /- 🐣 -/ "𐐀" ++ ';
+    expect(() => formalizationTargets(prefix + '_\n' + source)).toThrow(
+      'formalization_placeholder_outside_proof: "_" at line 1, column ' + (prefix.length + 1) + ' (UTF-16)',
+    );
+    const input = '/-🐣-/\n' + 'theorem 鸟 : True := True.intro\n';
+    expect(eraseFormalizationProofs(input)).toBe('      \ntheorem 鸟 : True := by sorry\n');
   });
 
   it('keeps unfinished tactic proofs separate from unfinished definitions and statement types', () => {

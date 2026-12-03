@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { expectNativeComparison } from './helpers/historicalReportNative';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -187,6 +188,7 @@ describe('paired module evidence', () => {
   it('does not produce numerical savings from an unexecuted plan', async () => {
     const { directory, plan } = await prepare();
     const report = comparisonReport(directory, plan);
+    expectNativeComparison(directory, report);
     expect(report.comparisonKind).toBe('module-plan');
     expect(report.totals).toHaveLength(4);
     for (const total of report.totals) expect(total).toMatchObject({ planned: 1, accepted: 0, missingTokenRuns: 1 });
@@ -214,6 +216,7 @@ describe('paired module evidence', () => {
       }),
     );
     const report = comparisonReport(directory, plan);
+    expectNativeComparison(directory, report);
     expect(report.runs[0]).toMatchObject({
       status: 'missing',
       batchStatus: 'cancelled',
@@ -279,7 +282,9 @@ describe('frozen module comparison launches', () => {
         expect(job.codexProfileDigest).toMatch(/^[a-f0-9]{64}$/u);
         expect(fs.statSync(path.join(job.codexProfile, 'config.toml')).mode & 0o222).toBe(0);
       }
-      expect(comparisonReport(directory, plan).provider).toMatchObject({
+      const report = comparisonReport(directory, plan);
+      expectNativeComparison(directory, report);
+      expect(report.provider).toMatchObject({
         id: provider,
         baseUrl,
         wireApi,
@@ -454,12 +459,16 @@ describe('frozen module comparison launches', () => {
           status: 'limit_reached',
         }),
       );
-      expect(comparisonReport(directory, plan).runs[0]).toMatchObject({ status: 'limit_reached', accepted: false });
+      const recorded = comparisonReport(directory, plan);
+      expectNativeComparison(directory, recorded);
+      expect(recorded.runs[0]).toMatchObject({ status: 'limit_reached', accepted: false });
       fs.writeFileSync(
         path.join(runtime, 'state.json'),
         JSON.stringify({ ...state, methodDigest: 'different-policy' }),
       );
-      expect(comparisonReport(directory, plan).runs[0]).toMatchObject({ status: 'invalid', accepted: false });
+      const changed = comparisonReport(directory, plan);
+      expectNativeComparison(directory, changed);
+      expect(changed.runs[0]).toMatchObject({ status: 'invalid', accepted: false });
       if (provider) {
         fs.writeFileSync(
           path.join(runtime, 'state.json'),

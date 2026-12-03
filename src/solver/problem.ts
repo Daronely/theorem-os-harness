@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
+import { getSystemErrorName } from 'node:util';
+import { nativeProcess, type SourceReadError } from '../math/nativeProcess';
 import path from 'node:path';
 import { mathGitBytes, mathGitText } from '../math/mathGit';
 import {
@@ -160,6 +162,10 @@ export const solverSourceConstraints = (
 /** Reuse public frozen modules already exposed to the original solver sources, and owned modules
  *  (certificate slots, helpers); assertSolverProjectSources rejects any resulting import cycle. */
 export function solverProofImports(problem: SolverSourceConstraints, source: string): string[] {
+  if (nativeProcess) {
+    const { sourceImports, declarations, trustedFiles } = problem;
+    return nativeProcess.solverProofImports({ sourceImports, declarations, trustedFiles }, source);
+  }
   const local = new Set(
     Object.values(problem.sourceImports ?? {})
       .flat()
@@ -207,6 +213,11 @@ export function readSolverProblem(workspacePath: string, receiptFile: string): S
           : readLeanEvalBootstrapReceipt((value as { activeProblemPath: string }).activeProblemPath);
   if (receipt.schema === 'deepscientist.mathematics.imo2026-bootstrap-receipt.v1')
     verifyImo2026BootstrapReceipt(receipt);
+  if (nativeProcess) {
+    const problem = nativeProcess.authenticatedSolverProblem(workspace, receipt, process.env);
+    if (problem.kind === 'lean-task') assertSolverProjectSources(problem, receipt.projectRoot);
+    return problem;
+  }
   if (fs.realpathSync(receipt.workspaceRoot) !== workspace) throw new Error('math_problem_workspace_mismatch');
   assertMathCanonicalPath(receipt.projectRoot);
   if (!isMathPathWithin(workspace, receipt.projectRoot) || workspace === receipt.projectRoot)
@@ -361,8 +372,21 @@ export function readSolverProblem(workspacePath: string, receiptFile: string): S
   return problem;
 }
 
+export function sourceReadError(error: SourceReadError): Error {
+  const { errno, path, syscall } = error;
+  return errno
+    ? Object.assign(new Error(error.message), { code: getSystemErrorName(errno), errno, path, syscall })
+    : new Error(error.message);
+}
+
 /** Shared source preflight; diagnostic copies remain advisory, host checks use the frozen state. */
 export function assertSolverProjectSources(problem: SolverSourceConstraints, project: string): void {
+  if (nativeProcess) {
+    const error = nativeProcess.solverSourceViolation(project, solverSourceConstraints(problem));
+    if (!error) return;
+    if ('file' in error) throw new SolverSourceError(error.file, error.message, error.declaration ?? undefined);
+    throw sourceReadError(error);
+  }
   let addedImportFile: string | undefined;
   for (const [relative, digest] of Object.entries(problem.trustedFiles)) {
     const target = path.join(project, relative);

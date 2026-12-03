@@ -53,8 +53,9 @@ describe('workbench Chinese font subsets', () => {
   it('ships the -ui-extra files the stylesheet names', () => {
     for (const [, file] of faces)
       expect(fs.existsSync(path.join(import.meta.dirname, `../docs/assets/fonts/${file}-ui-extra.woff2`))).toBe(true);
-    expect(fs.readFileSync(path.join(import.meta.dirname, '../scripts/build-web.ts'), 'utf8')).toContain(
-      'NotoSansSC-ui-extra.woff2',
+    const assets = JSON.parse(
+      fs.readFileSync(path.join(import.meta.dirname, '../apps/web/workbench-assets.json'), 'utf8'),
     );
+    for (const [, file] of faces) expect(assets.fonts).toContain(`${file}-ui-extra.woff2`);
   });
 });

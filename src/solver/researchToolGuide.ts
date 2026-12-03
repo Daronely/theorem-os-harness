@@ -6,8 +6,10 @@ import { ResearchToolHelpBuilder } from './researchToolHelp';
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
+export const isNativeToolBundle = (tools: string) => tools.endsWith('.native');
+
 export const researchToolCommand = (root: string, tools?: string) =>
-  `bun ${quote(tools ?? path.join(root, 'bin/math.ts'))}`;
+  tools && isNativeToolBundle(tools) ? quote(tools) : `bun ${quote(tools ?? path.join(root, 'bin/math.ts'))}`;
 /** What an isolated shell must read to run {@link researchToolCommand}. */
 export const researchToolRoots = (root: string, tools?: string) => [
   root,

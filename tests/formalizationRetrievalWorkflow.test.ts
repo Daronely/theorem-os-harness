@@ -1,7 +1,8 @@
+import { nativeProcess } from '../src/math/nativeProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertFormalizationEvidence,
   formalizationDigest,
@@ -216,6 +217,7 @@ describe('frozen plan retrieval in formalization generation', () => {
       expect(item.config.instructions).not.toContain('INPUT.retrieval');
     }
     const evidence = readFormalizationArtifact(path.join(f.directory, 'artifact'));
+    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(evidence)).toBe(true);
     expect(evidence.generation.input.retrieval).toEqual(generated.input.retrieval);
     expect(evidence.proofVerified).toBe(false);
     expect(fs.readFileSync(path.join(f.directory, 'retrieval-corpus.json'), 'utf8')).toBe(
@@ -422,4 +424,12 @@ describe('frozen plan retrieval in formalization generation', () => {
     expect(evidence.generation.input).not.toHaveProperty('retrieval');
     expect(readFormalizationRequest(f.directory)).toEqual(f.request);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

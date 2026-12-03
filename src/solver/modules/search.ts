@@ -1,4 +1,5 @@
 import type { SolverRunState } from '../archive';
+import { nativeProcess } from '../../math/nativeProcess';
 import type { MathAgentFailureDiagnostic } from '../../runtime/failureDiagnostic';
 import type { ModelRequestStopReason } from '../../runtime/modelRequest';
 import { canonicalMathJson, mathDigest } from '../../math/mathRuntimeIo';
@@ -807,15 +808,18 @@ export function researchFailureDetail(
   return messages.find(message => researchFailureReason(message) !== 'math_model_turn_failed') ?? first;
 }
 
-export const recoverableResearchFailure = (error?: string): boolean =>
-  [
+export const recoverableResearchFailure = (error?: string): boolean => {
+  const reason = researchFailureReason(error);
+  if (nativeProcess) return nativeProcess.researchRecoverable(reason);
+  return [
     'math_model_concurrency_limit',
     'math_model_request_failed',
     'math_model_request_timeout',
     'math_model_tool_failed',
     'math_codex_transport_closed',
     'math_model_context_window_exceeded',
-  ].includes(researchFailureReason(error));
+  ].includes(reason);
+};
 
 /** Advisory reporting only; categories never change Lean acceptance. */
 export function researchFailureCategory(
@@ -865,6 +869,17 @@ export function planResearchRetry(
   budget: ResearchBudget,
 ): Readonly<{ attempt: number; delayMs: number; reason: string }> | undefined {
   const reason = researchFailureReason(error);
+  if (nativeProcess) {
+    const delayMs = nativeProcess.researchRetryDelay(
+      reason,
+      attempts,
+      state.turns,
+      budget.maxTurns,
+      budget.remainingMs,
+      budget.aborted,
+    );
+    return delayMs == null ? undefined : { attempt: attempts + 1, delayMs, reason };
+  }
   if (
     !recoverableResearchFailure(error) ||
     attempts >= 3 ||
@@ -883,6 +898,17 @@ export function planResearchCooldown(
   budget: ResearchBudget,
 ): Readonly<{ cycle: number; delayMs: number; reason: string }> | undefined {
   const reason = researchFailureReason(error);
+  if (nativeProcess) {
+    const delayMs = nativeProcess.researchCooldownDelay(
+      reason,
+      error === 'math_codex_transport_closed:frame_too_large',
+      cycles,
+      budget.maxTurns,
+      budget.remainingMs,
+      budget.aborted,
+    );
+    return delayMs == null ? undefined : { cycle: cycles + 1, delayMs, reason };
+  }
   if (
     budget.maxTurns !== Infinity ||
     budget.remainingMs !== Infinity ||
@@ -898,4 +924,18 @@ export function planResearchCooldown(
   // An oversized frame recurs while the same history is replayed; after one cooldown it is not transient.
   if (error === 'math_codex_transport_closed:frame_too_large' && cycles > 0) return undefined;
   return { cycle: cycles + 1, delayMs: Math.min(300_000, 60_000 * 2 ** Math.min(cycles, 3)), reason };
+}
+
+/** Resume only the unelapsed part of the saved interval when another dispatch is permitted. */
+export function researchCooldownWait(
+  nextRetryAt: number,
+  now: number,
+  allowed: boolean,
+  turns: number,
+  maxTurns: number,
+  remainingMs: number,
+): number | undefined {
+  if (nativeProcess)
+    return nativeProcess.researchCooldownWait(nextRetryAt, now, allowed, turns, maxTurns, remainingMs) ?? undefined;
+  return !allowed || remainingMs <= 0 || turns >= maxTurns ? undefined : Math.max(0, nextRetryAt - now);
 }

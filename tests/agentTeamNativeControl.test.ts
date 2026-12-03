@@ -1,4 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 import { AgentTeamNativeControl, type AgentTeamNativeLifecycle } from '../src/solver/agentTeamNative';
 import type { AgentTeamState, AgentTeamWorker } from '../src/solver/agentTeamState';
 import type { NativeAgentControlConnection } from '../src/runtime/nativeAgentControl';
@@ -384,6 +392,52 @@ describe('native AgentControl mathematical-team host routing', () => {
     await expect(
       f.call('send', { ...payload, startOptions: { parentTurnId: 'changed' } }, 'lead', f.root, 'stable-op'),
     ).rejects.toThrow('call_changed');
+  });
+
+  it('recovers the same submission after a process dies between handoff and acknowledgment', async () => {
+    const f = await fixture();
+    const child = connection(CHILD, '/root/analyst');
+    await f.call('attach', { threadId: CHILD, sessionId: ROOT }, 'analyst', child);
+    await f.control.options('analyst').bound!(child);
+    const gate = deferred();
+    const submitted = deferred();
+    vi.mocked(child.update).mockImplementationOnce(async request => {
+      submitted.resolve();
+      await gate.promise;
+      return { acceptedSequence: request.sequence };
+    });
+    const payload = {
+      caller: ROOT,
+      target: { kind: 'id', threadId: CHILD },
+      input: { kind: 'message', mode: 'queueOnly', message: { kind: 'plaintext', text: 'Saved once.' } },
+    };
+    const first = f.call('send', payload, 'lead', f.root, 'same-message');
+    try {
+      await submitted.promise;
+      const archived = structuredClone(f.archive);
+      expect(archived.nativeControl!.mailbox[0].status).toBe('uncertain');
+      const restored = new AgentTeamNativeControl(archived, f.lifecycle, vi.fn());
+      const root = connection();
+      const request = (operation: string, p: Json) =>
+        restored
+          .options('lead')
+          .request(
+            { version: 1, sessionId: ROOT, threadId: ROOT, operation, operationId: 'same-message', payload: p },
+            root,
+            { signal: new AbortController().signal },
+          );
+      await request('attach', { threadId: ROOT, sessionId: ROOT });
+      await restored.options('lead').bound!(root);
+      const reply = await request('send', payload);
+      expect(reply.result).toMatchObject({ submissionId: archived.nativeControl!.mailbox[0].id });
+      expect(archived.nativeControl!.mailbox).toHaveLength(1);
+      await expect(
+        request('send', { ...payload, input: { ...payload.input, message: { text: 'Changed' } } }),
+      ).rejects.toThrow('call_changed');
+    } finally {
+      gate.resolve();
+      await first;
+    }
   });
 
   it('replays a saved native dispatch receipt after recovery without dispatching the member twice', async () => {

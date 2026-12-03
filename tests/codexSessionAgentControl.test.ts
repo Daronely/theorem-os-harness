@@ -1,3 +1,4 @@
+import './helpers/nativeReferenceAddon';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -228,16 +229,33 @@ describe('native AgentControl stdio integration without model calls', () => {
   });
 
   it('creates an idle child then starts its attributed input only with run observers installed', async () => {
-    const bootstrap = { version: 1, sessionId: 'root-id', threadId: 'child-id', source: { subagent: {} } };
+    const bootstrap = {
+      version: 1,
+      sessionId: 'root-id',
+      threadId: 'child-id',
+      source: { subagent: {} },
+      hostOverrides: { developerInstructions: 'Parent role.', inheritedOption: 'preserve' },
+    };
     const initialInput = {
       author: '/root',
       input: { kind: 'message', message: { kind: 'plaintext', text: 'Investigate this gap.' }, mode: 'triggerTurn' },
       startOptions: { parentTurnId: 'parent-turn' },
     };
-    session = await createCodexMathSession({ ...options, nativeAgentControl: { ...host, bootstrap, initialInput } });
+    const definition = { name: 'child_tool', description: 'Child tool', inputSchema: { type: 'object' } };
+    session = await createCodexMathSession({
+      ...options,
+      tools: { definitions: [definition], call: vi.fn() },
+      nativeAgentControl: { ...host, bootstrap, initialInput },
+    });
     expect(calls().some(call => call.method === 'theoremos/agentControl/input')).toBe(false);
     const start = calls().find(call => call.method === 'theoremos/agentControl/start').params;
-    expect(start.bootstrap).toMatchObject(bootstrap);
+    expect(start.bootstrap).toMatchObject({
+      ...bootstrap,
+      hostOverrides: { inheritedOption: 'preserve', developerInstructions: start.thread.developerInstructions },
+    });
+    expect(start.thread.developerInstructions).toContain(options.instructions);
+    expect(start.thread.dynamicTools).toEqual([{ type: 'function', ...definition }]);
+    expect(start.bootstrap.hostOverrides.dynamicTools).toEqual(start.thread.dynamicTools);
     expect(start.thread).toMatchObject({ cwd: directory, model: 'fixture-model' });
     const onStarted = vi.fn();
     expect(await session.run('Host proof context.', 'task', directory, onStarted)).toBe('completed');
@@ -255,9 +273,12 @@ describe('native AgentControl stdio integration without model calls', () => {
     const next = calls()
       .filter(call => call.method === 'theoremos/agentControl/input')
       .at(-1).params;
-    expect(next.input).toEqual({
-      kind: 'userInput',
-      items: [{ type: 'text', text: 'Continue from saved work.', text_elements: [] }],
+    expect(next).toEqual({
+      version: 1,
+      threadId: 'child-id',
+      author: '/root',
+      startOptions: {},
+      input: { kind: 'userInput', items: [{ type: 'text', text: 'Continue from saved work.', text_elements: [] }] },
     });
   });
 
@@ -338,11 +359,22 @@ describe('native AgentControl stdio integration without model calls', () => {
     expect(calls().some(call => call.method === 'theoremos/agentControl/input')).toBe(false);
   });
 
+  it('rejects a child bound to a different parent session before dispatching an input', async () => {
+    await expect(
+      createCodexMathSession({
+        ...options,
+        nativeAgentControl: { ...host, bootstrap: { version: 1, sessionId: 'other-parent', threadId: 'child-id' } },
+      }),
+    ).rejects.toThrow('math_native_agent_control_child_binding_mismatch');
+    expect(calls().some(call => call.method === 'theoremos/agentControl/input')).toBe(false);
+  });
+
   it('registers the captured child identity before cold resume without replaying fork history', async () => {
     const bootstrap = { version: 1, sessionId: 'root-id', threadId: 'saved-child', initialHistory: 'parent-fork' };
     session = await createCodexMathSession({
       ...options,
       threadId: 'saved-child',
+      tools: { definitions: [], call: vi.fn() },
       environment: { ...options.environment, LONG_RESUME_HISTORY: '1' },
       nativeAgentControl: {
         ...host,
@@ -360,7 +392,9 @@ describe('native AgentControl stdio integration without model calls', () => {
     });
     const start = calls().find(call => call.method === 'theoremos/agentControl/start').params;
     expect(start.bootstrap).toMatchObject(bootstrap);
-    expect(start.resume.threadId).toBe('saved-child');
+    expect(start.resume).toMatchObject({ threadId: 'saved-child', excludeTurns: true });
+    expect(start.resume.dynamicTools).toBeUndefined();
+    expect(start.bootstrap.hostOverrides.dynamicTools).toEqual([]);
     expect(start.thread).toBeUndefined();
     expect(calls().some(call => call.method === 'thread/resume')).toBe(false);
     expect(await session.run('Current source and feedback.', 'task', directory, () => {})).toBe('completed');

@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 
 const cli = path.resolve('bin/math.ts');
+const pin = 'leanprover/lean4:v4.33.0';
+const elan = process.env.ELAN_HOME || path.join(os.homedir(), '.elan');
+const bin = path.join(elan, 'toolchains', pin.replace('/', '--').replace(':', '---'), 'bin');
 let directory: string;
 beforeEach(() => {
   directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-cli-')));
@@ -38,7 +41,8 @@ function fixture() {
   return { manifest, project };
 }
 function run(...args: string[]) {
-  return spawnSync('bun', [cli, 'knowledge', ...args], {
+  const binary = process.env.THEOREMOS_TEST_BINARY;
+  return spawnSync(binary ?? 'bun', binary ? ['knowledge', ...args] : [cli, 'knowledge', ...args], {
     cwd: directory,
     encoding: 'utf8',
     env: { ...process.env, ELAN_HOME: path.join(directory, 'uninstalled-toolchains') },
@@ -77,6 +81,71 @@ describe('explicit knowledge enrichment CLI', () => {
     });
     expect(fs.existsSync(path.join(project, '.lake', 'build'))).toBe(false);
   });
+
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY || !fs.existsSync(path.join(bin, 'lean')))(
+    'collects the same elaborated type and local proof references as the historical collector with installed Lean',
+    () => {
+      const { manifest, project } = fixture();
+      const files = {
+        'Submission.lean':
+          'import Helpers\nnamespace Example\ntheorem saved (x : Nat) : x = x := Helpers.support x\nend Example\n',
+        'Helpers.lean': 'namespace Helpers\ntheorem support (x : Nat) : x = x := rfl\nend Helpers\n',
+        'lean-toolchain': pin + '\n',
+        'lakefile.toml': 'name = "collect"\n[[lean_lib]]\nname = "Submission"\n',
+        'lake-manifest.json':
+          JSON.stringify({
+            version: '1.1.0',
+            name: 'collect',
+            packagesDir: '.lake/packages',
+            lakeDir: '.lake',
+            packages: [],
+          }) + '\n',
+      };
+      const record = JSON.parse(fs.readFileSync(manifest, 'utf8'))[0];
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(project, name), text);
+      record.source_sha256 = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, mathDigest(text)]));
+      fs.writeFileSync(manifest, JSON.stringify([record]));
+      const info = (native: boolean) => {
+        const output = path.join(directory, native ? 'native.json' : 'legacy.json');
+        const args = [
+          'knowledge',
+          'enrich',
+          '--accepted-manifest',
+          manifest,
+          '--problem',
+          'fixture',
+          '--output',
+          output,
+        ];
+        const result = spawnSync(native ? process.env.THEOREMOS_TEST_BINARY! : 'bun', native ? args : [cli, ...args], {
+          cwd: directory,
+          encoding: 'utf8',
+          timeout: 60000,
+          env: {
+            ...process.env,
+            ELAN_HOME: elan,
+            PATH: bin + ':' + process.env.PATH,
+            DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'missing.env'),
+          },
+        });
+        expect(result.status, result.stderr).toBe(0);
+        const collection = JSON.parse(fs.readFileSync(output, 'utf8')).records[0].collection;
+        const { artifacts, ...root } = collection.roots[0];
+        expect(root.status, root.reason).toBe('collected');
+        expect(root.references.proof).toEqual([{ name: 'Helpers.support', file: 'Helpers.lean' }]);
+        expect(artifacts.map((a: { kind: string }) => a.kind)).toEqual([
+          'query',
+          'diagnostics',
+          'full-type',
+          'statement-context',
+        ]);
+        return { identity: collection.identity, root };
+      };
+      expect(info(true)).toEqual(info(false));
+      expect(fs.existsSync(path.join(project, '.lake', 'build'))).toBe(false);
+    },
+    120000,
+  );
 
   it('rejects an unmatched enrichment option before creating a catalog', () => {
     fixture();

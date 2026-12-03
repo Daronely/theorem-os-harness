@@ -507,6 +507,26 @@ describe('formalization stage recovery', () => {
     expect(fs.existsSync(path.join(f.directory, 'artifact'))).toBe(false);
   });
 
+  it.each(['INPUT.json', 'ROLE.md', 'OUTPUT.schema.json'])(
+    'rejects a byte-order mark added to the saved %s before resume',
+    async name => {
+      const f = await cancelledReviewFixture();
+      const plan = f.agent.seen.find(item => item.role === 'plan-1')!;
+      const file = path.join(plan.workspace, name);
+      expect(fs.statSync(file).mode & 0o777).toBe(0o400);
+      const contents = fs.readFileSync(file);
+      fs.unlinkSync(file);
+      fs.writeFileSync(file, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), contents]), { mode: 0o400 });
+      const rolesBefore = f.agent.seen.length;
+      const result = await runFormalization(f.directory, f.root, {
+        openSession: f.agent.open,
+        elaborate: f.elaborate,
+      });
+      expect(result).toMatchObject({ status: 'stopped', error: 'formalization_checkpoint_changed:plan' });
+      expect(f.agent.seen).toHaveLength(rolesBefore);
+    },
+  );
+
   it.each(['plan-1', 'generate', 'backtranslate', 'compare-reviewer-1'] as const)(
     'stops if the saved successful %s output changes before resume',
     async role => {
@@ -533,4 +553,12 @@ describe('formalization stage recovery', () => {
       expect(fs.existsSync(path.join(f.directory, 'artifact'))).toBe(false);
     },
   );
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import { mathDigest } from '../math/mathRuntimeIo';
@@ -13,6 +14,7 @@ function copySourceExcludes(source: string, metadata: string): void {
 
 /** Transfer only an explicitly authorized commit ancestry, without tags, remote refs, or alternates. */
 export function importAgentTeamCommit(source: string, target: string, commit: string): void {
+  if (nativeProcess) return nativeProcess.teamWorkspace({ action: 'import', source, target, commit });
   assertMathCanonicalPath(source);
   assertMathCanonicalPath(target);
   if (!commitPattern.test(commit)) throw new Error('math_agent_team_source_commit_invalid');
@@ -35,6 +37,7 @@ export function importAgentTeamCommit(source: string, target: string, commit: st
 
 /** Host-owned storage survives member cleanup and is hidden from every research process. */
 export function archiveAgentTeamCommits(directory: string, source: string, commits: readonly string[]): void {
+  if (nativeProcess) return nativeProcess.teamWorkspace({ action: 'archive', source, directory, commits });
   assertMathCanonicalPath(directory);
   assertMathCanonicalPath(source);
   if (!fs.existsSync(directory)) {
@@ -59,6 +62,7 @@ export function prepareAgentTeamWorkspace(input: {
   seedCommit: string;
   migrationDirectory: string;
 }): void {
+  if (nativeProcess) return nativeProcess.teamWorkspace({ action: 'prepare', ...input });
   const { sourceWorktree, worktree, seedCommit } = input;
   for (const directory of [sourceWorktree, worktree, input.migrationDirectory]) assertMathCanonicalPath(directory);
   if (

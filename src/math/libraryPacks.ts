@@ -9,6 +9,7 @@ import {
   mathConstructionImportSpans,
   mathLocalModuleGraph,
 } from './mathConstructionSources';
+import { nativeProcess } from './nativeProcess';
 import { mathGitBytes, mathGitText } from './mathGit';
 import { isAllowedMathProofSource } from './mathProofSourcePolicy';
 import { canonicalMathJson, mathDigest, readMathText } from './mathRuntimeIo';
@@ -177,6 +178,8 @@ export function installLibraryPack(
   pack: LibraryPack,
   ownership: Readonly<{ trustedFiles: readonly string[]; solverOwnedFiles: readonly string[] }>,
 ): Record<string, string> {
+  if (nativeProcess)
+    return nativeProcess.installLibraryPack(projectRoot, pack, ownership.trustedFiles, ownership.solverOwnedFiles);
   const project = fs.realpathSync(projectRoot);
   for (const item of pack.requires ?? []) {
     const file = path.join(project, item.file);
@@ -407,6 +410,7 @@ export function extractRunLibraryModules(input: {
   /** Pack file per selected file instead of Submission/Library/<into>/…. */
   modulePaths?: Readonly<Record<string, string>>;
 }): LibraryPack {
+  if (nativeProcess) return nativeProcess.buildLibraryPack('extract', input, process.env);
   const state = JSON.parse(readMathText(path.resolve(input.stateFile), 64 * 1024 * 1024)) as RunStateView;
   const problem = state.problem;
   if (
@@ -530,6 +534,7 @@ export function upstreamLibraryModules(input: {
   into?: string;
   base?: LibraryPack;
 }): LibraryPack {
+  if (nativeProcess) return nativeProcess.buildLibraryPack('upstream', input, process.env);
   const repository = fs.realpathSync(path.resolve(input.repository));
   if (!/^[A-Za-z0-9._/-]{1,256}$/u.test(input.commit) || input.commit.startsWith('-'))
     throw new Error('math_library_upstream_commit_invalid');

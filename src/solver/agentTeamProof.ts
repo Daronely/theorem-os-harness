@@ -130,7 +130,7 @@ const provenanceSchema = z
       .optional(),
   })
   .strict();
-const deliverySchema = z
+export const deliverySchema = z
   .object({
     schema: z.literal('theorem-os.agent-team-proof-delivery.v1'),
     id: hash,

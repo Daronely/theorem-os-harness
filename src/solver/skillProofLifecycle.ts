@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { inspectLeanSource } from '../math/leanSource';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
+import { nativeProcess } from '../math/nativeProcess';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
 import type { SolverRunState } from './archive';
 import {
@@ -18,6 +19,22 @@ import { solverSourceDigest } from './modules/evidence';
 import { commitSolverSources, git } from './problem';
 import { VerificationCheckpointError } from './verificationCheckpoint';
 import { VerifierFailureError } from './verifierFailure';
+
+export function savedProofCanResume(state: SolverRunState, reviewAllowed: boolean) {
+  if (nativeProcess)
+    return nativeProcess.savedProofRecovery(
+      reviewAllowed,
+      Boolean(state.pendingResearchFreeze),
+      Boolean(state.check?.passed),
+      state.phase,
+    );
+  return (
+    reviewAllowed &&
+    !state.pendingResearchFreeze &&
+    !!state.check?.passed &&
+    ['running', 'checking', 'evaluating', 'finished'].includes(state.phase)
+  );
+}
 
 /** Stopped-source delivery and recovery for the single Skill writer, without task scheduling. */
 export function createSkillProofLifecycle(input: {
@@ -46,14 +63,21 @@ export function createSkillProofLifecycle(input: {
       );
       return source.sorryCount > 0 || source.admitCount > 0;
     });
+  const nextRecovery = () => {
+    if (nativeProcess)
+      return nativeProcess.nextProofRecovery(
+        Boolean(state.pendingResearchFreeze),
+        Boolean(state.pendingDeclarationCheck),
+        Boolean(state.pendingProofCheck),
+      );
+    if (state.pendingResearchFreeze) return 'freeze';
+    if (state.pendingDeclarationCheck) return 'declarations';
+    return state.pendingProofCheck ? 'proof' : 'done';
+  };
   const needsSourceFreeze = () =>
-    Boolean(
-      state.pendingResearchFreeze ||
-      state.pendingDeclarationCheck ||
-      state.pendingProofCheck ||
-      fs.existsSync(path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE)) ||
-      !originalProofHasHoles(),
-    );
+    nextRecovery() !== 'done' ||
+    fs.existsSync(path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE)) ||
+    !originalProofHasHoles();
   const rememberWholeProof = (commit: string) => {
     const pending = {
       commit,
@@ -94,14 +118,27 @@ export function createSkillProofLifecycle(input: {
     const requestFile = path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE);
     const pending = state.pendingDeclarationCheck,
       requested = fs.existsSync(requestFile);
-    if (
-      pending &&
-      (pending.commit !== commit ||
-        (!requested && pending.phase !== 'completed') ||
-        (requested && pending.requestDigest !== mathDigest(fs.readFileSync(requestFile))))
-    )
-      throw new Error('math_declaration_checkpoint_identity_changed');
-    if (pending?.phase === 'completed') {
+    const digest = pending?.commit === commit && requested ? mathDigest(fs.readFileSync(requestFile)) : undefined;
+    const completed = pending?.phase === 'completed';
+    let action: 'check' | 'cleanup' | 'none';
+    if (nativeProcess)
+      action = nativeProcess.declarationRecovery(
+        commit,
+        pending?.commit,
+        pending?.requestDigest,
+        completed,
+        requested,
+        digest,
+      );
+    else {
+      if (
+        pending &&
+        (pending.commit !== commit || (!requested && !completed) || (requested && pending.requestDigest !== digest))
+      )
+        throw new Error('math_declaration_checkpoint_identity_changed');
+      action = completed ? 'cleanup' : requested ? 'check' : 'none';
+    }
+    if (action === 'cleanup') {
       // Completion is durable before removal; resume finishes cleanup without
       // repeating a check or trusting the worker-editable feedback file.
       fs.rmSync(requestFile, { force: true });
@@ -109,7 +146,7 @@ export function createSkillProofLifecycle(input: {
       setPhase('running');
       return;
     }
-    if (requested) {
+    if (action === 'check') {
       if (!input.writerStopped()) throw new Error('math_writer_stop_unconfirmed');
       state.pendingDeclarationCheck ??= { commit, requestDigest: mathDigest(fs.readFileSync(requestFile)) };
       setPhase('checking');
@@ -216,9 +253,13 @@ export function createSkillProofLifecycle(input: {
     return { commit, wholeProofReady };
   };
   const resumePending = async () => {
-    if (state.pendingResearchFreeze) await freezeSources();
-    if (state.pendingDeclarationCheck) {
-      const pending = state.pendingDeclarationCheck;
+    let action = nextRecovery();
+    if (action === 'freeze') {
+      await freezeSources();
+      action = nextRecovery();
+    }
+    if (action === 'declarations') {
+      const pending = state.pendingDeclarationCheck!;
       if (
         !input.writerStopped() ||
         input.sourceFeedback() ||
@@ -229,8 +270,9 @@ export function createSkillProofLifecycle(input: {
       assertMathAgentSkillsCurrent([skill]);
       await checkDeclarations(pending.commit);
       if (!originalProofHasHoles()) rememberWholeProof(pending.commit);
+      action = nextRecovery();
     }
-    if (state.pendingProofCheck) await checkFrozenWholeProof();
+    if (action === 'proof') await checkFrozenWholeProof();
   };
   return { freezeSources, resumePending, checkFrozenWholeProof, needsSourceFreeze };
 }

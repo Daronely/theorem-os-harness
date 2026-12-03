@@ -67,7 +67,7 @@ async function prepare(
   console.log(`Prepared: ${directory}\nLean project: ${receipt.projectRoot}`);
 }
 
-function replayModules(base: SolverModules = directSolverModules): SolverModules {
+export function replayModules(base: SolverModules = directSolverModules): SolverModules {
   let attempt = 0;
   return {
     ...base,

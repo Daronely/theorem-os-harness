@@ -4,6 +4,7 @@ out
 runtime
 .state
 coverage
+target
 *.log
 **/*.runtime
 accepted

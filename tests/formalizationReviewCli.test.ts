@@ -1,7 +1,11 @@
+import './helpers/nativeReferenceAddon';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { buildFixture } from './helpers/formalizationFixture';
+import { syntheticReviewIsolation } from './helpers/semanticReviewIsolation';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { evaluateFormalization } from '../scripts/mathematics/evaluateFormalization';
@@ -14,7 +18,6 @@ import {
 } from '../src/math/formalizationEvaluation';
 import type { FormalizationSemanticReview } from '../src/math/formalizationReview';
 import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
-import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { readMathBuildManifest } from '../src/math/mathBuildManifest';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { resolveReviewEnvironment } from '../src/math/formalizationReviewV2';
@@ -141,7 +144,8 @@ function modelFixture(count = 2) {
     profile = path.join(f.base, 'disposable-profile'),
     build = path.join(f.base, 'stand-in-build.json');
   fs.mkdirSync(profile);
-  fs.writeFileSync(path.join(profile, 'config.toml'), 'model = "offline-fixture"\n');
+  // This fixture submits a file, matching the Chat-based provider's handoff.
+  fs.writeFileSync(path.join(profile, 'config.toml'), 'model = "offline-fixture"\nmodel_provider = "deepseek"\n');
   write(build, { testOnly: true, buildId: 'synthetic-no-model-no-compiler' });
   return {
     ...f,
@@ -172,41 +176,26 @@ function syntheticModel(behavior?: Behavior) {
       input = read(inputFile) as FormalizationEvaluationReviewerInput;
     const entry = { input, options, closed: false };
     seen.push(entry);
-    const environment = options.readIsolation!.environment,
-      config = getLeanTaskEnvironment(environment);
+    let response: MathAgentSession['lastCompletedResponse'];
     return {
       threadId: 'synthetic-cli-thread-' + randomUUID(),
-      isolationReceipt: {
-        schema: 'theorem-os.formalization-sandbox.v2',
-        backend: 'bwrap',
-        workspace: '/workspace',
-        profile: '/profile',
-        providerId: 'sub2api',
-        namespaces: ['user', 'mount', 'pid', 'ipc', 'uts', 'net'],
-        network: 'role-model-relay-only',
-        credentials: 'host-only',
-        input: 'read-only',
-        canary: 'passed',
-        toolchain: config.toolchain,
-        environmentDigest: config.dependencyDigest,
-        inputSha256: mathDigest(fs.readFileSync(inputFile)),
-        roleInstructionsSha256: mathDigest(fs.readFileSync(path.join(options.workspace, 'ROLE.md'))),
-        outputSchemaSha256: mathDigest(fs.readFileSync(path.join(options.workspace, 'OUTPUT.schema.json'))),
-        executableSha256: '1'.repeat(64),
-        profileDigest: '2'.repeat(64),
-        packages:
-          environment === 'standard'
-            ? { kind: 'none' }
-            : { kind: 'sealed', root: '/opt/lean-packages', identity: 'synthetic-package-identity' },
-      },
+      isolationReceipt: syntheticReviewIsolation(options),
       interrupt: async () => {},
       close: async () => {
         entry.closed = true;
       },
+      get lastCompletedResponse() {
+        return response;
+      },
       run: async (_message, _messageId, workspace, onStarted) => {
-        onStarted('synthetic-cli-turn-' + randomUUID());
+        const turnId = 'synthetic-cli-turn-' + randomUUID();
+        onStarted(turnId);
         if (behavior) return behavior(input, options, seen.length);
         const value = preset(input);
+        if (options.outputSchema) {
+          response = { turnId, text: JSON.stringify(value) };
+          return 'completed';
+        }
         options.completedOutput!.validate(value);
         write(path.join(workspace, 'OUTPUT.json'), value);
         return 'submitted';
@@ -217,6 +206,83 @@ function syntheticModel(behavior?: Behavior) {
 }
 
 describe('direct semantic review CLI with disposable offline evidence', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY).each(['file', 'native-schema'] as const)(
+    'reopens completed model decisions with %s delivery in the standalone CLI and rejects an unbound sandbox',
+    async delivery => {
+      const fixture = modelFixture(3);
+      const { root, manifest } = buildFixture(fixture.base);
+      const args = fixture.modelArgs.map(arg => (arg === fixture.build ? manifest : arg));
+      if (delivery === 'native-schema') {
+        fs.writeFileSync(path.join(fixture.profile, 'config.toml'), 'model_provider = "sub2api"\n');
+        const executable = path.join(fixture.base, 'codex-test');
+        fs.writeFileSync(executable, '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+        args.push('--harness', 'codex', '--harness-executable', executable);
+      }
+      const seen = syntheticModel();
+      const host = await invoke(args);
+      expect(host.code).toBe(0);
+      const decisions = fs.readFileSync(path.join(fixture.run, 'decisions.json'), 'utf8');
+      const reopen = () =>
+        spawnSync(
+          process.env.THEOREMOS_TEST_BINARY!,
+          ['__package', path.join(root, 'bin/math.ts'), 'evaluate-formalization', ...args],
+          {
+            cwd: root,
+            env: { ...process.env, PATH: '' },
+            encoding: 'utf8',
+          },
+        );
+      const native = reopen();
+      expect(native.status, native.stderr).toBe(0);
+      expect(JSON.parse(native.stdout)).toEqual(host.report);
+      expect(fs.readFileSync(path.join(fixture.run, 'decisions.json'), 'utf8')).toBe(decisions);
+      expect(seen).toHaveLength(3);
+
+      const stateFile = path.join(fixture.run, 'state.json');
+      const interrupted = read(stateFile);
+      const last = fixture.inputs.at(-1)!.caseId;
+      interrupted.status = 'running';
+      delete interrupted.receipts[last];
+      write(stateFile, interrupted);
+      fs.unlinkSync(path.join(fixture.run, 'decisions.json'));
+      const lastReceipt = path.join(fixture.run, 'receipts', last + '.json');
+      const held = path.join(fixture.base, 'last-receipt');
+      fs.renameSync(lastReceipt, held);
+      expect(reopen().stderr).toContain('Cannot start the evaluate-formalization session host');
+      expect(read(stateFile)).toEqual(interrupted);
+      fs.renameSync(held, lastReceipt);
+      const recovered = reopen();
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(JSON.parse(recovered.stdout)).toEqual(host.report);
+      expect(read(stateFile)).toMatchObject({ status: 'complete', receipts: { [last]: mathDigest(fs.readFileSync(lastReceipt)) } });
+      expect(fs.readFileSync(path.join(fixture.run, 'decisions.json'), 'utf8')).toBe(decisions);
+
+      const configFile = path.join(fixture.profile, 'config.toml');
+      const profileText = fs.readFileSync(configFile, 'utf8');
+      fs.appendFileSync(configFile, '# changed after the model session\n');
+      const changedProfile = reopen();
+      expect(changedProfile.status).not.toBe(0);
+      expect(changedProfile.stderr).toContain('formalization_review_request_changed');
+      fs.writeFileSync(configFile, profileText);
+
+      // Both the on-disk receipt and the state digest agree with the replacement.
+      // Recovery must still verify the sandbox against the actual role input.
+      const id = fixture.inputs[0].caseId;
+      const file = path.join(fixture.run, 'receipts', id + '.json');
+      const receipt = read(file);
+      receipt.attempt.isolationReceipt.inputSha256 = '0'.repeat(64);
+      fs.chmodSync(file, 0o600);
+      write(file, receipt);
+      fs.chmodSync(file, 0o400);
+      const state = read(stateFile);
+      state.receipts[id] = mathDigest(fs.readFileSync(file));
+      write(stateFile, state);
+      const failed = reopen();
+      expect(failed.status).not.toBe(0);
+      expect(failed.stderr).toContain('formalization_review_isolation_invalid');
+    },
+  );
+
   it('freezes a production harness separately from presets and inherits it on resume', async () => {
     const f = modelFixture(1),
       seen = syntheticModel(),

@@ -10,11 +10,11 @@
   },
   "packageManager": "bun@1.4.0",
   "bin": {
-    "theorem-os": "bin/math.ts",
-    "deepscientist-math": "bin/math.ts"
+    "theorem-os": "bin/theorem-os",
+    "deepscientist-math": "bin/theorem-os"
   },
   "scripts": {
-    "math": "bun bin/math.ts",
+    "math": "./bin/theorem-os",
     "build": "bun scripts/build.ts",
     "build:site": "bun scripts/build-site.ts",
     "import:math-results": "bun scripts/import-math-campaign.ts",

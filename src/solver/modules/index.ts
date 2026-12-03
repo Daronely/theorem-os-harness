@@ -53,6 +53,17 @@ export type SolverModules = Omit<typeof directSolverModules, 'M2' | 'M4' | 'M5'>
     tools?: string;
   };
   M2: Omit<typeof directSolverModules.M2, 'checkTask' | 'closeTask' | 'assembleFamily' | 'applyLibrary'> & {
+    /** Offline replay can elaborate its frozen sources directly from the base commit. */
+    checkPreparedSources?: (
+      commit: string,
+      input: Parameters<typeof import('../../math/leanDiagnostics').runLeanDiagnostics>[0],
+    ) => Promise<{
+      exitCode: number | null;
+      timedOut: boolean;
+      stdout: string;
+      stderr: string;
+      messages?: { file?: string; message: string }[];
+    }>;
     checkTask?: typeof checkTaskProof;
     /** Bounded applications of selected installed theorems; only checkTask may establish acceptance. */
     applyLibrary?: typeof prepareLibraryApplication;

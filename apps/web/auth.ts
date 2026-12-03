@@ -136,6 +136,7 @@ type Limit = { times: number[] };
 export class WebAuth {
   private readonly secret = crypto.randomBytes(32);
   private readonly captchas = new Map<string, { answer: string; expiresAt: number }>();
+  private readonly sending = new Set<{ email: string }>();
   private readonly codes = new Map<string, { digest: Buffer; expiresAt: number; attempts: number; sentAt: number }>();
   private readonly limits = new Map<string, Limit>();
 
@@ -144,6 +145,7 @@ export class WebAuth {
     private readonly storage: WebStorage,
     private readonly mailer: WebMailer = smtpMailer(config),
     private readonly answer: () => string = () => String(crypto.randomInt(0, 100_000)).padStart(5, '0'),
+    private readonly writer?: (message: object) => WebAccount,
   ) {}
 
   /** Sliding-window counter; returns false once `max` events already fall inside `windowMs`. */
@@ -213,16 +215,24 @@ export class WebAuth {
     const version = this.checkTerms(body, account);
     return this.recordTerms(account, version);
   }
+  invalidateLoginCode(login: string) {
+    this.codes.delete(login);
+    for (const delivery of this.sending) if (delivery.email === login) this.sending.delete(delivery);
+  }
   /** Suspension keeps records for restoration, blocks both login methods and invalidates admission on the next request. */
   setSuspended(value: unknown, suspended: boolean): WebAccount {
-    const login = normalizeLogin(value),
-      account = this.getAccount(login);
+    const login = normalizeLogin(value);
+    if (this.writer) {
+      if (suspended) this.invalidateLoginCode(login);
+      return this.writer({ op: 'account', action: 'suspend', login, data: { suspended } });
+    }
+    const account = this.getAccount(login);
     if (!account) throw new WebAuthError(404, '账号不存在。');
     if (this.isAdmin(login) && suspended) throw new WebAuthError(400, '管理员账号不能暂停。');
     const { suspendedAt: _previous, ...rest } = account;
     const updated = suspended ? { ...rest, suspendedAt: account.suspendedAt ?? new Date().toISOString() } : rest;
     this.storage.saveRecord(this.accountPath(login), updated);
-    if (suspended) this.codes.delete(login);
+    if (suspended) this.invalidateLoginCode(login);
     return updated;
   }
   private fileLines(): string[] {
@@ -264,7 +274,8 @@ export class WebAuth {
       file,
       this.fileLines().filter(line => line.replace(/#.*/u, '').trim().toLowerCase() !== email),
     );
-    this.codes.delete(email);
+    this.invalidateLoginCode(email);
+    this.writer?.({ op: 'invalidateCode', login: email });
   }
   allowlistWritable(): boolean {
     return Boolean(this.config.allowlistFile);
@@ -310,15 +321,15 @@ export class WebAuth {
     if (!this.allow(`code-email:${email}`, 5, 60 * 60_000))
       throw new WebAuthError(429, '这个邮箱的验证码请求过多，请一小时后再试。');
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    const delivery = { email };
+    this.sending.add(delivery);
     try {
-      await this.mailer({
-        to: email,
-        subject: `TheoremOS 登录验证码 ${code}`,
-        text: `你的 TheoremOS 登录验证码是 ${code}，10 分钟内有效。\n如果不是你本人操作，请忽略这封邮件。\n\nYour TheoremOS login code is ${code}. It expires in 10 minutes.\n`,
-      });
+      await this.sendLoginCode(email, code);
     } catch {
+      this.sending.delete(delivery);
       throw new WebAuthError(502, '验证码邮件发送失败，请稍后重试。');
     }
+    if (!this.sending.delete(delivery)) throw new WebAuthError(403, '这个账号目前无法使用，请联系支持。');
     this.codes.set(email, {
       digest: this.digest(email, code),
       expiresAt: Date.now() + codeTtlMs,
@@ -326,6 +337,14 @@ export class WebAuth {
       sentAt: Date.now(),
     });
     return { email, expiresInSeconds: codeTtlMs / 1000, resendAfterSeconds: resendAfterMs / 1000 };
+  }
+
+  sendLoginCode(email: string, code: string) {
+    return this.mailer({
+      to: email,
+      subject: `TheoremOS 登录验证码 ${code}`,
+      text: `你的 TheoremOS 登录验证码是 ${code}，10 分钟内有效。\n如果不是你本人操作，请忽略这封邮件。\n\nYour TheoremOS login code is ${code}. It expires in 10 minutes.\n`,
+    });
   }
 
   /** `terms` is the signup form's checkbox; an open signup requires it before the account exists. */
@@ -508,6 +527,15 @@ export class WebAuth {
   /** Stamps a milestone the first time it happens; later runs leave the first time unchanged. */
   markMilestone(accountId: string, milestone: WebMilestone, at = new Date().toISOString()) {
     const account = this.listAccounts().find(item => item.id === accountId);
+    if (account && this.writer) {
+      this.writer({
+        op: 'account',
+        action: 'milestone',
+        login: accountLogin(account),
+        data: { id: accountId, field: milestone, at },
+      });
+      return;
+    }
     if (account && !account[milestone])
       this.storage.saveRecord(this.accountPath(accountLogin(account)), { ...account, [milestone]: at });
   }
@@ -529,6 +557,11 @@ export class WebAuth {
     await this.mailer({ to, ...message });
   }
   deleteAccount(login: string) {
+    if (this.writer) {
+      this.writer({ op: 'account', action: 'delete', login, data: {} });
+      this.codes.delete(login);
+      return;
+    }
     // Keep the account retryable if credential deletion fails; a recreated account must never inherit its password.
     this.storage.deleteRecord(this.passwordPath(login));
     this.storage.deleteRecord(this.accountPath(login));

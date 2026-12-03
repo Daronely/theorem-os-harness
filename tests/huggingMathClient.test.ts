@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -95,7 +97,40 @@ describe('optional HuggingMath session client', () => {
       });
     });
 
-    const profile = await loginHuggingMath(base + '/', 'maintainer+fixture', 'fixture p&ss=word');
+    const native = process.env.THEOREMOS_TEST_BINARY;
+    const profile = await (async () => {
+      if (!native) return loginHuggingMath(base + '/', 'maintainer+fixture', 'fixture p&ss=word');
+      const directory = temporaryDirectory('native-hub-login-');
+      directories.push(directory);
+      const file = path.join(directory, 'session.json');
+      const logged = await promisify(execFile)(
+        native,
+        [
+          'hub',
+          'login',
+          '--url',
+          base + '/',
+          '--username',
+          'maintainer+fixture',
+          '--password-env',
+          'TEST_FIXTURE_HUB_PASSWORD',
+          '--profile',
+          file,
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: '',
+            NO_PROXY: '127.0.0.1,localhost',
+            TEST_FIXTURE_HUB_PASSWORD: 'fixture p&ss=word',
+          },
+          timeout: 15000,
+        },
+      );
+      expect(JSON.parse(logged.stdout)).toEqual({ profile: file, server: base, authenticated: true });
+      expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+      return readHubSessionProfile(file);
+    })();
     expect(profile).toEqual({
       schema: session().schema,
       baseUrl: base,

@@ -1,3 +1,4 @@
+import { nativeWeb } from './nativeWeb';
 import { publicWebProvider, webProviderHarness, webHarnessResearchError } from './harness';
 import {
   nativeTeamCapacitySchema,
@@ -10,7 +11,6 @@ import {
 } from './researchMode';
 import { webTeamProfiles } from './nativeTeamProfiles';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -51,7 +51,7 @@ import { WebStorage, WebStorageError } from './storage';
 import { WebKnowledgeService, type WebKnowledgeDetailOptions } from './knowledgeService';
 import { WebModuleRegistry } from './moduleRegistry';
 import { webPlanApprovalSchema } from './collaborationValidation';
-import { WebAuth, WebAuthError, type WebMailer, type WebMilestone } from './auth';
+import { normalizeEmail, WebAuth, WebAuthError, type WebAccount, type WebMailer, type WebMilestone } from './auth';
 import { WebSessionAdmission, WebAdmissionError } from './admission';
 import { WebOperations } from './operations';
 import { checkWebProvider, WebProviderCheckError } from './providerCheck';
@@ -64,7 +64,7 @@ import { WebPaperDrafts } from './paperDrafts';
 import { WebPaperPdf, WebPaperPdfError } from './paperPdf';
 import type { WebPaperOverview } from './paperTypes';
 import { paperTemplate } from '../../src/math/paperDraft';
-import { acceptedEncoding, sendStatic } from './staticFiles';
+import { acceptedEncoding, createStaticResponder } from './staticFiles';
 import { webFunnel } from './funnel';
 import { completionMail, mailsCompletion, planApprovalMail } from './completionMail';
 import { WebKeyVault } from './keyVault';
@@ -407,7 +407,7 @@ function json(response: ServerResponse, status: number, body: unknown, revalidat
   });
   response.end(compressed);
 }
-function readJson(request: IncomingMessage): Promise<unknown> {
+function readJson(request: IncomingMessage, maxBytes = 160 * 1024): Promise<unknown> {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || ''))
     throw new HttpError(415, '请求必须使用 JSON。');
   return new Promise((resolve, reject) => {
@@ -417,7 +417,7 @@ function readJson(request: IncomingMessage): Promise<unknown> {
     request.on('data', chunk => {
       if (rejected) return;
       bytes += chunk.length;
-      if (bytes > 160 * 1024) {
+      if (bytes > maxBytes) {
         rejected = true;
         chunks.length = 0;
         reject(new HttpError(413, '请求内容过大。'));
@@ -498,6 +498,7 @@ export function createWebService(
   const storage = new WebStorage(config.dataRoot);
   const operations = new WebOperations(storage, config.dataRoot);
   const productBuild = readProductBuild(config.staticRoot);
+  const serveStatic = createStaticResponder(config.staticRoot);
   const admission = new WebSessionAdmission(Boolean(config.auth));
   // null disables the sample; omitted loads the one shipped with the image.
   const sample = options.sample === undefined ? loadWebSample() : (options.sample ?? undefined);
@@ -506,7 +507,40 @@ export function createWebService(
   const knowledge = new WebKnowledgeService(storage);
   const registry = new WebModuleRegistry(storage);
   const sessions = new Map<string, Session>(storage.listSessions().map(session => [session.id, session]));
-  const auth = config.auth ? new WebAuth(config.auth, storage, options.mailer, options.captchaAnswer) : undefined;
+  const writerSocket = process.env.THEOREMOS_WEB_SESSION_SOCKET;
+  const Writer = writerSocket && nativeWeb()?.WebSessionWriter;
+  const identityWriter = Writer ? new Writer(writerSocket!) : undefined;
+  const identity = <T>(message: object): T => {
+    const result = JSON.parse(identityWriter!.update(JSON.stringify(message)));
+    if (result?.failed === true) throw new Error('Session storage operation failed');
+    return result;
+  };
+  const persistSession = (session: Session) => {
+    if (!identityWriter) {
+      storage.saveSession(session);
+      return;
+    }
+    if (!identity({ op: 'save', session })) throw new HttpError(401, '会话已过期，请刷新页面。');
+  };
+  const touchSession = (s: Session) => {
+    s.touchedAt = Date.now();
+    if (identityWriter && !identity({ op: 'touch', session: s })) throw new HttpError(401, '会话已过期，请刷新页面。');
+  };
+  const auth = config.auth
+    ? new WebAuth(
+        config.auth,
+        storage,
+        options.mailer,
+        options.captchaAnswer,
+        identityWriter
+          ? message => {
+              const reply = identity<WebAccount & { status?: number; error?: string }>(message);
+              if (reply?.status && reply.error) throw new WebAuthError(reply.status, reply.error);
+              return reply;
+            }
+          : undefined,
+      )
+    : undefined;
   const quota = auth && config.quota ? new WebQuota(storage, config.quota) : undefined;
   const providersFor = (session: Session) => webProvidersForAccount(config, session.account?.id);
   // With login enabled, records belong to the account; otherwise to the anonymous browser session.
@@ -523,7 +557,10 @@ export function createWebService(
     return ids.length ? ids : undefined;
   };
   // Each account reads and replaces only its own saved keys.
-  const vault = auth && config.keySecret ? new WebKeyVault(config.keySecret, storage) : undefined;
+  const vault =
+    auth && config.keySecret
+      ? new WebKeyVault(config.keySecret, storage, identityWriter ? identity : undefined)
+      : undefined;
   const savedKeysFor = (session: Session) =>
     vault && session.account ? vault.list(session.account.id, providersFor(session)) : [];
   // What an empty key field stands for: the account's saved key, then the server's key for admins.
@@ -756,7 +793,47 @@ export function createWebService(
     },
   );
   const prechecker = runner.check ? new WebPrechecker(runner.check.bind(runner)) : undefined;
-  const community = new WebCommunity(storage, runner.check?.bind(runner));
+  const checkerSocket = process.env.THEOREMOS_WEB_CHECKER_SOCKET;
+  const community = new WebCommunity(storage, runner.check?.bind(runner), { externalWorker: Boolean(checkerSocket) });
+  // Only the Rust listener can reach this Unix socket. It carries Lean source review and isolated proof checks,
+  // never an account, permission, or public request forwarded for publication.
+  const checkerServer = checkerSocket
+    ? http
+        .createServer(async (req, res) => {
+          try {
+            const raw = await readJson(req);
+            if (req.method === 'POST' && req.url === '/task') {
+              const spec = z
+                .object({
+                  id: z.string().regex(/^T[1-9][0-9]{0,5}$/u),
+                  environment: z.enum(['standard', 'mathlib']),
+                  prelude: z.string(),
+                  statement: z.string(),
+                })
+                .strict()
+                .parse(raw);
+              json(res, 200, await community.reviewTask(spec.id, spec.environment, spec.prelude, spec.statement));
+            } else if (req.method === 'POST' && req.url === '/submission') {
+              const spec = z
+                .object({ module: z.string(), environment: z.enum(['standard', 'mathlib']), source: z.string() })
+                .strict()
+                .parse(raw);
+              community.reviewSubmission({ module: spec.module, environment: spec.environment }, spec.source);
+              json(res, 200, { ok: true });
+            } else if (req.method === 'POST' && req.url === '/check') {
+              const { id } = z
+                .object({ id: z.string().regex(/^s[0-9a-z]{8,40}$/u) })
+                .strict()
+                .parse(raw);
+              json(res, 200, await community.checkPersisted(id));
+            } else json(res, 404, { error: '接口不存在。' });
+          } catch (e) {
+            if (e instanceof WebStorageError || e instanceof HttpError) json(res, e.status, { error: e.message });
+            else json(res, 503, { error: '证明校验服务暂不可用。' });
+          }
+        })
+        .listen(checkerSocket)
+    : undefined;
   const communityActor = (session?: Session): CommunityActor | undefined => {
     const owner = session && ownerOf(session);
     return owner
@@ -784,6 +861,82 @@ export function createWebService(
     },
     (owner, call, signal) => explainer.ask(owner, call, signal),
   );
+  if (identityWriter)
+    identity({
+      op: 'start',
+      settings: {
+        ...(sample && { sample }),
+        ttl: config.sessionTtlMs,
+        locale: Intl.Collator().resolvedOptions().locale,
+        ...(config.auth
+          ? {
+              auth: {
+                admins: config.auth.admins || [],
+                smtpUrl: config.auth.smtpUrl,
+                from: config.auth.from,
+                allowlist: config.auth.allowlist,
+                allowlistFile: config.auth.allowlistFile,
+                signup: config.auth.signup || 'allowlist',
+              },
+            }
+          : {}),
+        context: {
+          base: {
+            providers: config.providers.map(publicWebProvider),
+            environments: getWebEnvironments(),
+            templates: webTemplates,
+            defaults: webDefaults,
+            limits: webLimits,
+            ...(sample ? { sample: { id: sample.run.id, title: sample.run.title } } : {}),
+            ...(prechecker ? { precheck: true } : {}),
+            ...(auth?.termsVersion ? { termsVersion: auth.termsVersion } : {}),
+            ...(auth?.signup() === 'open' ? { signup: 'open' } : {}),
+          },
+          accountUrls: config.accountProviderUrls,
+          adminKeyIds: Object.keys(config.adminKeys || {}),
+          quota: config.quota,
+          dataRoot: config.dataRoot,
+          workerImage: config.workerImage,
+          runVersionId: jobs.sessionVersionId(),
+          vault: Boolean(vault),
+        },
+      },
+      sessions: [...sessions.values()],
+    });
+  if (identityWriter)
+    jobs.publishSessionLists(
+      (owner, runs, version) => identity({ op: 'runs', owner, runs, version }),
+      (owner, id, actions) => identity({ op: 'runActions', owner, id, actions }),
+    );
+  if (identityWriter) {
+    // The schedulers own their live slots. Send only counts and waiting timestamps after each transition.
+    const publish = () =>
+      identity({
+        op: 'operations',
+        queues: {
+          research: jobs.queueState(),
+          formalization: formalizations.queueState(),
+          explanation: explanations.queueState(),
+          precheck: prechecker?.queueState() ?? { running: 0, waiting: [] },
+          conversation: explainer.queueState(),
+          paper: papers.queueState(),
+        },
+        failures: operations.failures(),
+      });
+    let pending = false;
+    const changed = () => {
+      if (pending) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        publish();
+      });
+    };
+    for (const source of [jobs, formalizations, explanations, prechecker, explainer, papers])
+      if (source) source.onQueueChange = changed;
+    operations.onMailFailure = changed;
+    publish();
+  }
   const rates = new Map<string, { count: number; expiresAt: number }>();
   const runStreams = new Map<string, Set<() => void>>();
   const origin = new URL(config.publicUrl);
@@ -808,13 +961,15 @@ export function createWebService(
     response.setHeader('Set-Cookie', auth ? [value, cookieValue(bootstrapCookie, '', 0)] : value);
   };
   const startSession = (account?: Session['account'], verifiedByEmail = false) => {
-    const session: Session = {
-      id: crypto.randomBytes(32).toString('hex'),
-      csrf: crypto.randomBytes(32).toString('hex'),
-      touchedAt: Date.now(),
-      ...(account ? { account } : {}),
-      ...(verifiedByEmail ? { passwordResetUntil: Date.now() + 10 * 60_000 } : {}),
-    };
+    const session: Session = identityWriter
+      ? identity<Session>({ op: 'create', account, verified: verifiedByEmail })
+      : {
+          id: crypto.randomBytes(32).toString('hex'),
+          csrf: crypto.randomBytes(32).toString('hex'),
+          touchedAt: Date.now(),
+          ...(account ? { account } : {}),
+          ...(verifiedByEmail ? { passwordResetUntil: Date.now() + 10 * 60_000 } : {}),
+        };
     sessions.set(session.id, session);
     return session;
   };
@@ -822,8 +977,15 @@ export function createWebService(
   const endSession = (id: string) => {
     // Revocation must take effect even when deleting persisted records fails.
     sessions.delete(id);
-    for (const stop of runStreams.get(id) ?? []) stop();
     let failure: unknown;
+    if (identityWriter) {
+      try {
+        identity({ op: 'remove', id });
+      } catch (e) {
+        failure = e;
+      }
+    }
+    for (const stop of runStreams.get(id) ?? []) stop();
     if (!auth) {
       conversations.forget(id);
       formalizations.forget(id);
@@ -843,7 +1005,7 @@ export function createWebService(
       trajectories.forgetOwner(id);
     }
     try {
-      storage.deleteSession(id);
+      if (!identityWriter) storage.deleteSession(id);
     } catch (error) {
       failure ??= error;
     }
@@ -851,8 +1013,9 @@ export function createWebService(
   };
   const endSessions = (matches: (session: Session) => boolean) => {
     let failure: unknown;
-    for (const [id, session] of sessions)
+    for (const session of identityWriter ? identity<Session[]>({ op: 'list' }) : sessions.values())
       if (matches(session)) {
+        const id = session.id;
         try {
           endSession(id);
         } catch (error) {
@@ -866,11 +1029,14 @@ export function createWebService(
     quota?.prune();
     let failure: unknown;
     try {
-      endSessions(session => {
-        // Login-page sessions without an account only need to outlive one sign-in attempt.
-        const ttl = auth && !session.account ? Math.min(config.sessionTtlMs, 60 * 60_000) : config.sessionTtlMs;
-        return Date.now() - session.touchedAt > ttl;
-      });
+      if (identityWriter) {
+        for (const id of identity<string[]>({ op: 'expired', now: Date.now() })) endSession(id);
+      } else
+        endSessions(session => {
+          // Login-page sessions without an account only need to outlive one sign-in attempt.
+          const ttl = auth && !session.account ? Math.min(config.sessionTtlMs, 60 * 60_000) : config.sessionTtlMs;
+          return Date.now() - session.touchedAt > ttl;
+        });
     } catch (error) {
       failure = error;
     }
@@ -883,16 +1049,36 @@ export function createWebService(
   const maintenance = setInterval(() => {
     try {
       prune();
+      if (identityWriter && sessions.size) {
+        // Drop backend object references for sessions logged out directly at the Rust listener.
+        const active = new Set(identity<string[]>({ op: 'ids' }));
+        for (const id of sessions.keys()) if (!active.has(id)) sessions.delete(id);
+      }
     } catch {
       console.error('[web_cleanup_failed] background cleanup failed');
     }
   }, 60_000).unref();
   /** The browser session named by the cookie. An address removed from the allowlist, or a deleted account, loses its signed-in sessions. */
-  const cookieSession = (request: IncomingMessage) => {
-    const cookies = request.headers.cookie?.split(';').map(value => value.trim()) ?? [];
+  const fromCookies = (header: string | undefined) => {
+    const cookies = header?.split(';').map(value => value.trim()) ?? [];
     const read = (name: string) => {
       const value = cookies.find(value => value.startsWith(`${name}=`))?.slice(name.length + 1);
-      return value ? sessions.get(value) : undefined;
+      if (!value) return;
+      const prior = sessions.get(value);
+      if (!identityWriter) return prior;
+      const live = identity<Session | null>({ op: 'get', id: value });
+      if (!live) {
+        sessions.delete(value);
+        return;
+      }
+      // Other requests can revoke a session while an upload is in flight.
+      if (prior) {
+        if (live.passwordResetUntil === undefined) delete prior.passwordResetUntil;
+        Object.assign(prior, live);
+        return prior;
+      }
+      sessions.set(value, live);
+      return live;
     };
     let session = read(sessionCookie);
     if (!auth) return session;
@@ -911,6 +1097,298 @@ export function createWebService(
     // Accept legacy anonymous cookies until their normal expiry; bootstrap cookies never authenticate.
     return bootstrap && !bootstrap.account ? bootstrap : session;
   };
+  const cookieSession = (request: IncomingMessage) => fromCookies(request.headers.cookie);
+  const checkWork = (session: Session) => {
+    if (auth && session.account && auth.needsTerms(accountLogin(session.account)))
+      throw new HttpError(428, '使用条款已更新，请先确认后继续。');
+    if (operations.maintenance)
+      throw new HttpError(503, '服务正在维护，暂不接收新任务；已有任务会继续，历史与下载仍可使用。');
+    if (!operations.writable()) throw new HttpError(503, '存储空间暂时不足，请稍后重试。');
+  };
+  const createRun = async (
+    session: Session,
+    owner: string,
+    raw: unknown,
+    headerId: string | string[] | undefined,
+    admitWork: () => void,
+  ) => {
+    const parsed = inputSchema.safeParse(raw);
+    if (!parsed.success) throw new HttpError(400, '请检查题目、API Key、模型、模块方案及运行预算。');
+    const provider = providersFor(session).find(item => item.id === parsed.data.providerId);
+    if (!provider) throw new HttpError(400, '该模型服务尚未配置。');
+    const { saveKey, requestId: bodyRequestId, ...submitted } = parsed.data;
+    const legacyEnvironmentOmitted = submitted.environment === undefined;
+    submitted.environment ??= webDefaults.environment;
+    if (
+      headerId !== undefined &&
+      (typeof headerId !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/u.test(headerId) ||
+        (bodyRequestId && bodyRequestId !== headerId))
+    )
+      throw new HttpError(400, '提交请求标识无效或不一致。');
+    const requestId = bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined);
+    // Confirmed statements retain their exact artifact bytes; ordinary Lean drafts keep the existing normalization.
+    if (!submitted.formalizationId) submitted.source = submitted.source.trim();
+    if (webProviderHarness(provider) !== 'codex') {
+      submitted.researchMode ??= 'skill';
+      submitted.skillLoading ??= 'file';
+    }
+    if (submitted.researchMode === 'skill') submitted.skillLoading ??= webDefaultSkillLoading(provider);
+    if (!submitted.planApproval) delete submitted.planApproval;
+    // Retry the exact submitted identity before considering migration defaults or runtime capabilities.
+    const creationInput = submitted as WebRunInput;
+    const typed = submitted.apiKey;
+    const submissionKeys = (failed = false) =>
+      vault
+        ? {
+            savedKeys: savedKeysFor(session),
+            ...(failed ||
+            (saveKey &&
+              typed &&
+              session.account &&
+              vault.get(session.account.id, provider.id, provider.baseUrl) !== typed)
+              ? { keySaveFailed: true }
+              : {}),
+          }
+        : {};
+    const previous = jobs.replay(owner, creationInput, provider, requestId, legacyEnvironmentOmitted);
+    if (previous) {
+      return { status: 200, body: { run: previous, ...submissionKeys() } };
+    }
+    const retiredInput = retiredWebRunInputError(submitted);
+    if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
+    const harnessError = webHarnessResearchError(provider, creationInput);
+    if (harnessError) throw new HttpError(400, harnessError);
+    const researchModeError = webResearchModeError(creationInput, provider);
+    if (researchModeError) throw new HttpError(400, researchModeError);
+    if (submitted.planApproval && webProviderHarness(provider) !== 'codex')
+      throw new HttpError(400, '先审计划需要 Codex 原生团队。');
+    // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
+    const apiKey = typed || heldKey(session, provider);
+    if (!apiKey) throw new HttpError(400, '请填写 API Key。');
+    const readiness = await runner.readiness();
+    const raced = jobs.replay(owner, creationInput, provider, requestId, legacyEnvironmentOmitted);
+    if (raced) {
+      return { status: 200, body: { run: raced, ...submissionKeys() } };
+    }
+    if (!readiness.ready) throw new HttpError(503, '运行环境尚未就绪，请先构建 worker 镜像。');
+    if ((submitted.nativeTeamCapacity || submitted.planApproval) && !readiness.nativeTeam)
+      throw new HttpError(503, '当前运行镜像未安装原生团队后端。');
+    const input = {
+      ...submitted,
+      apiKey,
+      environment: submitted.environment ?? webDefaults.environment,
+      coordination: 'independent' as const,
+      ...(webProviderHarness(provider) === 'codex' && readiness.nativeTeam
+        ? webAgentTeamPreset(submitted.nativeTeamCapacity)
+        : {}),
+    };
+    if (input.nativeTeamCapacity && input.modulePlan) throw new HttpError(400, '原生团队不使用自定义模块方案。');
+    if (input.libraryProposalOrigin) research.validateLibraryProposalOrigin(owner, input.libraryProposalOrigin);
+    if (input.budgetOrigin) {
+      const origin = research.projects.resolveBinding(owner, input.budgetOrigin.projectId, input.budgetOrigin.runId);
+      if (origin.run.source !== input.source || origin.run.environment !== input.environment)
+        throw new HttpError(409, '运行的原题或环境与陈述版本不一致。');
+    }
+    const frozenResearch = !input.researchSelection
+      ? undefined
+      : input.nativeTeamCapacity
+        ? research.assets.freezeNativeTeam(
+            owner,
+            input.researchSelection as ResearchConfigurationSelection,
+            input.environment,
+          )
+        : research.assets.freeze(
+            owner,
+            input.researchSelection as ResearchConfigurationSelection,
+            input.environment,
+            input.researchSelection.agent ? undefined : (input.modulePlan as ResearchModulePlan | undefined),
+          );
+    if (
+      frozenResearch &&
+      input.researchSelection?.agent &&
+      input.modulePlan &&
+      JSON.stringify(input.modulePlan) !== JSON.stringify(frozenResearch.modulePlan)
+    )
+      throw new HttpError(409, '所选 Agent 的方案与当前自定义方案不同，请清除自定义方案后重新提交。');
+    if (frozenResearch) {
+      // Freeze the exact combined source pack once. The worker and future evidence reads use this copy.
+      const libraryPack = combineWebLibraryPacks(
+        selectWebLibraryPack(input as WebRunInput),
+        frozenResearch.libraryPack,
+      );
+      if (libraryPack) frozenResearch.libraryPack = libraryPack as ResearchLibraryPack;
+      const { digest: _digest, ...configuration } = frozenResearch;
+      frozenResearch.digest = mathDigest(canonicalMathJson(configuration));
+    }
+    if (frozenResearch?.personalExperts?.length && !readiness.nativeTeamExpertCards)
+      throw new HttpError(503, '当前运行镜像不支持个人专家资料。请移除专家资产或更新运行镜像。');
+    if (input.nativeTeamPreferredProfiles?.length && !readiness.nativeTeamPreferences)
+      throw new HttpError(503, '当前运行镜像不支持角色偏好。清空偏好后仍可使用原生团队。');
+    const from = input.continueFrom as WebContinuation | undefined;
+    const previousRun = from ? jobs.get(owner, from.runId) : undefined;
+    const saved =
+      from && previousRun
+        ? from.taskVersion
+          ? storage.getTaskSource(owner, from.runId, from.taskId, from.taskVersion, from.commit)
+          : trajectories.version(owner, from.runId, from.taskId, from.commit)?.source
+        : undefined;
+    if (from && !saved) {
+      if (previousRun && from.taskVersion && trajectories.version(owner, from.runId, from.taskId, from.commit)?.source)
+        throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
+      throw new HttpError(404, '这个版本的代码没有记录或已超出保留范围。');
+    }
+    if (
+      from &&
+      saved &&
+      (['sourceDigest', 'environmentDigest', 'file'] as const).some(
+        field => from[field] !== undefined && from[field] !== saved[field],
+      )
+    )
+      throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
+    const approved = input.formalizationId ? formalizations.confirmed(owner, input.formalizationId) : undefined;
+    if (
+      approved &&
+      (input.source !== approved.evidence.candidate.source ||
+        input.environment !== approved.evidence.request.environment)
+    )
+      throw new HttpError(409, 'Lean 原题或环境已改变，请重新形式化确认，或作为普通 Lean 题目创建。');
+    if (from && previousRun?.formalizationId !== input.formalizationId)
+      throw new HttpError(409, '继续研究必须保留原运行的形式化来源。');
+    // Only a new run costs allowance; a replayed request above already returned the run it created.
+    admitWork();
+    const refund = spend(session, 'runs');
+    let run: WebRun;
+    try {
+      run = jobs.create(
+        owner,
+        input as WebRunInput,
+        provider,
+        from && saved
+          ? {
+              ...from,
+              taskVersion: saved.taskVersion,
+              sourceDigest: saved.sourceDigest,
+              environmentDigest: saved.environmentDigest,
+              file: saved.file,
+              source: saved.source,
+            }
+          : undefined,
+        requestId,
+        approved
+          ? {
+              evidence: approved.evidence,
+              provenance: {
+                id: approved.formalization.id,
+                evidenceSha256: approved.formalization.report!.evidenceSha256,
+                original: approved.formalization.original,
+                confirmedAt: approved.formalization.confirmedAt!,
+                confirmation: approved.formalization.confirmation ?? 'manual',
+              },
+            }
+          : undefined,
+        frozenResearch,
+        creationInput,
+      );
+    } catch (error) {
+      // A submit that never became a run gives the allowance back.
+      refund();
+      if (error instanceof WebStorageError) throw error;
+      throw new HttpError(429, error instanceof Error ? error.message : '运行队列已满。');
+    }
+    milestone(owner, 'firstRunAt');
+    let keySaveFailed = false;
+    if (saveKey && typed && vault && session.account) {
+      try {
+        vault.save(session.account.id, provider.id, provider.baseUrl, typed);
+      } catch {
+        keySaveFailed = true;
+      }
+    }
+    // The run has been accepted. An optional key save must not reject or refund its work.
+    return { status: 201, body: { run, ...submissionKeys(keySaveFailed) } };
+  };
+  const cancelAccountWork = (accountId: string) => {
+    const owner = `account:${accountId}`;
+    for (const run of jobs.list(owner)) {
+      jobs.cancel(owner, run.id);
+      for (const item of explanations.list(owner, run.id))
+        explanations.cancel(owner, run.id, item.target, item.language);
+    }
+    for (const item of formalizations.list(owner)) formalizations.cancel(owner, item.id);
+    for (const item of conversations.list(owner)) conversations.stop(owner, item.id);
+  };
+  const jobSocket = process.env.THEOREMOS_WEB_JOBS_SOCKET;
+  const jobServer = jobSocket
+    ? http
+        .createServer(async (request, response) => {
+          try {
+            const input = objectBody(await readJson(request, 192 * 1024));
+            if (request.method === 'POST' && request.url === '/mail/code') {
+              if (!auth || typeof input.code !== 'string' || !/^\d{6}$/u.test(input.code))
+                throw new HttpError(400, '验证码格式无效。');
+              await auth.sendLoginCode(normalizeEmail(input.email), input.code);
+              json(response, 200, { delivered: true });
+              return;
+            }
+            if (request.method === 'POST' && request.url === '/suspend') {
+              const { login, accountId } = input;
+              const account = typeof login === 'string' ? auth?.getAccount(login) : undefined;
+              if (!auth || !account || account.id !== accountId || !account.suspendedAt)
+                throw new HttpError(409, '账号状态已变更，请重新读取。');
+              auth.invalidateLoginCode(accountLogin(account));
+              cancelAccountWork(account.id);
+              for (const cached of sessions.values()) {
+                if (cached.account?.id !== account.id) continue;
+                sessions.delete(cached.id);
+                for (const stop of runStreams.get(cached.id) ?? []) stop();
+              }
+              json(response, 200, { stopped: true });
+              return;
+            }
+            if (request.method !== 'POST' || !['/create', '/cancel'].includes(request.url || ''))
+              throw new HttpError(404, '页面或运行不存在。');
+            const sessionId = input.session;
+            if (typeof sessionId !== 'string' || !/^[a-f0-9]{64}$/u.test(sessionId))
+              throw new HttpError(401, '会话已过期，请刷新页面。');
+            const cookie = sessionCookie + '=' + sessionId;
+            const session = fromCookies(cookie);
+            const owner = session && ownerOf(session);
+            if (!session || session.id !== sessionId || !owner) throw new HttpError(401, '会话已过期，请刷新页面。');
+            const admitWork = () => {
+              if (fromCookies(cookie) !== session) throw new HttpError(401, '会话已过期，请刷新页面。');
+              checkWork(session);
+            };
+            if (auth && session.account && auth.needsTerms(accountLogin(session.account)))
+              throw new HttpError(428, '使用条款已更新，请先确认后继续。');
+            if (request.url === '/cancel') {
+              const id = input.id;
+              if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/u.test(id))
+                throw new HttpError(404, '页面或运行不存在。');
+              const run = jobs.cancel(owner, id);
+              if (!run) throw new HttpError(404, '运行不存在或不属于当前会话。');
+              json(response, 200, { run });
+            } else {
+              admitWork();
+              const result = await createRun(
+                session,
+                owner,
+                input.body,
+                typeof input.requestId === 'string' ? input.requestId : undefined,
+                admitWork,
+              );
+              json(response, result.status, result.body);
+            }
+          } catch (e) {
+            const known = e instanceof WebStorageError || e instanceof HttpError || e instanceof WebAuthError;
+            json(response, known ? e.status : 500, {
+              error: known ? e.message : '服务暂时不可用。',
+              ...(e instanceof HttpError && e.code ? { code: e.code } : {}),
+            });
+          }
+        })
+        .listen(jobSocket)
+    : undefined;
   const server = http.createServer(async (request, response) => {
     const encoding = acceptedEncoding(request.headers['accept-encoding']);
     if (encoding) jsonEncodings.set(response, encoding);
@@ -959,16 +1437,22 @@ export function createWebService(
         // Behind a tunnel every request comes from the proxy, so the configured proxy header names the visitor.
         const forwarded = config.clientIpHeader ? request.headers[config.clientIpHeader] : undefined;
         const ip =
-          (typeof forwarded === 'string' && forwarded.trim().slice(0, 64)) || request.socket.remoteAddress || '';
-        let rate = rates.get(ip);
-        if (!rate) {
-          if (rates.size >= 2_000) throw new HttpError(429, '请求较多，请稍后重试。');
-          rates.set(ip, (rate = { count: 0, expiresAt: Date.now() + 60_000 }));
-        }
-        if (++rate.count > 600) {
-          response.setHeader('Retry-After', Math.max(1, Math.ceil((rate.expiresAt - Date.now()) / 1000)));
-          response.setHeader('X-Theoremos-Rate-Limit-Scope', 'api');
-          throw new HttpError(429, '请求过于频繁，请稍后重试。');
+          (typeof forwarded === 'string' && forwarded.trim().slice(0, 64)) ||
+          (process.env.THEOREMOS_WEB_BACKEND_SOCKET ? String(request.headers['x-theoremos-socket-peer'] || '') : '') ||
+          request.socket.remoteAddress ||
+          '';
+        // The production listener counts native reads and forwarded routes in the same window.
+        if (!process.env.THEOREMOS_WEB_BACKEND_SOCKET) {
+          let rate = rates.get(ip);
+          if (!rate) {
+            if (rates.size >= 2_000) throw new HttpError(429, '请求较多，请稍后重试。');
+            rates.set(ip, (rate = { count: 0, expiresAt: Date.now() + 60_000 }));
+          }
+          if (++rate.count > 600) {
+            response.setHeader('Retry-After', Math.max(1, Math.ceil((rate.expiresAt - Date.now()) / 1000)));
+            response.setHeader('X-Theoremos-Rate-Limit-Scope', 'api');
+            throw new HttpError(429, '请求过于频繁，请稍后重试。');
+          }
         }
         // Share links are public read-only snapshots: no session, no cookie, nothing beyond the stored whitelist.
         const shared = /^\/api\/share\/([^/]+)$/u.exec(url.pathname);
@@ -1020,8 +1504,8 @@ export function createWebService(
             session = startSession();
             setSessionCookie(response, session);
           } else if (!auth) setSessionCookie(response, session);
-          session.touchedAt = Date.now();
-          storage.saveSession(session);
+          touchSession(session);
+          persistSession(session);
           const usage = usageOf(session);
           const body: WebSession = {
             draftOwner: crypto
@@ -1095,12 +1579,12 @@ export function createWebService(
               .digest('hex'),
           );
         if (!session) throw new HttpError(401, '会话已过期，请刷新页面。');
-        session.touchedAt = Date.now();
+        touchSession(session);
         if (request.method !== 'GET' && !equal(String(request.headers['x-csrf-token'] || ''), session.csrf))
           throw new HttpError(403, '会话校验失败，请刷新页面。');
         // An earlier response may arrive after another tab logs in. It must not replace the new identity cookie.
         if (!auth) setSessionCookie(response, session);
-        storage.saveSession(session);
+        persistSession(session);
         const requireSession = () => {
           if (cookieSession(request) !== session) throw new HttpError(401, '会话已过期，请刷新页面。');
         };
@@ -1145,7 +1629,7 @@ export function createWebService(
             // A fresh identifier and CSRF token after login; the pre-login cookie stops working.
             endSession(session.id);
             const next = startSession({ id: account.id, ...accountIdentity(account) }, true);
-            storage.saveSession(next);
+            persistSession(next);
             setSessionCookie(response, next);
             json(response, 200, { account: accountIdentity(account), csrfToken: next.csrf });
             return;
@@ -1155,7 +1639,7 @@ export function createWebService(
             quota?.restore(account.id, accountLogin(account));
             endSession(session.id);
             const next = startSession({ id: account.id, ...accountIdentity(account) });
-            storage.saveSession(next);
+            persistSession(next);
             setSessionCookie(response, next);
             json(response, 200, { account: accountIdentity(account), csrfToken: next.csrf });
             return;
@@ -1191,9 +1675,10 @@ export function createWebService(
               requireSession,
             );
             session.passwordResetUntil = undefined;
+            if (identityWriter) identity({ op: 'consumeReset', id: session.id });
             let failure: unknown;
             try {
-              storage.saveSession(session);
+              persistSession(session);
             } catch (error) {
               failure = error;
             }
@@ -1279,7 +1764,13 @@ export function createWebService(
               maintenance: operations.maintenance,
               ready,
               ...(disk ? { disk } : {}),
-              failures: operations.failures(),
+              failures: (() => {
+                const hosted = operations.failures();
+                if (!identityWriter) return hosted;
+                const native = identity<{ smtp: number; lastSmtpFailureAt?: string }>({ op: 'mailFailures' });
+                const last = [hosted.lastSmtpFailureAt, native.lastSmtpFailureAt].filter(Boolean).sort().at(-1);
+                return { smtp: hosted.smtp + native.smtp, ...(last ? { lastSmtpFailureAt: last } : {}) };
+              })(),
               queues: {
                 research: jobs.counts(),
                 formalization: formalizations.counts(),
@@ -1305,14 +1796,7 @@ export function createWebService(
               throw new HttpError(400, '请检查账号与暂停状态。');
             const account = auth.setSuspended(login, body.suspended);
             if (body.suspended) {
-              const owner = `account:${account.id}`;
-              for (const run of jobs.list(owner)) {
-                jobs.cancel(owner, run.id);
-                for (const item of explanations.list(owner, run.id))
-                  explanations.cancel(owner, run.id, item.target, item.language);
-              }
-              for (const item of formalizations.list(owner)) formalizations.cancel(owner, item.id);
-              for (const item of conversations.list(owner)) conversations.stop(owner, item.id);
+              cancelAccountWork(account.id);
               endSessions(other => other.account?.id === account.id);
             }
             json(response, 200, adminOverview(auth, quota));
@@ -1360,11 +1844,7 @@ export function createWebService(
         // submission cannot start work after logout, suspension, account deletion or maintenance activation.
         const admitWork = () => {
           requireSession();
-          if (auth && session.account && auth.needsTerms(accountLogin(session.account)))
-            throw new HttpError(428, '使用条款已更新，请先确认后继续。');
-          if (operations.maintenance)
-            throw new HttpError(503, '服务正在维护，暂不接收新任务；已有任务会继续，历史与下载仍可使用。');
-          if (!operations.writable()) throw new HttpError(503, '存储空间暂时不足，请稍后重试。');
+          checkWork(session);
         };
         if (newWork) admitWork();
         const connection = /^\/api\/providers\/([a-z][a-z0-9-]{0,39})\/check$/u.exec(url.pathname);
@@ -1806,212 +2286,14 @@ export function createWebService(
           return;
         }
         if (url.pathname === '/api/runs' && request.method === 'POST') {
-          const parsed = inputSchema.safeParse(await readBody());
-          if (!parsed.success) throw new HttpError(400, '请检查题目、API Key、模型、模块方案及运行预算。');
-          const provider = providersFor(session).find(item => item.id === parsed.data.providerId);
-          if (!provider) throw new HttpError(400, '该模型服务尚未配置。');
-          const { saveKey, requestId: bodyRequestId, ...submitted } = parsed.data;
-          const legacyEnvironmentOmitted = submitted.environment === undefined;
-          submitted.environment ??= webDefaults.environment;
-          const headerId = request.headers['idempotency-key'];
-          if (
-            headerId !== undefined &&
-            (typeof headerId !== 'string' ||
-              !/^[A-Za-z0-9_-]{1,128}$/u.test(headerId) ||
-              (bodyRequestId && bodyRequestId !== headerId))
-          )
-            throw new HttpError(400, '提交请求标识无效或不一致。');
-          const requestId = bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined);
-          // Confirmed statements retain their exact artifact bytes; ordinary Lean drafts keep the existing normalization.
-          if (!submitted.formalizationId) submitted.source = submitted.source.trim();
-          if (webProviderHarness(provider) !== 'codex') {
-            submitted.researchMode ??= 'skill';
-            submitted.skillLoading ??= 'file';
-          }
-          if (submitted.researchMode === 'skill') submitted.skillLoading ??= webDefaultSkillLoading(provider);
-          if (!submitted.planApproval) delete submitted.planApproval;
-          // Retry the exact submitted identity before considering migration defaults or runtime capabilities.
-          const creationInput = submitted as WebRunInput;
-          const typed = submitted.apiKey;
-          const submissionKeys = (failed = false) =>
-            vault
-              ? {
-                  savedKeys: savedKeysFor(session),
-                  ...(failed ||
-                  (saveKey &&
-                    typed &&
-                    session.account &&
-                    vault.get(session.account.id, provider.id, provider.baseUrl) !== typed)
-                    ? { keySaveFailed: true }
-                    : {}),
-                }
-              : {};
-          const previous = jobs.replay(owner, creationInput, provider, requestId, legacyEnvironmentOmitted);
-          if (previous) {
-            json(response, 200, { run: previous, ...submissionKeys() });
-            return;
-          }
-          const retiredInput = retiredWebRunInputError(submitted);
-          if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
-          const harnessError = webHarnessResearchError(provider, creationInput);
-          if (harnessError) throw new HttpError(400, harnessError);
-          const researchModeError = webResearchModeError(creationInput, provider);
-          if (researchModeError) throw new HttpError(400, researchModeError);
-          if (submitted.planApproval && webProviderHarness(provider) !== 'codex')
-            throw new HttpError(400, '先审计划需要 Codex 原生团队。');
-          // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
-          const apiKey = typed || heldKey(session, provider);
-          if (!apiKey) throw new HttpError(400, '请填写 API Key。');
-          const readiness = await runner.readiness();
-          const raced = jobs.replay(owner, creationInput, provider, requestId, legacyEnvironmentOmitted);
-          if (raced) {
-            json(response, 200, { run: raced, ...submissionKeys() });
-            return;
-          }
-          if (!readiness.ready) throw new HttpError(503, '运行环境尚未就绪，请先构建 worker 镜像。');
-          if ((submitted.nativeTeamCapacity || submitted.planApproval) && !readiness.nativeTeam)
-            throw new HttpError(503, '当前运行镜像未安装原生团队后端。');
-          const input = {
-            ...submitted,
-            apiKey,
-            environment: submitted.environment ?? webDefaults.environment,
-            coordination: 'independent' as const,
-            ...(webProviderHarness(provider) === 'codex' && readiness.nativeTeam
-              ? webAgentTeamPreset(submitted.nativeTeamCapacity)
-              : {}),
-          };
-          if (input.nativeTeamCapacity && input.modulePlan) throw new HttpError(400, '原生团队不使用自定义模块方案。');
-          if (input.libraryProposalOrigin) research.validateLibraryProposalOrigin(owner, input.libraryProposalOrigin);
-          if (input.budgetOrigin) {
-            const origin = research.projects.resolveBinding(
-              owner,
-              input.budgetOrigin.projectId,
-              input.budgetOrigin.runId,
-            );
-            if (origin.run.source !== input.source || origin.run.environment !== input.environment)
-              throw new HttpError(409, '运行的原题或环境与陈述版本不一致。');
-          }
-          const frozenResearch = !input.researchSelection
-            ? undefined
-            : input.nativeTeamCapacity
-              ? research.assets.freezeNativeTeam(
-                  owner,
-                  input.researchSelection as ResearchConfigurationSelection,
-                  input.environment,
-                )
-              : research.assets.freeze(
-                  owner,
-                  input.researchSelection as ResearchConfigurationSelection,
-                  input.environment,
-                  input.researchSelection.agent ? undefined : (input.modulePlan as ResearchModulePlan | undefined),
-                );
-          if (
-            frozenResearch &&
-            input.researchSelection?.agent &&
-            input.modulePlan &&
-            JSON.stringify(input.modulePlan) !== JSON.stringify(frozenResearch.modulePlan)
-          )
-            throw new HttpError(409, '所选 Agent 的方案与当前自定义方案不同，请清除自定义方案后重新提交。');
-          if (frozenResearch) {
-            // Freeze the exact combined source pack once. The worker and future evidence reads use this copy.
-            const libraryPack = combineWebLibraryPacks(
-              selectWebLibraryPack(input as WebRunInput),
-              frozenResearch.libraryPack,
-            );
-            if (libraryPack) frozenResearch.libraryPack = libraryPack as ResearchLibraryPack;
-            const { digest: _digest, ...configuration } = frozenResearch;
-            frozenResearch.digest = mathDigest(canonicalMathJson(configuration));
-          }
-          if (frozenResearch?.personalExperts?.length && !readiness.nativeTeamExpertCards)
-            throw new HttpError(503, '当前运行镜像不支持个人专家资料。请移除专家资产或更新运行镜像。');
-          if (input.nativeTeamPreferredProfiles?.length && !readiness.nativeTeamPreferences)
-            throw new HttpError(503, '当前运行镜像不支持角色偏好。清空偏好后仍可使用原生团队。');
-          const from = input.continueFrom as WebContinuation | undefined;
-          const previousRun = from ? jobs.get(owner, from.runId) : undefined;
-          const saved =
-            from && previousRun
-              ? from.taskVersion
-                ? storage.getTaskSource(owner, from.runId, from.taskId, from.taskVersion, from.commit)
-                : trajectories.version(owner, from.runId, from.taskId, from.commit)?.source
-              : undefined;
-          if (from && !saved) {
-            if (
-              previousRun &&
-              from.taskVersion &&
-              trajectories.version(owner, from.runId, from.taskId, from.commit)?.source
-            )
-              throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
-            throw new HttpError(404, '这个版本的代码没有记录或已超出保留范围。');
-          }
-          if (
-            from &&
-            saved &&
-            (['sourceDigest', 'environmentDigest', 'file'] as const).some(
-              field => from[field] !== undefined && from[field] !== saved[field],
-            )
-          )
-            throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
-          const approved = input.formalizationId ? formalizations.confirmed(owner, input.formalizationId) : undefined;
-          if (
-            approved &&
-            (input.source !== approved.evidence.candidate.source ||
-              input.environment !== approved.evidence.request.environment)
-          )
-            throw new HttpError(409, 'Lean 原题或环境已改变，请重新形式化确认，或作为普通 Lean 题目创建。');
-          if (from && previousRun?.formalizationId !== input.formalizationId)
-            throw new HttpError(409, '继续研究必须保留原运行的形式化来源。');
-          // Only a new run costs allowance; a replayed request above already returned the run it created.
-          admitWork();
-          const refund = spend(session, 'runs');
-          let run: WebRun;
-          try {
-            run = jobs.create(
-              owner,
-              input as WebRunInput,
-              provider,
-              from && saved
-                ? {
-                    ...from,
-                    taskVersion: saved.taskVersion,
-                    sourceDigest: saved.sourceDigest,
-                    environmentDigest: saved.environmentDigest,
-                    file: saved.file,
-                    source: saved.source,
-                  }
-                : undefined,
-              requestId,
-              approved
-                ? {
-                    evidence: approved.evidence,
-                    provenance: {
-                      id: approved.formalization.id,
-                      evidenceSha256: approved.formalization.report!.evidenceSha256,
-                      original: approved.formalization.original,
-                      confirmedAt: approved.formalization.confirmedAt!,
-                      confirmation: approved.formalization.confirmation ?? 'manual',
-                    },
-                  }
-                : undefined,
-              frozenResearch,
-              creationInput,
-            );
-          } catch (error) {
-            // A submit that never became a run gives the allowance back.
-            refund();
-            if (error instanceof WebStorageError) throw error;
-            throw new HttpError(429, error instanceof Error ? error.message : '运行队列已满。');
-          }
-          milestone(owner, 'firstRunAt');
-          let keySaveFailed = false;
-          if (saveKey && typed && vault && session.account) {
-            try {
-              vault.save(session.account.id, provider.id, provider.baseUrl, typed);
-            } catch {
-              keySaveFailed = true;
-            }
-          }
-          // The run has been accepted. An optional key save must not reject or refund its work.
-          json(response, 201, { run, ...submissionKeys(keySaveFailed) });
+          const result = await createRun(
+            session,
+            owner,
+            await readBody(),
+            request.headers['idempotency-key'],
+            admitWork,
+          );
+          json(response, result.status, result.body);
           return;
         }
         const match = /^\/api\/runs\/([a-f0-9-]{36})(?:\/(.*))?$/.exec(url.pathname);
@@ -2541,44 +2823,8 @@ export function createWebService(
         return;
       }
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
-      const file = path.resolve(config.staticRoot, relative);
-      if (
-        !file.startsWith(config.staticRoot + path.sep) ||
-        !fs.existsSync(file) ||
-        !fs.lstatSync(file).isFile() ||
-        fs.lstatSync(file).isSymbolicLink()
-      )
-        throw new HttpError(404, '页面不存在，请先运行 bun run build:web。');
-      if (!fs.realpathSync(file).startsWith(fs.realpathSync(config.staticRoot) + path.sep))
-        throw new HttpError(404, '文件不存在。');
-      const allowed: Record<string, string> = {
-        '.html': 'text/html; charset=utf-8',
-        '.js': 'text/javascript; charset=utf-8',
-        '.css': 'text/css; charset=utf-8',
-        '.svg': 'image/svg+xml',
-        '.png': 'image/png',
-        '.woff2': 'font/woff2',
-        '.txt': 'text/plain; charset=utf-8',
-      };
-      // Only the checked, shared proof archive adds JSON/Lean downloads; account-owned records remain behind /api/runs.
-      const extension = path.extname(file);
-      const archiveType = file.startsWith(path.join(config.staticRoot, 'classics') + path.sep)
-        ? extension === '.json'
-          ? 'application/json; charset=utf-8'
-          : extension === '.lean'
-            ? 'text/plain; charset=utf-8'
-            : undefined
-        : undefined;
-      const contentType = allowed[extension] ?? archiveType;
-      if (!contentType) throw new HttpError(404, '文件不存在。');
-      sendStatic(
-        request,
-        response,
-        file,
-        extension,
-        contentType,
-        path.relative(config.staticRoot, file).split(path.sep).join('/'),
-      );
+      const missing = serveStatic(request, response, relative);
+      if (missing) throw new HttpError(404, missing);
     } catch (error) {
       const invalidKnowledgeInput =
         error instanceof Error &&
@@ -2624,6 +2870,8 @@ export function createWebService(
       formalizations.close(),
       conversations.close(),
       communityClosed,
+      jobServer && new Promise<void>(resolve => jobServer.close(() => resolve())),
+      checkerServer && new Promise<void>(resolve => checkerServer.close(() => resolve())),
       new Promise<void>(resolve => server.close(() => resolve())),
     ]);
     for (const result of closed) if (result.status === 'rejected') throw result.reason;
@@ -2649,7 +2897,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     THEOREMOS_WEB_DATA_ROOT: process.env.THEOREMOS_WEB_DATA_ROOT || 'out/web-data',
   });
   const service = createWebService(config);
-  service.server.listen(config.port, config.host, () => console.log(`TheoremOS workbench: ${config.publicUrl}`));
+  const listening = () => console.log(`TheoremOS workbench: ${config.publicUrl}`);
+  if (process.env.THEOREMOS_WEB_BACKEND_SOCKET)
+    service.server.listen(process.env.THEOREMOS_WEB_BACKEND_SOCKET, listening);
+  else service.server.listen(config.port, config.host, listening);
   let stopping = false;
   const stop = () => {
     if (!stopping) {

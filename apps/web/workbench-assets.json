@@ -1,0 +1,70 @@
+{
+  "publicClientFiles": [
+    "index.html",
+    "login.html",
+    "share.html",
+    "guide.html",
+    "terms.html",
+    "privacy.html",
+    "explain.html",
+    "formalize.html",
+    "formalize.css",
+    "research-conversation.css",
+    "people.html",
+    "theorems.html",
+    "library.html",
+    "workspace.html",
+    "problem.html",
+    "invite.html",
+    "practice.html",
+    "researchPractice.css",
+    "community.html",
+    "community.css",
+    "paper.html",
+    "paper.css"
+  ],
+  "reportPages": ["formalization.html", "explain.html"],
+  "fonts": [
+    "Geist-latin.woff2",
+    "Geist-OFL.txt",
+    "TheoremOSSerif-latin.woff2",
+    "Lora-OFL.txt",
+    "JetBrainsMono.woff2",
+    "JetBrainsMono-OFL.txt",
+    "TheoremOSWorkbenchHeading.woff2",
+    "NotoSerifSC-ui.woff2",
+    "NotoSerifSC-ui-extra.woff2",
+    "NotoSerifSC-common.woff2",
+    "NotoSerifSC-OFL.txt",
+    "NotoSansSC-ui.woff2",
+    "NotoSansSC-ui-extra.woff2",
+    "NotoSansSC-common.woff2",
+    "NotoSansSC-OFL.txt"
+  ],
+  "stylesheets": {
+    "app.css": [
+      "client/app.css",
+      "solutionRoute.css",
+      "client/productFlow.css",
+      "client/research-overview.css",
+      "client/decisionFlow.css",
+      "client/researchBudget.css",
+      "client/researchPersonal.css",
+      "client/proofMap.css",
+      "math.css"
+    ],
+    "research.css": [
+      "client/research.css",
+      "client/collaborationFlow.css",
+      "client/researchCollections.css",
+      "client/researchWorkspace.css",
+      "client/researchProblem.css",
+      "client/researchLibraryTrials.css",
+      "client/researchCandidateContinuity.css",
+      "client/researchJourney.css",
+      "client/researchInlineActions.css",
+      "client/researchPersonal.css",
+      "client/researchBudget.css"
+    ]
+  }
+}

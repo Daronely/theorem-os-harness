@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { limitMathOutput } from './mathProcess';
+import { nativeProcess } from './nativeProcess';
 import { mathDigest } from './mathRuntimeIo';
 
 export type LeanToolchainReadinessStatus = 'ready' | 'unavailable' | 'invalid';
@@ -88,6 +89,18 @@ export function checkResolvedLeanToolchainReadiness(
 ): LeanToolchainReadiness {
   const requestedRoot = typeof request.projectRoot === 'string' ? request.projectRoot.trim() : '';
   const projectRoot = requestedRoot ? path.resolve(requestedRoot) : '';
+  const timeoutMs =
+    request.timeoutMs === Infinity
+      ? Infinity
+      : Math.max(250, Math.min(180_000, request.timeoutMs ?? DEFAULT_TIMEOUT_MS));
+  if (nativeProcess)
+    return Object.freeze(
+      nativeProcess.leanToolchainReadiness(
+        projectRoot,
+        request.env,
+        Number.isFinite(timeoutMs) ? timeoutMs : undefined,
+      ),
+    );
   const base = { projectRoot };
   if (!projectRoot) {
     return result({ ...base, status: 'invalid', diagnostics: 'Lean project root is required' });
@@ -130,10 +143,6 @@ export function checkResolvedLeanToolchainReadiness(
     });
   }
 
-  const timeoutMs =
-    request.timeoutMs === Infinity
-      ? Infinity
-      : Math.max(250, Math.min(180_000, request.timeoutMs ?? DEFAULT_TIMEOUT_MS));
   let probe: ReturnType<typeof spawnSync>;
   try {
     // `lake env` may inspect every package checkout before launching Lean.

@@ -60,11 +60,11 @@ const submittedRecord = archiveRecord
     local_verification: localVerification,
   })
   .strict();
-const acceptedManifest = z
+export const acceptedManifest = z
   .array(z.discriminatedUnion('status', [acceptedRecord, submittedRecord]))
   .min(1)
   .max(1024);
-const localEvidence = z
+export const localEvidence = z
   .object({
     schema: z.literal('theoremos.lean-eval-submission-provenance.v1'),
     problem: z

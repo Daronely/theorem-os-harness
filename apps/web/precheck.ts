@@ -1,3 +1,4 @@
+import { queueCounts } from './queueCounts';
 import crypto from 'node:crypto';
 import { inspectScopedLeanDeclarations } from '../../src/math/leanSource';
 import { LEAN_TASK_DECLARATIONS_MAX } from '../../src/math/leanTask';
@@ -161,9 +162,12 @@ export class WebPrechecker {
     private readonly limits = { concurrency: 2, queue: 6, perMinute: 20, cache: 200 },
   ) {}
 
+  onQueueChange?: () => void;
+  queueState() {
+    return { running: this.running, waiting: this.waiting.map(item => item.createdAt) };
+  }
   counts() {
-    const oldestQueuedAt = this.waiting[0]?.createdAt;
-    return { running: this.running, queued: this.waiting.length, ...(oldestQueuedAt ? { oldestQueuedAt } : {}) };
+    return queueCounts(this.queueState(), true);
   }
   async check(
     owner: string,
@@ -222,12 +226,17 @@ export class WebPrechecker {
           };
           const leave = () => {
             this.waiting.splice(this.waiting.indexOf(turn), 1);
+            this.onQueueChange?.();
             reject(controller.signal.reason);
           };
           this.waiting.push(turn);
+          this.onQueueChange?.();
           controller.signal.addEventListener('abort', leave, { once: true });
         });
-      } else this.running++;
+      } else {
+        this.running++;
+        this.onQueueChange?.();
+      }
       try {
         controller.signal.throwIfAborted();
         let output: WebPrecheckOutput | undefined;
@@ -250,6 +259,7 @@ export class WebPrechecker {
         const next = this.waiting.shift();
         if (next) next.start();
         else this.running--;
+        this.onQueueChange?.();
       }
     } finally {
       signal.removeEventListener('abort', stop);

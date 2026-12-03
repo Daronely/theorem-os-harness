@@ -1,3 +1,5 @@
+import './helpers/nativeReferenceAddon';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,7 +32,8 @@ import {
 } from '../src/math/formalizationReviewV2';
 import type { FormalizationTranslation } from '../src/math/formalization';
 import { runStructuredFormalizationReview } from '../src/solver/formalizationReviewV2';
-import { semanticContextFixture } from './helpers/formalizationFixture';
+import { buildFixture, semanticContextFixture } from './helpers/formalizationFixture';
+import { syntheticReviewIsolation } from './helpers/semanticReviewIsolation';
 
 const forbidden = vi.hoisted(() => ({ model: vi.fn(), lean: vi.fn() }));
 vi.mock('../src/runtime/codexSession', () => ({ createCodexMathSession: forbidden.model }));
@@ -65,10 +68,14 @@ function write(file: string, value: unknown, frozen = false) {
   if (frozen) fs.chmodSync(file, 0o400);
 }
 
-function observation(input: FormalizationEvaluationReviewerInput, nested: boolean): ReviewStatementObservation {
+function observation(
+  input: FormalizationEvaluationReviewerInput,
+  nested: boolean,
+  requested: 'auto' | 'standard' = 'auto',
+): ReviewStatementObservation {
   const environment = resolveReviewEnvironment(
     { sourceToolchain: getLeanTaskEnvironment('mathlib').toolchain },
-    'auto',
+    requested,
   );
   const source = eraseFormalizationProofs(formalizationEvaluationLeanSource(input));
   const snapshot: ReviewStatementSnapshot = {
@@ -112,7 +119,7 @@ function observation(input: FormalizationEvaluationReviewerInput, nested: boolea
   };
 }
 
-function fixture(count = 1, nested = false) {
+function fixture(count = 1, nested = false, standard = false) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'structured-review-preset-')));
   roots.push(base);
   const inputFile = path.join(base, 'PRIVATE_FILENAME_LABELS.jsonl'),
@@ -126,7 +133,7 @@ function fixture(count = 1, nested = false) {
     original:
       'For every natural number n, n = n. Equality uses its usual natural-number meaning.' +
       (nested ? ' Assume every natural number equals itself.' : ''),
-    header: 'import Mathlib\n',
+    header: standard ? '' : 'import Mathlib\n',
     candidate: `theorem proposed_${index} (n : Nat)${nested ? ' (h : ∀ m : Nat, m = m)' : ''} : n = n := by rfl\n`,
     reference: 'PRIVATE_REFERENCE_CANARY',
     mutation: 'PRIVATE_MUTATION_CANARY',
@@ -146,7 +153,7 @@ function fixture(count = 1, nested = false) {
   });
   const prepared = readFormalizationEvaluationBundle(bundleDirectory);
   const inputs = [...prepared.inputs.values()].sort((left, right) => left.caseId.localeCompare(right.caseId));
-  const observations = inputs.map(input => observation(input, nested));
+  const observations = inputs.map(input => observation(input, nested, standard ? 'standard' : 'auto'));
   const replayFile = path.join(base, 'replay.json');
   const replay = {
     schema: 'theorem-os.formalization-review-replay.v2',
@@ -1353,3 +1360,267 @@ describe('saved replay observations and full-denominator accounting', () => {
     });
   });
 });
+
+it.skipIf(!process.env.THEOREMOS_TEST_REVIEW_CLI)(
+  'reopens a completed model review, independent backtranslation and recheck without a session host',
+  async () => {
+    const f = modelFixture();
+    const buildRoot = path.join(f.base, 'build-fixture');
+    const build = buildFixture(buildRoot);
+    vi.mocked(mathBuildManifest.readMathBuildManifest).mockReturnValue(read(build.manifest));
+    const config = { ...f.config, buildManifestRef: build.manifest, contextProtocol: 'kernel-v1' as const };
+    const snapshot = f.observations[0].snapshot!;
+    const semantic = semanticContextFixture();
+    let name: unknown = null;
+    for (let segment = 0; segment < 160; segment++) name = ['str', name, 'nested'];
+    semantic.kernelType = ['const', name, []];
+    snapshot.targets[0].context.semantic = semantic;
+    forbidden.lean.mockResolvedValue({
+      sourceSha256: snapshot.sourceSha256,
+      snapshot,
+      snapshotDigest: structuredReviewDigest(snapshot),
+    });
+    expectedElaborationAdapterCalls = 1;
+    const agent = sessions({ equivalent: true });
+    forbidden.model.mockImplementation(async (options: MathAgentOptions) => ({
+      ...(await agent.open(options)),
+      isolationReceipt: syntheticReviewIsolation(options),
+    }));
+    const host = await runStructuredFormalizationReview(f.bundleDirectory, f.runDirectory, config);
+    expect(agent.seen.map(v => v.role)).toEqual(['primary', 'backtranslate', 'recheck']);
+    expect(forbidden.model).toHaveBeenCalledTimes(3);
+    forbidden.model.mockClear();
+    expect(host).toMatchObject({ status: 'complete', recheckedCases: 1, modelInvoked: true });
+    const expected = fs.readFileSync(host.decisionsFile, 'utf8');
+    const reopen = () =>
+      spawnSync(
+        process.env.THEOREMOS_TEST_REVIEW_CLI!,
+        [
+          '__package',
+          path.join(build.root, 'bin/math.ts'),
+          'evaluate-formalization',
+          '--phase',
+          'review',
+          '--directory',
+          f.bundleDirectory,
+          '--run-directory',
+          f.runDirectory,
+          '--execution',
+          'model',
+          '--profile',
+          config.profile,
+          '--model',
+          config.model,
+          '--effort',
+          config.effort,
+          '--codex',
+          config.executable,
+          '--build-manifest',
+          config.buildManifestRef,
+        ],
+        { cwd: build.root, env: { ...process.env, PATH: '' }, encoding: 'utf8' },
+      );
+    const native = reopen();
+    expect(native.status, native.stderr).toBe(0);
+    expect(JSON.parse(native.stdout)).toEqual(host);
+    expect(fs.readFileSync(host.decisionsFile, 'utf8')).toBe(expected);
+    const stateFile = path.join(f.runDirectory, 'state.json');
+    const state = read(stateFile);
+    state.status = 'stopped';
+    state.receipts = {};
+    write(stateFile, state);
+    fs.unlinkSync(host.decisionsFile);
+    const recovered = reopen();
+    expect(recovered.status, recovered.stderr).toBe(0);
+    expect(JSON.parse(recovered.stdout)).toEqual(host);
+    expect(fs.readFileSync(host.decisionsFile, 'utf8')).toBe(expected);
+    expect(read(stateFile).status).toBe('complete');
+    expect(Object.keys(read(stateFile).receipts)).toHaveLength(1);
+    const stateBefore = fs.readFileSync(path.join(f.runDirectory, 'state.json'), 'utf8');
+    const file = roleReceipt(f, 'backtranslate');
+    const receipt = read(file);
+    receipt.attempt.isolationReceipt.providerId = 'unbound-provider';
+    write(file, receipt, true);
+    const invalid = reopen();
+    expect(invalid.status).not.toBe(0);
+    expect(invalid.stderr).toContain('formalization_review_isolation_invalid');
+    expect(fs.readFileSync(path.join(f.runDirectory, 'state.json'), 'utf8')).toBe(stateBefore);
+    expect(fs.readFileSync(host.decisionsFile, 'utf8')).toBe(expected);
+  },
+);
+
+it.skipIf(!process.env.THEOREMOS_TEST_REVIEW_CLI).each(['rust', 'bun'] as const)(
+  'restores independent v2 roles written by %s after a checkpoint before recheck',
+  async first => {
+    const f = fixture(2);
+    for (const [index, base] of f.inputs.entries()) {
+      const observed = f.observations[index];
+      const primary = structuredReviewInput(base, observed);
+      f.replay.roles.push({ caseId: base.caseId, role: 'primary', output: review(primary, index === 1) });
+      if (index === 1) {
+        const translated = backtranslation({ ...observed.snapshot!, snapshotDigest: observed.snapshotDigest! });
+        f.replay.roles.push({ caseId: base.caseId, role: 'backtranslate', output: translated });
+        f.replay.roles.push({
+          caseId: base.caseId,
+          role: 'recheck',
+          output: review(structuredReviewInput(base, observed, translated), false, 'unknown'),
+        });
+      }
+    }
+    write(f.replayFile, f.replay);
+    const rust = () => {
+      const args = [
+        'evaluate-formalization',
+        '--phase',
+        'review',
+        '--directory',
+        f.bundleDirectory,
+        '--run-directory',
+        f.runDirectory,
+        '--execution',
+        'replay',
+        '--replay',
+        f.replayFile,
+      ];
+      if (!fs.existsSync(path.join(f.runDirectory, 'request.json'))) args.push('--protocol', 'v2');
+      const result = spawnSync(process.env.THEOREMOS_TEST_REVIEW_CLI!, args, {
+        env: { PATH: f.base },
+        encoding: 'utf8',
+      });
+      if (result.status !== 0) throw new Error(result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const bun = () => runStructuredFormalizationReview(f.bundleDirectory, f.runDirectory, f.config);
+    const initial = await (first === 'rust' ? rust : bun)();
+    expect(initial).toMatchObject({
+      status: 'complete',
+      attempts: 4,
+      recheckedCases: 1,
+      disagreementCases: 1,
+      unknownCases: 1,
+    });
+    const id = f.inputs[1].caseId;
+    const roleFile = path.join(f.runDirectory, 'role-receipts', id + '-recheck.json');
+    const stateFile = path.join(f.runDirectory, 'state.json');
+    const state = read(stateFile);
+    const last = state.attempts.pop();
+    expect(last.role).toBe('recheck');
+    const originalAttempts = state.attempts.map((a: { id: string }) => a.id);
+    delete state.receipts[id];
+    state.status = 'running';
+    fs.unlinkSync(roleFile);
+    fs.unlinkSync(path.join(f.runDirectory, 'receipts', id + '.json'));
+    fs.rmSync(path.join(f.runDirectory, last.workspace), { recursive: true });
+    write(stateFile, state);
+    const resumed = await (first === 'rust' ? bun : rust)();
+    expect(resumed).toEqual(initial);
+    const finished = read(stateFile);
+    expect(finished.attempts.slice(0, 3).map((a: { id: string }) => a.id)).toEqual(originalAttempts);
+    expect(finished.attempts[3].id).not.toBe(last.id);
+    expect(await (first === 'rust' ? rust : bun)()).toEqual(initial);
+
+    const decisionsFile = path.join(f.runDirectory, 'decisions.json');
+    const published = fs.readFileSync(decisionsFile);
+    const receipt = read(roleFile);
+    receipt.outputDigest = 'f'.repeat(64);
+    write(roleFile, receipt, true);
+    expect(() => rust()).toThrow('formalization_review_receipt_changed');
+    expect(fs.readFileSync(decisionsFile)).toEqual(published);
+  },
+);
+
+it.skipIf(!process.env.THEOREMOS_TEST_REVIEW_CLI || process.env.THEOREMOS_TEST_REFERENCE_LEAN !== '1').each([
+  ['task-preserving-v1', false],
+  ['task-preserving-v2', false],
+  ['task-preserving-v2', true],
+] as const)(
+  'resumes a saved %s policy with a fresh guarded Lean comparison (different claim %s)',
+  async (policy, different) => {
+    const f = fixture(1, false, true);
+    const config = { ...f.config, environment: 'standard' as const, fidelityPolicy: policy };
+    const input = f.inputs[0],
+      obs = f.observations[0],
+      snap = obs.snapshot!,
+      target = snap.targets[0];
+    const attach = (value: StructuredSemanticReview) => {
+      value.fidelity = {
+        policy,
+        targets: [
+          {
+            targetName: target.name,
+            originalFragment: input.original,
+            sourceClaim: input.original,
+            candidateClaim: input.original,
+            hypothesisScope: 'No hypotheses.',
+            quantifierOrder: 'One natural number.',
+            binderIds: ['b0'],
+            conclusionDependencies: ['b0'],
+          },
+        ],
+        sourceContract: {
+          source: different ? snap.source.replace('n = n', 'n = 2') : snap.source,
+          pairs: [{ candidateTarget: target.name, referenceTarget: target.name }],
+        },
+      };
+      return value;
+    };
+    const translation = backtranslation({ ...snap, snapshotDigest: obs.snapshotDigest! });
+    f.replay.roles = [
+      {
+        caseId: input.caseId,
+        role: 'primary',
+        output: attach(review(structuredReviewInput(input, obs, null, policy))),
+      },
+      { caseId: input.caseId, role: 'backtranslate', output: translation },
+      {
+        caseId: input.caseId,
+        role: 'recheck',
+        output: attach(review(structuredReviewInput(input, obs, translation, policy))),
+      },
+    ];
+    write(f.replayFile, f.replay);
+    // Current CLI presets do not select fidelity. Preserve a historical host request that does.
+    const stopped = await runStructuredFormalizationReview(f.bundleDirectory, f.runDirectory, config, {
+      signal: AbortSignal.abort(),
+    });
+    expect(stopped.status).toBe('stopped');
+    const args = [
+      'evaluate-formalization',
+      '--phase',
+      'review',
+      '--directory',
+      f.bundleDirectory,
+      '--run-directory',
+      f.runDirectory,
+      '--replay',
+      f.replayFile,
+      '--execution',
+      'replay',
+      '--environment',
+      'standard',
+    ];
+    const run = () =>
+      spawnSync(process.env.THEOREMOS_TEST_REVIEW_CLI!, args, { env: { PATH: f.base }, encoding: 'utf8' });
+    const executed = run();
+    const comparisonFile = path.join(f.runDirectory, 'fidelity', input.caseId, 'primary', 'comparison.json');
+    const comparison = fs.existsSync(comparisonFile) ? read(comparisonFile) : {};
+    expect(comparison.check, JSON.stringify([executed.stderr, executed.stdout, comparison.reason])).toBe('completed');
+    expect(comparison.schema).toBe(
+      'theoremos.formalization-reference.v' + (policy === 'task-preserving-v1' ? 4 : different ? 6 : 7),
+    );
+    expect(comparison.status).toBe(different ? 'not-established' : 'established');
+    expect(executed.status, executed.stderr).toBe(0);
+    const result = JSON.parse(executed.stdout);
+    const receipt = read(path.join(f.runDirectory, 'receipts', input.caseId + '.json'));
+    expect(receipt.fidelityChecks.primary).toBe(mathDigest(fs.readFileSync(comparisonFile)));
+    expect(receipt).toMatchObject(
+      different
+        ? { verdict: 'unknown', resolution: 'fidelity-not-established' }
+        : { verdict: 'approved', resolution: 'primary' },
+    );
+    expect(await runStructuredFormalizationReview(f.bundleDirectory, f.runDirectory, config)).toEqual(result);
+    fs.unlinkSync(comparisonFile);
+    expect(run().stderr).toContain('formalization_fidelity_evidence_missing');
+  },
+  90000,
+);

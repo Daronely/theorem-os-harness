@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 /**
  * @license
  * Copyright 2026 DeepScientist contributors
@@ -22,6 +23,7 @@ import {
   findLeanEvalCatalogProblem,
   readLeanEvalCatalog,
   LEAN_EVAL_LEADERBOARD_URL,
+  LEAN_EVAL_BENCHMARK_COMMIT,
   LEAN_EVAL_REPOSITORY_URL,
   type LeanEvalCatalog,
   type LeanEvalCatalogProblem,
@@ -1026,6 +1028,12 @@ const publicObligationsSchema = z.array(
  * workspace metadata. The caller must still rebuild catalog/binding before
  * executing a gate. */
 export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEvalBootstrapReceipt {
+  if (nativeProcess) {
+    const receipt = nativeProcess.authenticatedLeanEvalReceipt(activeProblemPath, LEAN_EVAL_BENCHMARK_COMMIT, process.env);
+    Object.freeze(receipt.solverOwnedFiles);
+    Object.freeze(receipt.trustedFiles);
+    return Object.freeze({...receipt, contract: normalizeMathProblemContract(receipt.contract)});
+  }
   const absolute = path.resolve(activeProblemPath);
   const parsed = readMathJson(absolute) as LeanEvalBootstrapReceipt;
   if (

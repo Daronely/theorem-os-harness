@@ -1,3 +1,4 @@
+import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import type { SolverRunState } from './archive';
 import type { TaskProof } from './cooperativeProof';
@@ -52,7 +53,7 @@ const sourcePolicy = (problem: SolverProblem) => ({
   frozenFiles: problem.frozenFiles,
 });
 export const continuationSourcePolicyDigest = (problem: SolverProblem) =>
-  mathDigest(canonicalMathJson(sourcePolicy(problem)));
+  nativeProcess ? nativeProcess.seedSourcePolicy(problem) : mathDigest(canonicalMathJson(sourcePolicy(problem)));
 
 /**
  * Owned files that a re-bootstrapped destination adds to the source problem, e.g. certificate or theory slots.

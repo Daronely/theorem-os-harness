@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import fs from 'node:fs';
 import { libraryPackDigest, parseLibraryPack, type LibraryPack } from './libraryPacks';
@@ -37,7 +38,7 @@ const identitySchema = z
       .optional(),
   })
   .strict();
-const configSchema = z
+export const configSchema = z
   .object({
     schema: z.literal('theorem-os.library-host-config.v1'),
     releaseDirectory: z.string().min(1),
@@ -77,7 +78,7 @@ const packageSchema = z
     inherited: z.boolean(),
   })
   .strict();
-const lockSchema = z
+export const lockSchema = z
   .object({
     version: z.literal('1.2.0'),
     packagesDir: z.literal('.lake/packages'),
@@ -90,6 +91,8 @@ const lockSchema = z
 
 /** Compare every pinned package. Root names, ordering, input refs and dependency provenance do not affect code identity. */
 export function libraryDependencyLockDigest(bytes: Uint8Array): string {
+  if (nativeProcess)
+    return nativeProcess.hostDependencyLockDigest(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   const lock = lockSchema.parse(parseLibraryJson(bytes));
   if (new Set(lock.packages.map(item => item.name)).size !== lock.packages.length)
     throw new Error('library_dependency_duplicate');
@@ -126,6 +129,15 @@ function resolveConfiguredLibrary(
 ): EffectiveLibraryPack | undefined {
   if (configPath === undefined) return undefined;
   identitySchema.parse(task);
+  if (nativeProcess)
+    return nativeProcess.resolveHostLibrary(
+      configPath,
+      workspace,
+      task.taskId,
+      target,
+      parentOnly,
+      task.benchmarkCommit,
+    );
   const bytes = hostFile(configPath, workspace, 2 * 1024 * 1024);
   const config = configSchema.parse(parseLibraryJson(bytes));
   const keys = config.tasks.map(({ selection: _selection, ...identity }) => canonicalLibraryJson(identity));
@@ -216,7 +228,7 @@ export function assertHostLibraryCurrent(
     throw new Error('library_host_binding_changed');
 }
 
-const derivedSchema = z
+export const derivedSchema = z
   .object({
     schema: z.literal('theorem-os.auto-library-authorization.v1'),
     taskId: z.string().min(1).max(512),
@@ -376,15 +388,6 @@ export function authorizeHostAutoTask(input: {
   pack?: LibraryPack;
   provenance: unknown;
 }): void {
-  const parent = resolveConfiguredLibrary(input.parent, input.target, input.workspace, libraryHostConfigPath(), true);
-  if (!parent || canonicalLibraryJson(parent.binding) !== canonicalLibraryJson(input.binding))
-    throw new Error('library_host_binding_changed');
-  const config = registryConfig(input.workspace);
-  if (
-    input.taskId !== input.parent.taskId &&
-    config.tasks.some(item => item.taskId === input.taskId && !item.benchmarkCommit)
-  )
-    throw new Error('library_auto_task_mapping_conflict');
   const entry = derivedSchema.parse({
     schema: 'theorem-os.auto-library-authorization.v1',
     taskId: input.taskId,
@@ -394,6 +397,20 @@ export function authorizeHostAutoTask(input: {
     pack: input.pack ? parseLibraryPack(input.pack) : null,
     provenanceSha256: mathDigest(canonicalLibraryJson(input.provenance)),
   });
+  if (nativeProcess) {
+    const config = libraryHostConfigPath();
+    if (!config) throw new Error('library_host_binding_changed');
+    return nativeProcess.authorizeChildLibrary(config, input.workspace, input.target, canonicalLibraryJson(entry));
+  }
+  const parent = resolveConfiguredLibrary(input.parent, input.target, input.workspace, libraryHostConfigPath(), true);
+  if (!parent || canonicalLibraryJson(parent.binding) !== canonicalLibraryJson(input.binding))
+    throw new Error('library_host_binding_changed');
+  const config = registryConfig(input.workspace);
+  if (
+    input.taskId !== input.parent.taskId &&
+    config.tasks.some(item => item.taskId === input.taskId && !item.benchmarkCommit)
+  )
+    throw new Error('library_auto_task_mapping_conflict');
   validateAutoComposition(parent, entry.pack === null ? null : parseLibraryPack(entry.pack));
   writeRegistry(registryFile(config, input.workspace, 'tasks', entry.workspace), input.workspace, entry);
 }
@@ -406,6 +423,11 @@ export function hostAutoEvidence(
   workspace: string,
   write = false,
 ): boolean {
+  if (nativeProcess) {
+    const config = libraryHostConfigPath();
+    if (!config) throw new Error('library_auto_host_required');
+    return nativeProcess.hostRegistryEvidence(config, workspace, kind, key, canonicalLibraryJson(value), write);
+  }
   const file = registryFile(registryConfig(workspace), workspace, kind, key);
   if (write) writeRegistry(file, workspace, value);
   return registryEntryBytes(file, workspace)?.toString() === canonicalLibraryJson(value);

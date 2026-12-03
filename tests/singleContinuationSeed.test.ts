@@ -1,9 +1,12 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import * as processBackend from '../src/math/nativeProcess';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { projectMathematicsRuntimeEnvironment } from '../src/math/mathRuntimeEnvironment';
 import type { MathematicsVerifierBatchRequest } from '../src/math/verifier';
+import { LEAN_EVAL_BENCHMARK_COMMIT } from '../src/math/leanEvalCatalogAdapter';
 import { readSolverRunState, writeSolverRunState } from '../src/solver/archive';
 import { saveAgentTeamResearchArtifact } from '../src/solver/agentTeamResearch';
 import { searchContinuation } from '../src/solver/continuationSearch';
@@ -16,7 +19,7 @@ import {
   type ContinuationManifest,
 } from '../src/solver/continuationInput';
 import { createDeclarationArtifactChecker, readDeclarationArtifacts } from '../src/solver/declarationArtifacts';
-import { committedSource, commitSolverSources, git } from '../src/solver/problem';
+import { committedSource, commitSolverSources, git, readSolverProblem } from '../src/solver/problem';
 import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 import { withVerificationCheckpoints } from '../src/solver/verificationCheckpoint';
 import { localExample, solverState } from './helpers/solver';
@@ -36,11 +39,93 @@ vi.mock('../src/math/verifier', async original => ({
 }));
 
 const roots: string[] = [];
-function fixture() {
+function fixture(keyword = 'lemma', localPackages = false, bare = false) {
   const f = localExample('single-continuation-test-');
   roots.push(f.directory);
   const oldDirectory = path.join(f.directory, 'old.runtime'),
     directory = path.join(f.directory, 'new.runtime');
+  const dependency = path.join(f.directory, 'seed-package');
+  if (localPackages) {
+    fs.mkdirSync(dependency);
+    fs.writeFileSync(path.join(dependency, 'FixtureDep.lean'), 'theorem seed_package_fact : True := True.intro\n');
+    fs.writeFileSync(
+      path.join(dependency, 'lakefile.toml'),
+      'name = "fixturedep"\n[[lean_lib]]\nname = "FixtureDep"\n',
+    );
+    fs.copyFileSync(path.join(f.receipt.projectRoot, 'lean-toolchain'), path.join(dependency, 'lean-toolchain'));
+    git(dependency, ['init', '--quiet']);
+    git(dependency, ['add', '--', '.']);
+    git(dependency, [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@localhost',
+      'commit',
+      '--no-gpg-sign',
+      '-qm',
+      'Dependency',
+    ]);
+    const pin = git(dependency, ['rev-parse', 'HEAD']);
+    const compile = path.join(process.env.HOME!, '.elan', 'toolchains', 'leanprover--lean4---v4.36.0', 'bin', 'lean');
+    fs.mkdirSync(path.join(dependency, '.lake/build/lib/lean'), { recursive: true });
+    execFileSync(compile, ['-o', '.lake/build/lib/lean/FixtureDep.olean', 'FixtureDep.lean'], { cwd: dependency });
+    fs.appendFileSync(
+      path.join(f.receipt.projectRoot, 'lakefile.toml'),
+      '\n[[require]]\nname = "fixturedep"\ngit = "https://example.invalid/seed-package"\n',
+    );
+    const manifest = path.join(f.receipt.projectRoot, 'lake-manifest.json');
+    const config = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    config.packages = [
+      {
+        name: 'fixturedep',
+        type: 'git',
+        url: 'https://example.invalid/seed-package',
+        rev: pin,
+        inherited: false,
+        configFile: 'lakefile.toml',
+        manifestFile: 'lake-manifest.json',
+      },
+    ];
+    fs.writeFileSync(manifest, JSON.stringify(config));
+  }
+  if (bare) {
+    for (const file of ['lakefile.toml', 'lake-manifest.json']) fs.unlinkSync(path.join(f.receipt.projectRoot, file));
+  }
+  if (localPackages || bare) {
+    for (const file of ['Submission.lean', 'Challenge.lean']) {
+      const target = path.join(f.receipt.projectRoot, file);
+      fs.writeFileSync(
+        target,
+        (localPackages ? 'import FixtureDep\n' : '') +
+          'namespace Tutorial\nend Tutorial\n' +
+          fs.readFileSync(target, 'utf8').replaceAll('Tutorial', 'Submission'),
+      );
+    }
+    git(f.workspace, ['add', '--', 'generated']);
+    git(f.workspace, [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@localhost',
+      'commit',
+      '--no-gpg-sign',
+      '-qm',
+      'Freeze project fixture',
+    ]);
+    const receipt = {
+      ...f.receipt,
+      trustedFiles: f.receipt.trustedFiles.filter(file => fs.existsSync(path.join(f.receipt.projectRoot, file))),
+      schema: 'deepscientist.mathematics.lean-eval-bootstrap-receipt.v1',
+      receiptId: 'offline-seed',
+      problemId: f.receipt.contract.problemId,
+      benchmarkCommit: LEAN_EVAL_BENCHMARK_COMMIT,
+      catalogHash: 'a'.repeat(64),
+      leaderboardSource: 'disabled',
+      createdAt: 1,
+    };
+    fs.writeFileSync(f.receipt.activeProblemPath, JSON.stringify(receipt));
+    f.problem = readSolverProblem(f.workspace, f.receipt.activeProblemPath);
+  }
   for (const runtimeDirectory of [oldDirectory, directory]) {
     fs.mkdirSync(runtimeDirectory, { mode: 0o700 });
     git(f.workspace, [
@@ -54,12 +139,20 @@ function fixture() {
   }
   const sourceWorktree = path.join(oldDirectory, 'worktree'),
     worktree = path.join(directory, 'worktree');
+  if (localPackages) {
+    fs.cpSync(dependency, path.join(worktree, f.problem.projectRelative, '.lake/packages/fixturedep'), {
+      recursive: true,
+    });
+  }
   const peer = path.join(oldDirectory, 'worktree-2');
   git(f.workspace, ['worktree', 'add', '--quiet', '--detach', peer, f.problem.baseCommit]);
   const file = path.join(sourceWorktree, f.problem.projectRelative, 'Submission.lean');
   const sources = fs
     .readFileSync(file, 'utf8')
-    .replace('namespace Tutorial', 'namespace Tutorial\nlemma saved_helper : True := by trivial\n');
+    .replace(
+      'namespace Tutorial',
+      `namespace Tutorial\n${keyword} saved_helper : True := ${localPackages ? 'seed_package_fact' : 'by trivial'}\n`,
+    );
   fs.writeFileSync(file, sources);
   const canonicalNotes = '\ufeffcanonical λ notes\r\n';
   fs.writeFileSync(path.join(sourceWorktree, 'RESEARCH.md'), canonicalNotes);
@@ -188,7 +281,10 @@ afterEach(() => {
 
 function addHistoricalHelper(f: ReturnType<typeof fixture>, name: string, type = 'True') {
   const file = path.join(f.sourceWorktree, f.problem.projectRelative, 'Submission.lean');
-  const source = f.sources.replace('lemma saved_helper', `lemma ${name} : True := by trivial\nlemma saved_helper`);
+  const source = f.sources.replace(
+    /(lemma|theorem) saved_helper/u,
+    (_, keyword) => `${keyword} ${name} : True := by trivial\n${keyword} saved_helper`,
+  );
   fs.writeFileSync(file, source);
   const commit = commitSolverSources(f.problem, f.sourceWorktree);
   const cooperation = f.archived.cooperation!;
@@ -204,6 +300,16 @@ function addHistoricalHelper(f: ReturnType<typeof fixture>, name: string, type =
 }
 
 describe('single researcher continuation', () => {
+  it.runIf(process.env.THEOREMOS_TEST_PROCESS_ADDON)('captures the same frozen source as the legacy host', async () => {
+    const f = fixture();
+    const captured = processBackend.nativeProcess!.captureSeedSource(f.sourceStateFile, f.stateFile, f.state);
+    vi.spyOn(processBackend, 'nativeProcess', 'get').mockReturnValue(undefined);
+    await f.seed();
+    const legacy = JSON.parse(fs.readFileSync(path.join(f.directory, 'continuation-single-source.json'), 'utf8'));
+    legacy.source.capturedAt = expect.any(Number);
+    expect(captured).toEqual(legacy);
+  });
+
   it('imports canonical bytes, records drafts and costs, and independently checks helpers without restoring a task graph', async () => {
     const f = fixture(),
       oldState = fs.readFileSync(f.sourceStateFile),
@@ -238,6 +344,175 @@ describe('single researcher continuation', () => {
     expect(fs.readFileSync(f.sourceStateFile)).toEqual(oldState);
     expect(fs.readFileSync(path.join(f.peer, 'RESEARCH.md'))).toEqual(oldNotes);
   });
+
+  it
+    .runIf(process.env.THEOREMOS_TEST_SEED_LEAN && process.env.THEOREMOS_TEST_CLI)
+    .each(['empty', 'bare', 'local', 'trusted', 'packed', 'linked'])(
+    'imports historical helpers in the standalone Rust CLI (package layout: %s)',
+    packageLayout => {
+      const hasPackages = packageLayout !== 'empty' && packageLayout !== 'bare';
+      const f = fixture('theorem', hasPackages, packageLayout === 'bare');
+      addHistoricalHelper(f, 'wrong_type', 'False');
+      const cli = process.env.THEOREMOS_TEST_CLI!;
+      const env = { ...process.env, PATH: '/usr/bin:/bin', THEOREMOS_BUN: '/missing/bun' };
+      const build = JSON.parse(
+        execFileSync(cli, ['build', '--native-only', '--state-root', path.join(f.directory, 'build-state')], {
+          env,
+          encoding: 'utf8',
+        }),
+      );
+      const manifest = build.buildManifestRef;
+      f.state.buildDigest = mathDigest(fs.readFileSync(manifest));
+      writeSolverRunState(f.stateFile, f.state);
+      const args = [
+        'continuation-seed',
+        '--source-run',
+        f.sourceStateFile,
+        '--run',
+        f.stateFile,
+        '--build-manifest',
+        manifest,
+      ];
+      const archive = fs.readFileSync(f.sourceStateFile);
+      const localCache = path.join(f.worktree, f.problem.projectRelative, '.lake/packages');
+      if (hasPackages) {
+        const pkg = path.join(localCache, 'fixturedep');
+        if (packageLayout === 'linked') {
+          const main = path.join(f.directory, 'package-main');
+          fs.renameSync(pkg, main);
+          git(main, ['worktree', 'add', '--quiet', '-b', 'fixture-linked', pkg, 'HEAD']);
+          fs.cpSync(path.join(main, '.lake'), path.join(pkg, '.lake'), { recursive: true });
+          expect(fs.statSync(path.join(pkg, '.git')).isFile()).toBe(true);
+        }
+        const pinned = git(pkg, ['rev-parse', 'HEAD']);
+        git(pkg, [
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@localhost',
+          'commit',
+          '--allow-empty',
+          '--no-gpg-sign',
+          '-qm',
+          'Alternate revision',
+        ]);
+        if (packageLayout === 'packed') git(pkg, ['pack-refs', '--all', '--prune']);
+        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/package entry/u);
+        expect(fs.existsSync(path.join(f.directory, 'continuation-single-source.json'))).toBe(false);
+        git(pkg, ['update-ref', 'HEAD', pinned]);
+        if (packageLayout === 'packed') {
+          git(pkg, ['pack-refs', '--all', '--prune']);
+          expect(fs.existsSync(path.join(pkg, '.git', git(pkg, ['symbolic-ref', 'HEAD'])))).toBe(false);
+        }
+      }
+      const envFile = path.join(f.directory, 'environment-solver.json');
+      const trustedCache = path.join(f.directory, 'trusted-cache');
+      if (packageLayout === 'trusted') {
+        fs.renameSync(localCache, trustedCache);
+        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/package entry/u);
+        expect(fs.existsSync(path.join(f.directory, 'continuation-single-source.json'))).toBe(false);
+      }
+      fs.chmodSync(envFile, 0o600);
+      fs.writeFileSync(
+        envFile,
+        canonicalMathJson(
+          projectMathematicsRuntimeEnvironment({
+            PATH: '/usr/bin:/bin',
+            ELAN_HOME: path.join(process.env.HOME!, '.elan'),
+            DEEPSCIENTIST_MATH_ENV_FILE: envFile,
+            DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT: '{"fixture":"expired-holder"}',
+            DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS: packageLayout === 'trusted' ? trustedCache : '',
+          }),
+        ),
+      );
+      if (packageLayout !== 'trusted') {
+        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(
+          /math_continuation_seed_environment_not_frozen/u,
+        );
+        expect(JSON.parse(fs.readFileSync(path.join(f.directory, 'continuation-seed.json'), 'utf8')).stage).toBe(
+          'interrupted',
+        );
+      }
+      fs.chmodSync(envFile, 0o400);
+      const run = JSON.parse(execFileSync(cli, args, { env, encoding: 'utf8' }).trim().split('\n').at(-1)!);
+      expect(run, JSON.stringify(run.declarationFailures)).toMatchObject({
+        stage: 'complete',
+        checked: ['saved'],
+        failed: ['wrong_type'],
+      });
+      const artifacts = readDeclarationArtifacts(f.directory, readSolverRunState(f.stateFile));
+      expect(artifacts).toHaveLength(1);
+      const [proof] = artifacts;
+      expect(proof.proof.commit).toBe(run.canonicalCommit);
+      expect(proof.proof.verification.targetCommit).not.toBe(run.canonicalCommit);
+      expect(proof.proof.verification.results[0]).toMatchObject({
+        theoremName: 'Tutorial.saved_helper',
+        toolchain: packageLayout === 'bare' ? { lean: 'lean' } : { lean: 'lake', lake: 'lakefile.toml' },
+        sourceDeclarationHash: proof.declarationHash,
+        statementHash: proof.declarationDigest,
+        status: 'kernel_verified',
+      });
+      expect(fs.readFileSync(f.sourceStateFile)).toEqual(archive);
+    },
+    120_000,
+  );
+
+  it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN)(
+    'rechecks a valid helper and a wrong type with real Lean in the native seed path',
+    async () => {
+      const f = fixture('theorem');
+      addHistoricalHelper(f, 'wrong_type', 'False');
+      const verifier = await vi.importActual<typeof import('../src/math/verifier')>('../src/math/verifier');
+      host.verify.mockImplementation(verifier.checkManyFormalVerifications);
+      const report = await f.seed();
+      expect(report, JSON.stringify(report.declarationFailures)).toMatchObject({
+        stage: 'complete',
+        checked: ['saved'],
+        failed: ['wrong_type'],
+      });
+      const [artifact] = readDeclarationArtifacts(f.directory, readSolverRunState(f.stateFile));
+      expect(artifact.proof.commit).toBe(report.canonicalCommit);
+      expect(artifact.proof.verification.targetCommit).not.toBe(report.canonicalCommit);
+      expect(artifact.proof.verification.results[0]).toMatchObject({
+        status: 'kernel_verified',
+        theoremName: 'Tutorial.saved_helper',
+        sourceDeclarationHash: artifact.declarationHash,
+        targetCommit: artifact.proof.verification.targetCommit,
+        statementHash: artifact.declarationDigest,
+      });
+    },
+    120_000,
+  );
+
+  it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN)(
+    'interrupts publication if the frozen projection changes before its native check',
+    async () => {
+      const f = fixture('theorem');
+      const backend = processBackend.nativeProcess!;
+      const verifier = await vi.importActual<typeof import('../src/math/verifier')>('../src/math/verifier');
+      host.verify.mockImplementation(verifier.checkManyFormalVerifications);
+      const checked = vi.fn();
+      class ChangedProjection {
+        private readonly compiler = new backend.SeedDeclarationVerifier();
+        cancel() {
+          this.compiler.cancel();
+        }
+        run(...args: Parameters<InstanceType<typeof backend.SeedDeclarationVerifier>['run']>) {
+          checked();
+          fs.appendFileSync(path.join(args[0], 'Submission.lean'), '\n-- source changed\n');
+          return this.compiler.run(...args);
+        }
+      }
+      vi.spyOn(processBackend, 'nativeProcess', 'get').mockReturnValue({
+        ...backend,
+        SeedDeclarationVerifier: ChangedProjection,
+      });
+      await expect(f.seed()).rejects.toThrow('math_declaration_artifact_source_changed');
+      expect(checked).toHaveBeenCalledOnce();
+      expect(readDeclarationArtifacts(f.directory, readSolverRunState(f.stateFile))).toHaveLength(0);
+    },
+    120_000,
+  );
 
   it('checks two historical helpers in one session and publishes independent receipts', async () => {
     const f = fixture();
@@ -787,4 +1062,16 @@ describe('single researcher continuation', () => {
     for (const privateValue of [privateCard, privateTurn, 'old-engineer']) expect(saved).not.toContain(privateValue);
     expect(fs.readFileSync(f.sourceStateFile)).toEqual(sourceBytes);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return {
+    get nativeProcess() {
+      return handle.exports;
+    },
+  };
 });

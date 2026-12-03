@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import {
   FIRST_PROOF_BATCH,
   FIRST_PROOF_GIT_BLOBS,
@@ -17,6 +17,7 @@ import {
   readFirstProofProblem,
   type FirstProofFormalizationManifest,
 } from '../src/math/firstProof';
+import { closeFirstProofFixture, firstProofBinary, nativeFirstProof } from './helpers/firstProofNative';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { readLeanTaskReceipt } from '../src/math/leanTask';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
@@ -24,6 +25,7 @@ import { assertSolverProjectSources, readSolverProblem } from '../src/solver/pro
 
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../examples/first-proof/batch3');
 const roots: string[] = [];
+afterAll(closeFirstProofFixture);
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
@@ -97,13 +99,31 @@ function formalizationFixture() {
     manifest,
     save,
     recordFixtureReview,
-    prepare: () =>
-      bootstrapFirstProofProblem({
-        sourceRoot,
-        formalizationsRoot,
-        problemId: problem.id,
-        workspaceRoot: path.join(root, 'workspace'),
-      }),
+    prepare: () => {
+      // Native check re-reads the same bytes, including review and schema failures.
+      const native = firstProofBinary
+        ? nativeFirstProof(['--phase', 'check', '--formalizations-root', formalizationsRoot, '--problem', problem.id])
+        : undefined;
+      let receipt;
+      try {
+        receipt = bootstrapFirstProofProblem({
+          sourceRoot,
+          formalizationsRoot,
+          problemId: problem.id,
+          workspaceRoot: path.join(root, 'workspace'),
+        });
+      } catch (error) {
+        if (native) {
+          expect(native.code).toBe(2);
+          const item = native.report.problems[0];
+          if (item.status === 'invalid') expect(item.error).toBe((error as Error).message);
+          else expect((error as Error).message).toBe('first_proof_formalization_not_approved');
+        }
+        throw error;
+      }
+      if (native) expect(native.report.problems[0]).toMatchObject({ status: 'approved', ready: true });
+      return receipt;
+    },
   };
 }
 
@@ -144,12 +164,17 @@ describe('First Proof batch 3 source identity', () => {
       'Not a solution; must never be part of a catalog.',
     );
     expect(readFirstProofCatalog(root).digest).toBe(catalog.digest);
+    const native = () => nativeFirstProof(['--phase', 'catalog', '--source-root', root]);
+    if (firstProofBinary) expect(native().report.catalogDigest).toBe(catalog.digest);
     const first = path.join(root, catalog.problems[0].sourceRelativePath);
     fs.appendFileSync(first, '\n');
+    if (firstProofBinary) expect(native).toThrow('first_proof_blob_identity_mismatch:first_proof_batch3_01');
     expect(() => readFirstProofCatalog(root)).toThrow('first_proof_blob_identity_mismatch:first_proof_batch3_01');
     fs.unlinkSync(first);
+    if (firstProofBinary) expect(native).toThrow();
     expect(() => readFirstProofCatalog(root)).toThrow();
     fs.symlinkSync(path.join(sourceRoot, catalog.problems[0].sourceRelativePath), first);
+    if (firstProofBinary) expect(native).toThrow('math_path_invalid');
     expect(() => readFirstProofCatalog(root)).toThrow('math_path_invalid');
   });
 
@@ -319,11 +344,35 @@ describe('First Proof formalization review gate', () => {
   });
 });
 
+function compareTargets(source: string) {
+  if (!firstProofBinary) return firstProofFormalizationTargets(source);
+  const fixture = formalizationFixture();
+  const candidate = path.join(fixture.root, 'candidate.lean'),
+    notes = path.join(fixture.root, 'candidate.json');
+  fs.writeFileSync(candidate, source);
+  const { coverage, assumptions, assumptionsExplanation, definitionsExplanation } = fixture.manifest;
+  fs.writeFileSync(notes, JSON.stringify({ coverage, assumptions, assumptionsExplanation, definitionsExplanation }));
+  const output = path.join(fixture.root, 'draft');
+  const drafted = nativeFirstProof([
+    '--phase',
+    'draft',
+    '--formalizations-root',
+    output,
+    '--problem',
+    fixture.problem.id,
+    '--statement-file',
+    candidate,
+    '--notes-file',
+    notes,
+  ]);
+  return JSON.parse(fs.readFileSync(path.join(drafted.report.directory, 'formalization.json'), 'utf8')).targets;
+}
+
 describe('First Proof Lean seed admission', () => {
   it('permits unfinished theorem proof bodies and ignores forbidden words in comments and strings', () => {
     const source =
       '/- sorry /- unsafe axiom -/ -/\ndef label : String := "sorry unsafe axiom ? #eval"\n' + fixtureSource;
-    expect(firstProofFormalizationTargets(source)).toEqual(firstProofFormalizationTargets(fixtureSource));
+    expect(compareTargets(source)).toEqual(firstProofFormalizationTargets(fixtureSource));
   });
 
   it.each([
@@ -341,6 +390,6 @@ describe('First Proof Lean seed admission', () => {
     [fixtureSource.replace(':= by sorry', ':= sorry'), 'placeholder_outside_proof'],
     ['def marker : Nat := 0\n', 'targets_missing'],
   ])('rejects invalid statement/definition inputs without kernel or model calls: %s', (source, reason) => {
-    expect(() => firstProofFormalizationTargets(source)).toThrow(`first_proof_formalization_${reason}`);
+    expect(() => compareTargets(source)).toThrow(`first_proof_formalization_${reason}`);
   });
 });

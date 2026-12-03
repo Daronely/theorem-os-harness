@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as processBackend from '../src/math/nativeProcess';
 import { mathGitText } from '../src/math/mathGit';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import {
@@ -11,7 +12,19 @@ import {
 } from '../src/solver/agentTeamResearch';
 
 const directories: string[] = [];
+vi.mock('../src/math/nativeProcess', async original => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return original();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return {
+    get nativeProcess() {
+      return handle.exports;
+    },
+  };
+});
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
 });
 const git = (root: string, args: string[]) => mathGitText(root, args, { maxBuffer: 1024 * 1024 });
@@ -71,6 +84,17 @@ const rewrite = (file: string, value: unknown) => {
 };
 
 describe('Fixed advisory agent-team research artifacts', () => {
+  it.runIf(process.env.THEOREMOS_TEST_PROCESS_ADDON)(
+    'publishes the same checkpoint bytes and id as the historical writer',
+    () => {
+      const { input, root } = fixture('\uFEFF研究 🙂\r\n');
+      const native = saveAgentTeamResearchArtifact(input);
+      vi.spyOn(processBackend, 'nativeProcess', 'get').mockReturnValue(undefined);
+      const legacy = saveAgentTeamResearchArtifact({ ...input, directory: path.join(root, 'legacy') });
+      expect(native.id).toBe(legacy.id);
+      expect(fs.readFileSync(native.path)).toEqual(fs.readFileSync(legacy.path));
+    },
+  );
   it('preserves the exact fixed-commit notes through later edits and commits', () => {
     const notes = '\uFEFF# 数学研究\r\nA tentative lemma 🙂\n\n';
     const { input, state, worktree } = fixture(notes);

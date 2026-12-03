@@ -1,4 +1,9 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcessByStdio } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
+import { getSystemErrorName } from 'node:util';
+import { constants as osConstants } from 'node:os';
+import { nativeProcess } from '../math/nativeProcess';
+import { createTurnEvidence } from './codexTurnEvidence';
 import {
   closeMathProcess,
   confirmMathProcessStopped,
@@ -158,6 +163,69 @@ const object = (value: unknown): Json => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('math_codex_invalid_message');
   return value as Json;
 };
+function threadDispatch(
+  id: string,
+  metadataOnly: boolean,
+  settings: Json,
+  tools?: readonly unknown[],
+  bootstrap?: Json,
+) {
+  if (nativeProcess) return nativeProcess.codexThreadDispatch(id, metadataOnly, settings, tools, bootstrap);
+  const params = {
+    ...settings,
+    ...(id ? { threadId: id, ...(metadataOnly ? { excludeTurns: true } : {}) } : {}),
+    ...(!id && tools?.length ? { dynamicTools: tools } : {}),
+  };
+  if (!bootstrap) return { method: id ? 'thread/resume' : 'thread/start', params };
+  return {
+    method: 'theoremos/agentControl/start',
+    params: {
+      version: 1,
+      bootstrap: {
+        ...bootstrap,
+        hostOverrides: {
+          ...object(bootstrap.hostOverrides ?? {}),
+          developerInstructions: settings.developerInstructions,
+          ...(tools ? { dynamicTools: tools } : {}),
+        },
+      },
+      [id ? 'resume' : 'thread']: params,
+    },
+  };
+}
+
+function memberInput(
+  envelope: Json,
+  threadId: string,
+  message: string,
+  first: boolean,
+  skills: NonNullable<MathAgentOptions['skills']>,
+): Json {
+  if (nativeProcess) return nativeProcess.codexMemberInput(envelope, threadId, message, first, skills);
+  if (!first)
+    return {
+      author: envelope.author,
+      startOptions: {},
+      input: { kind: 'userInput', items: [{ type: 'text', text: message, text_elements: [] }] },
+      version: 1,
+      threadId,
+    };
+  const text =
+    message +
+    skills
+      .map(
+        skill =>
+          `\nUse the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand.`,
+      )
+      .join('');
+  return {
+    ...envelope,
+    version: 1,
+    threadId,
+    contextItems: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }],
+  };
+}
+
 const failureDiagnostic = (error: Json): MathAgentFailureDiagnostic | undefined => {
   const info = error.codexErrorInfo;
   const structured = info && typeof info === 'object' && !Array.isArray(info) ? (info as Json) : undefined;
@@ -197,12 +265,17 @@ function prepareWorkerTemporaryDirectory(workspace: string): string {
 
 /** One persistent Codex app-server; all protocol traffic stays on stdio. */
 class CodexRpc {
-  private child: ChildProcessWithoutNullStreams;
+  private child?: ChildProcessByStdio<Writable | null, Readable | null, Readable>;
+  private nativeChild?: InstanceType<NonNullable<typeof nativeProcess>['CodexChild']>;
+  private readonly nativeInput?: InstanceType<NonNullable<typeof nativeProcess>['CodexStdin']>;
+  private readonly requests = nativeProcess && new nativeProcess.CodexRequests();
   private nextId = 0;
   private pending = new Map<
     number,
-    { method: string; resolve: (result: Json) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+    { method?: string; resolve: (result: Json) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
   >();
+  private readonly outputDrained: Promise<void>;
+  private nativeOutput?: InstanceType<NonNullable<typeof nativeProcess>['CodexStdout']>;
   private failure?: Error;
   private closing?: Promise<void>;
   readonly processIdentity: Promise<HarnessProcessIdentity | undefined>;
@@ -221,34 +294,9 @@ class CodexRpc {
       if (launch.infoDescriptor !== extras.length + 3) throw new Error('math_harness_info_descriptor_invalid');
       extras.push('pipe');
     }
-    this.child = spawn(launch?.command ?? executable, launch?.args ?? ['app-server', '--listen', 'stdio://'], {
-      env: { ...environment, CODEX_HOME: profile },
-      stdio: extras.length ? ['pipe', 'pipe', 'pipe', ...extras] : 'pipe',
-      detached: process.platform !== 'win32',
-    }) as ChildProcessWithoutNullStreams; // All three protocol streams are pipes, including launches with extra inherited FDs.
-    trackMathProcessSession(this.child);
-    const infoDescriptor = launch?.infoDescriptor;
-    this.processIdentity =
-      infoDescriptor === undefined ? Promise.resolve(undefined) : watchMathProcessNamespace(this.child, infoDescriptor);
-    void this.processIdentity.catch(() => {});
-    // Do not forward provider diagnostics, which can contain credentials or task text.
-    this.child.stderr.resume();
     const fail = (reason: string) => this.fail(new Error(`math_codex_transport_closed:${reason}`));
     const errorCode = (error: NodeJS.ErrnoException) =>
       /^[A-Z0-9_]{1,32}$/u.test(error.code ?? '') ? error.code : 'unknown';
-    this.child.once('error', error => fail(`spawn_error:code=${errorCode(error)}`));
-    // Descendants may retain the pipes after their parent exits. Reap the owned group,
-    // while still draining its buffered usage/completion frames before the close event.
-    this.child.once('exit', () => {
-      void this.close();
-    });
-    this.child.once('close', (code, signal) => fail(`process_exit:code=${code ?? 'none'}:signal=${signal ?? 'none'}`));
-    this.child.stdin.on('error', error => fail(`stdin_error:code=${errorCode(error)}`));
-    // EOF ends the response transport even if its process is still alive. Let close
-    // report the actual exit code after draining all frames, rather than racing it.
-    this.child.stdout.once('end', () => {
-      void this.close();
-    });
     const receive = (line: Buffer) => {
       try {
         const message = object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line)));
@@ -289,14 +337,15 @@ class CodexRpc {
           if (!call) return;
           const error = message.error ? object(message.error) : undefined;
           const result = error ? undefined : object(message.result ?? {});
+          // A malformed reply above must fail this call along with the rest of the transport.
+          const method = this.requests ? this.requests.take(message.id) : call.method;
+          if (method == null) throw new Error('math_codex_untracked_request');
           this.pending.delete(message.id);
           clearTimeout(call.timer);
           const code =
             typeof error?.code === 'number' && Number.isSafeInteger(error.code) ? error.code : 'invalid_code';
           const startup =
-            call.method === 'thread/start' ||
-            call.method === 'initialize' ||
-            call.method.startsWith('theoremos/agentControl/');
+            method === 'thread/start' || method === 'initialize' || method.startsWith('theoremos/agentControl/');
           const authFailure =
             startup &&
             (code === 401 ||
@@ -309,8 +358,8 @@ class CodexRpc {
           else if (error)
             call.reject(
               new Error(
-                `math_codex_rpc_failed:${code}:${call.method}`,
-                call.method.startsWith('theoremos/agentControl/') ? { cause: error } : undefined,
+                `math_codex_rpc_failed:${code}:${method}`,
+                method.startsWith('theoremos/agentControl/') ? { cause: error } : undefined,
               ),
             );
           else call.resolve(result!);
@@ -321,7 +370,7 @@ class CodexRpc {
     };
     let parts: Buffer[] = [],
       bytes = 0;
-    this.child.stdout.on('data', (chunk: Buffer) => {
+    const onData = (chunk: Buffer) => {
       if (this.failure) return;
       let start = 0;
       while (start < chunk.length) {
@@ -342,13 +391,128 @@ class CodexRpc {
         if (this.failure) return;
         start = newline + 1;
       }
+    };
+    let nativeIdentity: Promise<HarnessProcessIdentity> | undefined;
+    let finishOutput = () => {};
+    this.outputDrained = nativeProcess
+      ? new Promise<void>(resolve => {
+          finishOutput = resolve;
+        })
+      : Promise.resolve();
+    try {
+      this.nativeOutput =
+        nativeProcess &&
+        new nativeProcess.CodexStdout((frames, eof, tooLarge, errno) => {
+          if (!this.child && !this.nativeChild) return;
+          for (const frame of frames) {
+            if (this.failure) break;
+            receive(frame);
+          }
+          if (!eof) return;
+          finishOutput();
+          if (tooLarge) fail('frame_too_large');
+          else if (errno) fail('stdout_error:code=' + getSystemErrorName(-errno));
+          else void this.close();
+        });
+      this.nativeInput =
+        nativeProcess &&
+        new nativeProcess.CodexStdin(errno => {
+          if (!this.closing)
+            this.fail(new Error('math_codex_transport_closed:stdin_error:code=' + getSystemErrorName(-errno)));
+        });
+      const childEnvironment = { ...environment, CODEX_HOME: profile };
+      if (nativeProcess && this.nativeInput && this.nativeOutput) {
+        try {
+          let onIdentity: ((result: { identity?: HarnessProcessIdentity; error?: string }) => void) | undefined;
+          if (launch?.infoDescriptor !== undefined) {
+            nativeIdentity = new Promise((resolve, reject) => {
+              onIdentity = result =>
+                result.identity
+                  ? resolve(result.identity)
+                  : reject(new Error(result.error ?? 'math_harness_process_identity_unavailable'));
+            });
+            void nativeIdentity.catch(() => {});
+          }
+          this.nativeChild = new nativeProcess.CodexChild(
+            launch?.command ?? executable,
+            childEnvironment,
+            this.nativeInput,
+            this.nativeOutput,
+            (code, signal) => {
+              const signame =
+                signal &&
+                Object.keys(osConstants.signals).find(
+                  s => osConstants.signals[s as keyof typeof osConstants.signals] === signal,
+                );
+              void this.close();
+              void this.outputDrained.then(() =>
+                fail(`process_exit:code=${code ?? 'none'}:signal=${signame ?? 'none'}`),
+              );
+            },
+            launch && {
+              args: launch.args,
+              descriptors: launch.inheritedFds ?? [],
+              infoDescriptor: launch.infoDescriptor,
+            },
+            onIdentity,
+          );
+        } catch (cause) {
+          const errno = /^math_codex_spawn_errno:(\d+)$/u.exec((cause as Error).message);
+          if (errno)
+            throw new Error('math_codex_transport_closed:spawn_error:code=' + getSystemErrorName(-Number(errno[1])));
+          throw cause;
+        }
+      } else {
+        this.child = spawn(launch?.command ?? executable, launch?.args ?? ['app-server', '--listen', 'stdio://'], {
+          env: childEnvironment,
+          stdio: [this.nativeInput?.childFd() ?? 'pipe', this.nativeOutput?.childFd() ?? 'pipe', 'pipe', ...extras],
+          detached: process.platform !== 'win32',
+        }) as ChildProcessByStdio<Writable | null, Readable | null, Readable>;
+      }
+    } catch (error) {
+      this.nativeInput?.close();
+      finishOutput();
+      this.nativeOutput?.close();
+      throw error;
+    } finally {
+      this.nativeInput?.spawned();
+      this.nativeOutput?.spawned();
+    }
+    if (!this.child) {
+      this.processIdentity = nativeIdentity ?? Promise.resolve(undefined);
+      return;
+    }
+    trackMathProcessSession(this.child);
+    const infoDescriptor = launch?.infoDescriptor;
+    this.processIdentity =
+      infoDescriptor === undefined ? Promise.resolve(undefined) : watchMathProcessNamespace(this.child, infoDescriptor);
+    void this.processIdentity.catch(() => {});
+    // Do not forward provider diagnostics, which can contain credentials or task text.
+    this.child.stderr.resume();
+    this.child.once('error', error => fail(`spawn_error:code=${errorCode(error)}`));
+    // Descendants may retain the pipes after their parent exits. Reap the owned group,
+    // while still draining its buffered usage/completion frames before the close event.
+    this.child.once('exit', () => {
+      void this.close();
     });
+    this.child.once('close', (code, signal) => {
+      void this.outputDrained.then(() => fail(`process_exit:code=${code ?? 'none'}:signal=${signal ?? 'none'}`));
+    });
+    this.child.stdin?.on('error', error => fail(`stdin_error:code=${errorCode(error)}`));
+    // EOF ends the response transport even if its process is still alive. Let close
+    // report the actual exit code after draining all frames, rather than racing it.
+    this.child.stdout?.once('end', () => {
+      void this.close();
+    });
+    this.child.stdout?.on('data', onData);
   }
 
   private fail(error: Error): void {
     if (this.failure) return;
     this.failure = error;
-    for (const call of this.pending.values()) {
+    const ids = this.requests ? this.requests.fail() : this.pending.keys();
+    for (const id of ids) {
+      const call = this.pending.get(id)!;
       clearTimeout(call.timer);
       call.reject(error);
     }
@@ -360,23 +524,27 @@ class CodexRpc {
 
   private write(message: Json): void {
     if (this.failure) throw this.failure;
-    this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    const json = JSON.stringify(message);
+    if (this.nativeInput) this.nativeInput.write(json);
+    else this.child!.stdin!.write(json + '\n');
   }
 
   request(method: string, params: Json): Promise<Json> {
     if (this.failure) return Promise.reject(this.failure);
     // Continue draining buffered replies and usage, but never dispatch work to a closing writer.
-    if (this.closing) return Promise.reject(new Error('math_codex_transport_closed:closing'));
-    const id = ++this.nextId;
+    const id = this.requests ? this.requests.open(method) : this.closing ? null : ++this.nextId;
+    if (id == null) return Promise.reject(new Error('math_codex_transport_closed:closing'));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
+        if (this.requests && !this.requests.has(id)) return;
         this.fail(new Error(`math_codex_rpc_timeout:${method}`));
       }, 120_000);
-      this.pending.set(id, { method, resolve, reject, timer });
+      this.pending.set(id, { method: this.requests ? undefined : method, resolve, reject, timer });
       try {
         this.write({ id, method, params });
       } catch (error) {
         clearTimeout(timer);
+        this.requests?.take(id);
         this.pending.delete(id);
         reject(error);
       }
@@ -384,18 +552,35 @@ class CodexRpc {
   }
 
   async initialize(experimental = false): Promise<void> {
-    await this.request('initialize', {
-      clientInfo: { name: 'deepscientist-math', version: '0.1.0' },
-      capabilities: experimental ? { experimentalApi: true } : null,
-    });
+    await this.request(
+      'initialize',
+      nativeProcess?.codexInitialize(experimental) ?? {
+        clientInfo: { name: 'deepscientist-math', version: '0.1.0' },
+        capabilities: experimental ? { experimentalApi: true } : null,
+      },
+    );
     this.write({ method: 'initialized' });
   }
 
   close(): Promise<void> {
-    return (this.closing ??= closeMathProcess(this.child));
+    this.requests?.close();
+    if (!this.closing) {
+      this.closing = (this.nativeChild?.stop() ?? closeMathProcess(this.child!)).then(async () => {
+        // A TERM handler may deliver the last usage and completion before it closes its stdio.
+        this.nativeInput?.close();
+        const fallback = this.nativeOutput && setTimeout(() => this.nativeOutput?.close(), 3000);
+        try {
+          await this.outputDrained;
+        } finally {
+          clearTimeout(fallback);
+          this.nativeOutput?.close();
+        }
+      });
+    }
+    return this.closing;
   }
   async confirmStopped(): Promise<MathProcessStopReceipt> {
-    const receipt = await confirmMathProcessStopped(this.child);
+    const receipt = await (this.nativeChild?.confirm() ?? confirmMathProcessStopped(this.child!));
     if (receipt.status !== 'stopped') return receipt;
     try {
       // An isolated writer must have reported its identity even on a clean launcher exit.
@@ -783,8 +968,7 @@ async function openCodexMathSession(
     void closeSession().catch(() => {});
   };
   let activeTurn: string | undefined;
-  let turnHasOutput = false;
-  const earlyOutputTurns = new Set<string>();
+  let turnEvidence: ReturnType<typeof createTurnEvidence> | undefined;
   let completion: { resolve: (turn: Json) => void; reject: (error: Error) => void } | undefined;
   let compacting:
     { resolve: (turn: Json) => void; reject: (error: Error) => void; turnId?: string; installed?: boolean } | undefined;
@@ -1078,18 +1262,7 @@ async function openCodexMathSession(
     emitActivity(entry);
   };
   const recordTurnOutput = (turnId: unknown) => {
-    if (!completion) return;
-    if (typeof turnId !== 'string') {
-      turnHasOutput = true;
-      return;
-    }
-    if (activeTurn) {
-      if (turnId === activeTurn) turnHasOutput = true;
-      return;
-    }
-    // Items may precede the turn/start response, just like early completions.
-    if (earlyOutputTurns.size >= 32) earlyOutputTurns.delete(earlyOutputTurns.values().next().value!);
-    earlyOutputTurns.add(turnId);
+    if (completion) turnEvidence?.recordOutput(typeof turnId === 'string' ? turnId : undefined);
   };
   rpc.onFailure = error => {
     cancelNotifications();
@@ -1236,8 +1409,9 @@ async function openCodexMathSession(
         else if (compacting.installed) compacting.resolve(turn);
         else compacting.reject(new Error('math_codex_compaction_missing_summary'));
       }
-      if (turn.id === activeTurn && completion) completion.resolve(turn);
-      else if (completion && !activeTurn) {
+      const owner = turnEvidence?.route(turn.id);
+      if (completion && owner === 'active') completion.resolve(turn);
+      else if (completion && owner === 'early') {
         if (earlyCompletions.size >= 32) earlyCompletions.delete(earlyCompletions.keys().next().value!);
         earlyCompletions.set(turn.id, turn);
       }
@@ -1327,79 +1501,77 @@ async function openCodexMathSession(
         ...providerSettings,
       },
     };
-    const capturedBootstrap = options.nativeAgentControl?.bootstrap;
-    const bootstrap: Json | undefined = capturedBootstrap
-      ? {
-          ...capturedBootstrap,
-          hostOverrides: {
-            ...object(capturedBootstrap.hostOverrides ?? {}),
-            developerInstructions: settings.developerInstructions,
-            ...(tools ? { dynamicTools: tools.definitions } : {}),
-          },
-        }
-      : undefined;
+    const bootstrap = options.nativeAgentControl?.bootstrap;
     // Codex restores history internally. Echoing it can exceed the stdio frame limit.
     // Retain historical usage replay for sessions that depend on native thread totals, unless the history
     // already failed to fit one frame; cumulative totals of the next turn still include the skipped replay.
     const metadataOnlyResume =
       forceMetadataOnlyResume || usesRequestReceipts || (nativeControl && !options.requestGate);
-    const threadSettings = {
-      ...settings,
-      ...(options.threadId
-        ? { threadId: options.threadId, ...(metadataOnlyResume ? { excludeTurns: true } : {}) }
-        : {}),
-      ...(!options.threadId && tools?.definitions.length ? { dynamicTools: tools.definitions } : {}),
-    };
-    const result = await rpc
-      .request(
-        bootstrap ? 'theoremos/agentControl/start' : options.threadId ? 'thread/resume' : 'thread/start',
-        bootstrap
-          ? { version: 1, bootstrap, [options.threadId ? 'resume' : 'thread']: threadSettings }
-          : threadSettings,
+    const request = threadDispatch(
+      options.threadId ?? '',
+      Boolean(metadataOnlyResume),
+      settings,
+      tools?.definitions,
+      bootstrap,
+    );
+    const result = await rpc.request(request.method, request.params).catch(error => {
+      if (
+        options.threadId &&
+        !metadataOnlyResume &&
+        error instanceof Error &&
+        error.message === 'math_codex_transport_closed:frame_too_large'
       )
-      .catch(error => {
-        if (
-          options.threadId &&
-          !metadataOnlyResume &&
-          error instanceof Error &&
-          error.message === 'math_codex_transport_closed:frame_too_large'
-        )
-          throw new Error(RESUME_HISTORY_TOO_LARGE, { cause: error });
-        throw error;
-      });
-    const startedThreadId = object(result.thread).id;
-    if (typeof startedThreadId !== 'string' || !startedThreadId) throw new Error('math_codex_thread_missing');
-    threadId = startedThreadId;
-    if (
-      bootstrap &&
-      (threadId !== bootstrap.threadId ||
-        object(result.agentControl).sessionId !== bootstrap.sessionId ||
-        object(object(result.agentControl).agent).threadId !== threadId)
-    )
-      throw new Error('math_native_agent_control_child_binding_mismatch');
-    if (options.threadId && threadId !== options.threadId) throw new Error('math_codex_session_binding_mismatch');
-    if (
-      result.model !== options.model ||
-      result.reasoningEffort !== options.effort ||
-      result.approvalPolicy !== 'never'
-    )
-      throw new Error('math_codex_session_binding_mismatch');
-    if (providerId && result.modelProvider !== providerId) throw new Error('math_codex_session_binding_mismatch');
-    // Native bootstrap intersects the captured authority with the destination math-worker profile.
-    // Upstream represents that intersection as a custom profile, without a named profile ID.
-    if (bootstrap) {
-      const effective = object(object(result.agentControl).configSnapshot);
-      if (effective.fullAccess !== false || object(effective.permissionProfile ?? {}).type !== 'managed')
+        throw new Error(RESUME_HISTORY_TOO_LARGE, { cause: error });
+      throw error;
+    });
+    if (nativeProcess) {
+      threadId = nativeProcess.codexBindThread(
+        {
+          threadId: options.threadId ?? null,
+          model: options.model,
+          effort: options.effort,
+          providerId: providerId ?? null,
+          isolated: Boolean(isolated),
+          permissionProfile: MATH_WORKER_PERMISSION_PROFILE,
+          ...(bootstrap ? { member: { threadId: bootstrap.threadId, sessionId: bootstrap.sessionId } } : {}),
+        },
+        result,
+      );
+    } else {
+      const startedThreadId = object(result.thread).id;
+      if (typeof startedThreadId !== 'string' || !startedThreadId) throw new Error('math_codex_thread_missing');
+      threadId = startedThreadId;
+      if (
+        bootstrap &&
+        (threadId !== bootstrap.threadId ||
+          object(result.agentControl).sessionId !== bootstrap.sessionId ||
+          object(object(result.agentControl).agent).threadId !== threadId)
+      )
+        throw new Error('math_native_agent_control_child_binding_mismatch');
+      if (options.threadId && threadId !== options.threadId) throw new Error('math_codex_session_binding_mismatch');
+      if (
+        result.model !== options.model ||
+        result.reasoningEffort !== options.effort ||
+        result.approvalPolicy !== 'never'
+      )
+        throw new Error('math_codex_session_binding_mismatch');
+      if (providerId && result.modelProvider !== providerId) throw new Error('math_codex_session_binding_mismatch');
+      // Native bootstrap intersects the captured authority with the destination math-worker profile.
+      // Upstream represents that intersection as a custom profile, without a named profile ID.
+      if (bootstrap) {
+        const effective = object(object(result.agentControl).configSnapshot);
+        if (effective.fullAccess !== false || object(effective.permissionProfile ?? {}).type !== 'managed')
+          throw new Error('math_codex_sandbox_profile_mismatch');
+      }
+      // Ordinary new threads must still confirm the requested named sandbox profile.
+      if (
+        !bootstrap &&
+        !isolated &&
+        !options.threadId &&
+        object(result.activePermissionProfile ?? {}).id !== MATH_WORKER_PERMISSION_PROFILE
+      )
         throw new Error('math_codex_sandbox_profile_mismatch');
     }
-    // Ordinary new threads must still confirm the requested named sandbox profile.
-    if (
-      !bootstrap &&
-      !isolated &&
-      !options.threadId &&
-      object(result.activePermissionProfile ?? {}).id !== MATH_WORKER_PERMISSION_PROFILE
-    )
-      throw new Error('math_codex_sandbox_profile_mismatch');
     if (skills.some(skill => skill.loading === 'native')) {
       const discovered = await rpc.request('skills/list', { cwds: [options.workspace], forceReload: true });
       assertMathAgentSkillsDiscovered(discovered, options.workspace, skills);
@@ -1486,8 +1658,7 @@ async function openCodexMathSession(
         if (temporaryDirectory) prepareWorkerTemporaryDirectory(options.workspace);
         lastError = undefined;
         lastFailureDiagnostic = undefined;
-        turnHasOutput = false;
-        earlyOutputTurns.clear();
+        turnEvidence = createTurnEvidence();
         completedMessages.clear();
         let resolve!: (turn: Json) => void;
         let reject!: (error: Error) => void;
@@ -1555,76 +1726,56 @@ async function openCodexMathSession(
             completedOutputWatch.file = path.join(watched.path, path.basename(nativeFile));
           }
           const initialEnvelope = options.nativeAgentControl?.initialInput;
-          const initialInput = initialEnvelope
-            ? !skillsDispatched
-              ? initialEnvelope
-              : {
-                  author: initialEnvelope.author,
-                  startOptions: {},
-                  input: { kind: 'userInput', items: [{ type: 'text', text: message, text_elements: [] }] },
-                }
-            : undefined;
-          const contextItems =
-            initialInput && !skillsDispatched
-              ? [
-                  {
-                    type: 'message',
-                    role: 'user',
-                    content: [
-                      {
-                        type: 'input_text',
-                        text:
-                          message +
-                          skills
-                            .map(
-                              skill =>
-                                `\nUse the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand.`,
-                            )
-                            .join(''),
-                      },
+          const started = await rpc.request(
+            initialEnvelope ? 'theoremos/agentControl/input' : 'turn/start',
+            initialEnvelope
+              ? memberInput(initialEnvelope, threadId, message, !skillsDispatched, skillsDispatched ? [] : skills)
+              : nativeProcess
+                ? nativeProcess.codexTurnDispatch({
+                    threadId,
+                    messageId,
+                    cwd: isolated?.workspace ?? workspace,
+                    model: options.model,
+                    effort: options.effort,
+                    message,
+                    skills: skillsDispatched ? [] : skills,
+                    isolated: Boolean(isolated),
+                    ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+                  })
+                : {
+                    threadId,
+                    clientUserMessageId: messageId,
+                    cwd: isolated?.workspace ?? workspace,
+                    model: options.model,
+                    effort: options.effort,
+                    approvalPolicy: 'never',
+                    ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+                    ...(isolated ? { sandboxPolicy: { type: 'dangerFullAccess' } } : {}),
+                    input: [
+                      { type: 'text', text: message, text_elements: [] },
+                      ...(!skillsDispatched
+                        ? skills.map(skill =>
+                            skill.loading === 'native'
+                              ? { type: 'skill', name: skill.name, path: skill.path }
+                              : {
+                                  type: 'text',
+                                  text: `Use the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand. This session uses explicit file loading, not native skill injection.`,
+                                  text_elements: [],
+                                },
+                          )
+                        : []),
                     ],
                   },
-                ]
-              : undefined;
-          const started = await rpc.request(
-            initialInput ? 'theoremos/agentControl/input' : 'turn/start',
-            initialInput
-              ? { ...initialInput, version: 1, threadId, ...(contextItems ? { contextItems } : {}) }
-              : {
-                  threadId,
-                  clientUserMessageId: messageId,
-                  cwd: isolated?.workspace ?? workspace,
-                  model: options.model,
-                  effort: options.effort,
-                  approvalPolicy: 'never',
-                  ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
-                  ...(isolated ? { sandboxPolicy: { type: 'dangerFullAccess' } } : {}),
-                  input: [
-                    { type: 'text', text: message, text_elements: [] },
-                    ...(!skillsDispatched
-                      ? skills.map(skill =>
-                          skill.loading === 'native'
-                            ? { type: 'skill', name: skill.name, path: skill.path }
-                            : {
-                                type: 'text',
-                                text: `Use the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand. This session uses explicit file loading, not native skill injection.`,
-                                text_elements: [],
-                              },
-                        )
-                      : []),
-                  ],
-                },
           );
           skillsDispatched = true;
           const turnId = object(started.turn).id;
           if (typeof turnId !== 'string' || !turnId) throw new Error('math_codex_turn_missing');
           activeTurn = turnId;
+          turnEvidence.bind(turnId);
           bindTurn?.(turnId);
           // Replay pre-terminal activity before applying an early completion below.
           for (const entry of earlyActivities.get(turnId) ?? []) emitActivity(entry);
           earlyActivities.clear();
-          turnHasOutput ||= earlyOutputTurns.has(turnId);
-          earlyOutputTurns.clear();
           for (const [key, entry] of publicItems) {
             if (entry.turnId !== activeTurn) publicItems.delete(key);
             else publishPublicItem(entry);
@@ -1774,12 +1925,13 @@ async function openCodexMathSession(
           if (finished.status !== 'failed') checkOutput?.(false, true);
           options.signal?.throwIfAborted();
           if (typeof finished.status !== 'string') throw new Error('math_codex_turn_status_missing');
-          if (
-            finished.status === 'completed' &&
-            !submitted &&
-            !turnHasOutput &&
-            !(Array.isArray(finished.items) && finished.items.some(isTurnOutputItem))
-          ) {
+          const outcome = turnEvidence.outcome(
+            finished.status,
+            submitted,
+            checkpoint,
+            Array.isArray(finished.items) && finished.items.some(isTurnOutputItem),
+          );
+          if (outcome === 'empty') {
             lastError = 'upstream request failed: completed turn had no assistant output or tool operation';
             lastFailureDiagnostic = { code: 'other', reason: 'upstream_request_failed' };
             return 'failed';
@@ -1798,11 +1950,7 @@ async function openCodexMathSession(
           }
           priorBoundaryCheckpoint =
             boundaryCheckpoint && !externallyInterrupted && !submitted && finished.status === 'interrupted';
-          return submitted && finished.status === 'interrupted'
-            ? 'submitted'
-            : checkpoint && finished.status === 'interrupted'
-              ? 'checkpoint'
-              : finished.status;
+          return outcome;
         } catch (error) {
           // A local evidence failure must stop the remote writer before callers can retry or inspect its files.
           await closeSession().catch(() => {});
@@ -1829,7 +1977,7 @@ async function openCodexMathSession(
           activeTurn = undefined;
           completion = undefined;
           earlyCompletions.clear();
-          earlyOutputTurns.clear();
+          turnEvidence = undefined;
           outputTails.clear();
           publicItems.clear();
           completedMessages.clear();

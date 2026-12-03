@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +9,9 @@ import {
   formalizationEvaluationInputDigest,
   formalizationEvaluationLeanSource,
   prepareFormalizationEvaluation,
+  prepareEvaluationLegacy,
+  readEvaluationLegacy,
+  scoreEvaluationLegacy,
   readFormalizationEvaluationBundle,
   scoreFormalizationEvaluation,
   type FormalizationEvaluationDecisionFile,
@@ -532,6 +536,77 @@ describe('saved semantic verdict and compiler observation scoring', () => {
 });
 
 describe('offline formalization evaluation CLI', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'exchanges frozen bundles and scores with the previous host without Bun on PATH',
+    () => {
+      const base = temporary();
+      const input = path.join(base, 'source.jsonl');
+      const labels = path.join(base, 'provenance.json');
+      const rows = [
+        row('yes', 'test', 'correct'),
+        row('no', 'test', 'incorrect'),
+        row('held', 'validation', 'correct'),
+      ];
+      fs.writeFileSync(input, rows.map(item => JSON.stringify(item)).join('\n') + '\n');
+      fs.writeFileSync(labels, JSON.stringify(provenance));
+      const command = (args: string[]) => {
+        const result = spawnSync(
+          process.env.THEOREMOS_TEST_BINARY!,
+          ['__package', path.join(root, 'bin/math.ts'), 'evaluate-formalization', ...args],
+          {
+            cwd: root,
+            encoding: 'utf8',
+            env: { ...process.env, PATH: '' },
+          },
+        );
+        if (result.status !== 0) throw new Error(result.stderr || result.error?.message);
+        return JSON.parse(result.stdout);
+      };
+      const frozen = command([
+        '--phase',
+        'prepare',
+        '--directory',
+        path.join(base, 'native'),
+        '--input',
+        input,
+        '--format',
+        'normalized',
+        '--provenance',
+        labels,
+      ]);
+      const previous = prepareEvaluationLegacy({
+        directory: path.join(base, 'previous'),
+        inputFile: input,
+        format: 'normalized',
+        provenance,
+      });
+      const old = readEvaluationLegacy(previous.directory),
+        current = readEvaluationLegacy(frozen.directory);
+      expect({ ...current.bundle, createdAt: old.bundle.createdAt }).toEqual(old.bundle);
+      expect([...old.inputs]).toEqual([...current.inputs]);
+      for (const bundle of [old, current]) {
+        const file = path.join(base, 'saved.json');
+        fs.writeFileSync(
+          file,
+          JSON.stringify({
+            schema: 'theorem-os.formalization-review-decisions.v1',
+            bundleDigest: bundle.bundleDigest,
+            origin: { kind: 'preset', reviewer: 'fixture', protocol: 'preset' },
+            decisions: bundle.bundle.cases.slice(0, 2).map((item, index) => ({
+              caseId: item.caseId,
+              inputDigest: item.inputDigest,
+              verdict: index === 0 ? 'approved' : 'unknown',
+              compileStatus: 'unknown',
+            })),
+          }),
+        );
+        expect(command(['--phase', 'score', '--directory', bundle.directory, '--decisions', file])).toEqual(
+          scoreEvaluationLegacy(bundle.directory, file),
+        );
+      }
+    },
+  );
+
   it('supports upstream split preservation and rejects conflicting or invalid split flags', async () => {
     const base = temporary(),
       input = path.join(base, 'source.jsonl'),
@@ -544,8 +619,8 @@ describe('offline formalization evaluation CLI', () => {
         lean4_src_header: '',
         lean4_formalization: 'REFERENCE',
         lean4_prediction: 'theorem c : True := by sorry',
-        correct: true,
-      }) + '\n',
+        correct: 1,
+      }).replace('"correct":1', '"correct":1.0') + '\n',
     );
     fs.writeFileSync(provenanceFile, JSON.stringify(provenance));
     const args = [
@@ -653,4 +728,12 @@ describe('offline formalization evaluation CLI', () => {
     expect(help.output).toContain('heldOut always excludes validation');
     expect(help.output).toContain('Measures upstream-label agreement');
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

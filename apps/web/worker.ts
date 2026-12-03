@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stringify as stringifyToml } from 'smol-toml';
+import { isNativeToolBundle } from '../../src/solver/researchToolGuide';
 import { prepareWebProblem } from './formalizationSeed';
 import { classifyWebError, classifyWebResult } from './failure';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
@@ -266,7 +267,7 @@ export function writeWebContinuation(
  * Agent shells in this container cannot read the application or its build state; they run the bundled commands from
  * scripts/build-agent-tools.ts instead, which the image installs here.
  */
-export const webAgentToolsDefault = '/opt/theoremos-agent-tools/math.mjs';
+export const webAgentToolsDefault = '/opt/theoremos-agent-tools/math.native';
 export const webPantographManifest = '/opt/theoremos-pantograph/manifest.json';
 
 /** Pass only the frozen knowledge projection to the solver, outside all member worktrees. */
@@ -365,8 +366,14 @@ export function webSolverModules(
             ...(isolation && options.leanHealthCheck
               ? {
                   leanHealthCheck: {
-                    ...options.leanHealthCheck,
-                    arguments: [isolation.tools, 'check-lean', ...options.leanHealthCheck.arguments.slice(1)],
+                    executable: isNativeToolBundle(isolation.tools)
+                      ? isolation.tools
+                      : options.leanHealthCheck.executable,
+                    arguments: [
+                      ...(isNativeToolBundle(isolation.tools) ? [] : [isolation.tools]),
+                      'check-lean',
+                      ...options.leanHealthCheck.arguments.slice(1),
+                    ],
                   },
                 }
               : {}),

@@ -5,12 +5,14 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isIP, type AddressInfo } from 'node:net';
 import { parse as parseToml } from 'smol-toml';
-import { z } from 'zod';
 import { createParser } from 'eventsource-parser';
+import { nativeProcess } from '../math/nativeProcess';
 import { assertMathCanonicalPath } from '../math/paths';
-import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
+import { mathDigest } from '../math/mathRuntimeIo';
+import { referenceResponsesAdmissionError } from './responsesAdmissionReference';
 import { runMathProcess } from '../math/mathProcess';
 import { SUB2API_PROVIDER } from './sub2api';
+import { sub2apiHttp, type RelayFetch, type RelayRequestInit } from './sub2apiHttp';
 import {
   normalizeModelRequestUsage,
   type ModelRequestAdmission,
@@ -63,6 +65,22 @@ function nativeRequestThread(body: Record<string, unknown>, request: IncomingMes
 
 /** Observe the existing Responses wire stream without changing its bytes or accepting model claims. */
 export function responseUsageObserver(streaming: boolean, onProgress?: () => void) {
+  if (nativeProcess) {
+    const observer = new nativeProcess.ResponseUsageObserver(streaming);
+    return {
+      accept(chunk: Uint8Array) {
+        const count = observer.accept(chunk);
+        if (onProgress) for (let index = 0; index < count; index++) onProgress();
+      },
+      finish(failure?: ModelRequestMissingReason): ModelRequestReceipt {
+        const receipt = observer.finish(failure);
+        return { usage: receipt.usage, providerRequestId: receipt.providerRequestId, ...receipt };
+      },
+      get terminal() {
+        return observer.terminal;
+      },
+    };
+  }
   let usage: ModelRequestReceipt['usage'],
     outcome: ModelRequestReceipt['outcome'],
     providerRequestId: string | undefined;
@@ -199,195 +217,15 @@ const upstreamIdleTimeout = new RelayError(504, 'upstream_request_timeout');
 type AuthCommand = { command: string; args: string[]; timeoutMs: number; refreshMs: number };
 type Profile = { providerId: 'sub2api' | 'web_provider'; endpoint: string; envKey?: string; command?: AuthCommand };
 
-// Admit the native stateless Codex Responses dialect, without translating it. Unknown
-// fields/types fail closed: a role capability must not become a stored-response/file,
-// saved-prompt, conversation, hosted tool, or arbitrary remote-resource capability.
-const toolName = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/u);
-const inlineId = z.string().min(1).nullable().optional();
-const itemStatus = z.enum(['in_progress', 'completed', 'incomplete']).nullable().optional();
-const textPart = z.union([
-  z.object({ type: z.literal('input_text'), text: z.string() }).strict(),
-  z
-    .object({
-      type: z.literal('output_text'),
-      text: z.string(),
-      annotations: z.array(z.never()).optional(),
-      logprobs: z.array(z.never()).optional(),
-    })
-    .strict(),
-]);
-const inlineContent = z.union([z.string(), z.array(textPart)]);
-const clientTool = z.union([
-  z
-    .object({
-      type: z.literal('function'),
-      name: toolName,
-      description: z.string().optional(),
-      parameters: z.record(z.unknown()),
-      strict: z.boolean().nullable().optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('custom'),
-      name: toolName,
-      description: z.string().optional(),
-      format: z
-        .union([
-          z.object({ type: z.literal('text') }).strict(),
-          z.object({ type: z.literal('grammar'), syntax: z.literal('lark'), definition: z.string() }).strict(),
-        ])
-        .optional(),
-    })
-    .strict(),
-]);
-// Native Codex declares local tool namespaces either at the request root or inline.
-// They contain only the same client-executed tools and grant no remote capability.
-const inlineTool = z
-  .object({
-    type: z.literal('namespace'),
-    name: toolName,
-    description: z.string().optional(),
-    tools: z.array(clientTool),
-  })
-  .strict();
-const inlineInputItem = z.union([
-  z
-    .object({
-      type: z.literal('message').optional(),
-      id: inlineId,
-      role: z.enum(['system', 'developer', 'user', 'assistant']),
-      content: inlineContent,
-      status: itemStatus,
-      phase: z.enum(['commentary', 'final_answer']).nullable().optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('reasoning'),
-      id: inlineId,
-      status: itemStatus,
-      summary: z.array(z.object({ type: z.literal('summary_text'), text: z.string() }).strict()),
-      content: z
-        .array(z.object({ type: z.literal('reasoning_text'), text: z.string() }).strict())
-        .nullable()
-        .optional(),
-      encrypted_content: z.string().nullable().optional(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('function_call'),
-      id: inlineId,
-      status: itemStatus,
-      call_id: z.string().min(1),
-      name: toolName,
-      namespace: toolName.optional(),
-      arguments: z.string(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('custom_tool_call'),
-      id: inlineId,
-      status: itemStatus,
-      call_id: z.string().min(1),
-      name: toolName,
-      namespace: toolName.optional(),
-      input: z.string(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('function_call_output'),
-      id: inlineId,
-      status: itemStatus,
-      call_id: z.string().min(1),
-      output: inlineContent,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('custom_tool_call_output'),
-      id: inlineId,
-      status: itemStatus,
-      call_id: z.string().min(1),
-      output: inlineContent,
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('agent_message'),
-      id: inlineId,
-      author: z.string().min(1),
-      recipient: z.string().min(1),
-      content: z.array(
-        z.union([
-          z.object({ type: z.literal('input_text'), text: z.string() }).strict(),
-          z.object({ type: z.literal('encrypted_content'), encrypted_content: z.string() }).strict(),
-        ]),
-      ),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('additional_tools'),
-      id: inlineId,
-      role: z.literal('developer'),
-      tools: z.array(inlineTool),
-    })
-    .strict(),
-]);
-const selectedTool = z.object({ type: z.enum(['function', 'custom']), name: toolName }).strict();
-const statelessResponsesRequest = z
-  .object({
-    model: z.string(),
-    input: z.union([z.string(), z.array(inlineInputItem)]),
-    instructions: z.string().nullable().optional(),
-    stream: z.boolean().optional(),
-    store: z.literal(false),
-    reasoning: z
-      .object({
-        effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']),
-        summary: z.enum(['auto', 'concise', 'detailed', 'none']).nullable().optional(),
-        context: z.literal('all_turns').optional(),
-      })
-      .strict(),
-    tools: z.array(z.union([clientTool, inlineTool])).optional(),
-    tool_choice: z.union([z.enum(['auto', 'none', 'required']), selectedTool]).optional(),
-    parallel_tool_calls: z.boolean().optional(),
-    text: z
-      .object({
-        verbosity: z.enum(['low', 'medium', 'high']).optional(),
-        format: z
-          .union([
-            z.object({ type: z.literal('text') }).strict(),
-            z
-              .object({
-                type: z.literal('json_schema'),
-                name: z.string(),
-                strict: z.boolean(),
-                schema: z.record(z.unknown()),
-              })
-              .strict(),
-          ])
-          .optional(),
-      })
-      .strict()
-      .optional(),
-    include: z.array(z.literal('reasoning.encrypted_content')).optional(),
-    previous_response_id: z.null().optional(),
-    conversation: z.null().optional(),
-    max_output_tokens: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    temperature: z.number().min(0).max(2).optional(),
-    top_p: z.number().min(0).max(1).optional(),
-    truncation: z.literal('disabled').optional(),
-    prompt_cache_key: z.string().optional(),
-    service_tier: z.enum(['auto', 'default', 'flex', 'priority']).optional(),
-    metadata: z.record(z.string()).optional(),
-    client_metadata: z.record(z.string()).optional(),
-  })
-  .strict();
+function admitNativeResponsesJson(json: string, model: string, effort: string, outputSchema?: Record<string, unknown>) {
+  const error = nativeProcess!.responsesAdmissionError(
+    json,
+    model,
+    effort,
+    outputSchema && JSON.stringify(outputSchema),
+  );
+  if (error) throw new RelayError(400, error);
+}
 
 export function admitResponsesRequest(
   body: Record<string, unknown>,
@@ -395,46 +233,9 @@ export function admitResponsesRequest(
   effort: string,
   outputSchema?: Record<string, unknown>,
 ): void {
-  if (body.model !== model) throw new RelayError(400, 'relay_model_mismatch');
-  const reasoning = body.reasoning as Record<string, unknown> | undefined;
-  if (!reasoning || typeof reasoning !== 'object' || Array.isArray(reasoning) || reasoning.effort !== effort)
-    throw new RelayError(400, 'relay_effort_mismatch');
-  const parsed = statelessResponsesRequest.safeParse(body);
-  if (!parsed.success) throw new RelayError(400, 'unsupported_responses_request');
-  const request = parsed.data;
-  const format = request.text?.format;
-  if (outputSchema) {
-    if (
-      format?.type !== 'json_schema' ||
-      format.name !== 'codex_output_schema' ||
-      !format.strict ||
-      canonicalMathJson(format.schema) !== canonicalMathJson(outputSchema)
-    )
-      throw new RelayError(400, 'relay_output_schema_mismatch');
-  } else if (format?.type === 'json_schema') throw new RelayError(400, 'unsupported_responses_request');
-  const tools = new Map<string, string>();
-  const declarations = [
-    ...(request.tools ?? []),
-    ...(typeof request.input === 'string'
-      ? []
-      : request.input.flatMap(item => (item.type === 'additional_tools' ? item.tools : []))),
-  ];
-  for (const declaration of declarations) {
-    const members =
-      declaration.type === 'namespace'
-        ? declaration.tools.map(tool => ({
-            name: declaration.name + '.' + tool.name,
-            type: tool.type,
-          }))
-        : [declaration];
-    for (const tool of members) {
-      if (tools.has(tool.name)) throw new RelayError(400, 'duplicate_tool_name');
-      tools.set(tool.name, tool.type);
-    }
-  }
-  const choice = request.tool_choice;
-  if ((choice === 'required' && !tools.size) || (typeof choice === 'object' && tools.get(choice.name) !== choice.type))
-    throw new RelayError(400, 'unknown_tool_choice');
+  if (nativeProcess) return admitNativeResponsesJson(JSON.stringify(body), model, effort, outputSchema);
+  const error = referenceResponsesAdmissionError(body, model, effort, outputSchema);
+  if (error) throw new RelayError(400, error);
 }
 
 export type FormalizationRelayReceipt = Readonly<{
@@ -580,7 +381,10 @@ function errorResponse(response: ServerResponse, status: number, code: string): 
   response.end(JSON.stringify({ error: { type: 'formalization_relay_error', code, message: code } }));
 }
 
-async function readRequest(request: IncomingMessage, limit = MAX_REQUEST_BYTES): Promise<Record<string, unknown>> {
+async function readRequest(
+  request: IncomingMessage,
+  limit = MAX_REQUEST_BYTES,
+): Promise<{ body: Record<string, unknown>; json: string }> {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
     throw new RelayError(415, 'expected_json_request');
   if (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')
@@ -596,9 +400,10 @@ async function readRequest(request: IncomingMessage, limit = MAX_REQUEST_BYTES):
     chunks.push(buffer);
   }
   try {
-    const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    const value = JSON.parse(json);
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
-    return value;
+    return { body: value, json };
   } catch {
     throw new RelayError(400, 'invalid_request_json');
   }
@@ -714,6 +519,10 @@ export async function startFormalizationRelay(input: {
   const profile: Profile = input.native
     ? { providerId: 'web_provider', endpoint: input.native.endpoint, envKey: input.native.envKey }
     : readProfile(input.profile, input.model, loopback);
+  const fetchUpstream: RelayFetch =
+    profile.providerId === 'sub2api' && nativeProcess
+      ? sub2apiHttp(Number(new URL(ENDPOINT).port))
+      : (endpoint, init) => globalThis.fetch(endpoint, init);
   const efforts = input.native
     ? ['none', 'low', 'medium', 'high', 'xhigh', 'max']
     : loopback && profile.providerId === 'web_provider'
@@ -743,6 +552,24 @@ export async function startFormalizationRelay(input: {
   const apiKey = randomBytes(32).toString('hex'),
     expectedAuth = Buffer.from('Bearer ' + apiKey);
   const env = { ...(input.env ?? process.env) };
+  const nativeCredential =
+    profile.providerId === 'sub2api' && nativeProcess
+      ? new nativeProcess.Sub2ApiCredential(
+          profile.envKey ? env[profile.envKey] : undefined,
+          profile.command
+            ? {
+                executable: profile.command.command,
+                profile: input.profile,
+                args: profile.command.args,
+                environment: Object.fromEntries(
+                  Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+                ),
+                timeoutMs: profile.command.timeoutMs,
+                refreshMs: profile.command.refreshMs,
+              }
+            : undefined,
+        )
+      : undefined;
   const active = new Set<AbortController>(),
     tasks = new Set<Promise<void>>();
   const authController = new AbortController();
@@ -756,6 +583,7 @@ export async function startFormalizationRelay(input: {
     if (loading) return loading;
     const attempt = (async () => {
       try {
+        if (nativeCredential) return await nativeCredential.load();
         let key: string;
         if (profile.envKey) key = credential(env[profile.envKey]);
         else {
@@ -857,8 +685,10 @@ export async function startFormalizationRelay(input: {
       idleTimer.unref();
     };
     try {
-      let body = await readRequest(request, input.native?.maxRequestBytes);
+      const requestBody = await readRequest(request, input.native?.maxRequestBytes);
+      let body = requestBody.body;
       if (input.native) body = input.native.admit(body, request.url!);
+      else if (nativeProcess) admitNativeResponsesJson(requestBody.json, input.model, input.effort, input.outputSchema);
       else admitResponsesRequest(body, input.model, input.effort, input.outputSchema);
       controller.signal.throwIfAborted();
       const key = await loadCredential();
@@ -873,7 +703,7 @@ export async function startFormalizationRelay(input: {
       if (admission?.allowed === false) throw new RelayError(403, admission.reason);
       // Copy no caller URL components, cookies, proxy settings or headers beyond the protocol's validated list.
       // Bun's implicit fetch socket timeout must not impose a model deadline.
-      const upstreamInit: RequestInit & { timeout: false } = {
+      const upstreamInit: RelayRequestInit = {
         method: 'POST',
         redirect: 'error',
         signal: controller.signal,
@@ -891,7 +721,7 @@ export async function startFormalizationRelay(input: {
       };
       upstreamAttempted = true;
       renewIdleTimeout();
-      const upstream = await globalThis.fetch(
+      const upstream = await fetchUpstream(
         input.native?.routeEndpoints?.[request.url!] ?? profile.endpoint,
         upstreamInit,
       );
@@ -1020,6 +850,7 @@ export async function startFormalizationRelay(input: {
     (closing ??= (async () => {
       closed = true;
       cached = undefined;
+      nativeCredential?.close();
       authController.abort();
       input.signal?.removeEventListener('abort', stop);
       for (const controller of active) controller.abort();

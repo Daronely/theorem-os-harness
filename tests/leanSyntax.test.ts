@@ -1,3 +1,4 @@
+import './helpers/nativeReferenceAddon';
 import { describe, expect, it } from 'vitest';
 import { isSimpleLeanName, maskLeanCommentsAndStrings, maskLeanComments } from '../src/math/leanSyntax';
 import {

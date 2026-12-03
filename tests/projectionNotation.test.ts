@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { inspectLeanProjectionDeclarations } from '../src/math/leanSource';
 import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
@@ -165,8 +165,28 @@ describe('notation command projection boundaries', () => {
     },
   );
 
+  it('keeps declaration offsets after removing a notation containing a supplementary Unicode character', () => {
+    const f = fixture([
+      'local notation "𝓠" => SourceCoordinate',
+      'theorem dropped : Nonempty 𝓠 := by sorry',
+      'theorem independent : True := by trivial',
+    ]);
+    const projected = f.project('independent');
+    expect(projected).not.toContain('theorem dropped');
+    expect(projected).toContain('theorem independent : True := by trivial');
+    f.accepted(projected);
+  });
+
   it('leaves escaped syntax tokens unoptimized when their exact literal is unsupported', () => {
     const source = 'notation "quote\\\"token" => Missing\n';
     expect(inspectProjectionNotations(source, [])).toEqual([]);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

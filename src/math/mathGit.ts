@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { constants } from 'node:os';
+import { getSystemErrorName } from 'node:util';
+import { nativeProcess } from './nativeProcess';
 
 type GitOptions = { maxBuffer: number; timeout?: number; errorMessage?: string; input?: Buffer };
 
@@ -24,12 +27,29 @@ export class MathGitError extends Error {
 }
 
 /** Keep source bytes intact; callers own Git identity and tree-mode checks. */
-export const mathGitResult = (root: string, args: readonly string[], options: GitOptions) =>
-  spawnSync('git', ['-C', root, ...args], {
-    maxBuffer: options.maxBuffer,
-    timeout: options.timeout ?? 30_000,
-    input: options.input,
-  });
+const signalNames = new Map(Object.entries(constants.signals).map(([name, value]) => [value, name as NodeJS.Signals]));
+export function mathGitResult(root: string, args: readonly string[], options: GitOptions) {
+  const timeout = options.timeout ?? 30_000;
+  if (nativeProcess) {
+    const { stdout, stderr, status, signal, errno } = nativeProcess.runGit(
+      root,
+      args,
+      options.maxBuffer,
+      timeout,
+      process.env,
+      options.input,
+    );
+    const code = errno ? getSystemErrorName(-errno) : undefined;
+    return {
+      stdout,
+      stderr,
+      status: errno ? null : status,
+      signal: signal ? (signalNames.get(signal) ?? null) : null,
+      error: code ? Object.assign(new Error('spawnSync git ' + code), { code }) : undefined,
+    };
+  }
+  return spawnSync('git', ['-C', root, ...args], { maxBuffer: options.maxBuffer, timeout, input: options.input });
+}
 
 export function mathGitBytes(root: string, args: readonly string[], options: GitOptions): Buffer {
   const result = mathGitResult(root, args, options);

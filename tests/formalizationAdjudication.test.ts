@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -126,6 +127,35 @@ function fixture() {
 }
 
 describe('separate saved candidate-falsity evidence', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'matches saved evidence with and without optional files in the native CLI',
+    () => {
+      const f = fixture();
+      for (const includeFiles of [true, false]) {
+        if (!includeFiles) delete f.saved.records[0]!.evidence.files;
+        f.save();
+        const result = execFileSync(
+          process.env.THEOREMOS_TEST_BINARY!,
+          [
+            'evaluate-formalization',
+            '--phase',
+            'score',
+            '--directory',
+            f.directory,
+            '--decisions',
+            f.decisionsFile,
+            '--adjudications',
+            f.adjudicationFile,
+          ],
+          { env: { ...process.env, PATH: '' }, encoding: 'utf8' },
+        );
+        expect(JSON.parse(result).candidateTruthEvidence).toEqual(
+          readFormalizationAdjudications(f.directory, f.adjudicationFile),
+        );
+      }
+    },
+  );
+
   it('keeps upstream labels, score denominators and reviewer inputs unchanged while attaching saved records', () => {
     const f = fixture();
     const files = [

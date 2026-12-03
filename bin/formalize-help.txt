@@ -1,0 +1,26 @@
+Usage: theorem-os formalize --phase prepare|run|inspect|replay|report --directory DIR [options]
+prepare (offline): --problem ID --task-file FILE --build-manifest FILE
+  or --first-proof-problem first_proof_batch3_01 [--source-root DIR] --build-manifest FILE
+  [--environment mathlib|standard] [--model deepseek-flash] [--effort high] [--profile DIR] [--codex FILE] [--harness codex|claude-code|opencode|cli --harness-profile DIR --harness-executable FILE]
+  [--max-rounds 0] [--max-run-seconds 0] [--max-turn-seconds 0] [--max-compile-seconds 0] [--max-total-tokens 0]
+  [--review-mode direct|independent] (default: direct generation and Lean compilation, without model review)
+  [--statement-only] (direct mode: compile an open question to a Lean proposition)
+  [--review-config FILE] [--max-planning-rounds 0] (opt in to independent planning, backtranslation and review)
+  [--retrieval-workspace DIR --retrieval-corpus FILE] (offline opt-in: frozen matching Mathlib declarations for generation)
+  [--retrieval-symbols lean-exact-names-v1] (with retrieval: query exact Lean types and direct structure fields)
+  [--retrieval-queries lean-resolved-objects-v1] (with symbols: search resolved object names and all explicit plan mappings)
+  [--context-protocol kernel-v2|kernel-v3] (kernel-v3 records imported-library overflow instead of failing the round)
+  [--exemplar-corpus FILE] [--exemplar-count 8] [--exemplar-exclude ID,...] (frozen nearest NL/Lean pairs for planning and generation)
+  [--compatibility-names FILE --compatibility-provenance TEXT] (frozen declaration list of an older evaluation library; written names it lacks are compile feedback)
+  Execution limits default to 0 (unlimited); a positive safe integer sets an explicit limit.
+  [--reference-file FILE --reference-pairs FILE --reference-provenance TEXT] [--max-reference-seconds 0]
+run: use the frozen request; starts or resumes generation and Lean elaboration, plus review only when configured.
+inspect (offline): read a bounded summary and validate the approved artifact; never starts or resumes a run.
+replay (no model): --build-manifest FILE; new directory only, preset tutorial candidate checked by real Lean.
+report (offline): --output FILE.html; the approved statement beside the original problem and what its reviewers matched,
+  as one self-contained page (needs bun run build:web).
+All directories must be outside the source repository. Existing requests are never overwritten.
+Direct requests produce compiler-checked v4 artifacts marked semanticReview=not-performed. Legacy reviewed requests remain readable.
+New requests freeze kernel-v3 complete local semantics with bounded imported-library expansion; saved requests retain their context protocol.
+Independent mode retains task-preserving fidelity checks and parallel reviewers; review/retrieval/First Proof options select it explicitly.
+Statement compilation is distinct from semantic review and proof acceptance. See docs/formalization.md.

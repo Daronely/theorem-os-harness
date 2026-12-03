@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { readSolverRunState, type DispatchWaitObservation, type SolverRunState } from './archive';
 import { canonicalMathJson, mathDigest, readMathJson } from '../math/mathRuntimeIo';
@@ -79,7 +80,96 @@ function dispatchWaitRecord(state: SolverRunState, observation?: DispatchWaitObs
   return { status: stale ? ('stale' as const) : ('recorded' as const), observation };
 }
 
-export function buildRunInspection(state: SolverRunState, result?: Record<string, unknown>) {
+function matchesObservation(state: SolverRunState, result?: Record<string, unknown>) {
+  return (
+    state.phase === 'finished' &&
+    result?.runId === state.runId &&
+    (result.solution_commit === null || result.solution_commit === state.check?.commit) &&
+    (result.status !== 'evaluated_passed' ||
+      Boolean(state.check?.passed && result.solution_commit === state.check.commit))
+  );
+}
+
+function teamDetails(
+  state: SolverRunState,
+  result: Record<string, unknown> | undefined,
+  tokenBudget: ReturnType<typeof buildTokenBudget>,
+) {
+  const teamMode = state.researchDelegation?.mode === 'team';
+  const resultMatches = matchesObservation(state, result);
+  const evaluator =
+    resultMatches && result?.evaluator && typeof result.evaluator === 'object'
+      ? (result.evaluator as Record<string, unknown>)
+      : undefined;
+  const teamBudget = teamMode
+    ? {
+        ...projectAgentTeamBudget({
+          tokenBudget,
+          maxTurns: state.agentTeam?.hostLimits?.maxTurns ?? Infinity,
+          turns: state.turns,
+          leadReserve: state.agentTeam?.leadReserve,
+        }),
+        turnLimitKnown: Boolean(state.agentTeam?.hostLimits),
+      }
+    : undefined;
+  const savedContributions = teamContributionsSchema.safeParse(resultMatches ? result?.teamContributions : undefined);
+  const contributions =
+    state.agentTeam?.transport !== 'native-agent-control'
+      ? undefined
+      : savedContributions.success &&
+          savedContributions.data.runId === state.runId &&
+          (!savedContributions.data.finalCommit || savedContributions.data.finalCommit === result?.solution_commit)
+        ? savedContributions.data
+        : buildAgentTeamContributions(state, evaluator ?? {});
+
+  return {
+    ...(teamMode
+      ? {
+          agentTeam: {
+            evidence: 'recorded-not-replayed',
+            control: 'agent-organized',
+            contributions,
+            maxAgents: state.researchDelegation!.maxAgents,
+            native: state.agentTeam?.nativeControl && {
+              status: state.agentTeam.nativeControl.rootAgent?.status,
+              writerStop: state.agentTeam.nativeControl.rootWriterStop,
+              runtimeConfiguration: state.agentTeam.nativeControl.rootRuntimeConfiguration,
+            },
+            budget: teamBudget,
+            overview: agentTeamOverview({ ...state, tokenBudget }, { budget: teamBudget }),
+            workers: (state.agentTeam?.workers ?? []).map(worker => ({
+              id: worker.id,
+              status: worker.status,
+              turns: worker.turns,
+              threadId: worker.threadId,
+              writerStopUnconfirmed: worker.writerStopUnconfirmed,
+              native: worker.native && {
+                status: worker.native.status,
+                lastOutcome: worker.native.lastOutcome,
+                spawnHistory: worker.native.spawnHistory ?? 'unknown',
+                writerStop: worker.native.writerStop,
+                runtimeConfiguration: worker.native.runtimeConfiguration,
+              },
+              tasks: worker.tasks.map(task => ({
+                id: task.id,
+                message: task.message,
+                status: task.status,
+                summary: task.summary,
+                error: task.error,
+                deliveryId: task.deliveryId,
+              })),
+            })),
+            events: state.agentTeam?.events ?? [],
+            deliveries: (state.agentTeam?.deliveries ?? []).map(({ id, agentId, taskId }) => ({ id, agentId, taskId })),
+            adoptions: state.agentTeam?.adoptions ?? [],
+            originalProblemAcceptance: 'see-final-evaluation',
+          },
+        }
+      : {}),
+  };
+}
+
+function sourceRunInspection(state: SolverRunState, result?: Record<string, unknown>) {
   const skillMode = state.researchMode === 'skill' && !state.workers;
   const teamMode = state.researchDelegation?.mode === 'team';
   const scouts = portfolioUsageRecords(state);
@@ -94,17 +184,6 @@ export function buildRunInspection(state: SolverRunState, result?: Record<string
     usageRecords,
     state.tokenBudget?.enforcement,
   );
-  const teamBudget = teamMode
-    ? {
-        ...projectAgentTeamBudget({
-          tokenBudget,
-          maxTurns: state.agentTeam?.hostLimits?.maxTurns ?? Infinity,
-          turns: state.turns,
-          leadReserve: state.agentTeam?.leadReserve,
-        }),
-        turnLimitKnown: Boolean(state.agentTeam?.hostLimits),
-      }
-    : undefined;
   const researchers =
     state.workers ??
     (teamMode
@@ -114,26 +193,12 @@ export function buildRunInspection(state: SolverRunState, result?: Record<string
         ]
       : [{ id: 'solver', role: skillMode ? 'researcher' : 'lead', ...state }]);
   const cooperative = state.cooperation;
-  const resultMatches =
-    state.phase === 'finished' &&
-    result?.runId === state.runId &&
-    (result.solution_commit === null || result.solution_commit === state.check?.commit) &&
-    (result.status !== 'evaluated_passed' ||
-      Boolean(state.check?.passed && result.solution_commit === state.check.commit));
+  const resultMatches = matchesObservation(state, result);
   const evaluator =
     resultMatches && result?.evaluator && typeof result.evaluator === 'object'
       ? (result.evaluator as Record<string, unknown>)
       : undefined;
   const tasks = cooperative?.tasks ?? [];
-  const savedContributions = teamContributionsSchema.safeParse(resultMatches ? result?.teamContributions : undefined);
-  const contributions =
-    state.agentTeam?.transport !== 'native-agent-control'
-      ? undefined
-      : savedContributions.success &&
-          savedContributions.data.runId === state.runId &&
-          (!savedContributions.data.finalCommit || savedContributions.data.finalCommit === result?.solution_commit)
-        ? savedContributions.data
-        : buildAgentTeamContributions(state, evaluator ?? {});
   const checked = tasks.filter(node => proofRecord(node, state).status === 'checked');
   const scheduled = (state.workers ?? []).filter(worker => worker.scheduling);
   const working = scheduled.filter(worker => worker.scheduling!.status === 'working');
@@ -225,49 +290,22 @@ export function buildRunInspection(state: SolverRunState, result?: Record<string
           },
         }
       : {}),
-    ...(teamMode
-      ? {
-          agentTeam: {
-            evidence: 'recorded-not-replayed',
-            control: 'agent-organized',
-            contributions,
-            maxAgents: state.researchDelegation!.maxAgents,
-            native: state.agentTeam?.nativeControl && {
-              status: state.agentTeam.nativeControl.rootAgent?.status,
-              writerStop: state.agentTeam.nativeControl.rootWriterStop,
-              runtimeConfiguration: state.agentTeam.nativeControl.rootRuntimeConfiguration,
-            },
-            budget: teamBudget,
-            overview: agentTeamOverview({ ...state, tokenBudget }, { budget: teamBudget }),
-            workers: (state.agentTeam?.workers ?? []).map(worker => ({
-              id: worker.id,
-              status: worker.status,
-              turns: worker.turns,
-              threadId: worker.threadId,
-              writerStopUnconfirmed: worker.writerStopUnconfirmed,
-              native: worker.native && {
-                status: worker.native.status,
-                lastOutcome: worker.native.lastOutcome,
-                spawnHistory: worker.native.spawnHistory ?? 'unknown',
-                writerStop: worker.native.writerStop,
-                runtimeConfiguration: worker.native.runtimeConfiguration,
-              },
-              tasks: worker.tasks.map(task => ({
-                id: task.id,
-                message: task.message,
-                status: task.status,
-                summary: task.summary,
-                error: task.error,
-                deliveryId: task.deliveryId,
-              })),
-            })),
-            events: state.agentTeam?.events ?? [],
-            deliveries: (state.agentTeam?.deliveries ?? []).map(({ id, agentId, taskId }) => ({ id, agentId, taskId })),
-            adoptions: state.agentTeam?.adoptions ?? [],
-            originalProblemAcceptance: 'see-final-evaluation',
-          },
-        }
-      : {}),
+    ...teamDetails(state, result, tokenBudget),
+    continuation: buildProofContinuation(tasks, {
+      groups: cooperative?.groups,
+      environmentDigest: state.environmentDigest,
+      proofRoutes: cooperative?.proofRoutes,
+    }),
+    mathematics: {
+      snapshot: captureObligationSnapshot(tasks, {
+        groups: cooperative?.groups,
+        environmentDigest: state.environmentDigest,
+        blockers: cooperative?.blockers,
+        proofRoutes: cooperative?.proofRoutes,
+      }),
+      recentChanges: cooperative?.progressReceipts ?? [],
+      retainedChangeLimit: 64,
+    },
     scheduling: {
       evidence: 'recorded-dispatch-state',
       observedWorkers: scheduled.length,
@@ -303,21 +341,6 @@ export function buildRunInspection(state: SolverRunState, result?: Record<string
         ),
     },
     tokenBudget,
-    continuation: buildProofContinuation(tasks, {
-      groups: cooperative?.groups,
-      environmentDigest: state.environmentDigest,
-      proofRoutes: cooperative?.proofRoutes,
-    }),
-    mathematics: {
-      snapshot: captureObligationSnapshot(tasks, {
-        groups: cooperative?.groups,
-        environmentDigest: state.environmentDigest,
-        blockers: cooperative?.blockers,
-        proofRoutes: cooperative?.proofRoutes,
-      }),
-      recentChanges: cooperative?.progressReceipts ?? [],
-      retainedChangeLimit: 64,
-    },
     progress: {
       checkedProofTasks: checked.length,
       conditionalProofTasks: tasks.filter(node => proofRecord(node, state).status === 'conditional').length,
@@ -406,6 +429,13 @@ export function buildRunInspection(state: SolverRunState, result?: Record<string
     error: cooperative?.error ?? state.error,
     failureCategory: researchFailureCategory(cooperative?.error ?? state.error),
   };
+}
+
+export type InspectionBase = ReturnType<typeof sourceRunInspection>;
+
+export function buildRunInspection(state: SolverRunState, result?: Record<string, unknown>): InspectionBase {
+  if (nativeProcess) return nativeProcess.buildInspectionBase(state, result);
+  return sourceRunInspection(state, result);
 }
 
 export function exportRunPlan(state: SolverRunState) {
@@ -761,6 +791,7 @@ function renderContributionFlow(flow: ResearchContributionFlow): string {
 }
 
 export function renderRunInspection(report: Inspection): string {
+  if (nativeProcess) return nativeProcess.renderInspectionReport(report);
   const skillMode = report.configuration.researchMode === 'skill' && report.configuration.workers === 1;
   let text =
     '# Mathematics research run\n\nStored evidence only; this report does not rerun Lean or grant proof acceptance.\n';

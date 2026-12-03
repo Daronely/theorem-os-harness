@@ -1,0 +1,7 @@
+{
+  "template": "TheoremOS local verification · run {run}\nLean {toolchain} · {dependency}\n\n中文\n1. 安装 elan（Lean 版本管理器）：https://github.com/leanprover/elan ；lean-toolchain 会自动选用上面的 Lean 版本。\n{stepZh}\n3. 运行 `lake build Submission`：没有 error 即 Lean 内核接受了 Submission.lean 中的全部证明。\n4. 运行 `lake env lean Check.lean`：每个目标只应依赖 propext、Classical.choice、Quot.sound；出现 sorryAx 表示证明不完整，其他公理需逐一核对。\n5. 比较 Original.lean 与 Submission.lean（如 `diff Original.lean Submission.lean`）：目标定理的陈述应保持不变，只有证明和新增的辅助声明不同。\nreport.json 是平台的验收记录，供对照，不参与上述检查。\n\nEnglish\n1. Install elan (the Lean version manager): https://github.com/leanprover/elan . lean-toolchain selects the Lean version above.\n{stepEn}\n3. Run `lake build Submission`. No errors means the Lean kernel accepted every proof in Submission.lean.\n4. Run `lake env lean Check.lean`. Each target should depend only on propext, Classical.choice and Quot.sound; sorryAx means an incomplete proof, and any other axiom needs review.\n5. Compare Original.lean with Submission.lean (for example `diff Original.lean Submission.lean`). Target statements should be unchanged; only proofs and added helper declarations differ.\nreport.json is the platform's acceptance record, kept for comparison; the steps above do not use it.\n",
+  "mathlibZh": "2. 在本目录运行 `lake exe cache get` 下载预编译的 Mathlib（首次约数 GB）。",
+  "coreZh": "2. 标准库环境无需下载依赖。",
+  "mathlibEn": "2. Run `lake exe cache get` here to download prebuilt Mathlib (several GB the first time).",
+  "coreEn": "2. The core-library environment needs no downloads."
+}

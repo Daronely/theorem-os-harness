@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import { limitMathOutput, runLeanProcess } from './mathProcess';
 import {
@@ -27,6 +28,26 @@ import {
   openLeanCompilationCache,
 } from './leanCompilationCache';
 
+export type DiagnosticResult = {
+  exitCode: number | null;
+  timedOut: boolean;
+  started?: boolean;
+  aborted?: boolean;
+  stdout: string;
+  stderr: string;
+  phases: { file: string; cached: boolean; durationMs: number; exitCode: number | null; cacheSource?: 'shared' }[];
+  sourceDigest: string;
+  environmentDigest: string;
+  firstBlocking?: LeanDiagnosticMessage & { truncated: boolean };
+  messages: (LeanDiagnosticMessage & { truncated: boolean })[];
+  omittedMessages: number;
+  diagnosticArtifacts: LeanDiagnosticArtifactReference[];
+  previewTruncated: boolean;
+};
+export type DiagnosticStep =
+  | { kind: 'compile'; file: string; sourceRoot: string; output: string }
+  | { kind: 'next' }
+  | { kind: 'done'; result: DiagnosticResult };
 const DIAGNOSTIC_CAPTURE_LIMIT = 4_000_000;
 type DiagnosticCacheRecord = {
   source: string;
@@ -140,6 +161,67 @@ export async function runLeanDiagnostics(input: {
     fs.existsSync(toolchainFile) && fs.readFileSync(toolchainFile, 'utf8').trim() === legacy.toolchain
       ? legacy.packageLibraryDirectory!
       : '.lake/build/lib/lean';
+  const { environmentDigest: environmentIdentity, toolIdentity } = leanDiagnosticEnvironmentIdentity(project, env);
+  if (nativeProcess && !input.sharedLibraryCache) {
+    const skip = input.dependenciesOnly ? [...input.files, ...(input.excludedFiles ?? [])] : [];
+    const session = new nativeProcess.LeanDiagnosticSession(
+      project,
+      libraryDirectory,
+      input.files,
+      skip,
+      environmentIdentity,
+      outputLimit,
+      toolIdentity,
+    );
+    const deadline = Date.now() + input.timeoutMs;
+    try {
+      for (;;) {
+        input.signal?.throwIfAborted();
+        const step = session.next(Date.now() >= deadline);
+        if (step.kind === 'done') return step.result;
+        if (step.kind === 'next') continue;
+        input.onProgress?.(step.file);
+        const remaining = Math.max(1, deadline - Date.now());
+        const result = env[MATH_PROOF_ENVIRONMENT_SANDBOX_ENV]
+          ? await runWorkerLean(
+              project,
+              step,
+              step.output,
+              libraryDirectory,
+              env,
+              remaining,
+              input.signal,
+              DIAGNOSTIC_CAPTURE_LIMIT,
+            )
+          : await runMathematicsSandboxedCommand({
+              checkoutRoot: project,
+              command: 'lake',
+              args: nativeProcess.solverLakeModule(step.sourceRoot, step.output, step.file),
+              env,
+              signal: input.signal,
+              timeoutMs: remaining,
+              outputCapture: 'head',
+              outputLimit: DIAGNOSTIC_CAPTURE_LIMIT,
+            });
+        const outcome = session.record(result);
+        if (outcome.kind === 'done') return outcome.result;
+      }
+    } catch (error) {
+      try {
+        session.checkpoint({
+          exitCode: null,
+          timedOut:
+            error instanceof MathProofEnvironmentLeaseTimeoutError
+              ? error.kind === 'operation-deadline'
+              : error instanceof Error && error.name === 'TimeoutError',
+          aborted: Boolean(input.signal?.aborted),
+        });
+      } catch {
+        /* Preserve the original compiler or filesystem error. */
+      }
+      throw error;
+    }
+  }
   const modules = mathLocalModuleGraph(project, input.files);
   const excluded = new Set(input.excludedFiles ?? []);
   const cacheFile = path.join(project, '.lake', 'lean-diagnostics.json');
@@ -157,7 +239,7 @@ export async function runLeanDiagnostics(input: {
       return fs.existsSync(absolute) ? mathDigest(fs.readFileSync(absolute)) : '';
     });
   const config = configuration();
-  const { environmentDigest: environmentIdentity, toolIdentity } = leanDiagnosticEnvironmentIdentity(project, env);
+
   let sharedCache: ReturnType<typeof openLeanCompilationCache> | undefined;
   const sharedConfiguration =
     input.sharedLibraryCache &&
@@ -198,34 +280,33 @@ export async function runLeanDiagnostics(input: {
   const appendOutput = (previous: string, next: string) =>
     cap(previous + (previous && !previous.endsWith('\n') && next ? '\n' : '') + next);
   const artifactDigest = (output: string) =>
-    mathDigest(
-      JSON.stringify(
-        [
-          output,
-          output + '.private',
-          output + '.server',
-          output.replace(/\.olean$/u, '.ir'),
-          output.replace(/\.olean$/u, '.ir.sig'),
-        ].map(file => {
-          assertMathCanonicalPath(file);
-          return fs.existsSync(file) ? mathDigest(fs.readFileSync(file)) : null;
-        }),
-      ),
-    );
+    nativeProcess
+      ? nativeProcess.leanArtifactDigest(output)
+      : mathDigest(
+          JSON.stringify(
+            [
+              output,
+              output + '.private',
+              output + '.server',
+              output.replace(/\.olean$/u, '.ir'),
+              output.replace(/\.olean$/u, '.ir.sig'),
+            ].map(file => {
+              assertMathCanonicalPath(file);
+              return fs.existsSync(file) ? mathDigest(fs.readFileSync(file)) : null;
+            }),
+          ),
+        );
   let stdout = '',
     stderr = '';
   const messages: LeanDiagnosticMessage[] = [],
     diagnosticArtifacts: LeanDiagnosticArtifactReference[] = [];
   const finish = <T extends { exitCode: number | null; timedOut: boolean; aborted?: boolean }>(result: T): T => {
-    const latest = path.join(project, '.lake', 'lean-diagnostics-latest.json');
-    assertMathCanonicalPath(latest);
-    fs.mkdirSync(path.dirname(latest), { recursive: true, mode: 0o700 });
-    writeMathJsonDurable(latest, {
+    const record = {
       schema: 'theoremos.lean-diagnostics-latest.v1',
       authority: 'advisory-lean-process',
       sourceDigest,
       environmentDigest: environmentIdentity,
-      toolIdentity,
+      ...(toolIdentity && { toolIdentity }),
       requestedFiles: [...input.files],
       configuration: configurationFiles.map((file, index) => ({ file, digest: config[index] || null })),
       sourceFiles: initialSources.map(([file, digest]) => ({ file, digest })),
@@ -233,10 +314,18 @@ export async function runLeanDiagnostics(input: {
       timedOut: result.timedOut,
       aborted: result.aborted ?? false,
       diagnosticArtifacts,
-    });
+    };
+    if (nativeProcess) nativeProcess.saveLatestLeanDiagnostics(project, record);
+    else {
+      const latest = path.join(project, '.lake', 'lean-diagnostics-latest.json');
+      assertMathCanonicalPath(latest);
+      fs.mkdirSync(path.dirname(latest), { recursive: true, mode: 0o700 });
+      writeMathJsonDurable(latest, record);
+    }
     return result;
   };
   const captured = (reference: LeanDiagnosticArtifactReference) => {
+    if (nativeProcess) return nativeProcess.capturedLeanDiagnostics(project, reference, environmentIdentity);
     try {
       if (
         !reference ||
@@ -297,6 +386,21 @@ export async function runLeanDiagnostics(input: {
       aborted?: boolean;
     },
   ) => {
+    const context = {
+      sourceDigest,
+      environmentDigest: environmentIdentity,
+      ...(toolIdentity && { toolIdentity }),
+      file,
+      sourceCurrent: sourceIdentity() === sourceDigest,
+      sourceFiles: initialSources.map(([file, digest]) => ({ file, digest })),
+      captureLimit: DIAGNOSTIC_CAPTURE_LIMIT,
+    };
+    if (nativeProcess) {
+      const retained = nativeProcess.retainLeanDiagnostics(project, context, result);
+      diagnosticArtifacts.push(retained.reference);
+      messages.push(...retained.observed);
+      return retained;
+    }
     const capturedComplete = (text: string, hash?: string) => (hash ? mathDigest(text) === hash : null);
     const complete = [
       capturedComplete(result.stdout, result.stdoutSha256),
@@ -310,17 +414,11 @@ export async function runLeanDiagnostics(input: {
     const artifact = {
       schema: 'theoremos.lean-diagnostics.v1',
       authority: 'advisory-lean-process',
-      sourceDigest,
-      environmentDigest: environmentIdentity,
-      toolIdentity,
-      file,
-      sourceCurrent: sourceIdentity() === sourceDigest,
-      sourceFiles: initialSources.map(([file, digest]) => ({ file, digest })),
+      ...context,
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       aborted: result.aborted ?? false,
       captureComplete,
-      captureLimit: DIAGNOSTIC_CAPTURE_LIMIT,
       stdout: result.stdout,
       stderr: result.stderr,
       stdoutSha256: result.stdoutSha256 ?? null,
@@ -412,12 +510,14 @@ export async function runLeanDiagnostics(input: {
           : await runMathematicsSandboxedCommand({
               checkoutRoot: project,
               command: 'lake',
-              args: [
-                'env',
-                '/bin/sh',
-                '-ceu',
-                `mkdir -p ${quote(path.posix.dirname(output))}\nexec lean --json -j1 -R ${quote(module.sourceRoot)} -o ${quote(output)} ${quote(module.file)}`,
-              ],
+              args: nativeProcess
+                ? nativeProcess.solverLakeModule(module.sourceRoot, output, module.file)
+                : [
+                    'env',
+                    '/bin/sh',
+                    '-ceu',
+                    `mkdir -p ${quote(path.posix.dirname(output))}\nexec lean --json -j1 -R ${quote(module.sourceRoot)} -o ${quote(output)} ${quote(module.file)}`,
+                  ],
               env,
               signal: input.signal,
               timeoutMs: Math.max(1, deadline - Date.now()),
@@ -563,4 +663,28 @@ export function prepareLeanDiagnosticOverrides(project: string): void {
   assertMathCanonicalPath(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify({ schemaVersion: '1.2.0', packages }) + '\n', { mode: 0o600 });
+}
+
+/** The generated formalization query runs in the same compiler sandbox as worker file checks. */
+export async function runFormalizationDiagnostics(input: {
+  projectRoot: string;
+  env: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}): Promise<DiagnosticResult> {
+  if (!nativeProcess)
+    return runLeanDiagnostics({ ...input, files: ['FormalizationContext.lean'], outputLimit: 1_000_000 });
+  input.signal?.throwIfAborted();
+  const compiler = new nativeProcess.FormalizationCompiler();
+  const abort = () => compiler.cancel();
+  input.signal?.addEventListener('abort', abort, { once: true });
+  try {
+    return await compiler.run(
+      input.projectRoot,
+      input.env,
+      Number.isFinite(input.timeoutMs) ? input.timeoutMs : undefined,
+    );
+  } finally {
+    input.signal?.removeEventListener('abort', abort);
+  }
 }

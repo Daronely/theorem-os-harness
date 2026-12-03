@@ -435,34 +435,7 @@ function writeReport(directory: string, output: string) {
 export async function formalize(argv: string[]): Promise<number> {
   const flags = parseFlags(argv, ['phase', 'directory', 'output', ...configurationFlags], ['statement-only']);
   if (flags.has('help')) {
-    console.log(
-      'Usage: theorem-os formalize --phase prepare|run|inspect|replay|report --directory DIR [options]\n' +
-        'prepare (offline): --problem ID --task-file FILE --build-manifest FILE\n' +
-        '  or --first-proof-problem first_proof_batch3_01 [--source-root DIR] --build-manifest FILE\n' +
-        '  [--environment mathlib|standard] [--model deepseek-flash] [--effort high] [--profile DIR] [--codex FILE] [--harness codex|claude-code|opencode|cli --harness-profile DIR --harness-executable FILE]\n' +
-        '  [--max-rounds 0] [--max-run-seconds 0] [--max-turn-seconds 0] [--max-compile-seconds 0] [--max-total-tokens 0]\n' +
-        '  [--review-mode direct|independent] (default: direct generation and Lean compilation, without model review)\n' +
-        '  [--statement-only] (direct mode: compile an open question to a Lean proposition)\n' +
-        '  [--review-config FILE] [--max-planning-rounds 0] (opt in to independent planning, backtranslation and review)\n' +
-        '  [--retrieval-workspace DIR --retrieval-corpus FILE] (offline opt-in: frozen matching Mathlib declarations for generation)\n' +
-        '  [--retrieval-symbols lean-exact-names-v1] (with retrieval: query exact Lean types and direct structure fields)\n' +
-        '  [--retrieval-queries lean-resolved-objects-v1] (with symbols: search resolved object names and all explicit plan mappings)\n' +
-        '  [--context-protocol kernel-v2|kernel-v3] (kernel-v3 records imported-library overflow instead of failing the round)\n' +
-        '  [--exemplar-corpus FILE] [--exemplar-count 8] [--exemplar-exclude ID,...] (frozen nearest NL/Lean pairs for planning and generation)\n' +
-        '  [--compatibility-names FILE --compatibility-provenance TEXT] (frozen declaration list of an older evaluation library; written names it lacks are compile feedback)\n' +
-        '  Execution limits default to 0 (unlimited); a positive safe integer sets an explicit limit.\n' +
-        '  [--reference-file FILE --reference-pairs FILE --reference-provenance TEXT] [--max-reference-seconds 0]\n' +
-        'run: use the frozen request; starts or resumes generation and Lean elaboration, plus review only when configured.\n' +
-        'inspect (offline): read a bounded summary and validate the approved artifact; never starts or resumes a run.\n' +
-        'replay (no model): --build-manifest FILE; new directory only, preset tutorial candidate checked by real Lean.\n' +
-        'report (offline): --output FILE.html; the approved statement beside the original problem and what its reviewers matched,\n' +
-        '  as one self-contained page (needs bun run build:web).\n' +
-        'All directories must be outside the source repository. Existing requests are never overwritten.\n' +
-        'Direct requests produce compiler-checked v4 artifacts marked semanticReview=not-performed. Legacy reviewed requests remain readable.\n' +
-        'New requests freeze kernel-v3 complete local semantics with bounded imported-library expansion; saved requests retain their context protocol.\n' +
-        'Independent mode retains task-preserving fidelity checks and parallel reviewers; review/retrieval/First Proof options select it explicitly.\n' +
-        'Statement compilation is distinct from semantic review and proof acceptance. See docs/formalization.md.',
-    );
+    console.log(fs.readFileSync(path.join(root, 'bin/formalize-help.txt'), 'utf8').trimEnd());
     return 0;
   }
   const phase = required(flags, 'phase');

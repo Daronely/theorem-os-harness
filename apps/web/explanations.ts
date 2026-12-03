@@ -1,8 +1,9 @@
+import { queueCounts } from './queueCounts';
 import crypto from 'node:crypto';
 import { mathDigest } from '../../src/math/mathRuntimeIo';
 import { informalizationRetryLimit } from '../../src/solver/informalization';
 import { webExplanationLimits } from './config';
-import { explanationDocument, verifyExplanationEvidence } from './explanation';
+import { savedExplanationDocument, verifyExplanationEvidence } from './explanation';
 import { explanationCheckpointBinding } from './explanationCheckpoint';
 import type { WebRunner } from './runner';
 import type {
@@ -74,10 +75,15 @@ export class WebExplanations {
         }
   }
 
+  onQueueChange?: () => void;
+  queueState() {
+    const waiting = [...this.jobs.values()]
+      .filter(job => job.explanation.status === 'queued')
+      .map(job => job.explanation.createdAt);
+    return { running: this.running, waiting };
+  }
   counts() {
-    const queued = [...this.jobs.values()].filter(job => job.explanation.status === 'queued');
-    const oldestQueuedAt = queued.map(job => job.explanation.createdAt).sort()[0];
-    return { running: this.running, queued: queued.length, ...(oldestQueuedAt ? { oldestQueuedAt } : {}) };
+    return queueCounts(this.queueState());
   }
   /** The run's explanations without their documents, newest state first from memory. */
   list(owner: string, runId: string): WebExplanation[] {
@@ -112,7 +118,7 @@ export class WebExplanations {
         this.storage.getExplanationEvidence(owner, run.id, explanationKey(target, language)),
         binding,
       );
-      return { ...explanation, document: explanationDocument(evidence, binding.proof) };
+      return { ...explanation, document: savedExplanationDocument(evidence, binding.proof) };
     } catch (error) {
       return { ...explanation, reason: reasonOf(error) };
     }
@@ -168,6 +174,7 @@ export class WebExplanations {
         }
       }
     }
+    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
   }
   private capacity(owner: string) {
@@ -250,6 +257,7 @@ export class WebExplanations {
       this.release(job);
       throw error;
     }
+    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
     return this.view(job);
   }
@@ -309,6 +317,7 @@ export class WebExplanations {
     return this.jobs.get(this.id(job.owner, job.run.id, job.key)) === job;
   }
   private release(job: Job) {
+    this.onQueueChange?.();
     if (this.current(job)) this.jobs.delete(this.id(job.owner, job.run.id, job.key));
     job.input.apiKey = '';
     delete job.input.checkpoint;
@@ -345,6 +354,7 @@ export class WebExplanations {
       );
       if (!job) break;
       this.running++;
+      this.onQueueChange?.();
       const now = new Date().toISOString();
       Object.assign(job.explanation, {
         status: 'running',
@@ -353,6 +363,7 @@ export class WebExplanations {
       });
       void this.execute(job).finally(() => {
         this.running--;
+        this.onQueueChange?.();
         this.pump();
       });
     }
@@ -420,7 +431,7 @@ export class WebExplanations {
       };
       const { evidence } = verifyExplanationEvidence(result.evidence, binding);
       // The projection must work before approval; its document is not stored, read() projects it again.
-      explanationDocument(evidence, binding.proof);
+      savedExplanationDocument(evidence, binding.proof);
       this.storage.saveExplanationEvidence(job.owner, job.run.id, job.key, evidence);
       this.finish(job, { status: 'approved' });
       if (job.input.checkpoint) this.storage.deleteExplanationCheckpoint(job.owner, job.run.id, job.key);

@@ -1,5 +1,7 @@
 # TheoremOS
 
+The first Rust release focuses on the Linux CLI. It runs single agents and live teams, resumes saved runs, mounts manually selected Lean library packs, and checks proofs independently with Lean. The browser workbench is deferred. See the [Rust CLI quick start](docs/rust-migration.md).
+
 English · [简体中文](README.zh-CN.md)
 
 TheoremOS is a Lean 4 research workbench from [WestlakeNLP, Westlake University](https://westlakenlp.com/). Start with a mathematical statement, review its formalization, then let a single agent or a team work on the proof. Each run preserves the source, attempts and Lean diagnostics. The host checks the complete original goal before it records a proof as accepted.
@@ -16,22 +18,20 @@ TheoremOS is a Lean 4 research workbench from [WestlakeNLP, Westlake University]
 
 ## Quick start
 
-Run a proof check on your own machine without a model key or Mathlib. The example needs Linux, Git, Bun (1.4.0 in CI), Node.js 22+, Python 3, util-linux, Bubblewrap with user namespaces enabled, and Elan. See the [setup and replay guide](examples/getting-started/README.md) for details.
+Run a proof check without a model key or Mathlib. The Rust example needs Linux, Rust 1.95 or later, Git, Bubblewrap with user namespaces enabled, and Elan.
 
 ```bash
-git clone https://github.com/HuggingMath/theorem-os.git
-cd theorem-os
-bun install --frozen-lockfile
+cargo build --locked --release -p theorem-os --bins
 elan toolchain install leanprover/lean4:v4.36.0
-bun run math doctor --lean-only
+./target/release/theorem-os doctor --lean-only
 
 # Choose a new directory outside the checkout.
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
-bun run math example replay --dir "$THEOREMOS_REPLAY"
-bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
+./target/release/theorem-os example replay --dir "$THEOREMOS_REPLAY"
+./target/release/theorem-os inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`; the candidates are supplied by the example (`modelInvoked: false`). To have a model write a proof, follow the [agent run instructions](examples/getting-started/README.md#再让-agent-自己证明).
+Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`. The example supplies both candidates (`modelInvoked: false`). To run an agent or a team on your own problem, follow the [Rust CLI guide](docs/rust-migration.md).
 
 ## Find your way around
 

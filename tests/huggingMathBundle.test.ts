@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { exportHuggingMathRun, readHuggingMathBundle } from '../src/math/huggingMathBundle';
+import { exportHuggingMathRun as sourceExport, readHuggingMathBundle } from '../src/math/huggingMathBundle';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { canonicalLibraryJson } from '../src/math/libraryRelease';
 import { writeSolverRunState } from '../src/solver/archive';
@@ -9,6 +10,47 @@ import type { DeclarationArtifact } from '../src/solver/declarationArtifacts';
 import { temporaryDirectory } from './helpers/files';
 import { createHuggingMathRunFixture } from './fixtures/huggingMathRun';
 
+const native = process.env.THEOREMOS_TEST_BINARY;
+const nativeRejectionDrift: string[] = [];
+function exportHuggingMathRun(options: Parameters<typeof sourceExport>[0]) {
+  if (!native) return sourceExport(options);
+  const output = options.outputDirectory + '.native';
+  const existing = fs.existsSync(output);
+  const args = [
+    'hub',
+    'export',
+    '--state',
+    options.stateFile,
+    '--result',
+    options.resultFile,
+    '--metadata',
+    options.metadataFile,
+    '--output',
+    output,
+    ...(options.declarationIds ?? []).flatMap(id => ['--declaration', id]),
+  ];
+  const runNative = () => spawnSync(native, args, { encoding: 'utf8', timeout: 15000 });
+  let reference: ReturnType<typeof sourceExport>;
+  try {
+    reference = sourceExport(options);
+  } catch (error) {
+    const failed = runNative();
+    // Assert parity after the test, outside the caller's expected exception.
+    if (failed.status !== 1 || fs.existsSync(output) !== existing) {
+      nativeRejectionDrift.push('Native export accepted or wrote output for an invalid archived run: ' + failed.stdout);
+    }
+    throw error;
+  }
+  const result = runNative();
+  expect(result.status, result.stderr).toBe(0);
+  const data = JSON.parse(result.stdout);
+  expect({ digest: data.bundleDigest, warnings: data.warnings }).toEqual({
+    digest: reference.bundleDigest,
+    warnings: reference.warnings,
+  });
+  expect(fs.readFileSync(data.zipFile)).toEqual(fs.readFileSync(reference.zipFile));
+  return reference;
+}
 const directories: string[] = [];
 function fixture() {
   const directory = temporaryDirectory('huggingmath-bundle-');
@@ -17,6 +59,7 @@ function fixture() {
 }
 afterEach(() => {
   for (const directory of directories.splice(0)) fs.rmSync(directory, { recursive: true, force: true });
+  expect(nativeRejectionDrift.splice(0)).toEqual([]);
 });
 
 function artifact(f: ReturnType<typeof fixture>): DeclarationArtifact {
@@ -296,6 +339,25 @@ describe('optional HuggingMath frozen run export', () => {
   });
 });
 
+describe('historical S3 evaluator methods', () => {
+  it.each([
+    [
+      { status: 'passed', method: 'official-comparator', official: true, comparison: { status: 'official_verified' } },
+      true,
+    ],
+    [
+      { status: 'passed', method: 'official-comparator', official: false, comparison: { status: 'official_verified' } },
+      false,
+    ],
+    [{ status: 'passed', method: 'external-command', result: { started: true, exitCode: 0 } }, true],
+    [{ status: 'passed', method: 'external-command', result: { started: true, exitCode: 0, timedOut: true } }, false],
+  ] as const)('binds the reported result for %j', (evaluator, accepted) => {
+    const f = fixture();
+    fs.writeFileSync(f.resultFile, JSON.stringify({ ...f.result, evaluator }));
+    if (accepted) expect(exportHuggingMathRun(f.options).manifest.historical).toBe(true);
+    else expect(() => exportHuggingMathRun(f.options)).toThrow(/s3_/);
+  });
+});
 describe('bundle integrity on import', () => {
   it('detects changed raw bytes, omitted files, unlisted files, and symlinked attachments', () => {
     const f = fixture(),
@@ -332,3 +394,64 @@ describe('bundle integrity on import', () => {
     expect(canonicalLibraryJson({ '\uE000': 1, '😀': 2 })).toBe('{"":1,"😀":2}');
   });
 });
+
+it.runIf(native)(
+  'checks directory, stored and deflated ZIP transports and binds their evidence in standalone Rust',
+  () => {
+    const f = fixture();
+    const out = exportHuggingMathRun(f.options);
+    const invoke = (file: string) =>
+      spawnSync(native!, ['hub', 'validate', '--bundle', file], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: '' },
+      });
+    const compressed = out.zipFile + '.deflate';
+    const made = spawnSync(
+      fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3',
+      [
+        '-c',
+        'from pathlib import Path\nimport sys,zipfile\nbase=Path(sys.argv[1])\nwith zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as z:\n for p in sorted(base.rglob("*")):\n  if p.is_file(): z.write(p,p.relative_to(base))',
+        out.directory,
+        compressed,
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(made.status, made.stderr).toBe(0);
+    for (const file of [out.directory, out.zipFile, compressed]) {
+      const reference = readHuggingMathBundle(file);
+      const result = invoke(file);
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        valid: true,
+        bundleDigest: reference.bundleDigest,
+        zipBytes: reference.zip.length,
+      });
+    }
+    const damaged = fs.readFileSync(out.zipFile);
+    const start = damaged.indexOf(Buffer.from(f.proof));
+    expect(start).toBeGreaterThan(0);
+    damaged[start] ^= 1;
+    fs.writeFileSync(out.zipFile, damaged);
+    expect(invoke(out.zipFile).stderr).toContain('zip_crc_or_size_mismatch');
+    const manifest = out.manifest;
+    const pathToManifest = path.join(out.directory, 'manifest.json');
+    const writeManifest = (obj: unknown) => fs.writeFileSync(pathToManifest, JSON.stringify(obj));
+    writeManifest({ ...manifest, export: { ...manifest.export, '\uE000': 1, '😀': 2, '10': 10, '2': 2 } });
+    expect(JSON.parse(invoke(out.directory).stdout).bundleDigest).toBe(
+      readHuggingMathBundle(out.directory).bundleDigest,
+    );
+    const altered = {
+      ...manifest,
+      external_verification: manifest.external_verification.map(r => ({
+        ...r,
+        binds: { ...r.binds, proof_sha256: '0'.repeat(64) },
+      })),
+    };
+    writeManifest(altered);
+    expect(invoke(out.directory).stderr).toContain('external_evidence_binding');
+    writeManifest({ ...manifest, rights: manifest.rights.slice(1) });
+    expect(invoke(out.directory).stderr).toContain('rights_coverage');
+    fs.writeFileSync(pathToManifest, JSON.stringify(manifest).replace('"schema":', '"schema":"duplicate","schema":'));
+    expect(invoke(out.directory).stderr).toContain('duplicate_json_key');
+  },
+);

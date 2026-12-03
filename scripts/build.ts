@@ -18,13 +18,20 @@ const option = (name: string): string | undefined => {
   return value;
 };
 if (args.includes('--help') || args.includes('-h')) {
-  console.log('Usage: bun run build [--state-root DIRECTORY]\nBuilds the isolated mathematics solver.');
+  console.log(
+    'Usage: bun run build [--state-root DIRECTORY] [--native-process ABSOLUTE_LIBRARY]\nBuilds the isolated mathematics solver. On Linux, --native-process bundles the specified Rust process backend.',
+  );
 } else {
   const startedAt = new Date().toISOString();
   const stateRoot = path.resolve(
     option('--state-root') || path.join(root, '..', '.deepscientist-math-standalone-state'),
   );
   if (isMathPathWithin(root, stateRoot)) throw new Error('math_build_state_root_must_be_external');
+  const nativePath = option('--native-process');
+  if (nativePath && (process.platform !== 'linux' || !path.isAbsolute(nativePath)))
+    throw new Error('math_native_process_requires_absolute_linux_path');
+  const nativeBytes = nativePath ? fs.readFileSync(nativePath) : undefined;
+  const nativeDigest = nativeBytes ? crypto.createHash('sha256').update(nativeBytes).digest('hex') : undefined;
   const source = mathBuildSource(root);
   const bundleRoot = path.join(root, 'out', 'main');
   fs.rmSync(bundleRoot, { recursive: true, force: true });
@@ -39,6 +46,7 @@ if (args.includes('--help') || args.includes('-h')) {
     bundle: true,
     platform: 'node',
     format: 'cjs',
+    ...(nativeDigest ? { define: { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) } } : {}),
     loader: { '.py': 'text', '.lean': 'text' },
     tsconfig: path.join(root, 'tsconfig.json'),
     metafile: true,
@@ -54,6 +62,13 @@ if (args.includes('--help') || args.includes('-h')) {
       },
     ],
   });
+  if (nativeBytes) {
+    fs.writeFileSync(path.join(bundleRoot, 'theoremos-process.node'), nativeBytes, { flag: 'wx', mode: 0o444 });
+    fs.writeFileSync(path.join(bundleRoot, 'theoremos-process.sha256'), nativeDigest + '\n', {
+      flag: 'wx',
+      mode: 0o444,
+    });
+  }
   if (canonicalMathJson(mathBuildSource(root)) !== canonicalMathJson(source))
     throw new Error('math_runtime_build_inputs_changed');
   const buildId = crypto.randomUUID();

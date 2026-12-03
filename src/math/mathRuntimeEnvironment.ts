@@ -8,48 +8,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import runtimeKeys from './runtimeEnvironmentKeys.json';
+import { nativeProcess } from './nativeProcess';
 
 const SECRET_KEY = /(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/iu;
 const RESOLVED_ENVIRONMENT = Symbol('resolved mathematics environment');
 const withoutSecrets = (source: NodeJS.ProcessEnv) =>
   Object.fromEntries(Object.entries(source).filter(([key]) => !SECRET_KEY.test(key)));
-const ENV_FILE_KEYS = new Set([
-  'DEEPSCIENTIST_LEAN_EVAL_ROOT',
-  'DEEPSCIENTIST_LEAN_EVAL_TOOLS_ROOT',
-  'DEEPSCIENTIST_LEAN_EVAL_TOOL_MANIFEST',
-  'DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS',
-  'DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS',
-  'DEEPSCIENTIST_MATH_SANDBOX_BACKEND',
-  'DEEPSCIENTIST_MATH_SANDBOX_IMAGE',
-  'DEEPSCIENTIST_MATH_ENV_FILE',
-  'ELAN_HOME',
-  'LAKE_HOME',
-  'LEAN_PATH',
-  'LEAN_SYSROOT',
-  'PATH',
-]);
-const OPTIONAL_ENV_FILE_KEYS = new Set([
-  'DEEPSCIENTIST_MATH_LEAN_LOCK',
-  'DEEPSCIENTIST_MATH_VERIFIER_CONCURRENCY',
-  'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT',
-  'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SEED',
-  'DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SOURCE_SEED',
-  'DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS',
-  'DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256',
-  'DEEPSCIENTIST_MATH_TOOLS_ROOT',
-  'DEEPSCIENTIST_MATH_TOOLS_SHA256',
-  'DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST',
-  'DEEPSCIENTIST_MATH_PANTOGRAPH_SHA256',
-  'DEEPSCIENTIST_MATH_SANDBOX_READ_ROOTS',
-  'http_proxy',
-  'https_proxy',
-  'all_proxy',
-  'no_proxy',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'NO_PROXY',
-]);
+const ENV_FILE_KEYS = new Set(runtimeKeys.required);
+const OPTIONAL_ENV_FILE_KEYS = new Set(runtimeKeys.optional);
 
 export const DEFAULT_MATHEMATICS_ENV_FILE = path.join(os.homedir(), '.config', 'deepscientist-math', 'math.env');
 
@@ -113,6 +80,7 @@ function readEnvFile(file: string, base: NodeJS.ProcessEnv): Record<string, stri
 
 /** Only mathematics tool settings may enter a solver-visible environment file. */
 export function projectMathematicsRuntimeEnvironment(source: NodeJS.ProcessEnv): Readonly<Record<string, string>> {
+  if (nativeProcess) return Object.freeze(nativeProcess.projectMathEnvironment(source));
   return Object.freeze(
     Object.fromEntries([
       ...[...ENV_FILE_KEYS].toSorted().map(key => [key, source[key] ?? '']),
@@ -153,6 +121,10 @@ export function resolveMathematicsRuntimeEnvironment(
   // The symbol survives host-side spreads but never enters subprocess env strings.
   if ((source as NodeJS.ProcessEnv & { [RESOLVED_ENVIRONMENT]?: string })[RESOLVED_ENVIRONMENT] === envFile)
     return Object.freeze({ ...withoutSecrets(source), [RESOLVED_ENVIRONMENT]: envFile });
+  if (nativeProcess) {
+    const resolved = nativeProcess.resolveMathEnvironment(source, envFile, [process.env.HOME ?? '', os.homedir()]);
+    return Object.freeze({ ...resolved, [RESOLVED_ENVIRONMENT]: envFile });
+  }
   // Apply system defaults before a local file expands an unset PATH.
   const defaultPath = process.platform === 'linux' ? '/usr/bin:/bin' : '';
   const values = readEnvFile(envFile, { ...source, PATH: source.PATH ?? defaultPath });

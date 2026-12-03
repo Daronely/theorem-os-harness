@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import { mathConstructionImportSpans } from './mathConstructionSources';
 import { mathDigest } from './mathRuntimeIo';
@@ -19,8 +20,30 @@ const artifactNames = ['pack.json', 'library.json', 'verification.json', 'declar
 export type LibraryReleaseArtifacts = Readonly<
   Record<(typeof artifactNames)[number] | 'search-index-manifest.json', Uint8Array>
 >;
+const limits = {
+  'pack.json': 40 << 20,
+  'library.json': 8 << 20,
+  'verification.json': 32 << 20,
+  'declaration-metadata.jsonl': 32 << 20,
+  'search-index-manifest.json': 64 << 10,
+};
+/** N-API accepts Node buffers, including views into the original authority-selected bytes. */
+export function nativeReleaseArtifacts(artifacts: LibraryReleaseArtifacts): LibraryReleaseArtifacts {
+  const buffer = (name: keyof LibraryReleaseArtifacts) => {
+    const bytes = artifacts[name];
+    requireBinding(bytes instanceof Uint8Array && bytes.byteLength <= limits[name], 'artifact_size');
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  };
+  return {
+    'pack.json': buffer('pack.json'),
+    'library.json': buffer('library.json'),
+    'verification.json': buffer('verification.json'),
+    'declaration-metadata.jsonl': buffer('declaration-metadata.jsonl'),
+    'search-index-manifest.json': buffer('search-index-manifest.json'),
+  };
+}
 const setSchema = z.object({ count: z.number().int().nonnegative(), sha256: hash }).strict();
-const manifestSchema = z
+export const manifestSchema = z
   .object({
     schema: z.literal('theorem-os.search-index-manifest.v1'),
     generator: z.literal('theorem-os-library-metadata-v1'),
@@ -45,7 +68,7 @@ const catalogueSchema = z
     declarations: z.array(z.string().min(1)),
   })
   .strict();
-const librarySchema = z
+export const librarySchema = z
   .object({
     schema: z.literal('theorem-os.library-release.v1'),
     repository: z.literal('theorem-os-library'),
@@ -70,7 +93,7 @@ const coverageSchema = z
   })
   .strict();
 const exitSchema = z.object({ exit: z.number().int() }).passthrough();
-const verificationSchema = z
+export const verificationSchema = z
   .object({
     schema: z.literal('theorem-os.library-verification.v1'),
     commit,
@@ -229,13 +252,10 @@ export function validateLibraryRelease(
   artifacts: LibraryReleaseArtifacts,
   expectedManifestSha256: string,
 ): ValidatedLibraryRelease {
-  const limits = {
-    'pack.json': 40 << 20,
-    'library.json': 8 << 20,
-    'verification.json': 32 << 20,
-    'declaration-metadata.jsonl': 32 << 20,
-    'search-index-manifest.json': 64 << 10,
-  };
+  if (nativeProcess) {
+    const files = nativeReleaseArtifacts(artifacts);
+    return nativeProcess.validateHostRelease(files, expectedManifestSha256);
+  }
   for (const [name, limit] of Object.entries(limits)) {
     const bytes = artifacts[name as keyof LibraryReleaseArtifacts];
     requireBinding(bytes instanceof Uint8Array && bytes.byteLength <= limit, 'artifact_size');

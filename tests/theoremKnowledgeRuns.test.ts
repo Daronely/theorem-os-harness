@@ -9,7 +9,7 @@ import { writeSolverRunState, type SolverRunState } from '../src/solver/archive'
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 import { buildTheoremKnowledge, locateKnowledgeDeclaration } from '../src/solver/theoremKnowledge';
-import { importKnowledgeRuns } from '../src/solver/theoremKnowledgeRuns';
+import { importKnowledgeRuns } from './helpers/nativeKnowledgeImport';
 
 const roots: string[] = [];
 afterEach(() => {

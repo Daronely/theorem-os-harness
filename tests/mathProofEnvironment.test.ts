@@ -17,6 +17,14 @@ import { MATH_WORKER_PERMISSION_PROFILE, mathWorkerPermissionConfig } from '../s
 import { harnessReadRoots, hostPrivateRoots } from '../src/runtime/harnessProcess';
 import { withMathRuntimeLease } from '../src/math/mathRuntimeIo';
 
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 describe.skipIf(process.platform !== 'linux')('proof environment tool preflight', () => {
   let directory: string;
   let tools: string;

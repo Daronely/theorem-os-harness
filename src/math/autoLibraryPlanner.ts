@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import {
   AUTO_LIBRARY_DIRECTORY,
@@ -78,7 +79,7 @@ export function autoLibraryModuleSummary(source: string): string {
     .slice(0, 600);
 }
 
-export function autoLibraryPlannerInput(input: {
+type PlannerOptions = {
   challengeId: string;
   challenge: string;
   task: string;
@@ -92,7 +93,9 @@ export function autoLibraryPlannerInput(input: {
   feedback?: string;
   demand?: AutoLibraryDemand;
   previous?: Pick<AutoLibraryPlan, 'name' | 'summary' | 'lean' | 'target' | 'application' | 'remaining'>;
-}) {
+};
+
+function legacyPlannerInput(input: PlannerOptions) {
   const body = {
     protocol: 'theorem-os.auto-library-planner.v1',
     challenge: {
@@ -119,7 +122,10 @@ export function autoLibraryPlannerInput(input: {
   };
   return { ...body, inputDigest: mathDigest(canonicalMathJson(body)) };
 }
-export type AutoLibraryPlannerInput = ReturnType<typeof autoLibraryPlannerInput>;
+export type AutoLibraryPlannerInput = ReturnType<typeof legacyPlannerInput>;
+export function autoLibraryPlannerInput(input: PlannerOptions): AutoLibraryPlannerInput {
+  return nativeProcess?.autoLibraryPlannerInput(JSON.stringify(input)) ?? legacyPlannerInput(input);
+}
 
 /** Host checks of a planner output beyond its schema; an empty list accepts it. */
 export function autoLibraryPlanProblems(

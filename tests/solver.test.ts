@@ -334,7 +334,9 @@ describe('isolated solver and host acceptance', () => {
       '1',
     ];
     host.verify.mockImplementation(async request => verified(request));
-    host.officialGate.mockResolvedValue({ comparison: { status: 'official_verified' } });
+    host.officialGate.mockResolvedValue({
+      comparison: { status: 'official_verified', exitCode: 0, signal: null, timedOut: false, aborted: false },
+    });
     host.createSession.mockImplementation(
       session(
         options => options.threadId || 'fixture-thread',
@@ -498,7 +500,9 @@ describe('isolated solver and host acceptance', () => {
   });
 
   it('does not generate explanations for failed acceptance', async () => {
-    host.officialGate.mockResolvedValue({ comparison: { status: 'failed' } });
+    host.officialGate.mockResolvedValue({
+      comparison: { status: 'failed', exitCode: 1, signal: null, timedOut: false, aborted: false },
+    });
     expect(await runSolver(args, directory)).toBe(2);
     expect(host.explain).not.toHaveBeenCalled();
     expect(JSON.parse(fs.readFileSync(output, 'utf8'))).not.toHaveProperty('explanations');
@@ -4330,7 +4334,9 @@ describe('isolated solver and host acceptance', () => {
     host.officialGate.mockImplementation(async ({ signal }) => {
       await vi.advanceTimersByTimeAsync(1500);
       signal.throwIfAborted();
-      return { comparison: { status: 'official_verified' } };
+      return {
+        comparison: { status: 'official_verified', exitCode: 0, signal: null, timedOut: false, aborted: false },
+      };
     });
     expect(await runSolver([...args, '--max-run-seconds', '1', '--evaluator-timeout-seconds', '10'], directory)).toBe(
       0,
@@ -4346,7 +4352,9 @@ describe('isolated solver and host acceptance', () => {
       host.officialGate.mockImplementation(async ({ signal }) => {
         await vi.advanceTimersByTimeAsync(10);
         signal.throwIfAborted();
-        return { comparison: { status: 'official_verified' } };
+        return {
+          comparison: { status: 'official_verified', exitCode: 0, signal: null, timedOut: false, aborted: false },
+        };
       });
       expect(await runSolver([...args, '--evaluator-timeout-seconds', String(seconds)], directory)).toBe(0);
       const recheck = host.verify.mock.calls.find(([request]) => request.projectRoot === project);
@@ -4365,7 +4373,9 @@ describe('isolated solver and host acceptance', () => {
       expect(signal.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(401);
       expect(signal.aborted).toBe(true);
-      return { comparison: { status: 'official_verified' } };
+      return {
+        comparison: { status: 'official_verified', exitCode: 0, signal: null, timedOut: false, aborted: false },
+      };
     });
     expect(await runSolver([...args, '--evaluator-timeout-seconds', '1'], directory)).toBe(1);
     expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toMatchObject({
@@ -5475,7 +5485,9 @@ describe('isolated solver and host acceptance', () => {
   });
 
   it('reports evaluator timeouts as infrastructure errors', async () => {
-    host.officialGate.mockResolvedValue({ comparison: { status: 'failed', timedOut: true } });
+    host.officialGate.mockResolvedValue({
+      comparison: { status: 'failed', exitCode: null, signal: 'SIGTERM', timedOut: true, aborted: false },
+    });
     expect(await runSolver(args, directory)).toBe(1);
     expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toMatchObject({
       status: 'runtime_error',
@@ -5494,4 +5506,12 @@ describe('isolated solver and host acceptance', () => {
     expect(await runSolver([...changed, '--resume'], directory)).toBe(1);
     expect(fs.readFileSync(output, 'utf8')).toBe(receipt);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

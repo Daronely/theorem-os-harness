@@ -1,6 +1,18 @@
 FROM oven/bun:1.4.0 AS bun
 FROM docker:29-cli AS docker-cli
 
+FROM rust:1.99.1-bookworm AS native-agent-tools
+WORKDIR /build
+COPY Cargo.toml Cargo.lock ./
+COPY rust/ rust/
+COPY src/math/runtimeEnvironmentKeys.json src/math/runtimeEnvironmentKeys.json
+COPY src/math/frozenLibrarySearchData.json src/math/frozenLibrarySearchData.json
+COPY src/math/mathlibTheoremAliasData.json src/math/mathSearchConceptData.json src/math/mathlibAdditiveData.json src/math/
+COPY resources/ resources/
+RUN cargo build --locked --release --bin theorem-os --bin theorem-os-agent \
+    && cargo build --locked --release -p theoremos-process \
+    && cargo build --locked --release -p theoremos-web --bin theoremos-web-check
+
 # Compile against the worker's libc; a binary from the development host may
 # require a newer glibc even when the Codex source and architecture match.
 FROM rust:1.99.1-bookworm AS codex-backend
@@ -33,6 +45,7 @@ COPY scripts ./scripts
 COPY skills ./skills
 COPY resources ./resources
 COPY apps ./apps
+COPY rust/web/community-limits.json rust/web/trajectory.json ./rust/web/
 COPY docs/assets ./docs/assets
 COPY LICENSE NOTICE CITATION.cff ./
 COPY LICENSES ./LICENSES
@@ -82,6 +95,9 @@ COPY scripts/pantograph/ ./scripts/pantograph/
 RUN bun scripts/build-pantograph.ts /opt/theoremos-pantograph
 
 FROM worker-mathlib AS worker
+COPY --from=native-agent-tools /build/target/release/theoremos-web-check /usr/local/libexec/theoremos-web-check
+COPY --from=native-agent-tools /build/target/release/theorem-os /usr/local/bin/theorem-os
+COPY --from=native-agent-tools /build/target/release/theorem-os-agent /usr/local/libexec/theorem-os-agent
 ENV TMPDIR=/tmp \
     PATH=/opt/elan/toolchains/leanprover--lean4---v4.36.0/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin \
     DEEPSCIENTIST_MATH_TRUSTED_ELAN_ROOTS=/opt/elan/toolchains/leanprover--lean4---v4.36.0 \
@@ -91,8 +107,9 @@ RUN bun scripts/prepare-web-library.ts \
     && chmod -R a+rX /opt/theoremos-library
 # Use the installed binaries directly: the verifier mounts the toolchain read-only.
 # Agent shells cannot read /opt/theorem-os or /opt/runtime-state; they run the bundled commands instead.
-RUN bun scripts/build.ts --state-root /opt/runtime-state > /opt/theoremos-build.json \
-    && bun scripts/build-agent-tools.ts --out /opt/theoremos-agent-tools > /dev/null \
+RUN --mount=type=bind,from=native-agent-tools,source=/build/target/release/libtheoremos_process.so,target=/opt/theoremos-process.so \
+    theorem-os build --root /opt/theorem-os --state-root /opt/runtime-state --native-process /opt/theoremos-process.so > /opt/theoremos-build.json \
+    && bun scripts/build-agent-tools.ts --out /opt/theoremos-agent-tools --rust-tools /usr/local/libexec/theorem-os-agent --native-process /opt/theoremos-process.so > /dev/null \
     && bun scripts/build-proof-environment-seed.ts --project /opt/theoremos-mathlib \
        --packages /opt/theoremos-mathlib/.lake/packages --out /opt/theoremos-proof-environment-seed \
     && bun scripts/build-proof-environment-seed.ts --project /opt/theoremos-mathlib \
@@ -117,7 +134,17 @@ LABEL org.theoremos.team-expert-cards=v1
 LABEL org.theoremos.worker-control=v1
 ENTRYPOINT ["/opt/theorem-os/apps/web/worker-entrypoint.sh"]
 
+FROM native-agent-tools AS native-web-static
+RUN cargo build --locked --release -p theoremos-web
+
 FROM source AS web
+COPY --from=native-web-static /build/target/release/libtheoremos_web.so /usr/local/libexec/theoremos-web.node
+COPY --from=native-web-static /build/target/release/theoremos-web /usr/local/bin/theoremos-web
+COPY --from=native-web-static /build/target/release/theoremos-web-assets /usr/local/libexec/theoremos-web-assets
+COPY --from=native-web-static /build/target/release/theoremos-web-docker /usr/local/libexec/theoremos-web-docker
+ENV THEOREMOS_WEB_DOCKER_HOST=/usr/local/libexec/theoremos-web-docker \
+    THEOREMOS_WEB_STATIC_ADDON=/usr/local/libexec/theoremos-web.node \
+    THEOREMOS_WEB_ASSETS_BIN=/usr/local/libexec/theoremos-web-assets
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY docs/web ./docs/web
 COPY docs/archive.html docs/site.css docs/process.css docs/replay.css ./docs/
@@ -128,4 +155,4 @@ RUN bun scripts/build-web.ts
 LABEL org.opencontainers.image.revision=$THEOREMOS_SOURCE_COMMIT
 ENV THEOREMOS_WEB_HOST=0.0.0.0 THEOREMOS_WEB_PORT=8787 THEOREMOS_SOURCE_COMMIT=$THEOREMOS_SOURCE_COMMIT
 EXPOSE 8787
-CMD ["bun", "apps/web/server.ts"]
+CMD ["theoremos-web"]

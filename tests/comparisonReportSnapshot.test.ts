@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,7 @@ import {
   writeComparisonReport,
 } from '../scripts/mathematics/compareMathRuns';
 import { writeSolverRunState, type SolverRunState } from '../src/solver/archive';
-import { mathDigest } from '../src/math/mathRuntimeIo';
+import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { buildTokenBudget } from '../src/solver/usageBudget';
 
 const directories: string[] = [];
@@ -135,6 +136,52 @@ function fixture() {
 }
 
 describe('comparison report observations', () => {
+  it.runIf(process.env.THEOREMOS_TEST_BINARY)(
+    'reads and refreshes historical reports without Bun and preserves previous bytes',
+    () => {
+      const f = fixture(),
+        file = path.join(f.directory, 'report.json');
+      const command = (phase: string) => {
+        const result = spawnSync(
+          process.env.THEOREMOS_TEST_BINARY!,
+          ['compare', '--phase', phase, '--directory', f.directory],
+          { encoding: 'utf8', env: { ...process.env, PATH: '' } },
+        );
+        if (result.status !== 0) throw new Error(result.stderr);
+        return JSON.parse(result.stdout);
+      };
+      const report = () => {
+        const current = comparisonReport(f.directory, f.plan);
+        expect(command('report').totals).toEqual(current.totals);
+        const { generatedAt, reportHash, ...stored } = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const { generatedAt: _time, reportHash: _hash, ...expected } = current;
+        expect(stored).toEqual(JSON.parse(JSON.stringify(expected)));
+        expect(reportHash).toBe(mathDigest(canonicalMathJson({ ...stored, generatedAt })));
+        return fs.readFileSync(file, 'utf8');
+      };
+      const first = report();
+      expect(command('check-report').freshness).toBe('current');
+      f.pass();
+      expect(command('check-report').freshness).toBe('stale');
+      expect(fs.readFileSync(file, 'utf8')).toBe(first);
+      report();
+      expect(fs.readFileSync(path.join(file + '.history', mathDigest(first) + '.json'), 'utf8')).toBe(first);
+      f.state.tokenBudget = buildTokenBudget(0, []);
+      f.state.usage = { inputTokens: 12, outputTokens: 8 };
+      f.save();
+      report();
+      fs.unlinkSync(f.output);
+      fs.unlinkSync(f.stateFile);
+      report();
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+      fs.writeFileSync(file, JSON.stringify({ ...saved, official: true }));
+      expect(command('check-report').freshness).toBe('invalid');
+      delete saved.reportHash;
+      fs.writeFileSync(file, JSON.stringify(saved));
+      expect(command('check-report').freshness).toBe('unknown');
+    },
+  );
+
   it.each(['state', 'result'])(
     'detects changed %s evidence even with the same run ID, turn count and terminal status',
     channel => {

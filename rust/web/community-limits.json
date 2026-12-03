@@ -1,0 +1,11 @@
+{
+  "claimsPerPerson": 3,
+  "claimHours": 48,
+  "pendingPerPerson": 2,
+  "submissionsPerHour": 20,
+  "sourceBytes": 65536,
+  "statementBytes": 16384,
+  "activityKept": 500,
+  "activityShown": 200,
+  "pointsIntervalSeconds": 3600
+}

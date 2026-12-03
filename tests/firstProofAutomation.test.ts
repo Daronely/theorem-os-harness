@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { firstProof, firstProofInventory, summarizeFirstProof } from '../scripts/mathematics/firstProof';
 import {
   FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE,
@@ -27,6 +27,12 @@ import {
   distinctFormalizationModelConfigurations,
   formalizationModelConfigurationDigest,
 } from '../src/math/formalizationWorkflow';
+import {
+  closeFirstProofFixture,
+  firstProofBinary,
+  nativeFirstProof,
+  nativeBuildManifest,
+} from './helpers/firstProofNative';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { semanticReviewFixture, structureContextFixture, syntheticElaboration } from './helpers/formalizationFixture';
@@ -40,7 +46,8 @@ vi.mock('../src/math/formalization', async original => ({
   readFormalizationArtifact: readArtifact,
   assertFormalizationEvidence: assertEvidence,
 }));
-vi.mock('../src/math/mathBuildManifest', () => ({
+vi.mock('../src/math/mathBuildManifest', async original => ({
+  ...(await original<typeof import('../src/math/mathBuildManifest')>()),
   readMathBuildManifest: (file: string) => JSON.parse(fs.readFileSync(file, 'utf8')),
 }));
 
@@ -347,6 +354,7 @@ function boundWorkflowEvidenceFixture(): FormalizationEvidence {
 }
 function boundKernelWorkflowEvidenceFixture(
   contextProtocol: 'kernel-v1' | 'kernel-v2' = 'kernel-v1',
+  applicationDepth = 0,
 ): FormalizationEvidence {
   const evidence = boundWorkflowEvidenceFixture();
   evidence.request.schema = 'theorem-os.formalization-request.v3';
@@ -362,7 +370,21 @@ function boundKernelWorkflowEvidenceFixture(
   evidence.sourceSha256 = elaboration.sourceSha256;
   evidence.targets = elaboration.targets;
   evidence.snapshot = elaboration.snapshot;
-  evidence.snapshotDigest = elaboration.snapshotDigest;
+  if (applicationDepth) {
+    const context = evidence.snapshot.targets[0]!.context;
+    let term = context.semantic!.kernelType;
+    for (let i = 0; i < applicationDepth; i++) term = ['app', term, ['nat', '0']];
+    context.semantic!.kernelType = term;
+    const output = canonicalMathJson(
+      evidence.snapshot.targets.map(target => ({ id: target.name, context: target.context })),
+    );
+    elaboration.compilation.diagnostics.contextExport = {
+      path: '.lake/formalization-context.json',
+      text: output,
+      digest: mathDigest(output),
+    };
+  }
+  evidence.snapshotDigest = formalizationDigest(evidence.snapshot);
   evidence.compilation = elaboration.compilation;
   evidence.requestDigest = formalizationDigest(evidence.request);
   evidence.inputDigest = formalizationInputDigest(evidence.request, evidence.candidate);
@@ -409,7 +431,96 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
+afterAll(closeFirstProofFixture);
+function compareImportedArtifact(artifact: string, root: string, selected: FirstProofProblem) {
+  const imported = importFirstProofFormalization(artifact, root, selected);
+  if (!firstProofBinary || imported.status === 'missing') return imported;
+  const nativeRoot = root + '-native';
+  const saved = nativeFirstProof([
+    '--phase',
+    'import',
+    '--artifact',
+    artifact,
+    '--problem',
+    selected.id,
+    '--formalizations-root',
+    nativeRoot,
+  ]).report;
+  expect(saved).toMatchObject({
+    status: 'approved',
+    inputDigest: imported.inputDigest,
+    evidenceDigest: imported.manifest.automation!.evidenceDigest,
+    invokesModel: false,
+    proofVerified: false,
+  });
+  for (const name of ['Statement.lean', 'formalization.json', FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE]) {
+    expect(fs.readFileSync(path.join(saved.directory, name), 'utf8')).toBe(
+      fs.readFileSync(path.join(imported.directory, name), 'utf8'),
+    );
+  }
+  if (imported.manifest.review?.reviewer === 'synthetic-no-provider') {
+    const campaign = root + '-cases';
+    nativeFirstProof([
+      '--phase',
+      'prepare',
+      '--directory',
+      campaign,
+      '--build-manifest',
+      nativeBuildManifest(),
+      '--problem',
+      selected.id,
+      '--formalizations-root',
+      nativeRoot,
+    ]);
+    const report = nativeFirstProof([
+      '--phase',
+      'summarize',
+      '--directory',
+      campaign,
+      '--formalizations-root',
+      nativeRoot,
+    ]).report;
+    expect(report.runs).toMatchObject([{ status: 'not_started', validCase: true }]);
+  }
+  return imported;
+}
+function compareStoredReview(root: string, selected: FirstProofProblem) {
+  let native;
+  if (firstProofBinary) {
+    native = nativeFirstProof(['--phase', 'check', '--problem', selected.id, '--formalizations-root', root]);
+  }
+  let original;
+  try {
+    original = readFirstProofFormalization(root, selected);
+  } catch (error) {
+    if (native)
+      expect(native.report.problems.find((p: { id: string }) => p.id === selected.id)).toMatchObject({
+        status: 'invalid',
+        ready: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    throw error;
+  }
+  if (native)
+    expect(native.report.problems.find((p: { id: string }) => p.id === selected.id)?.status).toBe(original.status);
+  return original;
+}
+
 describe('First Proof automatic formalization import boundary', () => {
+  it('imports and reopens a long kernel application from frozen compiler output', async () => {
+    const actual = await vi.importActual<typeof import('../src/math/formalization')>('../src/math/formalization');
+    readArtifact.mockImplementation(actual.readFormalizationArtifact);
+    assertEvidence.mockImplementation(actual.assertFormalizationEvidence);
+    const directory = temporaryDirectory();
+    const artifact = actual.writeFormalizationArtifact(
+      directory,
+      boundKernelWorkflowEvidenceFixture('kernel-v2', 2000),
+    );
+    const formalizations = path.join(directory, 'formalizations');
+    expect(compareImportedArtifact(artifact, formalizations, problem).status).toBe('approved');
+    expect(compareStoredReview(formalizations, problem).status).toBe('approved');
+  });
+
   it('round-trips synthetic v3 structured evidence and rejects a substituted secondary reviewer fragment', async () => {
     // Purely synthetic adapter evidence; this is not a formalization or benchmark result for First Proof.
     const actual = await vi.importActual<typeof import('../src/math/formalization')>('../src/math/formalization');
@@ -424,10 +535,10 @@ describe('First Proof automatic formalization import boundary', () => {
     expect(portable.request.contextProtocol).toBe('kernel-v1');
     expect(portable.snapshot.targets[0]!.context.semantic).toEqual(evidence.snapshot.targets[0]!.context.semantic);
     const formalizations = path.join(directory, 'formalizations');
-    const imported = importFirstProofFormalization(artifact, formalizations, problem);
+    const imported = compareImportedArtifact(artifact, formalizations, problem);
     if (imported.status === 'missing') throw new Error('Fixture import unexpectedly missing.');
     expect(imported.manifest.review!.reviewer).toBe('judge-alpha (synthetic-judge-a), judge-beta (synthetic-judge-b)');
-    expect(readFirstProofFormalization(formalizations, problem).status).toBe('approved');
+    expect(compareStoredReview(formalizations, problem).status).toBe('approved');
     const file = path.join(imported.directory, FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE);
     const stored: FormalizationEvidence = JSON.parse(fs.readFileSync(file, 'utf8'));
     expect(stored).toEqual(portable);
@@ -445,9 +556,7 @@ describe('First Proof automatic formalization import boundary', () => {
     fs.writeFileSync(file, canonicalMathJson(stored));
     imported.manifest.automation!.evidenceDigest = formalizationDigest(stored);
     saveManifest(path.join(imported.directory, 'formalization.json'), imported.manifest);
-    expect(() => readFirstProofFormalization(formalizations, problem)).toThrow(
-      'formalization_workflow_evidence_invalid',
-    );
+    expect(() => compareStoredReview(formalizations, problem)).toThrow('formalization_workflow_evidence_invalid');
   });
 
   it.each(['fragment', 'record'] as const)(
@@ -460,7 +569,7 @@ describe('First Proof automatic formalization import boundary', () => {
         evidence = boundKernelWorkflowEvidenceFixture();
       const artifact = actual.writeFormalizationArtifact(directory, evidence),
         formalizations = path.join(directory, 'formalizations');
-      const imported = importFirstProofFormalization(artifact, formalizations, problem);
+      const imported = compareImportedArtifact(artifact, formalizations, problem);
       if (imported.status === 'missing') throw new Error('Fixture import unexpectedly missing.');
       const file = path.join(imported.directory, FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE);
       const stored: FormalizationEvidence = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -494,7 +603,7 @@ describe('First Proof automatic formalization import boundary', () => {
       fs.writeFileSync(file, canonicalMathJson(stored));
       imported.manifest.automation!.evidenceDigest = formalizationDigest(stored);
       saveManifest(path.join(imported.directory, 'formalization.json'), imported.manifest);
-      expect(() => readFirstProofFormalization(formalizations, problem)).toThrow(
+      expect(() => compareStoredReview(formalizations, problem)).toThrow(
         defect === 'fragment'
           ? 'formalization_workflow_evidence_invalid'
           : 'formalization_compilation_evidence_invalid',
@@ -510,7 +619,7 @@ describe('First Proof automatic formalization import boundary', () => {
       evidence = boundKernelWorkflowEvidenceFixture('kernel-v2');
     const artifact = actual.writeFormalizationArtifact(directory, evidence),
       formalizations = path.join(directory, 'formalizations');
-    const imported = importFirstProofFormalization(artifact, formalizations, problem);
+    const imported = compareImportedArtifact(artifact, formalizations, problem);
     if (imported.status === 'missing') throw new Error('Fixture import unexpectedly missing.');
     const file = path.join(imported.directory, FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE);
     const original: FormalizationEvidence = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -519,7 +628,7 @@ describe('First Proof automatic formalization import boundary', () => {
       schema: 'theorem-os.lean-statement-structures.v1',
       entries: [],
     });
-    expect(readFirstProofFormalization(formalizations, problem).status).toBe('approved');
+    expect(compareStoredReview(formalizations, problem).status).toBe('approved');
     for (const defect of ['missing', 'field'] as const) {
       const stored = structuredClone(original);
       if (defect === 'missing') delete stored.snapshot.targets[0].context.structures;
@@ -550,7 +659,7 @@ describe('First Proof automatic formalization import boundary', () => {
       fs.writeFileSync(file, canonicalMathJson(stored));
       imported.manifest.automation!.evidenceDigest = formalizationDigest(stored);
       saveManifest(path.join(imported.directory, 'formalization.json'), imported.manifest);
-      expect(() => readFirstProofFormalization(formalizations, problem)).toThrow(
+      expect(() => compareStoredReview(formalizations, problem)).toThrow(
         defect === 'missing'
           ? 'formalization_context_missing_structures'
           : 'formalization_compilation_evidence_invalid',
@@ -568,11 +677,11 @@ describe('First Proof automatic formalization import boundary', () => {
     const portable = actual.readFormalizationArtifact(artifact);
     expect(portable).toEqual(evidence);
     const formalizations = path.join(directory, 'formalizations');
-    const imported = importFirstProofFormalization(artifact, formalizations, problem);
+    const imported = compareImportedArtifact(artifact, formalizations, problem);
     if (imported.status === 'missing') throw new Error('Fixture import unexpectedly missing.');
     expect(imported.manifest.review!.reviewer).toBe('judge-alpha (synthetic-judge-a), judge-beta (synthetic-judge-b)');
     expect(imported.manifest.review!.reviewer).not.toContain(evidence.request.model);
-    expect(readFirstProofFormalization(formalizations, problem).status).toBe('approved');
+    expect(compareStoredReview(formalizations, problem).status).toBe('approved');
     const file = path.join(imported.directory, FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE);
     const stored: FormalizationEvidence = JSON.parse(fs.readFileSync(file, 'utf8'));
     expect(stored).toEqual(portable);
@@ -590,9 +699,7 @@ describe('First Proof automatic formalization import boundary', () => {
     fs.writeFileSync(file, canonicalMathJson(stored));
     imported.manifest.automation!.evidenceDigest = formalizationDigest(stored);
     saveManifest(path.join(imported.directory, 'formalization.json'), imported.manifest);
-    expect(() => readFirstProofFormalization(formalizations, problem)).toThrow(
-      'formalization_workflow_evidence_invalid',
-    );
+    expect(() => compareStoredReview(formalizations, problem)).toThrow('formalization_workflow_evidence_invalid');
   });
 
   it('round-trips through the real portable evidence validator and detects damaged compiler artifacts', async () => {
@@ -603,19 +710,17 @@ describe('First Proof automatic formalization import boundary', () => {
       evidence = boundEvidenceFixture();
     const artifact = actual.writeFormalizationArtifact(directory, evidence);
     const formalizations = path.join(directory, 'formalizations');
-    const imported = importFirstProofFormalization(artifact, formalizations, problem);
+    const imported = compareImportedArtifact(artifact, formalizations, problem);
     if (imported.status === 'missing') throw new Error('Fixture import unexpectedly missing.');
     expect(imported.manifest.review!.authority).toBe('model');
-    expect(readFirstProofFormalization(formalizations, problem).status).toBe('approved');
+    expect(compareStoredReview(formalizations, problem).status).toBe('approved');
     const file = path.join(imported.directory, FIRST_PROOF_AUTOMATIC_EVIDENCE_FILE);
     (evidence.compilation.diagnostics.artifactRecords as { text: string }[])[0]!.text += '\n';
     fs.chmodSync(file, 0o600);
     fs.writeFileSync(file, canonicalMathJson(evidence));
     imported.manifest.automation!.evidenceDigest = formalizationDigest(evidence);
     saveManifest(path.join(imported.directory, 'formalization.json'), imported.manifest);
-    expect(() => readFirstProofFormalization(formalizations, problem)).toThrow(
-      'formalization_compilation_evidence_invalid',
-    );
+    expect(() => compareStoredReview(formalizations, problem)).toThrow('formalization_compilation_evidence_invalid');
   });
 
   it('rejects an otherwise complete replay artifact through the real generic validation path', async () => {
@@ -624,6 +729,22 @@ describe('First Proof automatic formalization import boundary', () => {
     assertEvidence.mockImplementation(actual.assertFormalizationEvidence);
     const directory = temporaryDirectory(),
       artifact = actual.writeFormalizationArtifact(directory, boundEvidenceFixture('replay'));
+    if (firstProofBinary) {
+      const root = path.join(directory, 'native-replay');
+      expect(() =>
+        nativeFirstProof([
+          '--phase',
+          'import',
+          '--problem',
+          problem.id,
+          '--artifact',
+          artifact,
+          '--formalizations-root',
+          root,
+        ]),
+      ).toThrow('first_proof_formalization_model_execution_required');
+      expect(fs.existsSync(root)).toBe(false);
+    }
     expect(() => importFirstProofFormalization(artifact, path.join(directory, 'formalizations'), problem)).toThrow(
       'first_proof_formalization_model_execution_required',
     );

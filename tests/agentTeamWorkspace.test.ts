@@ -1,6 +1,15 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 import { temporaryDirectory } from './helpers/files';
 import { git } from '../src/solver/problem';
 import {
@@ -75,6 +84,31 @@ describe('independent team source repositories', () => {
     expect(git(second.worktree, ['show', `${delivery}:proof.lean`])).toBe('checked peer result');
     expect(git(second.worktree, ['rev-parse', 'HEAD'])).toBe(f.seed);
     expect(() => git(second.worktree, ['show', `${siblingOnly}:proof.lean`])).toThrow();
+  });
+
+  it('finishes a stopped migration after the linked metadata moved but before replacement', () => {
+    const f = fixture();
+    const member = f.input('recover');
+    fs.mkdirSync(path.dirname(member.worktree));
+    git(f.source, ['worktree', 'add', '--quiet', '--detach', member.worktree, f.seed]);
+    const head = f.commit(member.worktree, 'member checkpoint');
+    const draft = path.join(member.worktree, 'proof.lean');
+    fs.writeFileSync(draft, 'saved uncommitted draft');
+    const stage = path.join(member.migrationDirectory, createHash('sha256').update(member.worktree).digest('hex'));
+    const repository = path.join(stage, 'repository');
+    fs.mkdirSync(repository, { recursive: true });
+    git(repository, ['init', '--quiet']);
+    importAgentTeamCommit(member.worktree, repository, head);
+    git(repository, ['update-ref', '--no-deref', 'HEAD', head]);
+    git(repository, ['read-tree', head]);
+    fs.renameSync(path.join(member.worktree, '.git'), path.join(stage, 'linked.git'));
+    prepareAgentTeamWorkspace(member);
+    expect(git(member.worktree, ['rev-parse', 'HEAD'])).toBe(head);
+    expect(git(member.worktree, ['diff', '--name-only'])).toBe('proof.lean');
+    expect(fs.readFileSync(draft, 'utf8')).toBe('saved uncommitted draft');
+    expect(git(member.worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).toBe(
+      path.join(member.worktree, '.git'),
+    );
   });
 
   it('migrates a stopped linked worktree while preserving uncommitted drafts and task files', () => {

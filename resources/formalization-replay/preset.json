@@ -1,0 +1,321 @@
+{
+  "request": {
+    "contextProtocol": "kernel-v3",
+    "effort": "none",
+    "environment": "standard",
+    "executable": "/no-model",
+    "execution": "replay",
+    "maxCompileSeconds": 120,
+    "maxRounds": 3,
+    "maxRunSeconds": 300,
+    "maxTotalTokens": 0,
+    "maxTurnSeconds": 30,
+    "model": "preset-replay",
+    "outputDelivery": "native-schema",
+    "problemId": "formalization_replay_addition",
+    "profile": "/preset-replay",
+    "schema": "theorem-os.formalization-request.v3",
+    "statement": "For every natural number n, prove both n + 0 = n and 0 + n = n.",
+    "workflow": {
+      "backtranslator": {
+        "effort": "none",
+        "executable": "/no-model",
+        "model": "preset-replay",
+        "profile": "/preset-replay"
+      },
+      "candidateSelection": "first-unanimously-approved",
+      "maxPlanningRounds": 0,
+      "planner": {
+        "effort": "none",
+        "executable": "/no-model",
+        "model": "preset-replay",
+        "profile": "/preset-replay"
+      },
+      "reviewPolicy": "all-approve",
+      "reviewers": [
+        {
+          "effort": "none",
+          "executable": "/no-model",
+          "id": "reviewer-1",
+          "model": "preset-replay",
+          "profile": "/preset-replay"
+        },
+        {
+          "effort": "none",
+          "executable": "/no-model",
+          "id": "reviewer-2",
+          "model": "preset-replay",
+          "profile": "/preset-replay"
+        }
+      ],
+      "schema": "theorem-os.formalization-workflow.v2"
+    }
+  },
+  "plan": {
+    "assumptions": [],
+    "conclusions": [
+      {
+        "assumptionIds": [],
+        "id": "conclusion-left",
+        "mathematics": "For all n : Nat, n + 0 = n.",
+        "spanIds": [
+          "original"
+        ],
+        "targetNames": [
+          "left"
+        ]
+      },
+      {
+        "assumptionIds": [],
+        "id": "conclusion-right",
+        "mathematics": "For all n : Nat, 0 + n = n.",
+        "spanIds": [
+          "original"
+        ],
+        "targetNames": [
+          "right"
+        ]
+      }
+    ],
+    "definitions": [],
+    "objects": [
+      {
+        "description": "An arbitrary natural number n.",
+        "id": "natural-number",
+        "leanType": "Nat",
+        "spanIds": [
+          "original"
+        ]
+      }
+    ],
+    "schema": "theorem-os.formalization-plan.v1",
+    "spans": [
+      {
+        "end": 63,
+        "id": "original",
+        "start": 0,
+        "text": "For every natural number n, prove both n + 0 = n and 0 + n = n."
+      }
+    ],
+    "taskKind": "prove",
+    "unresolved": []
+  },
+  "candidates": [
+    {
+      "assumptions": [
+        "n is a natural number"
+      ],
+      "assumptionsExplanation": "Natural-number domain; no additional hypotheses.",
+      "coverage": [
+        {
+          "explanation": "Preset fixture only; translate both addition targets.",
+          "originalText": "For every natural number n, prove both n + 0 = n and 0 + n = n.",
+          "targetNames": [
+            "left",
+            "right"
+          ]
+        }
+      ],
+      "definitionsExplanation": "Uses standard natural-number addition.",
+      "source": "theorem left (n : MissingNat) : n + 0 = n := by sorry\ntheorem right (n : Nat) : 0 + n = n := by sorry\n"
+    },
+    {
+      "assumptions": [
+        "n is a natural number"
+      ],
+      "assumptionsExplanation": "Natural-number domain; no additional hypotheses.",
+      "coverage": [
+        {
+          "explanation": "Preset fixture only; translate both addition targets.",
+          "originalText": "For every natural number n, prove both n + 0 = n and 0 + n = n.",
+          "targetNames": [
+            "left",
+            "right"
+          ]
+        }
+      ],
+      "definitionsExplanation": "Uses standard natural-number addition.",
+      "source": "theorem left (n : Nat) : n + 0 = 0 := by sorry\ntheorem right (n : Nat) : 0 + n = n := by sorry\n"
+    },
+    {
+      "assumptions": [
+        "n is a natural number"
+      ],
+      "assumptionsExplanation": "Natural-number domain; no additional hypotheses.",
+      "coverage": [
+        {
+          "explanation": "Preset fixture only; translate both addition targets.",
+          "originalText": "For every natural number n, prove both n + 0 = n and 0 + n = n.",
+          "targetNames": [
+            "left",
+            "right"
+          ]
+        }
+      ],
+      "definitionsExplanation": "Uses standard natural-number addition.",
+      "source": "theorem left (n : Nat) : n + 0 = n := by sorry\ntheorem right (n : Nat) : 0 + n = n := by sorry\n"
+    }
+  ],
+  "reviews": {
+    "revision": {
+      "checks": {
+        "assumptions": "faithful",
+        "conclusions": "mismatch",
+        "definitions": "faithful",
+        "domains": "faithful",
+        "instanceCoherence": "faithful",
+        "quantifierScope": "faithful"
+      },
+      "correspondences": [
+        {
+          "aspect": "domains",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "assumptions",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "conclusions",
+          "explanation": "Restore n as the first target right hand side.",
+          "forwardArgument": "",
+          "mismatchEvidence": {
+            "candidateClaim": "For every natural n, n + 0 = 0 and 0 + n = n.",
+            "separationArgument": "At n = 1, the first candidate equality fails while both source equalities hold.",
+            "sourceClaim": "For every natural n, n + 0 = n and 0 + n = n."
+          },
+          "relation": "mismatch",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "definitions",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "quantifierScope",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "instanceCoherence",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        }
+      ],
+      "evidenceVersion": "source-readings-v1",
+      "schema": "theorem-os.formalization-semantic-review.v2",
+      "summary": "The first target changed the conclusion.",
+      "verdict": "changes_requested"
+    },
+    "repair": {
+      "checks": {
+        "assumptions": "faithful",
+        "conclusions": "faithful",
+        "definitions": "faithful",
+        "domains": "faithful",
+        "instanceCoherence": "faithful",
+        "quantifierScope": "faithful"
+      },
+      "correspondences": [
+        {
+          "aspect": "domains",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "assumptions",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "conclusions",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "definitions",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "quantifierScope",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        },
+        {
+          "aspect": "instanceCoherence",
+          "explanation": "Preset fixture compares the natural-number zero identities.",
+          "forwardArgument": "",
+          "mismatchEvidence": null,
+          "relation": "direct",
+          "reverseArgument": "",
+          "sourceReadings": []
+        }
+      ],
+      "evidenceVersion": "source-readings-v1",
+      "schema": "theorem-os.formalization-semantic-review.v2",
+      "summary": "Both original zero identities are faithfully represented.",
+      "verdict": "approved"
+    }
+  },
+  "translations": {
+    "revision": {
+      "assumptions": [],
+      "definitions": [
+        "Standard natural-number addition."
+      ],
+      "mathematics": "The first target incorrectly states n + 0 = 0."
+    },
+    "repair": {
+      "assumptions": [],
+      "definitions": [
+        "Standard natural-number addition."
+      ],
+      "mathematics": "Both natural-number zero identities."
+    }
+  }
+}

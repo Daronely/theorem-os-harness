@@ -5,6 +5,13 @@ import type { ProofCheck } from '../src/solver/modules/evidence';
 import type { SolverProblem } from '../src/solver/problem';
 
 const host = vi.hoisted(() => ({ run: vi.fn(), check: vi.fn(), git: vi.fn(), official: vi.fn() }));
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 vi.mock('../src/math/verifier', () => ({ runMathematicsSandboxedCommand: host.run }));
 vi.mock('../src/solver/modules/evidence', () => ({ checkSolverProof: host.check }));
 vi.mock('../src/solver/problem', () => ({
@@ -111,10 +118,57 @@ describe('external evaluator execution failures', () => {
     });
   });
 
-  it('does not dispatch the external comparator when the integrated proof differs', async () => {
-    host.check.mockResolvedValue({ ...receipt, sourceDigest: 'changed' });
-    await expect(evaluate()).rejects.toThrow('math_integrated_proof_mismatch');
+  it.each([{ sourceDigest: 'changed' }, { commit: 'changed' }, { passed: false }])(
+    'rejects an independent check with %j before dispatch',
+    async change => {
+      host.check.mockResolvedValue({ ...receipt, ...change });
+      await expect(evaluate()).rejects.toThrow('math_integrated_proof_mismatch');
+      expect(host.run).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['wrong', ''],
+    ['base', ' M proof.lean'],
+  ])('rejects workspace head %s and status %j before merging', async (head, status) => {
+    host.git.mockImplementation((_workspace, args) => (args[0] === 'rev-parse' ? head : status));
+    await expect(evaluate()).rejects.toThrow('math_main_workspace_changed');
+    expect(host.git.mock.calls.some(([, args]) => args[0] === 'merge')).toBe(false);
+    expect(host.check).not.toHaveBeenCalled();
     expect(host.run).not.toHaveBeenCalled();
+  });
+
+  it('prefers the configured external command even for official problems', async () => {
+    host.run.mockResolvedValue(commandResult({ exitCode: 0 }));
+    const result = await evaluate({ ...problem, kind: 'lean-eval' });
+    expect(result).toMatchObject({ method: 'external-command', status: 'passed', official: false });
+    expect(host.official).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['official_verified', undefined, 'passed'],
+    ['official_verified', 'cleanup failed', 'error'],
+    ['failed', undefined, 'failed'],
+    ['blocked', undefined, 'error'],
+    ['unavailable', undefined, 'error'],
+  ])('preserves official verdict %s with cleanup %s as %s', async (status, cleanupError, verdict) => {
+    const comparison = { ...commandResult({ exitCode: status === 'official_verified' ? 0 : 1 }), status, cleanupError };
+    host.official.mockResolvedValue({ comparison });
+    const value = await evaluateSolverProof(
+      { ...problem, kind: 'lean-eval', sourceRepository: '/fixture/source' },
+      receipt,
+      {},
+      new AbortController().signal,
+      { timeoutMs: Infinity, teamContributions: true },
+    );
+    expect(value).toEqual({
+      status: verdict,
+      ...(status === 'unavailable' ? { reason: 'math_evaluator_environment_unavailable' } : {}),
+      method: 'official-comparator',
+      official: true,
+      comparison,
+      verification: receipt,
+    });
   });
 
   it('applies the same failure distinction to the official gate', async () => {

@@ -114,7 +114,7 @@ const auditOutput = z.union([
   informalizationAlignedAuditOutputSchema,
   informalizationAuditOutputSchema,
 ]);
-const stateSchema = z
+export const stateSchema = z
   .object({
     schema: z.literal('theorem-os.informalization-state.v1'),
     requestDigest: hash,
