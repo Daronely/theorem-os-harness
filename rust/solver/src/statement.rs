@@ -15,7 +15,12 @@ use tokio::process::Command;
 
 type Result<T> = std::result::Result<T, String>;
 const CAPTURE_LIMIT: usize = 4_000_000;
-const CONFIG: [&str; 3] = ["lean-toolchain", "lakefile.toml", "lake-manifest.json"];
+const CONFIG: [&str; 4] = [
+    "lean-toolchain",
+    "lakefile.toml",
+    "lakefile.lean",
+    "lake-manifest.json",
+];
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -35,7 +40,6 @@ struct Snapshot {
     project: PathBuf,
     directory: tempfile::TempDir,
     compiler_pin: String,
-    graph: Vec<sources::Module>,
     digest: String,
 }
 
@@ -113,8 +117,8 @@ async fn snapshot(
         let Ok(file) = std::str::from_utf8(&entry[split + 1..]) else {
             continue;
         };
-        if matches!(file, "lakefile.lean" | ".lake/package-overrides.json") {
-            return Err("native_statement_requires_committed_toml_project".into());
+        if file == ".lake/package-overrides.json" {
+            return Err("native_statement_does_not_support_package_overrides".into());
         }
         if !CONFIG.contains(&file) && !sources::allowed(file) {
             continue;
@@ -146,9 +150,6 @@ async fn snapshot(
     {
         return Err("math_lean_toolchain_unavailable".into());
     }
-    let path = project.to_str().ok_or("math_project_path_invalid")?;
-    sources::validate(path, files)?;
-    let graph = sources::graph(path, files)?;
     let digest = format!(
         "{:x}",
         Sha256::digest(serde_json::to_vec(&digests).map_err(error)?)
@@ -157,9 +158,46 @@ async fn snapshot(
         project,
         directory,
         compiler_pin,
-        graph,
         digest,
     })
+}
+
+/// Load the executable Lake configuration separately from the statement sources.
+/// The later checks consume only its declarative Lake settings.
+async fn translate_lakefile(
+    snapshot: &Snapshot,
+    toolchain: &Path,
+    timeout: Duration,
+) -> Result<()> {
+    let source = snapshot.project.join("lakefile.lean");
+    let target = snapshot.project.join("lakefile.toml");
+    if !source.exists() {
+        return Ok(());
+    }
+    if target.exists() {
+        return Err("native_statement_requires_one_committed_lakefile".into());
+    }
+    let config = snapshot.directory.path().join("lake-config");
+    fs::create_dir(&config).map_err(error)?;
+    fs::create_dir(config.join(".lake")).map_err(error)?;
+    fs::rename(source, config.join("lakefile.lean")).map_err(error)?;
+    let args = [
+        "/bin/sh",
+        "-ceu",
+        "lake translate-config toml /tmp/lakefile.toml >&2\nexec cat /tmp/lakefile.toml",
+    ]
+    .map(str::to_owned);
+    let translated = isolated(&config, toolchain, &args, timeout).await;
+    if let Some(err) = translated.error {
+        return Err(format!("math_statement_lake_config_failed: {err}"));
+    }
+    if !translated.status.is_some_and(|status| status.success()) {
+        return Err(format!(
+            "math_statement_lake_config_failed: {}",
+            String::from_utf8_lossy(&translated.stderr).trim()
+        ));
+    }
+    fs::write(target, translated.stdout).map_err(error)
 }
 
 pub(super) fn toolchain(pin: &str) -> Result<PathBuf> {
@@ -262,15 +300,6 @@ pub async fn check(
     };
     let snapshot = snapshot(workspace, commit, files, &remaining).await?;
     fs::create_dir(snapshot.project.join(".lake")).map_err(error)?;
-    let packages = packages::open(
-        &snapshot.project,
-        Path::new(workspace),
-        snapshot.directory.path(),
-        "",
-        false,
-        &remaining,
-    )
-    .await?;
     let toolchain = toolchain(&snapshot.compiler_pin)?;
     let probe = isolated(
         &snapshot.project,
@@ -297,13 +326,29 @@ pub async fn check(
             "math_lean_toolchain_unavailable: compiler differs from frozen lean-toolchain".into(),
         );
     }
+    translate_lakefile(&snapshot, &toolchain, remaining()?).await?;
+    let path = snapshot
+        .project
+        .to_str()
+        .ok_or("math_project_path_invalid")?;
+    sources::validate(path, files)?;
+    let graph = sources::graph(path, files)?;
+    let packages = packages::open(
+        &snapshot.project,
+        Path::new(workspace),
+        snapshot.directory.path(),
+        "",
+        false,
+        &remaining,
+    )
+    .await?;
     let mut report = json!({"schema":"theoremos.statement-check.v1","authority":"advisory-lean-process",
         "commit":commit,"toolchain":snapshot.compiler_pin,"compilerVersion":version.trim(),"sourceDigest":snapshot.digest,
         "requestedFiles":files,"exitCode":0,"timedOut":false,"messages":[],"phases":[]});
     if let Some(packages) = &packages {
         report["packageEnvironmentDigest"] = packages.identity().clone();
     }
-    for module in &snapshot.graph {
+    for module in &graph {
         let relative = Path::new(&module.file)
             .strip_prefix(&module.source_root)
             .unwrap_or(Path::new(&module.file));

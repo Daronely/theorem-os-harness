@@ -3,8 +3,9 @@ use std::time::Duration;
 const HELP: &str = "theorem-os run check-statement --workspace LEAN_PROJECT --commit FULL_GIT_ID --file FILE [--file FILE ...] [--timeout-seconds N]
 
 Elaborate committed Lean targets and read the JSON diagnostics on stdout. The
-project needs a pinned Lean toolchain and a TOML Lake configuration. For this
-subcommand, install and build the locked Git packages in .lake/packages.
+project needs a pinned Lean toolchain and one committed Lake configuration.
+For lakefile.lean the check uses the declarative settings Lake can translate to TOML.
+Install and build the locked Git packages in .lake/packages.
 An exit code of 0 permits sorry in statement bodies.
 theorem-os run --startup-only --workers 1 --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--check-statement] [--resume]
 Prepare or resume a local tutorial or a supported single-module Lean task with one independent

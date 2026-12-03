@@ -131,6 +131,44 @@ fn elaborates_only_committed_inputs_in_an_offline_namespace() {
         String::from_utf8_lossy(&external.stderr)
             .contains("math_statement_requires_git_pinned_packages")
     );
+
+    // Lake's root DSL can use distinct package and library source directories.
+    fs::remove_file(project.join("lakefile.toml")).unwrap();
+    let lakefile = project.join("lakefile.lean");
+    fs::write(
+        &lakefile,
+        "import Lake\nopen Lake DSL\npackage fixture where\n  srcDir := \"theories\"\nlean_lib Local where\n  srcDir := \"proofs\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(project.join("theories/proofs")).unwrap();
+    fs::write(
+        project.join("theories/proofs/Local.lean"),
+        "def localValue := 37\n",
+    )
+    .unwrap();
+    fs::write(
+        project.join("Goal.lean"),
+        "import Local\nexample : localValue = 37 := rfl\n",
+    )
+    .unwrap();
+    let committed = save();
+    fs::write(&lakefile, "uncommitted config edit\n").unwrap();
+    let checked = check(&project, &committed, "Goal.lean");
+    assert!(
+        checked.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let report: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(report["commit"], committed);
+    assert_eq!(report["phases"][0]["file"], "theories/proofs/Local.lean");
+    assert_eq!(report["phases"][1]["file"], "Goal.lean");
+    assert_eq!(
+        fs::read_to_string(&lakefile).unwrap(),
+        "uncommitted config edit\n"
+    );
+    assert!(!project.join("lakefile.toml").exists());
 }
 
 #[test]
@@ -208,6 +246,25 @@ fn elaborates_with_a_local_dependency_at_the_committed_revision() {
         report["packageEnvironmentDigest"].as_str().unwrap().len(),
         64
     );
+    fs::remove_file(project.join("lakefile.toml")).unwrap();
+    fs::write(
+        project.join("lakefile.lean"),
+        format!(
+            "import Lake\nopen Lake DSL\npackage checker\nrequire pinned from git \"https://example.invalid/pinned.git\" @ \"{rev}\"\n"
+        ),
+    )
+    .unwrap();
+    let pin = commit(&project);
+    let checked = check(&project, &pin, "Goal.lean");
+    assert!(
+        checked.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let dsl: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(dsl["commit"], pin);
+    assert_ne!(dsl["sourceDigest"], report["sourceDigest"]);
     assert_eq!(fs::read_dir(project.join(".lake")).unwrap().count(), 1);
     // A moving branch (or a local source change at the same HEAD) is not the frozen package.
     let lock_file = project.join("lake-manifest.json");

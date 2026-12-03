@@ -74,22 +74,37 @@ fn directories(root: &Path) -> Result<Vec<String>> {
         let text = regular(&file, "math_construction_config_path_invalid")?;
         let config: toml::Table =
             toml::from_str(&String::from_utf8_lossy(&text)).map_err(|e| e.to_string())?;
+        let source_dir = |dir: &str| {
+            if dir == "." {
+                Ok(String::new())
+            } else if dir.contains('\\') || dir.split('/').any(|p| matches!(p, "" | "." | "..")) {
+                Err("math_construction_source_directory_invalid".to_owned())
+            } else {
+                Ok(dir.to_owned())
+            }
+        };
+        let package_dir = source_dir(
+            config
+                .get("srcDir")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("."),
+        )?;
+        if !dirs.contains(&package_dir) {
+            dirs.push(package_dir.clone());
+        }
         if let Some(libs) = config.get("lean_lib").and_then(|v| v.as_array()) {
             for dir in libs
                 .iter()
                 .filter_map(|l| l.get("srcDir").and_then(|v| v.as_str()))
             {
-                if dir == "." {
-                    continue;
-                }
-                if dir
-                    .split(['\\', '/'])
-                    .any(|part| matches!(part, "" | "." | ".."))
-                {
-                    return Err("math_construction_source_directory_invalid".into());
-                }
-                if !dirs.iter().any(|d| d == dir) {
-                    dirs.push(dir.into());
+                let dir = source_dir(dir)?;
+                let dir = if package_dir.is_empty() || dir.is_empty() {
+                    format!("{package_dir}{dir}")
+                } else {
+                    format!("{package_dir}/{dir}")
+                };
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
                 }
             }
         }
