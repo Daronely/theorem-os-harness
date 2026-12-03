@@ -53,7 +53,7 @@ jobs:
           mkdir -p "$install_dir"
           tar -xzf "$package" -C "$install_dir" --strip-components=1
           cd "$install_dir"
-          export PATH=/usr/bin:/bin
+          export PATH="$HOME/.elan/bin:/usr/bin:/bin"
           ./bin/theorem-os --help
           ./bin/theorem-os-agent --help
           ./bin/theorem-os example replay --dir "$RUNNER_TEMP/package-replay"
