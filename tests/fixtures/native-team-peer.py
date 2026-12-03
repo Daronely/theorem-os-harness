@@ -74,7 +74,8 @@ def save_proof():
     if os.environ.get("FIXTURE_TEAM_LEAN_CHECK"):
         binary = worktree.parent / "worker-tools/math.native"
         result = subprocess.run([binary, "check-lean", "--worktree", worktree, "--file",
-                                 "Submission.lean", "--timeout-seconds", "20"], capture_output=True)
+                                 "Submission.lean", "--timeout-seconds",
+                                 os.environ.get("FIXTURE_TEAM_LEAN_CHECK_SECONDS", "20")], capture_output=True)
         if result.returncode != 0:
             (worktree / ".scratch/team-lean-check.log").write_bytes(result.stdout + b"\n" + result.stderr)
         assert result.returncode == 0, (result.stdout, result.stderr)

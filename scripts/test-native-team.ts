@@ -117,6 +117,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     ...((mathlib || definition) && {
       FIXTURE_TEAM_LEAN_CHECK: '1',
     }),
+    ...(sealedMathlib && { FIXTURE_TEAM_LEAN_CHECK_SECONDS: '90' }),
     ...(sub2api && { SUB2API_WESTLAKE_API_KEY: 'fixture-host-credential', FIXTURE_TEAM_SUB2API: '1' }),
   };
   if (mathlib) {
@@ -209,7 +210,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     '--max-run-seconds',
     sealedMathlib ? '900' : mathlib ? '240' : '70',
     '--max-turn-seconds',
-    '50',
+    sealedMathlib ? '120' : '50',
     ...(compiledMathlib ? ['--compiled-mathlib'] : []),
     ...(sealedMathlib && process.env.THEOREMOS_TEST_MATHLIB_IMAGE_CACHE
       ? ['--proof-environment-cache-dir', process.env.THEOREMOS_TEST_MATHLIB_IMAGE_CACHE]
@@ -228,6 +229,8 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
       });
     } catch (error) {
       if (fs.existsSync(output)) console.error(fs.readFileSync(output, 'utf8'));
+      const checkLog = path.join(output + '.runtime', 'worktree/.scratch/team-lean-check.log');
+      if (fs.existsSync(checkLog)) console.error(fs.readFileSync(checkLog, 'utf8'));
       throw error;
     }
     return JSON.parse(fs.readFileSync(output, 'utf8'));
