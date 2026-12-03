@@ -8,17 +8,25 @@ import { mathDigest, readMathFile, readMathText } from '../math/mathRuntimeIo';
 import type { SolverProblem } from './problem';
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
-const completionSchema = z.object({
+const diagnosticSchema = z.object({
   schema: z.literal('theoremos.lean-diagnostics-latest.v1'),
   authority: z.literal('advisory-lean-process'),
-  exitCode: z.literal(0),
-  timedOut: z.literal(false),
-  aborted: z.literal(false),
+  exitCode: z.number().int().nullable(),
+  timedOut: z.boolean(),
+  aborted: z.boolean(),
   sourceDigest: digest,
   environmentDigest: digest,
   requestedFiles: z.array(z.string()).min(1),
   sourceFiles: z.array(z.object({ file: z.string(), digest })).min(1),
   configuration: z.array(z.object({ file: z.string(), digest: digest.nullable() })),
+});
+const completionSchema = diagnosticSchema.extend({
+  exitCode: z.literal(0),
+  timedOut: z.literal(false),
+  aborted: z.literal(false),
+});
+const progressSchema = diagnosticSchema.extend({
+  blockingError: z.object({ file: z.string(), fingerprint: digest, attempt: z.string().uuid() }).optional(),
 });
 
 export type SingleSolverProofSubmission = { sourceDigest: string; environmentDigest: string };
@@ -29,10 +37,57 @@ export class SingleSolverProofHandoff {
   private pending?: SingleSolverProofSubmission;
   private submitted = new Set<string>();
 
-  constructor(problem: SolverProblem, worktree: string, onReady: (submission: SingleSolverProofSubmission) => void) {
+  constructor(
+    problem: SolverProblem,
+    worktree: string,
+    onReady: (submission: SingleSolverProofSubmission) => void,
+    onStall?: (details: { file: string; failures: number; repeatedDiagnostic: boolean }) => void,
+  ) {
     const project = path.join(worktree, problem.projectRelative);
+    let streak:
+      | { turnId: string; environment: string; file: string; fingerprint: string; count: number; warned: boolean }
+      | undefined;
     this.output = {
       file: path.join(project, '.lake/lean-diagnostics-latest.json'),
+      ...(onStall && {
+        reviewIncomplete: (value, turnId) => {
+          const parsed = progressSchema.safeParse(value);
+          if (!parsed.success) return;
+          const { exitCode, timedOut, aborted, environmentDigest, blockingError, sourceFiles } = parsed.data;
+          if (aborted || timedOut) return;
+          if (exitCode === 0) {
+            streak = undefined;
+            return;
+          }
+          if (!exitCode || !blockingError || !sourceFiles.some(file => file.file === blockingError.file)) return;
+          const { file, fingerprint } = blockingError;
+          const previous =
+            streak?.turnId === turnId && streak.environment === environmentDigest && streak.file === file
+              ? streak
+              : undefined;
+          const count = (previous?.count ?? 0) + 1;
+          const repeatedDiagnostic = previous?.fingerprint === fingerprint;
+          streak = {
+            turnId,
+            environment: environmentDigest,
+            file,
+            fingerprint,
+            count,
+            warned: previous?.warned ?? false,
+          };
+          if (streak.warned || (!repeatedDiagnostic && count < 3)) return;
+          streak.warned = true;
+          onStall({ file, failures: count, repeatedDiagnostic });
+          const delivery =
+            ' When moving a passing probe into a proof-only submission, keep its helper facts inside the original proof body.';
+          return (
+            (repeatedDiagnostic
+              ? 'Lean returned the same blocking diagnostic on consecutive checks. Before another proof edit, isolate the failing step in a scratch probe and inspect the goal before and after one change. Choose the next proof step using that result.'
+              : 'Lean checks have failed three times in the same file. Before another proof edit, identify the unresolved step and run one focused scratch probe that can distinguish your current approach from an alternative. Use the result to decide which approach to continue.') +
+            delivery
+          );
+        },
+      }),
       validate: value => {
         const diagnostic = completionSchema.parse(value);
         const identity = diagnostic.sourceDigest + ':' + diagnostic.environmentDigest;

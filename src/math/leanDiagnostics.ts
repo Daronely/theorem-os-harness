@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { limitMathOutput, runLeanProcess } from './mathProcess';
@@ -216,7 +217,10 @@ export async function runLeanDiagnostics(input: {
     stderr = '';
   const messages: LeanDiagnosticMessage[] = [],
     diagnosticArtifacts: LeanDiagnosticArtifactReference[] = [];
-  const finish = <T extends { exitCode: number | null; timedOut: boolean; aborted?: boolean }>(result: T): T => {
+  const finish = <T extends { exitCode: number | null; timedOut: boolean; aborted?: boolean }>(
+    result: T,
+    blockingError?: { file: string; fingerprint: string },
+  ): T => {
     const latest = path.join(project, '.lake', 'lean-diagnostics-latest.json');
     assertMathCanonicalPath(latest);
     fs.mkdirSync(path.dirname(latest), { recursive: true, mode: 0o700 });
@@ -232,6 +236,7 @@ export async function runLeanDiagnostics(input: {
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       aborted: result.aborted ?? false,
+      ...(blockingError && { blockingError: { ...blockingError, attempt: randomUUID() } }),
       diagnosticArtifacts,
     });
     return result;
@@ -475,14 +480,15 @@ export async function runLeanDiagnostics(input: {
         moduleStderr = cap(renderLeanDiagnosticOutput(result.stderr));
       stdout = appendOutput(stdout, moduleStdout);
       stderr = appendOutput(stderr, moduleStderr);
-      if (result.exitCode !== 0 || result.timedOut || result.aborted || !result.started)
-        return finish({
-          ...result,
-          stdout: moduleStdout,
-          stderr: moduleStderr,
-          phases,
-          ...summary(),
-        });
+      if (result.exitCode !== 0 || result.timedOut || result.aborted || !result.started) {
+        const firstError = retained.observed.find(message => message.severity === 'error');
+        return finish(
+          { ...result, stdout: moduleStdout, stderr: moduleStderr, phases, ...summary() },
+          firstError && result.started && !result.timedOut && !result.aborted && result.exitCode
+            ? { file: module.file, fingerprint: mathDigest(firstError.message.replace(/\s+/gu, ' ').trim()) }
+            : undefined,
+        );
+      }
       if (fs.existsSync(absoluteOutput)) {
         const artifact = artifactDigest(absoluteOutput);
         cache[module.file] = {

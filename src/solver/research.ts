@@ -263,8 +263,11 @@ export async function runResearchLead(input: {
     const emit = (event: string, details = {}) => input.emit(event, { workerId: worker.id, ...details });
     // The host has one Lead writer in team mode too. This watches the full-proof Lean diagnostic,
     // while the stopped-writer Skill lifecycle handles optional declaration nominations.
-    const singleHandoff = new SingleSolverProofHandoff(state.problem, worker.worktree, submission =>
-      emit('proof_ready_checkpoint_requested', { ...submission, reason: 'current-lean-diagnostics' }),
+    const singleHandoff = new SingleSolverProofHandoff(
+      state.problem,
+      worker.worktree,
+      submission => emit('proof_ready_checkpoint_requested', { ...submission, reason: 'current-lean-diagnostics' }),
+      !team && skillMode ? details => emit('lean_stall_detected', details) : undefined,
     );
     const sourceFeedback = () => solverSourceFeedback(state.problem, worker.worktree);
     const recovered = () => {
