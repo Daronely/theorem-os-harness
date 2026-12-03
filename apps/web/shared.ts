@@ -101,9 +101,11 @@ export type WebSavedKey = { providerId: string; ending: string };
 export type WebAccountIdentity = { email: string; username?: never } | { email?: never; username: string };
 export const accountLogin = (account: WebAccountIdentity): string => account.username ?? account.email;
 /** Omitted budgets normalize to 0 (unlimited); `saveKey` stays with this account and never reaches the run. */
-export type WebRunRequest = Omit<WebRunInput, 'maxTurns' | 'maxRunSeconds'> & {
+export type WebRunRequest = Omit<WebRunInput, 'maxTurns' | 'maxRunSeconds' | 'workers' | 'coordination'> & {
   maxTurns?: number;
   maxRunSeconds?: number;
+  workers?: WebRunInput['workers'];
+  coordination?: WebRunInput['coordination'];
   saveKey?: boolean;
   requestId?: string;
 };

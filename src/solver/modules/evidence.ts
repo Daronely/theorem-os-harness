@@ -28,20 +28,6 @@ export type ProofCheck = Readonly<{
 }>;
 
 const checkedRejections = new WeakMap<ProofCheck, { inputDigest: string; verificationDigest: string }>();
-const checkedProofs = new WeakMap<ProofCheck, string>();
-const proofIdentity = (check: ProofCheck) =>
-  mathDigest(
-    canonicalMathJson({
-      commit: check.commit,
-      sourceDigest: check.sourceDigest,
-      passed: check.passed,
-      verification: check.verification,
-    }),
-  );
-
-/** Serialized or modified receipts cannot narrow a fixed candidate's required reviews. */
-export const hasFreshSolverCheck = (check: ProofCheck): boolean =>
-  check.passed && checkedProofs.get(check) === proofIdentity(check);
 
 export const solverSourceDigest = (problem: SolverProblem, worktree: string) =>
   mathDigest(
@@ -319,7 +305,6 @@ export async function checkSolverProof(
       })
     : await verify(worktree);
   const check = { commit, sourceDigest, ...evidence };
-  if (check.passed) checkedProofs.set(check, proofIdentity(check));
   if (
     !check.passed &&
     inputDigest &&

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { buildMathResources } from './build-math-resources';
 
 /**
  * The commands an Agent's shell runs, bundled into one directory outside the application: the web worker hides
@@ -38,6 +39,7 @@ const result = await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
+  define: buildMathResources(root, output),
   minify: true,
   legalComments: 'none',
   metafile: true,
@@ -56,4 +58,8 @@ if (external.length)
   throw new Error(
     `Agent tools import outside the bundle: ${[...new Set(external.map(entry => entry.path))].join(', ')}`,
   );
-console.log(JSON.stringify({ output, files: fs.readdirSync(output).sort() }));
+const files = fs
+  .readdirSync(output, { withFileTypes: true })
+  .filter(entry => entry.isFile())
+  .map(entry => entry.name);
+console.log(JSON.stringify({ output, files: files.sort() }));

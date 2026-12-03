@@ -153,7 +153,7 @@ describe('web continuation frozen source identity', () => {
     expect(body.continueFrom).toEqual(from);
     await new Promise<void>(resolve => setImmediate(resolve));
     const worker = calls.find(call => call.id === continued.id)!;
-    expect(worker.input.nativeTeamCapacity).toBe(3);
+    expect(worker.input.nativeTeamCapacity).toBe(4);
     expect(worker.input.continueFrom).toEqual(from);
     expect(worker.continuation).toEqual({ ...expected, source: target.source });
     const { taskVersion: _taskVersion, ...legacyFrom } = from;

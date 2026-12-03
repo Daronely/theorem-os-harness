@@ -90,7 +90,9 @@ describe('native team context contract', () => {
     const context = buildResearchContext(f.problem, f.state, f.access);
     const dispatch = finalizeResearchDispatch(context, { continuation: true });
     expect(dispatch.instructions).toContain(resolveAgentTeamLeadProfile(f.access.researchSkill).section.text);
-    expect(dispatch.message).toContain('Continue the same original research in this saved thread');
+    expect(dispatch.manifest?.included).toContainEqual(
+      expect.objectContaining({ id: 'same-thread-skill-research', required: true }),
+    );
     expect(dispatch.message).not.toContain('Check the local lemma first.');
   });
 
@@ -254,8 +256,7 @@ describe('native team context contract', () => {
     expect(context.inboxThrough).toBe(1);
     expect(envelope.objective).toBe(f.objective);
     expect(envelope).not.toHaveProperty('profileEvidence');
-    expect(envelope.workers[0].tasks[0]).not.toHaveProperty('objective');
-    expect(envelope.workers[0].tasks[0]).not.toHaveProperty('profileEvidence');
+    expect(envelope).not.toHaveProperty('workers');
     expect(context.message.match(/theorem-os\.agent-team-profile-evidence\.v1/gu)).toHaveLength(1);
     const history = agentTeamTaskHistory(f.state.agentTeam!, { agentId: 'member' });
     expect(history.tasks[0]?.objective).toBe(f.objective);
@@ -326,9 +327,7 @@ it.each(['opening', 'saved presentation', 'failed probe', 'uncertain mail'] as c
     });
     for (const continuation of [false, true]) {
       const dispatch = finalizeResearchDispatch(context, { continuation });
-      expect(dispatch.message).toContain(
-        'Read the current owned source files, relevant definitions and worktree-root RESEARCH.md',
-      );
+      expect(dispatch.message).toContain('Read current Lean sources and worktree-root RESEARCH.md');
       expect(dispatch.message).not.toContain('Address the pending collaboration decision');
       expect(dispatch.message).not.toContain('After ordinary tools resume');
       expect(dispatch.message).not.toContain('before extended proof work');

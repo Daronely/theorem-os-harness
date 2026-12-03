@@ -23,7 +23,9 @@ const commands: Readonly<Record<string, string>> = {
   declarations: 'scripts/mathematics/readDeclarations.ts',
   knowledge: 'scripts/mathematics/theoremKnowledge.ts',
   hub: 'scripts/mathematics/huggingMath.ts',
-  'check-lean': 'scripts/mathematics/checkLean.ts',
+  'check-lean': fs.existsSync(path.join(root, 'out/main/check-lean.js'))
+    ? 'out/main/check-lean.js'
+    : 'scripts/mathematics/checkLean.ts',
   checkpoint: 'scripts/mathematics/checkpoint.ts',
   'plan-validate': 'scripts/mathematics/planValidate.ts',
   'check-finite': 'scripts/mathematics/checkFinite.ts',

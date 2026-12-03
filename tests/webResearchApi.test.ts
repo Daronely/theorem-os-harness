@@ -196,13 +196,19 @@ class ResearchFixtureRunner implements WebRunner {
     this.calls.push(structuredClone(value));
     this.sends.set(value.id, send);
     const observed = observation(value.id);
-    if (value.input.nativeTeamCapacity)
+    if (value.input.researchMode === 'skill')
       Object.assign(observed.inspection.configuration, {
         workers: 1,
         coordination: 'independent',
         researchMode: 'skill',
-        researchSkill: { name: 'theoremos-research', digest: mathDigest('fixture skill'), loading: 'native' },
-        researchDelegation: { mode: 'team', maxAgents: value.input.nativeTeamCapacity },
+        researchSkill: {
+          name: 'theoremos-research',
+          digest: mathDigest('fixture skill'),
+          loading: value.input.skillLoading ?? 'native',
+        },
+        ...(value.input.nativeTeamCapacity
+          ? { researchDelegation: { mode: 'team', maxAgents: value.input.nativeTeamCapacity } }
+          : {}),
       });
     if (value.input.planApproval)
       observed.inspection.planApproval = {

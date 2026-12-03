@@ -4,9 +4,8 @@ import mathlibResource from '../../resources/mathlib/environment.json';
 import mathlib433Resource from '../../resources/mathlib/environment-4.33.json';
 import mathlib48Resource from '../../resources/mathlib/environment-4.8.json';
 import openaiMathResource from '../../resources/openai-math/environment.json';
-import cartierSupportResource from '../../resources/openai-cartier-support/environment.json';
-import characterSupportResource from '../../resources/openai-character-support/environment.json';
 import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
+import { readMathRuntimeResource } from './mathRuntimeResources';
 import { LOCAL_EXAMPLE_TOOLCHAIN } from './localExample';
 
 export type LeanTaskEnvironment =
@@ -199,7 +198,7 @@ function reviewedCartierEnvironment(): LeanTaskEnvironmentConfig {
         .length(cartierSupportPaths.length),
     })
     .strict()
-    .parse(cartierSupportResource);
+    .parse(readMathRuntimeResource('openai-cartier-support/environment.json'));
   if (
     new Set(resource.files.map(file => file.path)).size !== cartierSupportPaths.length ||
     resource.files.some(file => mathDigest(file.source) !== file.sha256)
@@ -214,7 +213,7 @@ function reviewedCartierEnvironment(): LeanTaskEnvironmentConfig {
   });
   return configuration('openai-math-cartier-reviewed-v1', openaiMath.toolchain, files, openaiMath.mathlibRevision);
 }
-const openaiCartier = reviewedCartierEnvironment();
+let openaiCartier: LeanTaskEnvironmentConfig | undefined;
 
 // The closed public import closure excludes the publisher's solution module.
 const characterSupportPaths = [
@@ -294,7 +293,7 @@ function reviewedCharacterEnvironment(): LeanTaskEnvironmentConfig {
         .length(characterSupportPaths.length),
     })
     .strict()
-    .parse(characterSupportResource);
+    .parse(readMathRuntimeResource('openai-character-support/environment.json'));
   if (
     new Set(resource.files.map(file => file.path)).size !== characterSupportPaths.length ||
     resource.files.some(file => mathDigest(file.source) !== file.sha256)
@@ -309,7 +308,7 @@ function reviewedCharacterEnvironment(): LeanTaskEnvironmentConfig {
   });
   return configuration('openai-math-character-reviewed-v1', openaiMath.toolchain, files, openaiMath.mathlibRevision);
 }
-const openaiCharacter = reviewedCharacterEnvironment();
+let openaiCharacter: LeanTaskEnvironmentConfig | undefined;
 
 // Earlier releases pinned these environments under the same ids. Saved receipts name their exact
 // digest, so they remain checkable as historical evidence; new work always uses the current pins.
@@ -329,8 +328,8 @@ export function getLeanTaskEnvironment(id: LeanTaskEnvironment = 'standard'): Le
   if (id === 'mathlib') return mathlib;
   if (id === 'mathlib-4.8') return mathlib48;
   if (id === 'openai-math') return openaiMath;
-  if (id === 'openai-math-cartier-reviewed-v1') return openaiCartier;
-  if (id === 'openai-math-character-reviewed-v1') return openaiCharacter;
+  if (id === 'openai-math-cartier-reviewed-v1') return (openaiCartier ??= reviewedCartierEnvironment());
+  if (id === 'openai-math-character-reviewed-v1') return (openaiCharacter ??= reviewedCharacterEnvironment());
   throw new Error('lean_task_environment_unavailable');
 }
 

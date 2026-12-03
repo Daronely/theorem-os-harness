@@ -19,9 +19,9 @@ stream.on('line', async line => {
       modelProvider: params.config.model_provider, reasoningEffort: params.config.model_reasoning_effort,
       approvalPolicy: params.approvalPolicy, activePermissionProfile: { id: params.config.default_permissions } });
   }
-  if (call.method === 'skills/list') return reply({ data: [{ cwd: workspace, errors: [], skills: [{
+  if (call.method === 'skills/list') return reply({ data: [{ cwd: params.cwds[0], errors: [], skills: [{
     name: 'theoremos-research', enabled: true,
-    path: path.join(workspace, '.agents/skills/theoremos-research/SKILL.md') }] }] });
+    path: path.join(params.cwds[0], '.agents/skills/theoremos-research/SKILL.md') }] }] });
   if (call.method !== 'turn/start') return;
   const turnId = params.clientUserMessageId, threadId = 'comparison-fixture-thread';
   reply({ turn: { id: turnId } });

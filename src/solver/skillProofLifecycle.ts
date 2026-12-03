@@ -15,9 +15,15 @@ import {
 } from './declarationArtifacts';
 import type { ResearchCandidate } from './modules/execution';
 import { solverSourceDigest } from './modules/evidence';
-import { commitSolverSources, git } from './problem';
+import { commitSolverSources, git, type SolverProblem } from './problem';
 import { VerificationCheckpointError } from './verificationCheckpoint';
 import { VerifierFailureError } from './verifierFailure';
+
+export const originalProofHasHoles = (problem: SolverProblem, worktree: string) =>
+  problem.ownedFiles.some(file => {
+    const source = inspectLeanSource(fs.readFileSync(path.join(worktree, problem.projectRelative, file), 'utf8'));
+    return source.sorryCount > 0 || source.admitCount > 0;
+  });
 
 /** Stopped-source delivery and recovery for the single Skill writer, without task scheduling. */
 export function createSkillProofLifecycle(input: {
@@ -39,21 +45,6 @@ export function createSkillProofLifecycle(input: {
     state.phase = phase;
     save();
   };
-  const originalProofHasHoles = () =>
-    state.problem.ownedFiles.some(file => {
-      const source = inspectLeanSource(
-        fs.readFileSync(path.join(worktree, state.problem.projectRelative, file), 'utf8'),
-      );
-      return source.sorryCount > 0 || source.admitCount > 0;
-    });
-  const needsSourceFreeze = () =>
-    Boolean(
-      state.pendingResearchFreeze ||
-      state.pendingDeclarationCheck ||
-      state.pendingProofCheck ||
-      fs.existsSync(path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE)) ||
-      !originalProofHasHoles(),
-    );
   const rememberWholeProof = (commit: string) => {
     const pending = {
       commit,
@@ -64,7 +55,6 @@ export function createSkillProofLifecycle(input: {
     if (state.pendingProofCheck && canonicalMathJson(state.pendingProofCheck) !== canonicalMathJson(pending))
       throw new Error('math_proof_checkpoint_identity_changed');
     state.pendingProofCheck = pending;
-    save();
   };
   const checkFrozenWholeProof = async (candidate = state.candidate) => {
     const pending = state.pendingProofCheck;
@@ -85,7 +75,6 @@ export function createSkillProofLifecycle(input: {
       await input.exclusiveCheck(() => input.checkWhole(candidate));
       // Acceptance deliberately aborts the research loop; its pending cleanup must still finish.
       state.pendingProofCheck = undefined;
-      save();
     } finally {
       setPhase('running');
     }
@@ -184,6 +173,7 @@ export function createSkillProofLifecycle(input: {
   };
   const freezeSources = async () => {
     if (!input.writerStopped()) throw new Error('math_writer_stop_unconfirmed');
+    const recovering = state.pendingResearchFreeze !== undefined;
     if (!state.pendingResearchFreeze) {
       state.pendingResearchFreeze = {
         commit: git(worktree, ['rev-parse', 'HEAD']),
@@ -199,7 +189,7 @@ export function createSkillProofLifecycle(input: {
     if (
       pending.problemReceiptDigest !== state.problem.receiptDigest ||
       pending.environmentDigest !== state.environmentDigest ||
-      input.sourceFeedback() ||
+      (recovering && input.sourceFeedback()) ||
       solverSourceDigest(state.problem, worktree) !== pending.sourceDigest ||
       (head !== pending.commit &&
         (git(worktree, ['rev-list', '--parents', '-n', '1', 'HEAD']) !== `${head} ${pending.commit}` ||
@@ -208,8 +198,10 @@ export function createSkillProofLifecycle(input: {
       throw new Error('math_research_freeze_identity_changed');
     assertMathAgentSkillsCurrent([skill]);
     const commit = commitSolverSources(state.problem, worktree);
-    const wholeProofReady = !originalProofHasHoles();
+    const wholeProofReady = !originalProofHasHoles(state.problem, worktree);
     if (wholeProofReady) rememberWholeProof(commit);
+    // With no declaration submission, journal the proof check and clear the freeze in one write.
+    // Declaration processing journals both checkpoints before it starts its own check.
     await checkDeclarations(commit);
     state.pendingResearchFreeze = undefined;
     save();
@@ -228,9 +220,12 @@ export function createSkillProofLifecycle(input: {
         throw new Error('math_declaration_checkpoint_identity_changed');
       assertMathAgentSkillsCurrent([skill]);
       await checkDeclarations(pending.commit);
-      if (!originalProofHasHoles()) rememberWholeProof(pending.commit);
+      if (!originalProofHasHoles(state.problem, worktree)) {
+        rememberWholeProof(pending.commit);
+        save();
+      }
     }
     if (state.pendingProofCheck) await checkFrozenWholeProof();
   };
-  return { freezeSources, resumePending, checkFrozenWholeProof, needsSourceFreeze };
+  return { freezeSources, resumePending, checkFrozenWholeProof };
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
+import { assertMathCanonicalPath, isMathPathWithin, outermostMathPaths } from '../math/paths';
 import type { MathAgentOptions } from './agentSession';
 export {
   confirmHarnessProcessStopped,
@@ -369,25 +369,20 @@ function maskAround(
   return [...roots];
 }
 
-const outermost = (roots: Iterable<string>) => {
-  const unique = [...new Set(roots)];
-  return unique.filter(root => !unique.some(parent => parent !== root && isMathPathWithin(parent, root))).sort();
-};
-
 /** Existing canonical credential paths. A store that holds a path the launch needs (its workspace,
  * profile or executable) is masked entry by entry around that path; a store inside one stays visible.
  * Nothing that contains a home is ever masked. */
 export function hostCredentialRoots(keep: readonly string[], homes: readonly string[] = hostHomes()): string[] {
   const valid = validHomes(homes);
   const preserve = keep.flatMap(pathSpellings);
-  return outermost(
+  return outermostMathPaths(
     maskAround(
       valid.flatMap(home => HOST_CREDENTIAL_PATHS.map(name => path.join(home, name))),
       preserve,
       valid,
       false,
     ),
-  );
+  ).sort();
 }
 
 /**
@@ -401,7 +396,7 @@ export function hostPrivateRoots(
 ): string[] {
   const valid = validHomes(homes);
   const preserve = [...keep, ...read].flatMap(pathSpellings);
-  return outermost([...maskAround(valid, preserve, valid, true), ...hostCredentialRoots(keep, valid)]);
+  return outermostMathPaths([...maskAround(valid, preserve, valid, true), ...hostCredentialRoots(keep, valid)]).sort();
 }
 
 /** Native tool permissions do not constrain arbitrary shell children. Both CLI harnesses use this OS contract. */

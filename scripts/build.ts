@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { buildMathResources } from './build-math-resources';
 import { mathBuildFile, mathBuildSource, MATH_RUNTIME_BUNDLES } from '../src/math/mathBuildManifest';
 import { canonicalMathJson, writeMathJsonDurable, syncMathDirectory } from '../src/math/mathRuntimeIo';
 import { isMathPathWithin } from '../src/math/paths';
@@ -39,6 +40,7 @@ if (args.includes('--help') || args.includes('-h')) {
     bundle: true,
     platform: 'node',
     format: 'cjs',
+    define: buildMathResources(root, bundleRoot),
     loader: { '.py': 'text', '.lean': 'text' },
     tsconfig: path.join(root, 'tsconfig.json'),
     metafile: true,

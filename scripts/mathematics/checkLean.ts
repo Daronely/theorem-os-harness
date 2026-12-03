@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { runLeanDiagnostics } from '../../src/math/leanDiagnostics';
+import { parseLeanDiagnosticOutput, renderLeanDiagnosticMessage } from '../../src/math/leanDiagnosticMessages';
 import { checkLeanType } from '../../src/math/leanTypeDiagnostics';
 import { readMathJson } from '../../src/math/mathRuntimeIo';
 import { assertSolverProjectSources, SolverSourceError, type SolverSourceConstraints } from '../../src/solver/problem';
@@ -14,8 +15,26 @@ import { teamEvidenceRefSchema } from '../../src/solver/agentTeamEvidenceRef';
 let stage: 'usage' | 'project' | 'source' | 'diagnostics' = 'usage';
 let project: string | undefined;
 let compilationAttempted = false;
-const publish = (result: unknown, exitCode: number) => {
-  console.log(JSON.stringify(result));
+let brief = false;
+const briefDetails: string[] = [];
+const publish = <
+  T extends { classification: string; error?: { code: string; message: string; file?: string; recovery?: string } },
+>(
+  result: T,
+  exitCode: number,
+) => {
+  if (brief) {
+    const { error } = result;
+    console.log(
+      [
+        `check-lean: ${result.classification} (exit ${exitCode})`,
+        ...(error ? [`${error.file ? `${error.file}: ` : ''}${error.code}: ${error.message}`, error.recovery] : []),
+        ...briefDetails,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+  } else console.log(JSON.stringify(result));
   process.exitCode = exitCode;
 };
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
@@ -29,6 +48,7 @@ async function main() {
       workspace: { type: 'string' },
       worktree: { type: 'string' },
       file: { type: 'string', multiple: true },
+      brief: { type: 'boolean' },
       type: { type: 'string' },
       context: { type: 'string' },
       expression: { type: 'string' },
@@ -38,11 +58,14 @@ async function main() {
       help: { type: 'boolean' },
     },
   });
+  brief = Boolean(values.brief);
   if (values.help)
     console.log(
-      'Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--file FILE --timeout-seconds N]\n' +
+      'Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--brief] [--file FILE --timeout-seconds N]\n' +
         '--worktree is the worker root containing .scratch/worker-project.json; --workspace is the Lean project directory.\n' +
         '--file is relative to the Lean project, e.g. Submission.lean, without a generated/problem/ prefix.\n' +
+        "Save temporary Lean probes under the Lean project's .scratch/tmp/ and pass --file .scratch/tmp/Probe.lean.\n" +
+        'Use --brief for plain file diagnostics with positions, goals and the full diagnostic index.\n' +
         'Optional: --type TYPE --context DECLARATION elaborates one closed type in a proof-erased snapshot of the single --file context.\n' +
         'Add --expression TERM to check one selected closed application against that type. Local theorem bodies are erased; this is advisory sufficiency, not proof acceptance.\n' +
         'Use --health instead of --file to verify the current namespace, sealed lease and pinned compiler without compiling sources.\n' +
@@ -50,6 +73,11 @@ async function main() {
         'Checks saved sources against pinned packages. Timeout 0 waits until completion. Diagnostics and type elaboration are advisory, not proof acceptance.',
     );
   else {
+    if (
+      brief &&
+      (values.health || values.type !== undefined || values.context !== undefined || values.expression !== undefined)
+    )
+      throw new Error('--brief applies only to ordinary --file checks');
     const timeout = Number(values['timeout-seconds']);
     if (
       Boolean(values.workspace) === Boolean(values.worktree) ||
@@ -99,7 +127,7 @@ async function main() {
       signal: controller.signal,
       onProgress: (file: string) => {
         compilationAttempted = true;
-        console.error(JSON.stringify({ event: 'lean_check_started', file }));
+        if (!brief) console.error(JSON.stringify({ event: 'lean_check_started', file }));
       },
     };
     try {
@@ -114,12 +142,42 @@ async function main() {
             context: values.context!,
             expression: values.expression,
           })
-        : await runLeanDiagnostics({ ...shared, files: values.file! });
+        : await runLeanDiagnostics({
+            ...shared,
+            files: values.file!,
+            ...(brief && {
+              onLockProgress: () => {},
+              onCompilerOutput: (stdout: string, stderr: string) => {
+                for (const stream of [stdout, stderr]) {
+                  const { messages, unlocated } = parseLeanDiagnosticOutput(stream);
+                  for (const message of messages) {
+                    const line = renderLeanDiagnosticMessage(message);
+                    briefDetails.push(
+                      message.severity === 'warning' && line.length > 480
+                        ? line.slice(0, 480) + '… [see diagnostics]'
+                        : line,
+                    );
+                  }
+                  briefDetails.push(...unlocated);
+                }
+              },
+            }),
+          });
     } finally {
       process.removeListener('SIGINT', abort);
       process.removeListener('SIGTERM', abort);
     }
     const startupFailed = !result.timedOut && !result.aborted && 'started' in result && result.started === false;
+    if (brief && 'diagnosticArtifacts' in result) {
+      // A startup failure already reports stderr through its structured infrastructure error.
+      const startupDetail = startupFailed ? briefDetails.lastIndexOf(result.stderr.trimEnd()) : -1;
+      if (startupDetail !== -1) briefDetails.splice(startupDetail, 1);
+      if (result.stderr.startsWith('math_diagnostics_source_changed:')) briefDetails.push(result.stderr);
+      if (values.candidate) briefDetails.push(`candidate: ${values.candidate} (${values.file![0]})`);
+      if (result.diagnosticArtifacts.some(artifact => artifact.captureComplete === false))
+        briefDetails.push('Compiler output capture was truncated.');
+      briefDetails.push(`diagnostics: ${path.join(project, '.lake/lean-diagnostics-latest.json')}`);
+    }
     publish(
       {
         ...result,
@@ -206,6 +264,7 @@ void main().catch(async error => {
               recovery:
                 `Inspect the requested saved sources and their imports in ${quote(project)}. ` +
                 '--file paths are relative to this Lean project; do not repeat the project directory prefix. ' +
+                `Save temporary probes under ${quote(path.join(project, '.scratch/tmp'))} and use --file '.scratch/tmp/Probe.lean'. ` +
                 `For example: check-lean --workspace ${quote(project)} --file 'Submission.lean'.`,
             }
           : {}),

@@ -237,7 +237,7 @@ export class AgentTeamNativeControl {
   }
 
   /** A null sender denotes the host; member names, including "host", retain their identity. */
-  async advisory(from: string | null, to: string, message: string): Promise<void> {
+  async advisory(from: string | null, to: string, message: string, hostEventSequence?: number): Promise<void> {
     if (from === to || !this.archive.nativeControl) return;
     const sender =
       from === null
@@ -246,7 +246,7 @@ export class AgentTeamNativeControl {
           ? this.archive.nativeControl.rootThreadId
           : this.worker(from).native!.threadId;
     const recipient = to === 'lead' ? this.archive.nativeControl.rootThreadId : this.worker(to).native!.threadId;
-    await this.queue(sender, recipient, { kind: 'plaintext', text: message });
+    await this.queue(sender, recipient, { kind: 'plaintext', text: message }, 'advisory', hostEventSequence);
   }
 
   private async queue(
@@ -254,6 +254,7 @@ export class AgentTeamNativeControl {
     recipient: string,
     message: Json,
     kind: 'advisory' | 'discussion' | 'completion' = 'advisory',
+    hostEventSequence?: number,
   ): Promise<string> {
     const id = crypto.randomUUID(),
       author = sender === null ? '/morpheus' : this.identity(sender).path,
@@ -269,6 +270,7 @@ export class AgentTeamNativeControl {
       recipient: target,
       ...(kind === 'completion' ? { communication: message } : { message }),
       status: 'queued',
+      ...(hostEventSequence === undefined ? {} : { hostEventSequence }),
       ...(kind === 'discussion'
         ? { sentAt: Date.now(), originTaskId: member?.tasks.find(task => task.status === 'running')?.id }
         : {}),

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bootstrapLocalExample } from '../src/math/localExample';
 import { mathDigest } from '../src/math/mathRuntimeIo';
+import { readMathAgentSkill } from '../src/runtime/codexSkills';
 import type { SolverRunState } from '../src/solver/archive';
 import { frozenSourceContext } from '../src/solver/contextCompiler';
 import {
@@ -11,8 +12,14 @@ import {
   readContinuationInput,
   type ContinuationSnapshot,
 } from '../src/solver/continuationInput';
-import { buildResearchContext, buildStatementReviewContext, type ContextBundle } from '../src/solver/modules/context';
+import {
+  buildResearchContext,
+  buildStatementReviewContext,
+  finalizeResearchDispatch,
+  type ContextBundle,
+} from '../src/solver/modules/context';
 import { readSolverProblem, type SolverProblem } from '../src/solver/problem';
+import { researchSkillIdentity } from '../src/solver/researchSkill';
 import type { StatementAction, StatementReview } from '../src/solver/statementReview';
 import { taskVersion, type CooperativeAction, type CooperativeTask } from '../src/solver/tasks';
 
@@ -89,8 +96,11 @@ describe('explicit continuation context', () => {
     problem = readSolverProblem(workspace, receipt.activeProblemPath);
     const taskDigest = mathDigest(taskText),
       source = path.join(directory, 'old-proof.txt'),
+      reference = path.join(directory, 'reference.txt'),
+      referenceText = 'Historical heading about the full controls and addition.',
       manifest = path.join(directory, 'input.json');
     fs.writeFileSync(source, body);
+    fs.writeFileSync(reference, referenceText);
     fs.writeFileSync(
       manifest,
       JSON.stringify({
@@ -104,6 +114,13 @@ describe('explicit continuation context', () => {
             path: source,
             bytes: Buffer.byteLength(body),
             sha256: mathDigest(body),
+          },
+          {
+            id: 'reference-text',
+            kind: 'reference',
+            path: reference,
+            bytes: Buffer.byteLength(referenceText),
+            sha256: mathDigest(referenceText),
           },
         ],
       }),
@@ -171,6 +188,55 @@ describe('explicit continuation context', () => {
       expect(attached.instructions).toBe(plain.instructions);
     },
   );
+
+  it('keeps historical attachments in full solo dispatches and current feedback in same-thread dispatches', () => {
+    const skill = readMathAgentSkill(path.resolve('skills/theoremos-research/SKILL.md'));
+    const context = buildResearchContext(
+      problem,
+      {
+        ...state,
+        cooperation: undefined,
+        researchMode: 'skill',
+        researchSkillWorkflow: 'full',
+        compactSoloResearch: true,
+        researchSkill: researchSkillIdentity(skill),
+      },
+      {
+        root: '/runtime',
+        worktree: workspace,
+        environment: {},
+        taskText,
+        continuation: snapshot,
+        retrievalRoot: workspace,
+        researchSkill: skill,
+        sourceFeedback: 'Current Lean check: unsolved goal',
+      },
+    );
+    const full = finalizeResearchDispatch(context);
+    const next = finalizeResearchDispatch(context, {
+      continuation: true,
+      checkpointInstruction: 'Save the current subgoal before returning.',
+    });
+    const index = `continuation-input:${snapshot.digest}`;
+    const references = `continuation-references:${snapshot.digest}`;
+    expect(section(full, index)).toContain('old-proof');
+    expect(section(full, references)).toContain('Historical heading about the full controls');
+    expect(section(next, 'host-feedback')).toBe('Current Lean check: unsolved goal');
+    expect(next.message).toContain('Save the current subgoal before returning.');
+    expect(next.message).toContain('RESEARCH.md');
+    expect(next.message).not.toContain(snapshot.digest);
+    expect(next.manifest!.included.map(item => item.id)).not.toEqual(expect.arrayContaining([index, references]));
+    expect(finalizeResearchDispatch(context).message).toBe(full.message);
+  });
+
+  it('rejects a damaged frozen attachment before constructing its prompt index', () => {
+    const blob = path.join(path.dirname(snapshot.file), snapshot.manifest.attachments[0]!.contentPath);
+    fs.unlinkSync(blob);
+    fs.writeFileSync(blob, body.replace('HISTORICAL', 'XISTORICAL'), { mode: 0o400 });
+    expect(() => build({ kind: 'lead', seedCommit: problem.baseCommit }, snapshot)).toThrow(
+      'math_continuation_content_changed',
+    );
+  });
 
   it('rejects a missing or changed attachment identity instead of silently dropping the mandatory index', () => {
     const action: CooperativeAction = { kind: 'lead', seedCommit: problem.baseCommit };

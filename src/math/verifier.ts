@@ -1,6 +1,7 @@
 import {
   runMathProcess as runProcess,
   runLeanProcess,
+  type LeanLockProgress,
   limitMathOutput,
   MATH_PROCESS_OUTPUT_LIMIT,
   type MathProcessResult,
@@ -1416,6 +1417,7 @@ const runLeanSandboxed = async (input: {
   outputCapture?: 'head' | 'tail';
   outputLimit?: number;
   captureSourceDiagnostics?: boolean;
+  onLockProgress?: LeanLockProgress;
   onDuplexSpawn?: (child: ChildProcess) => void;
   sandboxCapability?: ReturnType<typeof inspectMathematicsSandboxBackends>;
 }): Promise<ProcessResult> => {
@@ -1726,6 +1728,7 @@ exec /runtime/pinned-lean/bin/lean "$@" -j1
           stdin: input.stdin,
           outputCapture: input.outputCapture,
           outputLimit: input.outputLimit,
+          onLockProgress: input.onLockProgress,
           onDuplexSpawn: input.onDuplexSpawn,
           bwrapPidNamespace: backend.kind === 'bwrap',
           ...(captures
@@ -1809,6 +1812,7 @@ export async function runMathematicsSandboxedCommand(input: {
   outputCapture?: 'head' | 'tail';
   /** Host diagnostic capture; does not change execution or acceptance limits. */
   outputLimit?: number;
+  onLockProgress?: LeanLockProgress;
   /** Use package copies already inside a disposable checkout without attaching shared caches. */
   useWorkspacePackagesOnly?: boolean;
   /** Internal transport hook; process lifetime is owned by the caller's abort signal. */
@@ -1898,6 +1902,7 @@ export async function runMathematicsSandboxedCommand(input: {
     lakePackagesPath,
     outputCapture: input.outputCapture,
     outputLimit: input.outputLimit,
+    onLockProgress: input.onLockProgress,
     onDuplexSpawn: input.onDuplexSpawn,
   });
 }
@@ -3109,10 +3114,11 @@ async function checkManyFormalVerificationsUnbounded(
       });
       console.warn(`[MathematicsVerifier] ${message}`);
       for (const result of results) {
-        if (result.status !== 'kernel_verified') continue;
-        result.status = 'blocked';
-        result.cleanupError = message;
-        result.error = message;
+        if (result.status === 'kernel_verified') {
+          result.status = 'blocked';
+          result.error = message;
+        }
+        if (result.status === 'blocked') result.cleanupError ??= message;
       }
     };
     const checkout = await withVerifierCheckout(

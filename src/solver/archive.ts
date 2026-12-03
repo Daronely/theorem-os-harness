@@ -215,6 +215,13 @@ export type SolverRunState = {
   dispatchCounts?: Partial<Record<'planning' | 'research' | 'proof' | 'review', number>>;
   solveStartedAt?: number;
   solveFinishedAt?: number;
+  /** Pre-model trial. A commit records a whole-proof M2 pass; S3 decides final acceptance. */
+  originalTacticsEnabled?: true;
+  /** New solo runs may check a native edit while the model continues reasoning. */
+  /** Read only for runs that pinned the former saved-edit precheck. */
+  savedEditChecks?: true;
+  compactSoloResearch?: true;
+  originalTacticAttempt?: { durationMs: number; commit?: string };
   /** Wall time excluded from this solve's execution allowance while waiting for human approval. */
   solveWaitingMs?: number;
   verificationCheckpoints?: VerificationCheckpoint[];
@@ -832,6 +839,10 @@ const runState = research.extend({
   model: z.string(),
   effort: z.string(),
   workerCount: z.number().int().positive().optional(),
+  originalTacticsEnabled: z.literal(true).optional(),
+  savedEditChecks: z.literal(true).optional(),
+  compactSoloResearch: z.literal(true).optional(),
+  originalTacticAttempt: z.object({ durationMs: safeCount, commit: z.string().min(1).optional() }).optional(),
   taskUsage: z.record(z.record(safeCount)).optional(),
   verificationCheckpoints: z
     .array(

@@ -281,9 +281,11 @@ require('node:fs').writeSync(Number(args[index + 1]), '{}\\n');\n`,
     }
   });
 
-  it.runIf(process.platform === 'linux').each(['worktree', 'temporary'] as const)(
-    'keeps local cleanup audit events and successful-receipt downgrade: %s',
-    async failure => {
+  it.runIf(process.platform === 'linux').each(['worktree', 'temporary', 'worktree-timeout'] as const)(
+    'records local cleanup failure during %s',
+    async scenario => {
+      const timedOut = scenario === 'worktree-timeout';
+      const failure = timedOut ? 'worktree' : scenario;
       const input = request('committed');
       const execute = processes.runMathProcess;
       vi.spyOn(processes, 'runMathProcess').mockImplementation((command, args, settings) => {
@@ -309,6 +311,19 @@ require('node:fs').writeSync(Number(args[index + 1]), '{}\\n');\n`,
         return remove(file, settings);
       });
       vi.spyOn(console, 'warn').mockImplementation(() => {});
+      if (timedOut)
+        vi.spyOn(processes, 'runLeanProcess').mockResolvedValue({
+          started: true,
+          exitCode: null,
+          signal: 'SIGTERM',
+          stdout: '',
+          stderr: '',
+          stdoutSha256: hash(''),
+          stderrSha256: hash(''),
+          timedOut: true,
+          aborted: false,
+          durationMs: 0,
+        });
       const result = await checkManyFormalVerifications(
         {
           projectRoot: root,
@@ -335,7 +350,7 @@ require('node:fs').writeSync(Number(args[index + 1]), '{}\\n');\n`,
       expect(result.results[0]).toMatchObject({
         status: 'blocked',
         cleanupError: message,
-        error: message,
+        error: timedOut ? 'Lean verification timed out.' : message,
         proofHash: hash(proofSource),
         proofPath: 'Support.lean',
         targetCommit: input.targetCommit,

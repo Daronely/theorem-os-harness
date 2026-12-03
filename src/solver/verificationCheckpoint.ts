@@ -42,6 +42,9 @@ export function verificationDeadlineExpired(result: MathematicsVerifierBatchResu
 export const withVerificationCheckpoints = <T>(input: Context, run: () => Promise<T>): Promise<T> =>
   context.run(input, run);
 
+/** Speculative checks have their own deadline and cannot consume a resumable verification attempt. */
+export const withoutVerificationCheckpoints = <T>(run: () => Promise<T>): Promise<T> => context.exit(run);
+
 /** Bound the complete verification separately from solving; only the identical input gets more time on resume. */
 export async function checkpointVerification(
   request: MathematicsVerifierBatchRequest & { targetCommit: string },

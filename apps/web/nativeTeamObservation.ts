@@ -2,7 +2,6 @@ import path from 'node:path';
 import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths';
 import { mathDigest } from '../../src/math/mathRuntimeIo';
 import { nativeAssignmentEvidence, teamEvidenceRefSchema } from '../../src/solver/agentTeamEvidenceRef';
-import { agentTeamOverview } from '../../src/solver/agentTeamViews';
 import { teamDeclarationForwarding } from '../../src/solver/agentTeamForwarding';
 import {
   readRecordedAgentTeamAdoption,
@@ -31,7 +30,7 @@ export function projectWebNativeTeam(
   const proofs = path.join(root, 'proofs'),
     archive = path.join(proofs, 'sources.git');
   const forwarding = teamDeclarationForwarding(state, proofs);
-  const overview = agentTeamOverview(state, { workerLimit: 8, budget: inspection.budget });
+  const { overview } = inspection;
   const byMember = new Map(team.workers.map(worker => [worker.id, worker]));
   const byTask = new Map(
     team.workers.flatMap(worker => worker.tasks.map(task => [task.id, { task, worker }] as const)),

@@ -1,8 +1,15 @@
 import { isAdvisoryTask, taskGroup, taskVersion, type RouteRecord, type TaskRecord } from './tasks';
 import { describeProofRoutes, type ProofRoute } from './proofRoutes';
 
+type RecordedTaskProof = Pick<NonNullable<TaskRecord['proof']>, 'commit' | 'sourceDigest' | 'passed' | 'verification'> &
+  Partial<Pick<NonNullable<TaskRecord['proof']>, 'taskDigest' | 'references' | 'conditions'>>;
+export type RecordedTaskEvidence = Pick<TaskRecord, 'task'> & {
+  proof?: RecordedTaskProof;
+  integratedCheck?: RecordedTaskProof;
+};
+
 /** Stored receipts describe a checkpoint; this function never replays or authorizes a proof. */
-export function recordedTaskProofStatus(node: TaskRecord, environmentDigest?: string) {
+export function recordedTaskProofStatus(node: RecordedTaskEvidence, environmentDigest?: string) {
   const proof = node.integratedCheck ?? node.proof;
   if (!proof) return 'none' as const;
   const stale =

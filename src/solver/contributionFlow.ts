@@ -436,15 +436,7 @@ export function buildResearchContributionFlow(state: SolverRunState, journal?: C
       evidence: stateRef(path),
       taskDigest: taskVersion(task),
       recordedProof: text(proof.taskDigest)
-        ? recordedTaskProofStatus(
-            {
-              task,
-              proof: proof as TaskProof,
-              status: 'delivered',
-              attempts: 0,
-            },
-            state.environmentDigest,
-          )
+        ? recordedTaskProofStatus({ task, proof }, state.environmentDigest)
         : 'unknown',
     });
     proofGroups.set(id, group);

@@ -37,10 +37,15 @@ describe('search component starter', () => {
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('pinned historical TheoremOS revision');
   });
-  it('keeps the generated and bundled component scripts from creating fresh host scheduling runs', () => {
+  it('reports retired host scheduling even when the solver and component cannot be loaded', () => {
     const root = temp(),
       files = createSearchComponent(root, 'my-search');
-    fs.symlinkSync(path.resolve('src/solver'), path.join(root, 'src/solver'), 'dir');
+    fs.rmSync(files.source);
+    fs.mkdirSync(path.join(root, 'src/solver'));
+    fs.copyFileSync(
+      path.resolve('src/solver/researchRetirement.ts'),
+      path.join(root, 'src/solver/researchRetirement.ts'),
+    );
     for (const entry of [files.entry, path.resolve('scripts/mathematics/runGoalsFirst.ts')]) {
       const result = spawnSync('bun', [entry, '--workers', '4', '--startup-only'], {
         encoding: 'utf8',

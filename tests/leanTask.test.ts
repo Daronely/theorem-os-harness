@@ -327,6 +327,7 @@ end User
     );
     const problem = readSolverProblem(receipt.workspaceRoot, receipt.activeProblemPath);
     expect(problem.kind).toBe('lean-task');
+    expect(problem.leanTaskEnvironment).toBe('standard');
     expect(problem.baseCommit).toBe(receipt.baseCommit);
     expect(problem.targets.map(item => item.theoremName)).toEqual(['User.left', 'User.Nested.right']);
     expect(() => assertSolverSources(problem, receipt.workspaceRoot)).not.toThrow();
@@ -367,6 +368,7 @@ end User
     expect(readLeanTaskReceipt(receipt.activeProblemPath)).toEqual(receipt);
     const problem = readSolverProblem(receipt.workspaceRoot, receipt.activeProblemPath);
     expect(problem.contract.formalStatement).toBe(input);
+    expect(problem.leanTaskEnvironment).toBe('mathlib');
     expect(() => assertSolverSources(problem, receipt.workspaceRoot)).not.toThrow();
   });
 

@@ -12,7 +12,12 @@ import {
 } from '../../src/math/mathRuntimeIo';
 import { assertMathCanonicalPath } from '../../src/math/paths';
 import type { SolverRunState } from '../../src/solver/archive';
-import { buildRunInspection, exportRunPlan, readRunInspection } from '../../src/solver/inspection';
+import {
+  buildRunInspection,
+  exportRunPlan,
+  projectRunInspectionTask,
+  readRunInspection,
+} from '../../src/solver/inspection';
 import { queuePlanApproval } from '../../src/solver/humanEdit';
 import { planApprovalInputSchema } from '../../src/solver/planApproval';
 import { readHumanGuidance } from '../../src/solver/humanGuidance';
@@ -168,6 +173,7 @@ function committedOwnedSources(
     problem.ownedFiles.some(file => !allowedKnowledgeFile(file) || !file.endsWith('.lean'))
   )
     throw new Error('web_bridge_source_selection_invalid');
+  const paths = problem.ownedFiles.map(file => `${problem.projectRelative}/${file}`);
   for (const root of roots) {
     try {
       mathGitBytes(root, ['merge-base', '--is-ancestor', problem.baseCommit, commit], {
@@ -175,20 +181,17 @@ function committedOwnedSources(
         timeout: 3_000,
         errorMessage: 'web_bridge_source_outside_problem',
       });
+      const tree = mathGitBytes(root, ['--literal-pathspecs', 'ls-tree', '--full-tree', '-z', commit, '--', ...paths], {
+        maxBuffer: 8_192 * paths.length,
+        timeout: 3_000,
+      }).toString('utf8');
+      const regularFiles = new Set(
+        tree.split('\0').map(entry => /^100(?:644|755) blob [a-f0-9]+\t([\s\S]+)$/u.exec(entry)?.[1]),
+      );
+      if (paths.some(file => !regularFiles.has(file))) throw new Error('web_bridge_source_not_regular_file');
       const files: Record<string, string> = {};
-      for (const file of problem.ownedFiles) {
-        const full = `${problem.projectRelative}/${file}`;
-        const tree = mathGitBytes(root, ['ls-tree', '-z', commit, '--', full], {
-          maxBuffer: 8_192,
-          timeout: 3_000,
-        }).toString('utf8');
-        if (
-          !new RegExp(
-            '^100(?:644|755) blob [a-f0-9]+\\t' + full.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') + '\\0$',
-            'u',
-          ).test(tree)
-        )
-          throw new Error('web_bridge_source_not_regular_file');
+      for (const [index, file] of problem.ownedFiles.entries()) {
+        const full = paths[index]!;
         files[file] = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
           mathGitBytes(root, ['show', `${commit}:${full}`], {
             maxBuffer: maxSourceBytes,
@@ -452,7 +455,10 @@ export function createWebWorkerBridge(options: {
           { state, stateFile } = stored;
         if (options.libraryRestart?.previousSolverRunId === state.runId)
           throw new Error('web_bridge_run_identity_changed');
-        const { agentTeam, ...report } = buildRunInspection(state, stored.result);
+        const { agentTeam, ...report } = buildRunInspection(state, stored.result, {
+          teamWorkerLimit: 8,
+          snapshot: stored.snapshot,
+        });
         const teamSources = new Map<string, ReturnType<typeof committedOwnedSources>>();
         const nativeTeam =
           agentTeam &&
@@ -477,19 +483,9 @@ export function createWebWorkerBridge(options: {
         const restarted = Boolean(previous && previous.solverRunId !== state.runId);
         const projection = sourceProjection(state, directory);
         const declarations = projectWebDeclarationArtifacts(stateFile, state);
-        const history = state.cooperation?.history?.length
-          ? buildRunInspection({
-              ...state,
-              cooperation: {
-                ...state.cooperation,
-                tasks: state.cooperation.history.map(node => ({
-                  status: 'pending',
-                  attempts: 0,
-                  ...node,
-                })) as TaskRecord[],
-              },
-            }).tasks
-          : [];
+        const history = (state.cooperation?.history ?? []).map(node =>
+          projectRunInspectionTask(state, { status: 'pending', attempts: 0, ...node }),
+        );
         let plan: ReturnType<typeof exportRunPlan> | null = null;
         if (state.cooperation?.planVersion && state.cooperation.tasks.length) plan = exportRunPlan(state);
         const payload = {
@@ -549,10 +545,7 @@ export function createWebWorkerBridge(options: {
         if (restarted || key !== previous?.catalogKey) {
           try {
             const imported = importKnowledgeRuns([stateFile], { includeFindings: true });
-            if (
-              buildRunInspection(readRunInspection(options.output).state).snapshot.stateDigest !==
-              inspection.snapshot.stateDigest
-            )
+            if (readRunInspection(options.output).snapshot.stateDigest !== inspection.snapshot.stateDigest)
               throw new Error('web_catalog_state_changed');
             const base = fs.existsSync(catalogFile)
               ? validateTheoremKnowledge(JSON.parse(readMathText(catalogFile, maxWorkerObservationBytes)))

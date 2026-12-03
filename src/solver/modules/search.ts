@@ -352,7 +352,7 @@ function prioritizeEarlyRouteChecks(
   return [...consuming, check, ...ready.filter(node => node !== check && !consuming.includes(node))];
 }
 
-/** The scripts/mathematics/runGoalsFirst.ts extension example: prefer ready original goals, preserving all readiness gates. */
+/** Historical goals-first ordering that preserves the readiness gates. */
 export function goalsFirstResearchTasks(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]): TaskRecord[] {
   return prioritizeEarlyRouteChecks(
     readyResearchTasks(tasks, groups).toSorted(
