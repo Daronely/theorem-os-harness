@@ -17,12 +17,18 @@ const workspace = path.join(directory, 'work');
 const output = path.join(directory, 'result.json');
 const stateFile = path.join(output + '.runtime', 'state.json');
 const controlFile = path.join(output + '.runtime', 'agent-team/control.json');
+const readyFile = '.scratch/live-smoke-ready';
 const source = path.join(directory, 'draft.lean');
 const task = path.join(directory, 'task.md');
 fs.writeFileSync(source, 'theorem liveTeamSmoke (p q : Prop) : p ∧ q → q ∧ p := by\n  sorry\n');
 fs.writeFileSync(
   task,
-  'Prove the given theorem in Lean. First use spawn_agent with task_name reviewer and fork_turns "none". Ask the member to inspect its own Submission.lean and send a finding to /root using send_message. Wait for the member and then save the proof and finish. If the run resumes, reuse the existing /root/reviewer. Use followup_task with that full path if the member was interrupted.\n',
+  [
+    'Prove the given theorem in Lean. This small fixture tests team recovery and host verification.',
+    `Before any other work, spawn reviewer with fork_turns "none" and ask it to run just one command: touch ${readyFile} && sleep 30. Then wait for the test harness to restart this run.`,
+    'After the restart, use followup_task on /root/reviewer. Ask the reviewer to send one short proof suggestion to /root with send_message and finish without shell commands.',
+    'Wait for the suggestion before doing other work. Then use .scratch/worker-project.json to locate Submission.lean, save the proof directly, and finish so the host can verify it.',
+  ].join('\n') + '\n',
 );
 const env = { ...process.env, DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'empty.env') };
 fs.writeFileSync(env.DEEPSCIENTIST_MATH_ENV_FILE, '');
@@ -65,7 +71,9 @@ const args = [
   '--max-turns',
   '6',
   '--max-total-tokens',
-  '300000',
+  // This fixture checks recovery even when interrupting a live request leaves
+  // a usage receipt incomplete. The run still has hard turn and time limits.
+  '0',
   '--max-run-seconds',
   '210',
   '--max-turn-seconds',
@@ -90,12 +98,21 @@ let leadThread: string | undefined;
 try {
   const deadline = Date.now() + 100_000;
   while (first.child.exitCode === null && !first.child.signalCode && Date.now() < deadline) {
-    if (fs.existsSync(controlFile)) {
+    if (fs.existsSync(controlFile) && fs.existsSync(stateFile)) {
       const { archive } = read(controlFile);
-      const member = archive.workers?.[0]?.native;
-      memberThread = member?.submissionId ? member.threadId : undefined;
-      leadThread = archive.nativeControl?.rootThreadId;
-      if (memberThread && leadThread) break;
+      const member = archive.workers?.[0];
+      const lead = archive.nativeControl?.rootThreadId;
+      const pending = read(stateFile).requestUsageAccounting?.pendingRequests ?? 0;
+      if (
+        lead &&
+        member?.native?.submissionId &&
+        pending === 0 &&
+        fs.existsSync(path.join(member.worktree, readyFile))
+      ) {
+        memberThread = member.native.threadId;
+        leadThread = lead;
+        break;
+      }
     }
     await delay(100);
   }

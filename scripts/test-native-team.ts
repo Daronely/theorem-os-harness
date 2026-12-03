@@ -240,8 +240,14 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     try {
       const until = Date.now() + 20_000;
       while (!approvedVersion && child.exitCode === null && Date.now() < until) {
-        if (fs.existsSync(published)) {
-          const pending = readSolverRunState(published);
+        let pending: ReturnType<typeof readSolverRunState> | undefined;
+        try {
+          if (fs.existsSync(published)) pending = readSolverRunState(published);
+        } catch (error) {
+          // The writer can replace state.json between the reader's identity checks.
+          if (!(error instanceof Error && error.message === 'math_runtime_integrity')) throw error;
+        }
+        if (pending) {
           approvedVersion = pending.cooperation?.planVersion;
           if (approvedVersion) {
             assert.equal(pending.agentTeam!.workers.length, 0);
