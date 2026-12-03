@@ -207,7 +207,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     '--max-turns',
     approval ? '3' : '2',
     '--max-run-seconds',
-    sealedMathlib ? '900' : '70',
+    sealedMathlib ? '900' : mathlib ? '240' : '70',
     '--max-turn-seconds',
     '50',
     ...(compiledMathlib ? ['--compiled-mathlib'] : []),
@@ -222,8 +222,9 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
       await exec(binary, resume ? [...args, '--resume'] : args, {
         cwd,
         env,
-        // The subprocess also builds and mounts the image before the run budget starts.
-        timeout: sealedMathlib ? 1_500_000 : 90_000,
+        // Mathlib preparation is outside the run budget. Source-based
+        // verification also recompiles imports for both Lean checks.
+        timeout: sealedMathlib ? 1_500_000 : mathlib ? 300_000 : 90_000,
       });
     } catch (error) {
       if (fs.existsSync(output)) console.error(fs.readFileSync(output, 'utf8'));

@@ -66,6 +66,8 @@ jobs:
           echo "THEOREMOS_TEST_CLI=$install_dir/bin/theorem-os" >> "$GITHUB_ENV"
       - name: Check committed Lake projects offline
         run: cargo +1.95.0 test --locked --release -p theorem-os --test statement -- --ignored
+      - name: Verify installed single-agent proof and resume with a manual library pack
+        run: bun scripts/test-native-installed-single.ts
       - name: Verify an installed team can prove a definition contract
         run: bun scripts/test-native-team.ts --installed --definition --check-statement
       - name: Verify team route approval and resume
