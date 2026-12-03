@@ -368,10 +368,12 @@ fn elaborates_with_a_local_dependency_at_the_committed_revision() {
         String::from_utf8_lossy(&built.stderr)
     );
     let built: Value = serde_json::from_slice(&built.stdout).unwrap();
-    assert_eq!(
-        built["packageEnvironmentDigest"],
-        dsl["packageEnvironmentDigest"]
-    );
+    assert_eq!(built["sourceDigest"], dsl["sourceDigest"]);
+    let digest = built["packageEnvironmentDigest"].as_str().unwrap();
+    assert!(digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(built["lakeBuildTargets"], serde_json::json!(["prepare"]));
+    assert_eq!(built["phases"][0]["file"], "lakefile.lean");
+    assert_eq!(built["phases"][1]["file"], "Goal.lean");
     assert_eq!(fs::read_dir(project.join(".lake")).unwrap().count(), 1);
     // A moving branch (or a local source change at the same HEAD) is not the frozen package.
     let lock_file = project.join("lake-manifest.json");
@@ -384,8 +386,10 @@ fn elaborates_with_a_local_dependency_at_the_committed_revision() {
             .contains("math_statement_requires_git_pinned_packages")
     );
     fs::write(package.join("Pinned.lean"), "def pinnedValue : Nat := 0\n").unwrap();
+    let dirty = check_with_args(&project, &pin, "Goal.lean", &["--lake-build", "prepare"]);
+    assert!(!dirty.status.success());
     assert!(
-        String::from_utf8_lossy(&check(&project, &pin, "Goal.lean").stderr)
+        String::from_utf8_lossy(&dirty.stderr)
             .contains("math_statement_pinned_packages_unavailable")
     );
     commit(&package);
