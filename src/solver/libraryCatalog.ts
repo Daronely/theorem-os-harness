@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { installedLibrarySearchData } from '../math/frozenLibrarySearchData';
+import { readInstalledLibrarySearchData } from '../math/frozenLibrarySearchData';
 import { frozenLibraryQuery, matchFrozenLibraryEntry } from '../math/frozenLibraryQuery';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { inspectScopedLeanDeclarations } from '../math/leanSource';
@@ -297,22 +297,21 @@ export function readLibraryCatalog(file: string, expectedDigest?: string) {
   const byId = new Map(entries.map(entry => [entry.id, entry]));
   const search = createTheoremKnowledgeSearchIndex({ entries, evidence: 'recorded-not-replayed', contexts });
   // Only explicit discovery uses the display index. Automatic selection still relies on original names and goals.
-  const textMatches =
-    digest === installedLibrarySearchData.catalogDigest
-      ? (query: string) => {
-          const match = frozenLibraryQuery(query);
-          const hits = new Map<string, number>();
-          for (const entry of entries) {
-            const module = installedLibrarySearchData.modules[entry.file];
-            if (module?.sha256 !== modules.get(entry.file)!.sha256) continue;
-            const text = module.entries[entry.name];
-            if (!text) continue;
-            const score = matchFrozenLibraryEntry(match, text, entry.name);
-            if (score) hits.set(entry.id, score);
-          }
-          return hits;
-        }
-      : undefined;
+  const textMatches = (query: string) => {
+    const hits = new Map<string, number>();
+    const searchData = readInstalledLibrarySearchData();
+    if (digest !== searchData.catalogDigest) return hits;
+    const match = frozenLibraryQuery(query);
+    for (const entry of entries) {
+      const module = searchData.modules[entry.file];
+      if (module?.sha256 !== modules.get(entry.file)!.sha256) continue;
+      const text = module.entries[entry.name];
+      if (!text) continue;
+      const score = matchFrozenLibraryEntry(match, text, entry.name);
+      if (score) hits.set(entry.id, score);
+    }
+    return hits;
+  };
   const dependents = new Map<string, string[]>();
   const declarations = new Map<string, string[]>();
   for (const module of manifest.modules) {

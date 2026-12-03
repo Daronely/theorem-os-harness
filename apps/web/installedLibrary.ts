@@ -6,7 +6,7 @@ import { installedLibraryDeclarations } from './installedLibraryDefinitions';
 import { installedLibraryInterfaceSearchText } from './installedLibraryInterfaceSearch';
 import { frozenLibraryQuery, matchFrozenLibraryEntry } from '../../src/math/frozenLibraryQuery';
 import { installedLibraryMathematics } from './installedLibraryMathematics';
-import { installedLibrarySearchData } from '../../src/math/frozenLibrarySearchData';
+import { readInstalledLibrarySearchData } from '../../src/math/frozenLibrarySearchData';
 import type {
   InstalledLibraryDetail,
   InstalledLibraryDirectory,
@@ -59,6 +59,7 @@ export function installedLibraryDirectory(
   const catalog = installedCatalog(),
     all = catalog.moduleFiles.map(file => moduleInfo(catalog, file));
   const tokens = (options.q ?? '').toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
+  const searchData = tokens.length ? readInstalledLibrarySearchData() : undefined;
   const matches = (text: string) => tokens.every(token => text.toLocaleLowerCase().includes(token));
   const matchInterface = frozenLibraryQuery(options.q ?? '');
   const interfaceMatches = new Map<string, InstalledLibraryModuleSummary['matchingInterfaces']>();
@@ -72,9 +73,9 @@ export function installedLibraryDirectory(
       )
         return false;
       const indexed =
-        installedLibrarySearchData.catalogDigest === catalog.identity.catalogDigest &&
-        installedLibrarySearchData.modules[module.file]?.sha256 === module.sha256
-          ? installedLibrarySearchData.modules[module.file].entries
+        searchData?.catalogDigest === catalog.identity.catalogDigest &&
+        searchData.modules[module.file]?.sha256 === module.sha256
+          ? searchData.modules[module.file].entries
           : undefined;
       const matchesWithScores = tokens.length
         ? module.entries.flatMap(entry => {

@@ -14,6 +14,7 @@ import { DeclarationArtifactCheckError } from '../src/solver/declarationArtifact
 import { VerificationCheckpointError, withVerificationCheckpoints } from '../src/solver/verificationCheckpoint';
 import { VerifierFailureError } from '../src/solver/verifierFailure';
 import { deferred } from './helpers/async';
+import { captureLeanCompletion } from './helpers/leanCompletion';
 import { localExample, solverState } from './helpers/solver';
 import { failedBatch, receiptBatch } from './helpers/verifier';
 
@@ -78,6 +79,9 @@ describe('skill research runtime', () => {
     common = false,
     fullWorkflow = false,
     nativeTeam = false,
+    originalTacticsEnabled = false,
+    compactSoloResearch = false,
+    savedEditChecks = false,
   ) {
     const base = localExample('skill-research-runtime-');
     const { directory, workspace, problem } = base;
@@ -91,6 +95,9 @@ describe('skill research runtime', () => {
       researchMode: 'skill',
       researchSkill: { name: skill.name, digest: skill.digest, loading: skill.loading },
       ...(fullWorkflow ? { researchSkillWorkflow: 'full' } : {}),
+      ...(compactSoloResearch ? { compactSoloResearch: true } : {}),
+      ...(originalTacticsEnabled ? { originalTacticsEnabled: true as const } : {}),
+      ...(savedEditChecks ? { savedEditChecks: true as const } : {}),
       ...(nativeTeam
         ? ({
             researchDelegation: { mode: 'team', maxAgents: 2 },
@@ -117,6 +124,7 @@ describe('skill research runtime', () => {
         ? { status: 'unconfirmed' as const, reason: 'turn-not-settled' as const }
         : { status: 'stopped' as const };
     });
+    const interrupt = vi.fn(async () => {});
     const close = vi.fn(async () => {}),
       select = vi.fn((...args: Parameters<typeof directSolverModules.M3.select>) => {
         if (fullWorkflow) return directSolverModules.M3.select(...args);
@@ -141,7 +149,7 @@ describe('skill research runtime', () => {
           started(id);
           const admission = nativeTeam ? options.requestGate?.({ requestId: id }) : undefined;
           if (nativeTeam) expect(admission?.allowed).toBe(true);
-          await plans[index]?.(current, options, message);
+          await plans[compactSoloResearch ? messages.length - 1 : index]?.(current, options, message);
           if (admission?.allowed)
             admission.settle({
               complete: true,
@@ -151,7 +159,7 @@ describe('skill research runtime', () => {
           if (nativeTeam) expect(options.requestGate?.checkpoint?.()).toBe(false);
           return 'completed';
         },
-        interrupt: async () => {},
+        interrupt,
         ...(stop === 'missing' ? {} : { stopForFreeze: stops }),
       };
     });
@@ -188,6 +196,7 @@ describe('skill research runtime', () => {
       savedStates,
       open,
       close,
+      interrupt,
       stops,
       select,
       build,
@@ -197,42 +206,97 @@ describe('skill research runtime', () => {
       requestFile,
       skill,
     };
-    const completion = withVerificationCheckpoints(
-      {
-        environmentDigest: state.environmentDigest,
-        problemReceiptDigest: problem.receiptDigest,
-        checkpoints: (state.verificationCheckpoints ??= []),
-        save: () => {
-          savedStates.push(JSON.parse(JSON.stringify(state)));
-        },
-        emit: (event, details) => events.push({ event, details }),
-      },
-      () =>
-        runResearchLead({
-          state,
-          access,
-          modules,
-          root: directory,
-          buildFile: path.join(directory, 'unused-build.json'),
-          taskText: 'Prove both original addition targets.',
-          executable: 'offline-no-model',
-          profile: 'offline-no-credentials',
-          signal: controller.signal,
-          deadline: Infinity,
-          maxTurns: plans.length,
-          maxTurnMs: Infinity,
-          maxTotalTokens: 0,
+    const run = (limits = { maxTurns: 1, maxTotalTokens: 0 }, signal = new AbortController().signal) =>
+      withVerificationCheckpoints(
+        {
+          environmentDigest: state.environmentDigest,
+          problemReceiptDigest: problem.receiptDigest,
+          checkpoints: (state.verificationCheckpoints ??= []),
           save: () => {
             savedStates.push(JSON.parse(JSON.stringify(state)));
           },
           emit: (event, details) => events.push({ event, details }),
-        }),
-    );
+        },
+        () =>
+          runResearchLead({
+            state,
+            access,
+            modules,
+            root: directory,
+            buildFile: path.join(directory, 'unused-build.json'),
+            taskText: 'Prove both original addition targets.',
+            executable: 'offline-no-model',
+            profile: 'offline-no-credentials',
+            signal,
+            deadline: Infinity,
+            maxTurnMs: Infinity,
+            ...limits,
+            save: () => {
+              savedStates.push(JSON.parse(JSON.stringify(state)));
+            },
+            emit: (event, details) => events.push({ event, details }),
+          }),
+      );
+    const completion = run({ maxTurns: plans.length, maxTotalTokens: 0 }, controller.signal);
     void completion.catch(() => {});
-    const result = { ...current, completion };
+    const result = { ...current, run, completion };
     fixtures.push(result);
     return result;
   }
+
+  it('reuses a solo writer for drafts and freezes the completed proof only after stopping it', async () => {
+    const stopped = deferred<{ status: 'stopped' }>();
+    const current = fixture(
+      [
+        run => fs.appendFileSync(run.source, '\n-- saved draft\n'),
+        (run, options) => {
+          expect(fs.readFileSync(run.source, 'utf8')).toContain('-- saved draft');
+          expect(git(run.workspace, ['rev-parse', 'HEAD'])).toBe(run.problem.baseCommit);
+          expect(run.stops).not.toHaveBeenCalled();
+          fs.writeFileSync(run.source, LOCAL_EXAMPLE_PROOF);
+          const saves = run.savedStates.length;
+          options.onActivity?.({ event: 'item_completed', itemType: 'fileChange' });
+          expect(run.savedStates).toHaveLength(saves);
+          expect(run.events.at(-1)).toMatchObject({ event: 'worker_activity', details: { itemType: 'fileChange' } });
+        },
+      ],
+      'confirmed',
+      undefined,
+      false,
+      true,
+      false,
+      false,
+      true,
+    );
+    current.stops.mockImplementationOnce(() => stopped.promise);
+    const finalBytes = LOCAL_EXAMPLE_PROOF + '\n-- final in-flight source write\n';
+    try {
+      await expect.poll(() => current.stops.mock.calls.length).toBe(1);
+      expect(host.verify).not.toHaveBeenCalled();
+      expect(git(current.workspace, ['rev-parse', 'HEAD'])).toBe(current.problem.baseCommit);
+      fs.writeFileSync(current.source, finalBytes);
+      fs.writeFileSync(current.notes, 'Final tool output persisted.\n');
+    } finally {
+      stopped.resolve({ status: 'stopped' });
+    }
+    const result = await current.completion;
+    expect(result?.check.passed).toBe(true);
+    const commit = result!.check.commit;
+    expect(committedSource(current.workspace, commit, current.problem.projectRelative + '/Submission.lean')).toBe(
+      finalBytes,
+    );
+    expect(committedSource(current.workspace, commit, 'RESEARCH.md')).toContain('Final tool output');
+    const pending = current.savedStates.find(saved => saved.pendingProofCheck);
+    expect(pending?.pendingProofCheck).toMatchObject({ commit });
+    expect(pending).not.toHaveProperty('pendingResearchFreeze');
+    expect(pending?.lastActivity).toMatchObject({ event: 'item_completed', itemType: 'fileChange' });
+    expect(current.opened).toHaveLength(1);
+    expect(current.opened[0].skills).toBeUndefined();
+    expect(current.messages).toHaveLength(2);
+    expect(current.stops).toHaveBeenCalledOnce();
+    expect(current.events.map(item => item.event)).toContain('research_draft_saved');
+    expect(host.verify).toHaveBeenCalledOnce();
+  });
 
   const requestHelper = (current: Omit<Fixture, 'completion'>) => {
     fs.mkdirSync(path.dirname(current.requestFile), { recursive: true });
@@ -241,38 +305,6 @@ describe('skill research runtime', () => {
       JSON.stringify({ declarations: [{ file: 'Submission.lean', name: 'Tutorial.helper', type: 'True' }] }),
     );
   };
-
-  const resumeDeclarations = (current: Fixture, limits = { maxTurns: 1, maxTotalTokens: 0 }) =>
-    withVerificationCheckpoints(
-      {
-        environmentDigest: current.state.environmentDigest,
-        problemReceiptDigest: current.problem.receiptDigest,
-        checkpoints: (current.state.verificationCheckpoints ??= []),
-        save: () => {
-          current.savedStates.push(JSON.parse(JSON.stringify(current.state)));
-        },
-        emit: (event, details) => current.events.push({ event, details }),
-      },
-      () =>
-        runResearchLead({
-          state: current.state,
-          access: current.access,
-          modules: current.modules,
-          root: current.directory,
-          buildFile: path.join(current.directory, 'unused-build.json'),
-          taskText: 'Prove both original addition targets.',
-          executable: 'offline-no-model',
-          profile: 'offline-no-credentials',
-          signal: new AbortController().signal,
-          deadline: Infinity,
-          maxTurnMs: Infinity,
-          ...limits,
-          save: () => {
-            current.savedStates.push(JSON.parse(JSON.stringify(current.state)));
-          },
-          emit: (event, details) => current.events.push({ event, details }),
-        }),
-    );
 
   const checkpointHelper = () =>
     host.declarations.mockImplementationOnce(async input => {
@@ -285,6 +317,76 @@ describe('skill research runtime', () => {
         receiptIds: ['pending-helper'],
       });
     });
+
+  it('selects a checked original tactic commit before opening the model session', async () => {
+    const current = fixture([], 'confirmed', undefined, false, true, false, true);
+    const winner = await current.completion;
+    expect(winner?.check.passed).toBe(true);
+    expect(current.state.originalTacticAttempt?.commit).toBe(git(current.workspace, ['rev-parse', 'HEAD']));
+    expect(current.open).not.toHaveBeenCalled();
+    expect(current.state.turns).toBe(0);
+    expect(current.state.tokenBudget?.reportedTotalTokens).toBe(0);
+  });
+
+  it('dispatches the model with the original source after the fixed tactics fail', async () => {
+    host.verify.mockImplementationOnce(async request =>
+      failedBatch(verified(request), { stdoutPreview: () => 'unsolved goals' }),
+    );
+    const current = fixture(
+      [
+        f => {
+          expect(fs.readFileSync(f.source, 'utf8')).toBe(LOCAL_EXAMPLE_STATEMENT);
+          fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
+        },
+      ],
+      'confirmed',
+      undefined,
+      false,
+      true,
+      false,
+      true,
+    );
+    expect((await current.completion)?.check.passed).toBe(true);
+    expect(current.state.originalTacticAttempt).toEqual({ durationMs: expect.any(Number) });
+    expect(current.state.turns).toBe(1);
+    expect(current.open).toHaveBeenCalledOnce();
+  });
+
+  it.each(['saved edit', 'check-lean handoff'] as const)('checks a stopped proof writer after %s', async delivery => {
+    const legacy = delivery === 'saved edit';
+    const current = fixture(
+      [
+        async (f, options) => {
+          const settled = deferred<void>();
+          if (legacy) f.interrupt.mockImplementationOnce(async () => settled.resolve());
+          fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
+          options.onActivity?.({ event: 'item_completed', itemType: 'fileChange' });
+          if (legacy) await settled.promise;
+          else {
+            expect(host.verify).not.toHaveBeenCalled();
+            options.completedOutput!.validate(captureLeanCompletion(path.dirname(f.source)));
+          }
+        },
+      ],
+      'confirmed',
+      undefined,
+      false,
+      true,
+      false,
+      false,
+      true,
+      legacy,
+    );
+    expect((await current.completion)?.check.passed).toBe(true);
+    expect(current.interrupt).toHaveBeenCalledTimes(legacy ? 1 : 0);
+    expect(current.events.some(item => item.event === 'saved_edit_checkpoint_requested')).toBe(legacy);
+    expect(current.events.some(item => item.event === 'proof_ready_checkpoint_requested')).toBe(
+      delivery === 'check-lean handoff',
+    );
+    expect(current.stops).toHaveBeenCalledOnce();
+    expect(host.verify).toHaveBeenCalledTimes(legacy ? 2 : 1);
+    expect(current.stops.mock.invocationCallOrder[0]).toBeLessThan(host.verify.mock.invocationCallOrder.at(-1)!);
+  });
 
   it('retains library automation, configurable host modules and compact continuation in the full Skill workflow', async () => {
     const current = fixture(
@@ -312,40 +414,6 @@ describe('skill research runtime', () => {
     expect(current.messages[1]).not.toContain('Prove both original addition targets.');
     expect(current.stops).toHaveBeenCalledTimes(2);
     expect(current.state.cooperation).toBeUndefined();
-  });
-
-  it('finishes a full Skill whole-proof checkpoint before model admission without rerunning host automation', async () => {
-    host.verify.mockImplementationOnce(async request => {
-      const batch = verified(request);
-      return {
-        ...batch,
-        status: 'blocked',
-        results: batch.results.map(receipt => ({
-          ...receipt,
-          status: 'blocked',
-          error: 'Lean verification timed out.',
-        })),
-      };
-    });
-    const current = fixture(
-      [
-        f => {
-          fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
-        },
-      ],
-      'confirmed',
-      undefined,
-      false,
-      true,
-    );
-    await expect(current.completion).rejects.toThrow('math_verification_checkpoint');
-    expect(current.state.pendingProofCheck).toBeDefined();
-    const before = current.applyLibrary.mock.calls.length;
-    const result = await resumeDeclarations(current, { maxTurns: 1, maxTotalTokens: 0 });
-    expect(result?.check.passed).toBe(true);
-    expect(current.state.pendingProofCheck).toBeUndefined();
-    expect(current.open).toHaveBeenCalledTimes(1);
-    expect(current.applyLibrary).toHaveBeenCalledTimes(before);
   });
 
   it.each([false, true])(
@@ -440,7 +508,7 @@ describe('skill research runtime', () => {
       },
     ]);
     expect(await current.completion).toBeUndefined();
-    expect(await resumeDeclarations(current, { maxTurns: 2, maxTotalTokens: 0 })).toBeUndefined();
+    expect(await current.run({ maxTurns: 2, maxTotalTokens: 0 })).toBeUndefined();
     expect(current.opened[1].threadId).toBe(current.opened[0].threadId ?? 'persistent-native-research-thread');
     expect(current.messages).toHaveLength(2);
     for (const message of current.messages) expect(message).toContain('Prove both original addition targets.');
@@ -564,33 +632,6 @@ describe('skill research runtime', () => {
     expect(host.declarations).not.toHaveBeenCalled();
   });
 
-  it('waits for writer stop and freezes the final settled bytes before independent acceptance', async () => {
-    const stopped = deferred<{ status: 'stopped' }>();
-    const current = fixture([
-      f => {
-        fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
-      },
-    ]);
-    current.stops.mockImplementationOnce(() => stopped.promise);
-    try {
-      await expect.poll(() => current.stops.mock.calls.length).toBe(1);
-      expect(host.verify).not.toHaveBeenCalled();
-      expect(git(current.workspace, ['rev-parse', 'HEAD'])).toBe(current.problem.baseCommit);
-      const finalBytes = LOCAL_EXAMPLE_PROOF + '\n-- final in-flight source write\n';
-      fs.writeFileSync(current.source, finalBytes);
-      fs.writeFileSync(current.notes, 'Final tool output persisted.\n');
-      stopped.resolve({ status: 'stopped' });
-      const result = await current.completion;
-      expect(result?.check.passed).toBe(true);
-      expect(
-        committedSource(current.workspace, result!.check.commit, current.problem.projectRelative + '/Submission.lean'),
-      ).toBe(finalBytes);
-      expect(committedSource(current.workspace, result!.check.commit, 'RESEARCH.md')).toContain('Final tool output');
-    } finally {
-      stopped.resolve({ status: 'stopped' });
-    }
-  });
-
   it('returns correctable rejected declaration feedback to the next turn', async () => {
     const current = fixture([
       f => {
@@ -644,7 +685,7 @@ describe('skill research runtime', () => {
       expect(current.events.some(item => item.event === 'declarations_checked')).toBe(false);
       expect(host.writeDeclarations).not.toHaveBeenCalled();
       expect(current.open).toHaveBeenCalledTimes(1);
-      expect(await resumeDeclarations(current)).toBeUndefined();
+      expect(await current.run()).toBeUndefined();
       expect(current.state.pendingDeclarationCheck).toBeUndefined();
       expect(current.state.pendingResearchFreeze).toBeUndefined();
       expect(fs.existsSync(current.requestFile)).toBe(false);
@@ -705,7 +746,7 @@ describe('skill research runtime', () => {
         expect(fs.readFileSync(sidecar, 'utf8')).toBe('{"schema":"broken"}');
         fs.rmSync(sidecar);
       }
-      expect(await resumeDeclarations(current)).toBeUndefined();
+      expect(await current.run()).toBeUndefined();
       expect(current.state.pendingDeclarationCheck).toBeUndefined();
       expect(fs.existsSync(current.requestFile)).toBe(false);
       expect(host.declarations).toHaveBeenCalledTimes(2);
@@ -758,7 +799,7 @@ describe('skill research runtime', () => {
     expect(host.declarations).toHaveBeenCalledTimes(1);
     expect(host.writeDeclarations).toHaveBeenCalledTimes(1);
     const artifacts = fs.readFileSync(path.join(current.directory, 'declarations.json'));
-    expect(await resumeDeclarations(current)).toBeUndefined();
+    expect(await current.run()).toBeUndefined();
     expect(current.state.pendingDeclarationCheck).toBeUndefined();
     expect(fs.existsSync(current.requestFile)).toBe(false);
     expect(fs.readFileSync(path.join(current.directory, 'declarations.json'))).toEqual(artifacts);
@@ -924,7 +965,7 @@ describe('skill research runtime', () => {
           stage: 'declaration-check',
           verification: { status: 'failed' },
         });
-        expect(await resumeDeclarations(current)).toBeUndefined();
+        expect(await current.run()).toBeUndefined();
         expect(current.state.pendingDeclarationCheck).toBeUndefined();
         expect(current.open).toHaveBeenCalledTimes(1);
         expect(current.state.turns).toBe(1);
@@ -957,8 +998,7 @@ describe('skill research runtime', () => {
         current.state.requestUsageAccounting = undefined;
       }
       expect(
-        await resumeDeclarations(
-          current,
+        await current.run(
           exhausted === 'turns' ? { maxTurns: 1, maxTotalTokens: 0 } : { maxTurns: 2, maxTotalTokens: 10 },
         ),
       ).toBeUndefined();
@@ -992,7 +1032,7 @@ describe('skill research runtime', () => {
         fs.appendFileSync(current.source, '\n-- source changed after frozen verification checkpoint\n');
       else if (changed === 'request') fs.appendFileSync(current.requestFile, '\n ');
       else fs.rmSync(current.requestFile);
-      await expect(resumeDeclarations(current)).rejects.toThrow(/math_.*changed/u);
+      await expect(current.run()).rejects.toThrow(/math_.*changed/u);
       expect(current.state.pendingDeclarationCheck).toEqual(pending);
       expect(fs.existsSync(current.requestFile)).toBe(changed !== 'missing-request');
       expect(host.declarations).toHaveBeenCalledTimes(1);
@@ -1021,7 +1061,7 @@ describe('skill research runtime', () => {
       if (request === 'present') requestHelper(current);
       // Public feedback is not execution authority; the host completion state is.
       fs.writeFileSync(path.join(current.workspace, '.scratch/declaration-feedback.json'), '{"status":"changed"}');
-      expect(await resumeDeclarations(current)).toBeUndefined();
+      expect(await current.run()).toBeUndefined();
       expect(current.state.pendingDeclarationCheck).toBeUndefined();
       expect(fs.existsSync(current.requestFile)).toBe(false);
       expect(host.declarations).toHaveBeenCalledTimes(1);
@@ -1047,7 +1087,7 @@ describe('skill research runtime', () => {
       requestHelper(current);
       fs.appendFileSync(current.requestFile, '\n ');
     }
-    await expect(resumeDeclarations(current)).rejects.toThrow(
+    await expect(current.run()).rejects.toThrow(
       changed === 'source' ? 'math_research_freeze_identity_changed' : 'math_declaration_checkpoint_identity_changed',
     );
     expect(current.state.pendingDeclarationCheck?.phase).toBe('completed');
@@ -1067,7 +1107,7 @@ describe('skill research runtime', () => {
     const commit = git(current.workspace, ['rev-parse', 'HEAD']);
     expect(current.state.turns).toBe(1);
     expect(host.verify).not.toHaveBeenCalled();
-    const result = await resumeDeclarations(current);
+    const result = await current.run();
     expect(result?.check.passed).toBe(true);
     expect(result?.check.commit).toBe(commit);
     expect(host.declarations).toHaveBeenCalledTimes(2);
@@ -1098,12 +1138,15 @@ describe('skill research runtime', () => {
           })),
         };
       });
-      const current = fixture([
-        f => {
-          fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
-        },
-      ]);
+      const current = fixture(
+        [f => fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF)],
+        'confirmed',
+        undefined,
+        false,
+        true,
+      );
       await expect(current.completion).rejects.toThrow('math_verification_checkpoint');
+      expect(current.applyLibrary).toHaveBeenCalledTimes(current.problem.targets.length);
       expect(current.state.pendingProofCheck).toMatchObject({
         commit: git(current.workspace, ['rev-parse', 'HEAD']),
         environmentDigest: current.state.environmentDigest,
@@ -1120,10 +1163,10 @@ describe('skill research runtime', () => {
         current.state.usageAccounting = { startedTurns: 1, reportedTurns: 1, pending: false, incomplete: false };
         current.state.requestUsageAccounting = undefined;
       }
-      const result = await resumeDeclarations(
-        current,
+      const result = await current.run(
         exhausted === 'turns' ? { maxTurns: 1, maxTotalTokens: 0 } : { maxTurns: 2, maxTotalTokens: 10 },
       );
+      expect(current.applyLibrary).toHaveBeenCalledTimes(current.problem.targets.length);
       expect(result?.check.passed).toBe(true);
       expect(current.state.pendingProofCheck).toBeUndefined();
       expect(host.verify).toHaveBeenCalledTimes(2);
@@ -1146,7 +1189,7 @@ describe('skill research runtime', () => {
     const pending = { ...current.state.pendingProofCheck! };
     expect(current.savedStates.at(-1)?.pendingProofCheck).toEqual(pending);
     expect(current.state.pendingDeclarationCheck).toBeUndefined();
-    expect((await resumeDeclarations(current))?.check.passed).toBe(true);
+    expect((await current.run())?.check.passed).toBe(true);
     expect(current.state.pendingProofCheck).toBeUndefined();
     expect(host.verify).toHaveBeenCalledTimes(2);
     expect(current.open).toHaveBeenCalledTimes(1);
@@ -1182,7 +1225,7 @@ describe('skill research runtime', () => {
       else if (changed === 'problem') current.problem.receiptDigest += '-changed';
       else current.state.pendingProofCheck!.sourceDigest = '0'.repeat(64);
       const pending = { ...current.state.pendingProofCheck! };
-      await expect(resumeDeclarations(current)).rejects.toThrow('math_proof_checkpoint_identity_changed');
+      await expect(current.run()).rejects.toThrow('math_proof_checkpoint_identity_changed');
       expect(current.state.pendingProofCheck).toEqual(pending);
       expect(host.verify).toHaveBeenCalledTimes(1);
       expect(current.open).toHaveBeenCalledTimes(1);
@@ -1225,7 +1268,7 @@ describe('skill research runtime', () => {
       else if (changed === 'problem') current.state.problem.receiptDigest += '-changed';
       else current.state.pendingResearchFreeze!.sourceDigest = '0'.repeat(64);
       const pending = { ...current.state.pendingResearchFreeze! };
-      await expect(resumeDeclarations(current)).rejects.toThrow('math_research_freeze_identity_changed');
+      await expect(current.run()).rejects.toThrow('math_research_freeze_identity_changed');
       expect(current.state.pendingResearchFreeze).toEqual(pending);
       expect(host.verify).toHaveBeenCalledTimes(1);
       expect(current.open).toHaveBeenCalledTimes(1);
@@ -1244,7 +1287,7 @@ describe('skill research runtime', () => {
     );
     expect(accepted).toBeDefined();
     Object.assign(current.state, accepted);
-    expect((await resumeDeclarations(current))?.check.passed).toBe(true);
+    expect((await current.run())?.check.passed).toBe(true);
     expect(current.state.pendingProofCheck).toBeUndefined();
     expect(host.verify).toHaveBeenCalledTimes(1);
     expect(current.open).toHaveBeenCalledTimes(1);
@@ -1269,25 +1312,7 @@ describe('skill research runtime', () => {
       expect(host.declarations).not.toHaveBeenCalled();
       expect(host.writeDeclarations).not.toHaveBeenCalled();
       expect(current.open).toHaveBeenCalledTimes(1);
-      await expect(
-        runResearchLead({
-          state: current.state,
-          access: current.access,
-          modules: current.modules,
-          root: current.directory,
-          buildFile: 'unused',
-          taskText: 'Same original problem.',
-          executable: 'offline-no-model',
-          profile: 'offline-no-credentials',
-          signal: current.controller.signal,
-          deadline: Infinity,
-          maxTurns: 1,
-          maxTurnMs: Infinity,
-          maxTotalTokens: 0,
-          save: () => {},
-          emit: () => {},
-        }),
-      ).rejects.toThrow('math_writer_stop_unconfirmed');
+      await expect(current.run()).rejects.toThrow('math_writer_stop_unconfirmed');
       expect(current.open).toHaveBeenCalledTimes(1);
     },
   );
@@ -1311,7 +1336,7 @@ describe('skill research runtime', () => {
       if (entry === 'resume') {
         await expect(current.completion).rejects.toThrow('fixture pending whole-proof receipt EIO');
         expect(current.state.pendingProofCheck).toBeDefined();
-        result = await resumeDeclarations(current, { maxTurns: 2, maxTotalTokens: 0 });
+        result = await current.run({ maxTurns: 2, maxTotalTokens: 0 });
       } else result = await current.completion;
       expect(result?.check.passed).toBe(true);
       expect(current.state.check).toEqual(result?.check);

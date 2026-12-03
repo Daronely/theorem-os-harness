@@ -35,17 +35,17 @@ import {
   type MathRetrievalCorpus,
 } from '../math/mathRetrievalCorpus';
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from './archive';
+import { solverModuleConfiguration, solverMethodDigest } from './modules/moduleIdentity';
 import {
-  directSolverModules,
-  configuredSolverModules,
-  solverModuleConfiguration,
-  solverMethodDigest,
-  type SolverModules,
-} from './modules';
-import { configurableSolverModules } from './modules/custom';
+  configurableRuntimeModules,
+  configuredRuntimeModules,
+  defaultRuntimeConfigurations,
+  directRuntimeModules,
+  type RuntimeSolverModules,
+} from './modules/runtime';
 import { researchModulePlanSchema, type ResearchModulePlan } from './modules/policy';
 import { runResearchLead, type WorkerAccess } from './research';
-import { MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
+import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
 import { getPreferredAgentTeamProfiles } from './agentTeamProfiles';
 import { readPersonalExperts } from './personalExperts';
 import { evaluateSolverProof } from './evaluation';
@@ -73,7 +73,7 @@ import {
 import { continuationSourceStateFile, seedSingleSolverContinuation } from './singleContinuationSeed';
 import { assertActiveResearchState, legacyCollaborationRetired } from './researchRetirement';
 import { verifierFailureDiagnostic } from './verifierFailure';
-import { generateSolverExplanations, type SolverExplanations } from './automaticExplanations';
+import type { SolverExplanations } from './automaticExplanations';
 import { readMathAgentSkill } from '../runtime/agentSkills';
 import { prepareResearchSkill, researchSkillIdentity } from './researchSkill';
 import { writeWorkerProject } from './workerProject';
@@ -100,6 +100,7 @@ const runSummary = (state: SolverRunState | undefined) => {
   return {
     turns: state?.turns,
     dispatchCounts: state?.dispatchCounts,
+    ...(state?.originalTacticAttempt ? { originalTacticAttempt: state.originalTacticAttempt } : {}),
     ...(state?.verifierFailure ? { verifierFailure: state.verifierFailure } : {}),
     usage: state?.teamUsage ?? state?.usage,
     tokenBudget: state?.tokenBudget,
@@ -117,7 +118,7 @@ const runSummary = (state: SolverRunState | undefined) => {
 export async function runSolver(
   args: string[],
   root: string,
-  customModules?: SolverModules,
+  customModules?: RuntimeSolverModules,
   hostSignal?: AbortSignal,
   entryPoint: 'internal' | 'cli' | 'historical-component' = 'internal',
 ): Promise<number> {
@@ -145,6 +146,7 @@ export async function runSolver(
       'evaluator-timeout-seconds': { type: 'string', default: '0' },
       'proof-timeout-seconds': { type: 'string', default: '0' },
       'no-explanations': { type: 'boolean' },
+      'no-original-tactics': { type: 'boolean' },
       'explanation-language': { type: 'string' },
       'proof-environment-cache-dir': { type: 'string' },
       'startup-only': { type: 'boolean' },
@@ -185,12 +187,13 @@ export async function runSolver(
       '--knowledge-base FILE attaches an immutable saved-theorem catalog. Resume requires the same catalog digest. Historical knowledge never grants proof acceptance.',
     );
     console.log(
-      'New Codex runs use a native team of 4 including Lead. Use --agent-team N to set 2..8 seats, or --workers 1 for a single researcher. Native teams require the pinned Codex team backend and a compatible provider profile.',
+      `New Codex runs start one Lead who can delegate up to ${DEFAULT_TEAM_AGENTS - 1} members as needed. Use --agent-team N to set the total capacity (2..8 including Lead), or --workers 1 to disable delegation. Native collaboration requires the pinned Codex team backend and a compatible provider profile.`,
     );
     console.log(
       'New proof runs default to --effort high. Resume retains the saved effort when --effort is omitted; an explicit effort must match the frozen run.',
     );
     console.log(
+      '--no-original-tactics skips the automatic Lean proof attempt before the first model request in a new solo run. Resume keeps the saved setting.',
       'Accepted proofs automatically generate audited explanations of every original target. --explanation-language zh|en selects the language (default zh; resume keeps the previous language). --no-explanations skips generation. The result.explanations field records progress and artifact/proof.md paths. Explanation failures preserve proof acceptance and exit code; --resume retries them without solving again. Explanation time and tokens are separate from solving limits.',
     );
     console.log(
@@ -209,10 +212,7 @@ export async function runSolver(
       '--plan-approval lets the native Lead publish an initial route for approval. Use inspect to read it and edit --approve-plan VERSION to approve it. Waiting pauses the solving clock.',
     );
     console.log(
-      '--research-mode skill loads pinned research methods. --skill-loading native|file selects native Skill input or the same frozen file. Resume inherits the saved mode, loading, workers and coordination.',
-    );
-    console.log(
-      '--harness codex|claude-code|opencode|cli selects the native agent independently of --model. Additional harnesses support one researcher and default to file-based Skill loading. They require Linux bubblewrap, an explicit --model and a dedicated --harness-profile DIR. --harness-executable overrides the native binary. Resume retains the frozen backend and session plan.',
+      '--harness codex|claude-code|opencode|cli selects the agent for the pinned proof workflow. The additional harnesses run a single researcher and require Linux bubblewrap, an explicit --model and a dedicated --harness-profile DIR. --harness-executable overrides the native binary. Resume retains the frozen backend and session plan.',
     );
     console.log(
       '--harness cli runs any configured headless command using DEDICATED_PROFILE/cli.json: argv, stdin/file/argument input, text/JSON/JSONL output, optional exact native session resume and usage fields. Use --harness-profile DIR and an explicit --model; --harness-executable optionally overrides the configured executable. CLIs without reasoning control require explicit --effort none. Commands without native resume receive full context on every turn and continue from saved sources/notes. Missing or partial usage blocks further finite-budget dispatches. See docs/generic-cli.md.',
@@ -253,7 +253,7 @@ export async function runSolver(
       );
     const codex = (values.harness ?? 'codex') === 'codex';
     if (codex && values.workers === undefined && values['research-mode'] !== 'legacy' && !values['skill-delegation'])
-      values['agent-team'] ??= values['skill-max-agents'] ?? '4';
+      values['agent-team'] ??= values['skill-max-agents'] ?? String(DEFAULT_TEAM_AGENTS);
   }
   if (values['agent-team'] !== undefined) {
     if (
@@ -292,7 +292,9 @@ export async function runSolver(
     throw new Error('--model is required for --harness ' + harness.id);
   if (savedConfiguration && !specified('model')) values.model = savedConfiguration.model;
   const researchMode =
-    values['research-mode'] ?? savedConfiguration?.researchMode ?? (harness.id === 'codex' ? 'legacy' : 'skill');
+    values['research-mode'] ??
+    savedConfiguration?.researchMode ??
+    (harness.id === 'codex' && (!publicRun || values.resume) ? 'legacy' : 'skill');
   if (!['legacy', 'skill'].includes(researchMode)) throw new Error('invalid --research-mode');
   const skillMode = researchMode === 'skill';
   const skillLoading =
@@ -307,7 +309,9 @@ export async function runSolver(
   const delegationMode = values['skill-delegation'] ?? savedConfiguration?.researchDelegation?.mode;
   if ((delegationMode && (!skillMode || delegationMode !== 'team')) || (values['skill-max-agents'] && !delegationMode))
     throw new Error('invalid --skill-delegation');
-  const maxAgents = Number(values['skill-max-agents'] ?? savedConfiguration?.researchDelegation?.maxAgents ?? 4);
+  const maxAgents = Number(
+    values['skill-max-agents'] ?? savedConfiguration?.researchDelegation?.maxAgents ?? DEFAULT_TEAM_AGENTS,
+  );
   if (
     delegationMode &&
     (!Number.isSafeInteger(maxAgents) || maxAgents < MIN_TEAM_AGENTS || maxAgents > MAX_TEAM_AGENTS)
@@ -331,19 +335,19 @@ export async function runSolver(
     throw new Error('math_skill_research_requires_single_independent_direct');
   if (delegationMode === 'team' && (coordination !== 'independent' || values['module-plan']))
     throw new Error('math_team_requires_single_lead');
-  const configured = configuredSolverModules(values.method!, values.scheduler!);
+  const configured = configuredRuntimeModules(values.method!, values.scheduler!);
   if (customModules && values.scheduler !== 'plan') throw new Error('custom modules cannot combine with --scheduler');
   if (coordination !== 'independent' && coordination !== 'cooperative') throw new Error('invalid --coordination');
   if (values['module-plan'] && (customModules || values.scheduler !== 'plan'))
     throw new Error('--module-plan requires --scheduler plan and no injected modules');
   const baseModules = values['module-plan']
-    ? configurableSolverModules(
+    ? configurableRuntimeModules(
         researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan,
         coordination,
         1,
       )
     : (customModules ?? configured);
-  const modules: SolverModules =
+  const modules: RuntimeSolverModules =
     harness.id === 'codex'
       ? baseModules
       : {
@@ -352,7 +356,7 @@ export async function runSolver(
             ...baseModules.M1,
             version: baseModules.M1.version + ':' + harness.id + ':v1',
             open:
-              customModules && customModules.M1.open !== directSolverModules.M1.open
+              customModules && customModules.M1.open !== directRuntimeModules.M1.open
                 ? customModules.M1.open
                 : harness.open,
           },
@@ -527,10 +531,10 @@ export async function runSolver(
         ? () => assertResearchHarnessCurrent(agentHarness, harnessEnvironment ?? {}, values.model)
         : undefined;
       const sub2apiProfile =
-        modules.M1.open === directSolverModules.M1.open ? selectedSub2apiProfile(profile) : undefined;
-      const westlakeProfile = modules.M1.open === directSolverModules.M1.open ? codexWestlake : undefined;
+        modules.M1.open === directRuntimeModules.M1.open ? selectedSub2apiProfile(profile) : undefined;
+      const westlakeProfile = modules.M1.open === directRuntimeModules.M1.open ? codexWestlake : undefined;
       const providerProfile =
-        modules.M1.open === directSolverModules.M1.open
+        modules.M1.open === directRuntimeModules.M1.open
           ? (selectedDeepSeekProfile(profile) ?? sub2apiProfile ?? westlakeProfile)
           : undefined;
       const knowledge = values['knowledge-base']
@@ -572,7 +576,15 @@ export async function runSolver(
               ...(personalExperts && { personalExperts }),
             }
           : undefined;
-      const sessionSkill = loadedSkill ?? commonSkill;
+      const compactSoloResearch = resumedState
+        ? resumedState.compactSoloResearch
+        : publicRun &&
+          skillMode &&
+          harness.id === 'codex' &&
+          !delegationMode &&
+          !commonSkill &&
+          !specified('skill-loading');
+      const sessionSkill = compactSoloResearch ? undefined : (loadedSkill ?? commonSkill);
       const plannedSession = planMathAgentSession(
         harness.id,
         {
@@ -620,6 +632,7 @@ export async function runSolver(
         cancelPreparation();
         try {
           await disposeProofEnvironment();
+          const { generateSolverExplanations } = await import('./automaticExplanations');
           await generateSolverExplanations({
             problem: state.problem,
             worktree,
@@ -677,6 +690,8 @@ export async function runSolver(
       };
       if (values.resume) {
         state = resumedState!;
+        if (values['no-original-tactics'] && state.originalTacticsEnabled)
+          throw new Error('math_resume_original_tactics_changed');
         if (
           continuationSourceRun &&
           state.pendingContinuationSource &&
@@ -701,7 +716,7 @@ export async function runSolver(
         if (state.writerStopUnconfirmed)
           throw new Error('math_writer_stop_unconfirmed: recover into a new isolated workspace before resuming.');
         if (!tokenLimitSpecified) maxTotalTokens = state.tokenBudget?.maxTotalTokens ?? 0;
-        if (!state.methodDigest && modules === directSolverModules && coordination === 'cooperative')
+        if (!state.methodDigest && defaultRuntimeConfigurations.has(modules) && coordination === 'cooperative')
           state.methodDigest = identity.methodDigest;
         if ((state.coordination ?? 'cooperative') !== coordination) throw new Error('math_resume_coordination_changed');
         if (Boolean(state.planApproval) !== planApproval) throw new Error('math_resume_plan_approval_changed');
@@ -761,7 +776,18 @@ export async function runSolver(
           ...identity,
           ...(agentHarness ? { agentHarness } : {}),
           agentSessionPlan: plannedSession,
+          ...(compactSoloResearch && { compactSoloResearch: true as const }),
           ...(researchSkill ? { researchMode: 'skill', researchSkill, researchSkillWorkflow: 'full' } : {}),
+          ...(skillMode &&
+          !values['no-original-tactics'] &&
+          !delegationMode &&
+          !commonResearchSkill &&
+          !continuation &&
+          !continuationSourceRun &&
+          !customModules &&
+          !values['module-plan']
+            ? { originalTacticsEnabled: true as const }
+            : {}),
           ...(commonResearchSkill ? { commonResearchSkill } : {}),
           ...(researchDelegation ? { researchDelegation } : {}),
           ...(nativeTeamRun
@@ -811,7 +837,6 @@ export async function runSolver(
       const prepareProject = (worktree: string) => {
         const project = path.join(worktree, state.problem.projectRelative);
         fs.mkdirSync(path.join(project, '.lake'), { recursive: true });
-        writeWorkerProject(worktree, state.problem.projectRelative);
         writeMathJsonDurable(
           path.join(project, '.lake/source-constraints.json'),
           solverSourceConstraints(state.problem),
@@ -837,22 +862,25 @@ export async function runSolver(
         }
       }
       const project = prepareProject(state.worktree);
+      writeWorkerProject(state.worktree, state.problem.projectRelative);
       if (!values.resume) sourceFeedback = solverSourceFeedback(state.problem, state.worktree);
       if (sourceFeedback) {
         state.check = undefined;
         save();
       }
-      const connectivity =
-        modules.M1.open === directSolverModules.M1.open
-          ? await checkCodexProviderConnectivity({ env, signal, profile })
-          : {
-              status: 'not-required',
-              diagnostics: 'The custom execution component does not use the built-in Codex provider.',
-            };
-      writeMathJsonDurable(path.join(directory, 'provider-connectivity.json'), connectivity);
-      if (connectivity.status !== 'reachable' && connectivity.status !== 'not-required') {
-        emit('preparation_failed', { workerId: 'solver', diagnostics: connectivity.diagnostics });
-        throw new Error('math_codex_provider_unreachable');
+      if (values['startup-only']) {
+        const connectivity =
+          modules.M1.open === directRuntimeModules.M1.open
+            ? await checkCodexProviderConnectivity({ env, signal, profile })
+            : {
+                status: 'not-required',
+                diagnostics: 'The custom execution component does not use the built-in Codex provider.',
+              };
+        writeMathJsonDurable(path.join(directory, 'provider-connectivity.json'), connectivity);
+        if (connectivity.status === 'unavailable') {
+          emit('preparation_failed', { workerId: 'solver', diagnostics: connectivity.diagnostics });
+          throw new Error('math_codex_provider_unreachable');
+        }
       }
       const readiness = checkResolvedLeanToolchainReadiness({ projectRoot: project, env, timeoutMs: 180_000 });
       writeMathJsonDurable(path.join(directory, 'toolchain-readiness.json'), readiness);

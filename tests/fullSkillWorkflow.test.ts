@@ -285,7 +285,9 @@ describe('Skill methods with complete host workflows', () => {
     const help = fs.readFileSync(path.join(f.workspace, '.scratch/theoremos-help.md'), 'utf8');
     expect(help).toContain('.scratch/declaration-submission.json');
     const next = finalizeResearchDispatch(context, { continuation: true });
-    expect(next.message).toContain('Continue the same original research');
+    expect(next.manifest?.included).toContainEqual(
+      expect.objectContaining({ id: 'same-thread-skill-research', required: true }),
+    );
     expect(next.message).not.toContain(f.access.taskText);
     expect(next.manifest!.usedBytes).toBeLessThan(context.manifest!.usedBytes);
   });

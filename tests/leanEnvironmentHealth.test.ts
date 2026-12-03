@@ -263,6 +263,45 @@ describe.skipIf(process.platform !== 'linux')('Lean environment diagnostics in t
     expect(fs.existsSync(path.join(workspace, '.lake/lean-diagnostics.json'))).toBe(false);
   });
 
+  it('prints each error and goal once after a long warning, preserves a nonstandard exit, and keeps the artifact', async () => {
+    env.DEEPSCIENTIST_MATH_LEAN_LOCK = path.join(root, 'lean.lock');
+    const compiler = path.join(tools, 'lean');
+    fs.writeFileSync(
+      compiler,
+      fs
+        .readFileSync(compiler, 'utf8')
+        .replace(
+          'exit 1\n',
+          "printf '%s\\n' 'fixture backend detail' 'Submission.lean:2:3: error: second diagnostic' >&2\nexit 17\n",
+        ),
+    );
+    const result = await runCli(['--brief', '--file', 'Submission.lean']);
+    expect(result.exitCode).toBe(17);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('check-lean: lean (exit 17)');
+    expect(result.stdout.match(/Submission\.lean:1:43: error: unsolved goals\n⊢ False/gu)).toHaveLength(1);
+    expect(result.stdout.match(/Submission\.lean:2:3: error: second diagnostic/gu)).toHaveLength(1);
+    expect(result.stdout).toContain('fixture backend detail');
+    expect(result.stdout.length).toBeLessThan(1200);
+    const index = path.join(workspace, '.lake/lean-diagnostics-latest.json');
+    expect(result.stdout).toContain(`diagnostics: ${index}`);
+    const [artifact] = JSON.parse(fs.readFileSync(index, 'utf8')).diagnosticArtifacts;
+    expect(
+      JSON.parse(fs.readFileSync(path.join(workspace, artifact.path), 'utf8')).messages[0].message.length,
+    ).toBeGreaterThan(8000);
+  });
+
+  it('reports the infrastructure error and recovery in brief mode when Lean cannot start', async () => {
+    fs.rmSync(mount, { recursive: true });
+    const result = await runCli(['--brief', '--file', 'Submission.lean']);
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toBe('');
+    expect(result.stdout).toContain('infrastructure (exit 1)');
+    expect(result.stdout).toContain('math_lean_proof_environment_unavailable:');
+    expect(result.stdout).toContain('ENOENT');
+    expect(result.stdout).toContain('Retry after');
+  });
+
   it('rejects successful exit with a malformed readiness report', async () => {
     await expect(
       runHarnessLeanHealthCheck({ ...options(), leanHealthCheck: { executable: '/bin/echo', arguments: ['{}'] } }),
@@ -364,11 +403,17 @@ describe.skipIf(process.platform !== 'linux')('Lean environment diagnostics in t
       fileName: 'Submission.lean',
       pos: { line: 1, column: 0 },
     });
+    const checkedName = JSON.stringify({
+      severity: 'information',
+      data: 'Nat : Type',
+      fileName: 'Submission.lean',
+      pos: { line: 2, column: 0 },
+    });
     fs.writeFileSync(
       path.join(tools, 'lean'),
       '#!/bin/sh\nif [ "$1" = "--version" ]; then\n' +
         "printf '%s\\n' 'Lean (version 4.33.0, fixture)'\nexit 0\nfi\n" +
-        `printf '%s\\n' ${quote(warning)}\nexit 0\n`,
+        `printf '%s\\n' ${quote(warning)} ${quote(checkedName)}\n: > .lake/build/lib/lean/Submission.olean\nexit 0\n`,
       { mode: 0o700 },
     );
     const result = await runCli(['--file', 'Submission.lean']);
@@ -376,10 +421,19 @@ describe.skipIf(process.platform !== 'linux')('Lean environment diagnostics in t
     expect(JSON.parse(result.stdout)).toMatchObject({
       classification: 'success',
       exitCode: 0,
-      messages: [{ severity: 'warning', message: "declaration uses 'sorry'" }],
+      messages: [
+        { severity: 'warning', message: "declaration uses 'sorry'" },
+        { severity: 'info', message: 'Nat : Type' },
+      ],
     });
     const latest = JSON.parse(fs.readFileSync(path.join(workspace, '.lake/lean-diagnostics-latest.json'), 'utf8'));
     expect(latest.authority).toBe('advisory-lean-process');
+    const previousLeaseCount = requests;
+    const brief = await runCli(['--brief', '--file', 'Submission.lean']);
+    expect(brief.exitCode).toBe(0);
+    expect(brief.stdout).toContain("Submission.lean:1:1: warning: declaration uses 'sorry'");
+    expect(brief.stdout).toContain('Submission.lean:2:1: info: Nat : Type');
+    expect(requests - previousLeaseCount).toBe(1); // Readiness lease only, the advisory compilation was cached.
   });
 
   it('rejects a missing descriptor when the supplied sandbox mapping requires a sealed environment', async () => {

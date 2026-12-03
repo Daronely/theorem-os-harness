@@ -286,7 +286,7 @@ describe('web job ownership, scheduling and secret lifetime without provider cal
 
   it('keeps the original native route approval and its receipt after installing a library', async () => {
     const { jobs, runner } = setup(),
-      run = jobs.create('owner', { ...input(), ...webAgentTeamPreset(), planApproval: true }, provider);
+      run = jobs.create('owner', { ...input(), ...webAgentTeamPreset(3), planApproval: true }, provider);
     await tick();
     const send = runner.calls[0].send;
     const nativeObservation = (solverRunId: string, sequence: number) => {

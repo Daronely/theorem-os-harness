@@ -112,7 +112,7 @@ describe('web module plan persistence and worker boundary', () => {
     expect([...values.values()].join('')).not.toContain('apiKey');
   });
 
-  it('composes BYOK with the configured scheduler without replacing Lean checks or fixed statement review', () => {
+  it('keeps the configured scheduler identity in BYOK without replacing Lean checks or fixed statement review', () => {
     const request: WorkerInput = {
       id: 'fixture',
       provider: { id: 'openai', name: 'Fixture', baseUrl: 'https://example.invalid/v1' },
@@ -122,7 +122,7 @@ describe('web module plan persistence and worker boundary', () => {
       },
     };
     const configured = webSolverModules(request);
-    expect(configured.M3.ready).not.toBe(directSolverModules.M3.ready);
+    expect(configured.M3.version).toBe(directSolverModules.M3.version + '/critical-path-v1');
     expect(configured.M2).toBe(directSolverModules.M2);
     expect(configured.M4.statement).toBe(directSolverModules.M4.statement);
     const method = solverMethodDigest(configured, 'cooperative');

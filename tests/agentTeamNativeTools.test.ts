@@ -809,11 +809,11 @@ describe.skipIf(!nativeAvailable || !process.env.THEOREMOS_TEST_CODEX_EXECUTABLE
             if (child) {
               expect(mode).toContain('You are a member of an explicitly requested flat team.');
               expect(mode).toContain('Do not spawn sub-agents or dispatch, redirect or interrupt other members.');
-              expect(mode).not.toContain('Use native delegation for distinct gaps.');
+              expect(mode).not.toContain('Follow the pinned Lead charter.');
               modes.member.add(mode!);
             } else {
               expect(mode).toContain('You are the Lead of an explicitly requested flat team.');
-              expect(mode).toContain('Use native delegation for distinct gaps.');
+              expect(mode).toContain('Only Lead dispatches or interrupts members.');
               modes.lead.add(mode!);
             }
             let item: Json;
@@ -908,7 +908,14 @@ describe.skipIf(!nativeAvailable || !process.env.THEOREMOS_TEST_CODEX_EXECUTABLE
           ).toBe('completed');
           expect(errors).toEqual([]);
           expect(rootStep).toBe(4);
-          expect(childStep).toBe(3);
+          expect(
+            childStep,
+            JSON.stringify({
+              events,
+              workerErrors: team.archive.workers.map(worker => worker.error),
+              taskErrors: team.archive.workers.flatMap(worker => worker.tasks.map(task => task.error)),
+            }),
+          ).toBe(3);
           expect(opened).toHaveLength(1);
           expect(opened[0]!.nativeAgentControl).toBeDefined();
           expect(opened[0]!.isolateProcess).toBe(true);

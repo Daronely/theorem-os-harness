@@ -38,18 +38,9 @@ export const modules: SolverModules = {
 };
 `;
   const entry = `#!/usr/bin/env bun
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { runSolver } from '../../src/solver/run';
-import { modules } from '../../src/components/${name}';
+import { retiredResearchComponent } from '../../src/solver/researchRetirement';
 
-process.env.CODEX_HOME ||= path.join(os.homedir(), '.config/deepscientist/math-sol-codex');
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-runSolver(process.argv.slice(2), root, modules, undefined, 'historical-component').then(
-  code => { process.exitCode = code; },
-  error => { console.error(error instanceof Error ? error.message : 'Component run failed.'); process.exitCode = 1; },
-);
+process.exitCode = retiredResearchComponent(process.argv.slice(2));
 `;
   for (const file of Object.values(files)) fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(files.source, source, { flag: 'wx', mode: 0o600 });

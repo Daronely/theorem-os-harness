@@ -598,10 +598,52 @@ export function agentTeamInboxPreview(
 
 export function agentTeamRecentEvents(team: Readonly<AgentTeamState> | undefined, actor: string) {
   const events = team?.events ?? [];
+  const accepted = new Set(
+    team?.nativeControl?.mailbox
+      .filter(mail => mail.status === 'accepted' && mail.hostEventSequence !== undefined)
+      .map(mail => mail.hostEventSequence),
+  );
   const recent: ReturnType<typeof eventPreview>[] = [];
   for (let index = events.length - 1; index >= 0 && recent.length < EVENTS; index--) {
     const event = events[index]!;
-    if (event.to === actor) recent.push(eventPreview(event));
+    if (event.to === actor && !accepted.has(event.sequence)) recent.push(eventPreview(event));
   }
   return recent.reverse();
+}
+
+export function agentTeamDispatchTask(task: AgentTeamTask) {
+  return {
+    id: task.id,
+    status: task.status,
+    routeId: task.routeId,
+    summary: task.summary && preview(task.summary, TASK_TEXT).text,
+    error: task.error && preview(task.error, TASK_TEXT).text,
+    sourceCommit: task.sourceCommit,
+    researchArtifactId: task.researchArtifactId,
+    deliveryId: task.deliveryId,
+    failedCheck: task.failedCheck && {
+      file: task.failedCheck.declaration.file,
+      name: task.failedCheck.declaration.name,
+      commit: task.failedCheck.commit,
+    },
+    cancelRequested: task.cancelRequested && {
+      ...task.cancelRequested,
+      reason: task.cancelRequested.reason && preview(task.cancelRequested.reason, TASK_TEXT).text,
+    },
+    pauseRequested: task.pauseRequested && {
+      ...task.pauseRequested,
+      reason: preview(task.pauseRequested.reason, TASK_TEXT).text,
+    },
+  };
+}
+
+export function agentTeamDispatchBudget(state: Readonly<SolverRunState>) {
+  const tokenBudget = state.tokenBudget;
+  const maxTurns = state.agentTeam?.hostLimits?.maxTurns;
+  return {
+    remainingTurns: maxTurns == null ? undefined : Math.max(0, maxTurns - state.turns),
+    tokenLimit: tokenBudget?.maxTotalTokens || undefined,
+    reportedTokens: tokenBudget?.maxTotalTokens ? tokenBudget.reportedTotalTokens : undefined,
+    tokenStatus: tokenBudget?.maxTotalTokens ? tokenBudget.status : undefined,
+  };
 }

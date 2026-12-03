@@ -49,7 +49,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   if (call.method === 'initialize') return reply({});
   if (call.method === 'theoremos/agentControl/capabilities') return reply({version:process.env.BAD_BACKEND ? 2 : 1,
     backend:'theoremos-host',nativeTools:true,isolatedChildBootstrap:true});
-  if (call.method === 'skills/list') return reply({data:[{cwd:settings.cwd,errors:[],skills:[{
+  if (call.method === 'skills/list') return reply({data:[{cwd:call.params.cwds[0],errors:[],skills:[{
     name:'pinned-fixture',path:process.env.FIXTURE_SKILL_PATH,enabled:true}]}]});
   if (['thread/start','thread/resume','theoremos/agentControl/start'].includes(call.method)) {
     start = call; settings = call.params.thread || call.params.resume || call.params;
@@ -108,6 +108,12 @@ describe('native AgentControl stdio integration without model calls', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'native-agent-control-'));
+    const home = path.join(directory, 'home');
+    fs.mkdirSync(home);
+    // The harness checks both HOME and the operating system account's home when building its masks.
+    const account = os.userInfo();
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...account, homedir: home });
     const executable = path.join(directory, 'codex-fixture');
     fs.writeFileSync(executable, `#!${process.execPath}\n${fixture}`, { mode: 0o700 });
     host = {
@@ -122,7 +128,7 @@ describe('native AgentControl stdio integration without model calls', () => {
       model: 'fixture-model',
       effort: 'high',
       instructions: 'Frozen proof role.',
-      environment: { PATH: process.env.PATH },
+      environment: { HOME: home, PATH: '/usr/bin:/bin' },
       onUsage: vi.fn(),
     };
   });
@@ -130,6 +136,7 @@ describe('native AgentControl stdio integration without model calls', () => {
   afterEach(async () => {
     await session?.close();
     session = undefined;
+    vi.restoreAllMocks();
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
@@ -203,7 +210,7 @@ describe('native AgentControl stdio integration without model calls', () => {
         enabled: true,
         root_agent_usage_hint_text: '',
         subagent_usage_hint_text: '',
-        multi_agent_mode_hint_text: expect.stringContaining('Use native delegation for distinct gaps.'),
+        multi_agent_mode_hint_text: expect.stringContaining('You are the Lead of an explicitly requested flat team.'),
       },
       'features.defer_mailbox_preemption': true,
       'skills.include_instructions': false,
@@ -286,9 +293,11 @@ describe('native AgentControl stdio integration without model calls', () => {
         nativeAgentControl: { ...host, ...(isLead ? {} : { bootstrap, initialInput }) },
       });
       expect(await session.run('Read the fixed proof context.', 'task', directory, () => {})).toBe('completed');
-      const started = calls().find(call =>
-        ['thread/start', 'thread/resume', 'theoremos/agentControl/start'].includes(call.method),
-      ).params;
+      const starts = ['thread/start', 'thread/resume', 'theoremos/agentControl/start'];
+      const dispatch = calls().filter(call => call.method === 'skills/list' || starts.includes(call.method));
+      const startMethod = !isLead ? 'theoremos/agentControl/start' : mode === 'root' ? 'thread/start' : 'thread/resume';
+      expect(dispatch.map(call => call.method)).toEqual(['skills/list', startMethod]);
+      const started = dispatch[1].params;
       const settings = started.thread ?? started.resume ?? started;
       expect(settings.config['skills.include_instructions']).toBe(false);
       const delegation = settings.config['features.multi_agent_v2'].multi_agent_mode_hint_text;
@@ -300,13 +309,10 @@ describe('native AgentControl stdio integration without model calls', () => {
       if (!isLead) {
         expect(delegation).toContain('Do not spawn sub-agents');
         expect(delegation).not.toContain('Proactively delegate');
-        expect(delegation).toContain('first usable finding, probe result or blocker');
-        expect(delegation).toContain('without waiting for a complete proof');
       } else {
-        expect(delegation).toContain('Follow the pinned Lead charter for scouting, review and formal assignments');
+        expect(delegation).toContain('Follow the pinned Lead charter');
         expect(delegation).toContain('Only Lead dispatches or interrupts members');
       }
-      expect(calls().some(call => call.method === 'skills/list')).toBe(true);
       const input = calls().find(call => ['turn/start', 'theoremos/agentControl/input'].includes(call.method)).params;
       if (isLead) expect(input.input).toContainEqual({ type: 'skill', name: 'pinned-fixture', path: skillPath });
       else expect(input.contextItems[0].content[0].text).toContain(JSON.stringify(skillPath));

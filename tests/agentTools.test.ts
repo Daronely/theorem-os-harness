@@ -44,8 +44,8 @@ describe('bundled Agent commands', () => {
   afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 
   it('runs without the application and answers as bin/math.ts does', () => {
-    for (const file of fs.readdirSync(tools))
-      expect(fs.readFileSync(path.join(tools, file), 'utf8')).not.toContain(process.cwd());
+    for (const command of [...commands, 'math'])
+      expect(fs.readFileSync(path.join(tools, command + '.mjs'), 'utf8')).not.toContain(process.cwd());
     fs.copyFileSync(fixture, path.join(directory, 'input.json'));
     const bundled = run('check-finite', '--input', 'input.json');
     const source = spawnSync('bun', ['bin/math.ts', 'check-finite', '--input', fixture], {

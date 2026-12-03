@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   COMPACT_CONTEXT_SOURCE_BYTES,
+  compileContextSections,
   compileTaskContext,
   DEFAULT_OPTIONAL_TASK_CONTEXT_BYTES,
   DEFAULT_TASK_CONTEXT_BYTES,
@@ -912,6 +913,34 @@ it.each([-1, NaN, Infinity, 1.5])('rejects invalid optional byte allowance %s', 
   );
 });
 
+it('enforces both UTF-8 budgets without embedding the context manifest', () => {
+  const instructions = 'Solve.';
+  const required = { id: 'original', kind: 'problem', text: '∀' } as const;
+  const hints = [
+    { id: 'large', kind: 'finding', text: '∀'.repeat(5) },
+    { id: 'fits', kind: 'finding', text: 'α' },
+    { id: 'extra', kind: 'finding', text: 'β' },
+  ] as const;
+  const compiled = compileContextSections({
+    instructions,
+    mandatory: [required],
+    optional: hints,
+    maxContextBytes: 17,
+    maxOptionalContextBytes: 4,
+    inlineManifest: false,
+  });
+  expect(compiled.message).toBe('∀\n\nα');
+  expect(compiled.manifest).toMatchObject({
+    usedBytes: 13,
+    mandatoryBytes: 9,
+    optionalBytes: 4,
+    omitted: [
+      { id: 'large', reason: 'budget' },
+      { id: 'extra', reason: 'optional-budget' },
+    ],
+  });
+});
+
 it('projects advisory deliveries into recoverable references without duplicating proof inventories or artifact headers', () => {
   const task = lemma('consumer'),
     proof = referenceProof(task),
@@ -1430,6 +1459,103 @@ it('preserves source variables, scopes, instances and frozen definitions while r
   expect(projected).not.toContain('ORIGINAL_TARGET_BODY');
   expect(projected).not.toContain('exact 99');
   expect(projected).toContain('end WithVariables\nend Frozen');
+});
+
+describe('initial single-solver workspace context', () => {
+  const file = 'Submission.lean';
+  const solo = {
+    ...input([]),
+    cooperation: undefined,
+    soloWorkspace: true,
+    problem: { ...problem, trustedFiles: { 'Challenge.lean': mathDigest(formal) } },
+    feedback: 'CURRENT_CHECK_FEEDBACK',
+  };
+  const sourceMarker = 'Proof body omitted by the host context compiler';
+
+  it('sends one complete statement and records the manifest separately from the prompt', () => {
+    const { message, manifest } = compileTaskContext(solo);
+    expect(message.match(/variable \(n : Nat\)/g)).toHaveLength(1);
+    for (const text of [
+      formal,
+      problem.targets[0]!.theoremName,
+      JSON.stringify(problem.contract.assumptions),
+      solo.feedback,
+      baseCommit,
+      'generated/p/Submission.lean',
+      'git show COMMIT:PATH',
+    ])
+      expect(message).toContain(text);
+    expect(message).not.toContain('Context compilation manifest:');
+    expect(message).not.toContain(sourceMarker);
+    expect(message).not.toContain('Frozen declaration order by file:');
+    expect(manifest.included.map(item => item.id)).toEqual(
+      expect.arrayContaining([
+        'original-problem',
+        'original-assumptions',
+        'frozen-sources',
+        'current-feedback',
+        'original-targets',
+      ]),
+    );
+    expect(manifest.contentDigest).toBe(mathDigest(JSON.stringify({ instructions: solo.instructions, message })));
+    expect(manifest.usedBytes).toBe(Buffer.byteLength(solo.instructions) + Buffer.byteLength(message));
+  });
+
+  it('keeps all targets and assumptions for multiple owned Lean files without projecting their sources', () => {
+    const otherFile = 'Helper.lean';
+    const multi = compileTaskContext({
+      ...solo,
+      problem: {
+        ...solo.problem,
+        ownedFiles: [file, otherFile],
+        targets: [...problem.targets, { ...problem.targets[0]!, theoremName: 'Original.other', proofPath: otherFile }],
+      },
+      frozenContexts: undefined,
+    });
+    for (const text of [
+      formal,
+      'generated/p/Submission.lean',
+      'generated/p/Helper.lean',
+      'Original.target',
+      'Original.other',
+      JSON.stringify(problem.contract.assumptions),
+      solo.feedback,
+    ])
+      expect(multi.message).toContain(text);
+    expect(multi.message).not.toContain('original-type');
+    expect(multi.message).not.toContain(sourceMarker);
+    expect(multi.message).not.toContain('Frozen declaration order by file:');
+  });
+
+  it('points to the immutable statement when too large to inline', () => {
+    const large = formal + ' '.repeat(COMPACT_CONTEXT_SOURCE_BYTES);
+    const largeProblem = {
+      ...solo.problem,
+      contract: { ...problem.contract, formalStatement: large },
+      trustedFiles: { 'Challenge.lean': mathDigest(large) },
+    };
+    const cited = compileTaskContext({
+      ...solo,
+      problem: largeProblem,
+      frozenContexts: undefined,
+    });
+    expect(cited.message).toContain('generated/p/Challenge.lean');
+    expect(cited.message).toContain(baseCommit);
+    expect(cited.message).toContain('git show COMMIT:PATH');
+    expect(cited.message).not.toContain(large);
+  });
+
+  it.each([
+    { soloWorkspace: false },
+    { cooperation: { tasks: [] } },
+    { action: { kind: 'lead' as const, seedCommit: baseCommit } },
+    { compactedResume: true },
+    { taskSwitch: true },
+  ])('preserves the usual dispatch for %o', override => {
+    const { message } = compileTaskContext({ ...solo, ...override });
+    expect(message).toContain('Context compilation manifest:');
+    if (!('taskSwitch' in override)) expect(message).toContain(sourceMarker);
+  });
 });
 
 describe('compact context for a source above 64 KiB', () => {

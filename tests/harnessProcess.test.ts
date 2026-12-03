@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { outermostMathPaths } from '../src/math/paths';
 import {
   confirmHarnessProcessStopped,
   HARNESS_READ_ROOTS_ENV,
@@ -26,6 +27,18 @@ function processIdentity(pid: number): HarnessProcessIdentity {
     pidNamespace: fs.readlinkSync(`/proc/${pid}/ns/pid`),
   };
 }
+
+it('preserves the order and spelling of distinct outermost permission roots', () => {
+  const absoluteRoot = path.parse(process.cwd()).root;
+  const first = path.join(absoluteRoot, 'private');
+  const sibling = first + '-other';
+  const nested = path.join(first, 'tools');
+  expect(outermostMathPaths([nested, sibling, first, sibling])).toEqual([sibling, first]);
+  expect(outermostMathPaths([first + path.sep, sibling, nested])).toEqual([first + path.sep, sibling]);
+  expect(outermostMathPaths([first, first + path.sep, nested, sibling])).toEqual([sibling]);
+  expect(outermostMathPaths([nested, absoluteRoot, sibling])).toEqual([absoluteRoot]);
+  if (path.sep === '/') expect(outermostMathPaths([first.toUpperCase(), first])).toEqual([first.toUpperCase(), first]);
+});
 
 describe('shared native harness process isolation', () => {
   let root: string, workspace: string, profile: string, outside: string;

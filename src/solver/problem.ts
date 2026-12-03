@@ -23,6 +23,7 @@ import { isAllowedMathProofSource } from '../math/mathProofSourcePolicy';
 import type { MathProblemContract } from '../math/contracts';
 import { readLocalExampleReceipt } from '../math/localExample';
 import { readLeanTaskReceipt } from '../math/leanTask';
+import type { LeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import { libraryDeclarationConflict } from '../math/libraryPacks';
 import { maskLeanComments } from '../math/leanSyntax';
@@ -91,6 +92,7 @@ export type OriginalDeclaration = Readonly<{ name: string; qualifiedName?: strin
 
 export type SolverProblem = Readonly<{
   kind: 'imo2026' | 'lean-eval' | 'example' | 'lean-task';
+  leanTaskEnvironment?: LeanTaskEnvironment;
   workspace: string;
   projectRelative: string;
   baseCommit: string;
@@ -336,6 +338,7 @@ export function readSolverProblem(workspacePath: string, receiptFile: string): S
     baseCommit:
       receipt.schema === 'theorem-os.lean-task.v1' ? receipt.baseCommit : git(workspace, ['rev-parse', 'HEAD']),
     receiptDigest: mathDigest(canonicalMathJson(receipt)),
+    ...(receipt.schema === 'theorem-os.lean-task.v1' ? { leanTaskEnvironment: receipt.environment ?? 'standard' } : {}),
     contract: receipt.contract,
     targets,
     trustedFiles,

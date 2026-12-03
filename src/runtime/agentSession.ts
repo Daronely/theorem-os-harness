@@ -37,6 +37,8 @@ export type MathAgentOptions = {
   model: string;
   effort: string;
   instructions: string;
+  /** The host supplies the workspace and tool guidance for a solo proof writer. */
+  soloProofWorkspace?: boolean;
   skills?: readonly MathAgentSkill[];
   tools?: MathAgentTools;
   /** Host backend for Codex's built-in collaboration tools, with isolated native children. */

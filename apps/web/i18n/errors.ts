@@ -49,7 +49,6 @@ export const errors: Record<string, string> = {
   '无法选择角色偏好：{0}。请从当前角色目录中选择。': 'Unknown profile: {0}. Choose a profile from the current catalog.',
   '原生团队由一名 Lead 自主派工，不能与宿主协作或自定义模块方案一起使用。':
     'The Lead coordinates the native team. Host collaboration and custom module plans are unavailable with native teams.',
-  '原生团队不使用自定义模块方案。': 'Native teams do not use custom module plans.',
   '此研究安排不支持计划审批。': 'This research mode does not support plan approval.',
   '当前运行镜像未安装支持原生团队与路线审批的 worker，请更新运行镜像。':
     'Update the worker image to support native teams and route approval.',

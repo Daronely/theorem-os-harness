@@ -213,6 +213,8 @@ export class WebJobs {
     input = normalizeWebTeamPreferences(input);
     if (webProviderHarness(provider) !== 'codex')
       input = { ...input, researchMode: input.researchMode ?? 'skill', skillLoading: input.skillLoading ?? 'file' };
+    else if (input.nativeTeamCapacity !== undefined && input.researchMode === undefined)
+      input = { ...input, researchMode: 'skill' };
     const modeError = webResearchModeError(input, provider);
     const harnessError = webHarnessResearchError(provider, input);
     if (harnessError) throw new WebStorageError(400, harnessError);

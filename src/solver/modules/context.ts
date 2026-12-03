@@ -72,7 +72,11 @@ import {
   cooperativeHelperProtocol,
   leadPlanToolInstruction,
 } from '../researchGuidance';
-import { agentTeamContextSection, buildSkillResearchContext, executionLimitsSection } from '../skillResearchContext';
+import {
+  executionLimitsSections,
+  prepareSkillResearchContext,
+  skillResearchContinuationSection,
+} from '../skillResearchContext';
 import type { AgentTeamAssignment, AgentTeamRole } from '../agentTeamContext';
 import { researchSkillIdentity } from '../researchSkill';
 import { buildResearchToolGuide, longCommandGuidance } from '../researchToolGuide';
@@ -272,7 +276,7 @@ export function buildResearchContext(
   access: ContextAccess,
 ): ContextBundle {
   if ((state.commonResearchSkill || access.commonResearchSkill) && state.researchDelegation?.mode !== 'team')
-    return buildCommonResearchContext(task, state, access, readFrozenContexts(task, access));
+    return buildCommonResearchContext(task, state, access, readFrozenContexts(task, access).frozenContexts);
   const skillWorkflow = state.researchMode === 'skill' && state.researchSkillWorkflow === 'full';
   if (skillWorkflow) {
     if (
@@ -280,19 +284,20 @@ export function buildResearchContext(
       canonicalMathJson(researchSkillIdentity(access.researchSkill)) !== canonicalMathJson(state.researchSkill)
     )
       throw new Error('math_research_skill_changed');
-    assertMathAgentSkillsCurrent([access.researchSkill]);
   }
   // A native team's approval record uses the historical cooperation shape for storage only.
   const nativeTeam = state.researchDelegation?.mode === 'team';
   const cooperation = nativeTeam ? undefined : state.cooperation;
+  if (Boolean(access.continuation) !== Boolean(state.continuationDigest))
+    throw new Error('math_continuation_identity_missing');
+  if (access.continuation && access.continuation.digest !== state.continuationDigest)
+    throw new Error('math_continuation_identity_changed');
   const singleSkill =
     skillWorkflow && !state.workers && !cooperation && !access.assignment
-      ? buildSkillResearchContext(task, state, {
-          ...access,
-          executionLimits: undefined,
-          researchSkill: access.researchSkill!,
-        })
+      ? prepareSkillResearchContext(task, state, { ...access, researchSkill: access.researchSkill! })
       : undefined;
+  const soloWorkspace = Boolean(singleSkill && !nativeTeam);
+  if (skillWorkflow && !singleSkill) assertMathAgentSkillsCurrent([access.researchSkill!]);
   const command = `bun ${shellArgument(access.tools ?? path.join(access.root, 'bin/math.ts'))}`;
   const fixedReview = access.assignment?.kind === 'review';
   const planningLead = access.assignment?.kind === 'lead';
@@ -306,16 +311,13 @@ export function buildResearchContext(
     access.assignment?.kind === 'task'
       ? 'the current worktree-root delivery log named in the assignment message'
       : undefined;
-  if (Boolean(access.continuation) !== Boolean(state.continuationDigest))
-    throw new Error('math_continuation_identity_missing');
-  if (access.continuation && access.continuation.digest !== state.continuationDigest)
-    throw new Error('math_continuation_identity_changed');
   const continuation =
-    access.continuation &&
-    readContinuationSnapshot(access.continuation.file, access.continuation.digest, {
-      taskDigest: state.taskDigest,
-      problemReceiptDigest: task.receiptDigest,
-    });
+    singleSkill?.continuation ??
+    (access.continuation &&
+      readContinuationSnapshot(access.continuation.file, access.continuation.digest, {
+        taskDigest: state.taskDigest,
+        problemReceiptDigest: task.receiptDigest,
+      }));
   if (Boolean(access.knowledgeFile) !== Boolean(access.knowledgeDigest))
     throw new Error('math_knowledge_identity_missing');
   if (
@@ -531,6 +533,8 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
       : [];
   const query = continuation && referenceQuery(task, access.taskText, access.assignment);
   const reference = continuation && query ? continuationReferenceSection(continuation, command, query) : undefined;
+  const attachments = continuation && continuationContextSection(continuation, command, task.projectRelative);
+  const currentHints = [...residualSections, ...librarySections, ...knowledgeSections, ...applicationSections];
   const compilation = {
     problem: task,
     cooperation,
@@ -538,14 +542,14 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
     taskText: access.taskText,
     feedback: message.startsWith(originalProblem) ? message.slice(originalProblem.length).trim() || undefined : message,
     checkpoint,
-    frozenContexts: readFrozenContexts(task, access),
+    ...(soloWorkspace ? {} : readFrozenContexts(task, access)),
     maxContextBytes: access.maxContextBytes,
     maxOptionalContextBytes: access.maxOptionalContextBytes,
     environmentDigest: state.environmentDigest,
     mandatory: [
-      ...(continuation ? [continuationContextSection(continuation, command, task.projectRelative)] : []),
-      ...(singleSkill && state.researchDelegation?.mode === 'team' ? [agentTeamContextSection(state)] : []),
-      ...(skillWorkflow
+      ...(attachments ? [attachments] : []),
+      ...(singleSkill?.teamObservation ? [singleSkill.teamObservation] : []),
+      ...(skillWorkflow && !state.compactSoloResearch
         ? [
             {
               id: 'research-skill-identity',
@@ -554,7 +558,7 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
             },
           ]
         : []),
-      ...(singleSkill && fs.existsSync(path.join(access.worktree, '.scratch/declaration-feedback.json'))
+      ...(singleSkill?.hasDeclarationFeedback
         ? [
             {
               id: 'declaration-feedback',
@@ -567,38 +571,36 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
           ]
         : []),
     ],
-    optional: [
-      ...residualSections,
-      ...librarySections,
-      ...knowledgeSections,
-      ...applicationSections,
-      ...(reference ? [reference] : []),
-    ],
+    optional: reference ? [...currentHints, reference] : currentHints,
   };
   const compileFull = (checkpointInstruction?: string) =>
     compileTaskContext({
       ...compilation,
+      soloWorkspace,
       instructions,
       mandatory: [
         ...dispatchPrefix(checkpointInstruction),
-        ...(access.executionLimits ? [executionLimitsSection(access.executionLimits)] : []),
+        ...executionLimitsSections(access.executionLimits),
         ...(compilation.mandatory ?? []),
       ],
     });
-  const compileSingleContinuation = (checkpointInstruction?: string) =>
+  const compileSingleContinuation = (mandatory: readonly ContextSection[], checkpointInstruction?: string) =>
     compileContextSections({
       instructions,
       mandatory: [
         ...dispatchPrefix(checkpointInstruction),
-        ...(access.executionLimits ? [executionLimitsSection(access.executionLimits)] : []),
-        { id: 'same-thread-skill-workflow', kind: 'continuation', text: singleSkill!.continuationMessage! },
+        ...executionLimitsSections(access.executionLimits),
+        skillResearchContinuationSection(task, state),
+        ...mandatory,
+        ...(!soloWorkspace && attachments ? [attachments] : []),
       ],
-      optional: compilation.optional,
+      optional: soloWorkspace ? currentHints : compilation.optional,
       maxContextBytes: access.maxContextBytes,
       maxOptionalContextBytes: access.maxOptionalContextBytes,
       inlineManifest: false,
     });
-  const continued = singleSkill ? compileSingleContinuation() : undefined;
+  const continued = singleSkill ? compileSingleContinuation(singleSkill.mandatory) : undefined;
+  const initial = access.assignment && cooperation ? undefined : compileFull();
   const compiled =
     access.assignment && cooperation
       ? buildCooperativeContext(
@@ -612,12 +614,16 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
         )
       : {
           ...bundle,
-          ...compileFull(),
+          ...initial!,
           ...(continued ? { continuationMessage: continued.message, continuationManifest: continued.manifest } : {}),
           compileDispatch: (options: ResearchDispatchOptions) =>
-            options.continuation && continued
-              ? compileSingleContinuation(options.checkpointInstruction)
-              : compileFull(options.checkpointInstruction),
+            options.checkpointInstruction || access.executionLimits
+              ? options.continuation && singleSkill
+                ? compileSingleContinuation(singleSkill.mandatory, options.checkpointInstruction)
+                : compileFull(options.checkpointInstruction)
+              : options.continuation && continued
+                ? continued
+                : initial!,
         };
   const result: ContextBundle = {
     ...compiled,
@@ -759,11 +765,11 @@ function declarationIndexRules(worktree: string, command: string): string {
 }
 
 const frozenContextCache = new Map<string, Readonly<Record<string, string>>>();
-function readFrozenContexts(problem: SolverProblem, access: ContextAccess): Readonly<Record<string, string>> {
-  if (!problem.workspace && access.frozenContexts) return access.frozenContexts;
+function readFrozenContexts(problem: SolverProblem, access: ContextAccess) {
+  if (!problem.workspace && access.frozenContexts) return { frozenContexts: access.frozenContexts };
   const key = JSON.stringify([problem.receiptDigest, problem.baseCommit, access.worktree, problem.workspace]);
   const cached = frozenContextCache.get(key);
-  if (cached) return cached;
+  if (cached) return { frozenContexts: cached };
   const contexts = Object.fromEntries(
     problem.ownedFiles
       .filter(file => file.endsWith('.lean') && !Object.hasOwn(problem.frozenFiles ?? {}, file))
@@ -785,7 +791,7 @@ function readFrozenContexts(problem: SolverProblem, access: ContextAccess): Read
   );
   frozenContextCache.set(key, contexts);
   if (frozenContextCache.size > 16) frozenContextCache.delete(frozenContextCache.keys().next().value!);
-  return contexts;
+  return { frozenContexts: contexts };
 }
 
 // The Lead's one-line-per-task view, so a revision decision does not start by parsing COOPERATION.json.

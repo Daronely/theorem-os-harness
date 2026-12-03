@@ -22,7 +22,7 @@ import {
   installedLibraryInterfaceSearchText,
   matchesInstalledLibraryInterface,
 } from '../apps/web/installedLibraryInterfaceSearch';
-import { installedLibrarySearchData } from '../src/math/frozenLibrarySearchData';
+import { readInstalledLibrarySearchData } from '../src/math/frozenLibrarySearchData';
 import { WebStorageError } from '../apps/web/storage';
 import type { WebRunner } from '../apps/web/runner';
 import type {
@@ -435,6 +435,7 @@ describe('browsing the installed Lean release without publishing research assets
 
   it('keeps the generated metadata identical to the current display and search text for every pinned interface', () => {
     const catalog = webLibraryCatalog();
+    const installedLibrarySearchData = readInstalledLibrarySearchData();
     expect(installedLibrarySearchData.catalogDigest).toBe(catalog.identity.catalogDigest);
     expect(Object.keys(installedLibrarySearchData.modules)).toEqual(catalog.moduleFiles);
     let count = 0;

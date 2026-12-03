@@ -7,6 +7,7 @@ import { inspectScopedLeanDeclarations } from '../src/math/leanSource';
 import { runLeanProcess } from '../src/math/mathProcess';
 import type { SolverProblem } from '../src/solver/problem';
 import {
+  projectTacticSupport,
   tacticBatteryProof,
   tacticBatterySource,
   toolchainHasGrind,
@@ -62,6 +63,8 @@ describe('tactic battery placement', () => {
 
   it.each([
     ['leanprover/lean4:v4.36.0', true],
+    ['leanprover/lean4:v4.36.0-rc1', true],
+    ['leanprover/lean4:v4.36.1', true],
     ['leanprover/lean4:v4.24.0-rc1', true],
     ['leanprover/lean4:v5.0.0', true],
     ['leanprover/lean4:v4.23.0', false],
@@ -73,6 +76,7 @@ describe('tactic battery placement', () => {
     try {
       if (toolchain) fs.writeFileSync(path.join(root, 'lean-toolchain'), `${toolchain}\n`);
       expect(toolchainHasGrind(root)).toBe(expected);
+      expect(projectTacticSupport(root).inductionWithLocals).toBe(toolchain === 'leanprover/lean4:v4.36.0');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

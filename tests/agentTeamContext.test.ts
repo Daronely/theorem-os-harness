@@ -53,7 +53,7 @@ function childData(state: SolverRunState) {
 }
 
 describe('current team research context', () => {
-  it('gives Lead and members the same advisory revision and discoverable fixed-commit artifacts without host paths', () => {
+  it('leaves historical research and unrelated artifacts out of dispatch while preserving addressed notices', () => {
     const researchState = {
       revision: 3,
       summary: 'Use the reduction only under its compactness hypothesis.',
@@ -77,12 +77,9 @@ describe('current team research context', () => {
     const archived = structuredClone(state.agentTeam);
     const lead = data(agentTeamContextSection(state)),
       child = childData(state);
-    const visibleArtifact = { id: artifactId, agentId: 'peer', taskId: 'survey', commit: savedCommit };
-
     for (const context of [lead, child]) {
-      expect(context.researchState).toEqual({ ...researchState, advisory: true });
-      expect(context.researchArtifacts).toEqual([visibleArtifact]);
-      expect(Object.hasOwn(context.researchArtifacts[0], 'path')).toBe(false);
+      expect(context).not.toHaveProperty('researchState');
+      expect(context).not.toHaveProperty('researchArtifacts');
       expect(JSON.stringify(context).includes(hostPath)).toBe(false);
     }
     expect(child.inbox.events).toEqual(state.agentTeam!.events);
@@ -122,13 +119,8 @@ describe('current team research context', () => {
     expect(child.taskId).toBe('current');
     expect(child.sourceCommit).toBe(sourceCommit);
     expect(child.deliveryBaseCommit).toBe(sourceCommit);
-    expect(lead.workers[0].tasks[1]).toMatchObject({
-      id: 'cancelled-task',
-      status: 'cancelled',
-      sourceCommit: savedCommit,
-      researchArtifactId: artifactId,
-      cancelRequested,
-    });
+    expect(lead.workers[0].task).toMatchObject({ id: 'current', status: 'running' });
+    expect(JSON.stringify(lead)).not.toContain('cancelled-task');
   });
 
   it('makes an in-flight cancellation visible without treating the current task as stopped', () => {
@@ -140,12 +132,20 @@ describe('current team research context', () => {
 
     expect(child.cancelRequested).toEqual(current.cancelRequested);
     expect(child.taskId).toBe(current.id);
-    expect(lead.workers[0].tasks.at(-1)).toMatchObject({
+    expect(lead.workers[0].task).toMatchObject({
       id: current.id,
       status: 'running',
       cancelRequested: current.cancelRequested,
     });
     expect(current.status).toBe('running');
+  });
+
+  it('shows the live route when an older task is still paused', () => {
+    const state = fixture(),
+      worker = state.agentTeam!.workers[0]!;
+    worker.tasks[0]!.status = 'paused';
+    const lead = data(agentTeamContextSection(state));
+    expect(lead.workers[0].task).toMatchObject({ id: 'current', status: 'running' });
   });
 
   it('reads historical team records without inventing a shared revision, artifact or completed-source reference', () => {
@@ -158,11 +158,39 @@ describe('current team research context', () => {
 
     for (const context of [lead, child]) {
       expect(Object.hasOwn(context, 'researchState')).toBe(false);
-      expect(context.researchArtifacts).toEqual([]);
+      expect(context).not.toHaveProperty('researchArtifacts');
     }
     expect(child.previousTask).toMatchObject({ id: 'prior', status: 'completed', summary: 'A conditional reduction.' });
     expect(Object.hasOwn(child.previousTask, 'sourceCommit')).toBe(false);
     expect(Object.hasOwn(child.previousTask, 'researchArtifactId')).toBe(false);
     expect(child.inbox).toMatchObject({ after: 0, through: 0, events: [] });
+  });
+
+  it('echoes only Lead notices without a current native queue owner', () => {
+    const events = ['accepted', 'uncertain', 'queued'].map((text, index) => ({
+      sequence: index + 1,
+      from: 'child',
+      to: 'lead',
+      kind: 'message' as const,
+      at: index,
+      text,
+    }));
+    const state = fixture({
+      events,
+      nativeControl: {
+        sessionId: 'session',
+        rootThreadId: 'root',
+        sequence: events.length,
+        mailbox: events.map(({ sequence, text }) => ({
+          id: String(sequence),
+          threadId: 'root',
+          author: '/root/child',
+          recipient: '/root',
+          status: text as 'accepted' | 'uncertain' | 'queued',
+          hostEventSequence: sequence,
+        })),
+      },
+    });
+    expect(data(agentTeamContextSection(state)).recentEvents).toEqual(events.slice(1));
   });
 });

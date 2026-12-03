@@ -6,6 +6,33 @@ export const isMathPathWithin = (root: string, target: string): boolean => {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 };
 
+/** Outermost permission roots, retaining input order and spelling. */
+export function outermostMathPaths(roots: readonly string[]): string[] {
+  const unique = [...new Set(roots)];
+  // The Linux worker uses POSIX paths. Preserve Node's drive, UNC and case rules on Windows.
+  if (path.sep !== '/')
+    return unique.filter(root => !unique.some(parent => parent !== root && isMathPathWithin(parent, root)));
+  const byAbsolute = new Map<string, string | null>();
+  for (const root of unique) {
+    const absolute = path.resolve(root);
+    // Different spellings for the same path cover each other under isMathPathWithin.
+    byAbsolute.set(absolute, byAbsolute.has(absolute) ? null : root);
+  }
+  const hasAncestor = (absolute: string) => {
+    let ancestor = absolute;
+    while (ancestor !== '/') {
+      ancestor = path.dirname(ancestor);
+      if (byAbsolute.has(ancestor)) return true;
+    }
+    return false;
+  };
+  const result: string[] = [];
+  for (const [absolute, root] of byAbsolute) {
+    if (root !== null && !hasAncestor(absolute)) result.push(root);
+  }
+  return result;
+}
+
 /**
  * A POSIX repository-relative path with no NUL, drive letter, absolute root or empty, `.` or `..` segment, else
  * undefined. `normalize` first turns backslashes into slashes and drops one leading `./`; otherwise both are rejected.

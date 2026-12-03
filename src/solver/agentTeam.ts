@@ -12,7 +12,7 @@ import { inspectLeanSource, inspectScopedLeanDeclarations } from '../math/leanSo
 import { leanNameWithoutRoot } from '../math/leanSyntax';
 import type { SolverRunState } from './archive';
 import type { WorkerAccess } from './research';
-import type { SolverModules } from './modules';
+import type { RuntimeSolverModules } from './modules/runtime';
 import {
   git,
   committedSource,
@@ -183,7 +183,7 @@ export class AgentResearchTeam {
       root: string;
       taskText: string;
       leadAccess: WorkerAccess;
-      modules: SolverModules;
+      modules: RuntimeSolverModules;
       executable: string;
       profile: string;
       signal: AbortSignal;
@@ -359,7 +359,7 @@ export class AgentResearchTeam {
     // native advisory queue. Amendments supply their effective context separately.
     if (from !== to && kind !== 'completed' && kind !== 'interrupted')
       void this.nativeControl
-        .advisory(from, to, 'Mathematical host update (advisory):\n' + canonicalMathJson(item))
+        .advisory(from, to, 'Mathematical host update (advisory):\n' + canonicalMathJson(item), item.sequence)
         .catch(() => {});
     return item;
   }

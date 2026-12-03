@@ -53,7 +53,7 @@ const controls = new Map<string, Control>();
 const started: WebRunInput[] = [];
 const approvals: { runId: string; id: string; planVersion: string }[] = [];
 
-function observation(id: string): WebObservation {
+function observation(id: string, capacity: number): WebObservation {
   const tasks = [
     ['add_zero', 'n + 0 = n'],
     ['zero_add', '0 + n = n'],
@@ -99,7 +99,7 @@ function observation(id: string): WebObservation {
       buildDigest: digest('b'),
       environmentDigest: digest('e'),
       researchMode: 'skill',
-      researchDelegation: { mode: 'team', maxAgents: 3 },
+      researchDelegation: { mode: 'team', maxAgents: capacity },
       researchSkill: { name: 'theoremos-research', digest: digest('f'), loading: 'native' },
     },
     turns: 1,
@@ -225,7 +225,7 @@ const runner: WebRunner = {
   async run(input, send: (message: WorkerMessage) => void, signal) {
     started.push(input.input);
     await new Promise<void>(resolve => {
-      const value = observation(input.id);
+      const value = observation(input.id, input.input.nativeTeamCapacity!);
       const control: Control = {
         observation: value,
         approval: value.inspection.planApproval!,
@@ -421,7 +421,7 @@ try {
   await page.locator('#submit-run:enabled').click();
   const body = JSON.parse((await request).postData() ?? '{}');
   assert.equal(body.planApproval, true, 'the option is submitted');
-  assert.equal(body.nativeTeamCapacity, 3);
+  assert.equal(body.nativeTeamCapacity, 4);
   assert.equal(body.coordination, 'independent');
   // The new run opens on its chat, whose card names the wait; the banner and its actions are in the run panel.
   await page.locator('body[data-view="run"] .detail-heading[data-run]').waitFor({ state: 'attached' });

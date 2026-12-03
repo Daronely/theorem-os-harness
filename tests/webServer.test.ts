@@ -174,7 +174,9 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     );
     const bobRun = await request('/api/runs', bob, options);
     expect((await bobRun.json()).run.id).not.toBe(runs[0].id);
+    // A later runtime can offer collaboration without changing the saved run.
     runner.ready = false;
+    runner.nativeTeam = true;
     const replay = await request('/api/runs', alice, {
       body: { ...input(), apiKey: '' },
       headers: { 'Idempotency-Key': 'http-retry' },
@@ -184,7 +186,7 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
   });
   it('creates and replays solo Skill research and keeps its control limits', async () => {
     const client = await session(),
-      submitted = { ...input(), requestId: 'skill-http', researchMode: 'skill', coordination: 'independent' };
+      submitted = { ...input(), requestId: 'skill-http', workers: undefined, coordination: undefined };
     const response = await request('/api/runs', client, { body: submitted });
     expect(response.status).toBe(201);
     const run = (await response.json()).run;
@@ -197,7 +199,7 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     expect(run.moduleConfiguration).toBeUndefined();
     await tick();
     expect(runner.calls[0].value.input).toMatchObject({ researchMode: 'skill', skillLoading: 'native' });
-    const replay = await request('/api/runs', client, { body: { ...submitted, skillLoading: 'native' } });
+    const replay = await request('/api/runs', client, { body: submitted });
     expect(replay.status).toBe(200);
     expect((await replay.json()).run.id).toBe(run.id);
     expect((await request('/api/runs', client, { body: { ...submitted, skillLoading: 'file' } })).status).toBe(409);
@@ -308,7 +310,14 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     });
 
     for (const planApproval of [undefined, true]) {
-      const body = { ...input(), requestId: planApproval ? 'guided-native' : 'autonomous-native', planApproval };
+      const nativeTeamCapacity = planApproval ? 2 : undefined;
+      const body = {
+        ...input(),
+        coordination: undefined,
+        requestId: planApproval ? 'guided-native' : 'autonomous-native',
+        planApproval,
+        nativeTeamCapacity,
+      };
       const response = await request('/api/runs', client, { body });
       expect(response.status).toBe(201);
       const run = (await response.json()).run;
@@ -317,12 +326,12 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
         skillLoading: 'native',
         workers: 1,
         coordination: 'independent',
-        nativeTeamCapacity: 3,
+        nativeTeamCapacity: nativeTeamCapacity ?? 4,
       });
       expect(run.planApproval).toBe(planApproval);
       await tick();
       const call = runner.calls.at(-1)!;
-      expect(call.value.input).toMatchObject({ nativeTeamCapacity: 3 });
+      expect(call.value.input).toMatchObject({ nativeTeamCapacity: nativeTeamCapacity ?? 4 });
       expect(call.value.input.planApproval).toBe(planApproval);
       const replay = await request('/api/runs', client, { body });
       expect(replay.status).toBe(200);
@@ -571,6 +580,7 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
   });
 
   it('validates custom module plans and keeps the selected configuration in the run and download', async () => {
+    runner.nativeTeam = true;
     const alice = await session();
     const custom = {
       id: 'library-strategy',
@@ -598,6 +608,7 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     expect(created.status).toBe(201);
     const run = (await created.json()).run;
     expect(run.modulePlan).toEqual(modulePlan);
+    expect(run.nativeTeamCapacity).toBeUndefined();
     await tick();
     expect(runner.calls[0].value.input.modulePlan).toEqual(modulePlan);
     modulePlan.custom[0].instructions = 'A later client-side edit';
@@ -1027,7 +1038,7 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
   it('downloads all retained observations, source versions, checks and commands, while imports project only the draft', async () => {
     const alice = await session(),
       bob = await session();
-    const { run } = await (await request('/api/runs', alice, { body: input() })).json();
+    const { run } = await (await request('/api/runs', alice, { body: { ...input(), researchMode: 'legacy' } })).json();
     await tick();
     const recording = loadWebSample()!;
     for (const original of recording.observations.slice(0, 4))

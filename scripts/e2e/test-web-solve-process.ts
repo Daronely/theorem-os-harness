@@ -251,7 +251,7 @@ try {
     formalization.resolve();
     await eventually(() => Boolean(runInput), 'The confirmed statement starts one proof');
     await eventually(() => runInput!.input.source.length > 0, 'The proof receives the statement');
-    assert.equal(runInput!.input.nativeTeamCapacity, 3, 'Automatic research uses the native team by default');
+    assert.equal(runInput!.input.nativeTeamCapacity, 4, 'Automatic research uses the native team by default');
     assert.equal(runInput!.input.planApproval, undefined);
     // A wide screen's check rows open the workspace beside the chat; a phone's open their record in place.
     await page.waitForFunction(
