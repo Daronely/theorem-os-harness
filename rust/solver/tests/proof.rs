@@ -159,6 +159,119 @@ async fn committed_original_targets_are_replayed_twice() {
 
 #[tokio::test]
 #[ignore = "requires Bun fixture bootstrap, bwrap and the pinned Lean compiler"]
+async fn designated_definitions_and_theorems_are_replayed_together() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws = temp.path().join("main");
+    let worker = temp.path().join("worker");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let fixture = Command::new("bun")
+        .args([
+            "-e",
+            r#"
+      import path from 'node:path';
+      import {bootstrapLeanTask} from './src/math/leanTask';
+      import {readSolverProblem} from './src/solver/problem';
+      const ws = process.argv.at(-1);
+      bootstrapLeanTask(ws, {
+        environment: 'standard',
+        task: 'Construct the function and prove its specification.',
+        definitionTargets: ['Fixture.chosen'],
+        source: `namespace Fixture
+def fixed (n : Nat) : Nat := n + 1
+def chosen (n : Nat) : Nat := by sorry
+theorem specification (n : Nat) : chosen n = fixed n := by sorry
+end Fixture
+`,
+      });
+      console.log(JSON.stringify(readSolverProblem(ws, path.join(ws, 'active-problem.json'))));
+    "#,
+        ])
+        .arg(&ws)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(
+        fixture.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fixture.stderr)
+    );
+    let problem: Value = serde_json::from_slice(&fixture.stdout).unwrap();
+    let base = git(&ws, &["rev-parse", "HEAD"]);
+    git(
+        &ws,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worker.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let file = worker
+        .join(problem["projectRelative"].as_str().unwrap())
+        .join("Submission.lean");
+    let draft = fs::read_to_string(&file).unwrap();
+    let candidate = draft
+        .replacen("by sorry", "fixed n", 1)
+        .replace("by sorry", "by rfl");
+    let env = json!({});
+    let timeout = Duration::from_secs(60);
+
+    for tampered in [
+        candidate.replace(
+            "fixed (n : Nat) : Nat := n + 1",
+            "fixed (n : Nat) : Nat := n",
+        ),
+        candidate.replace("def chosen", "abbrev chosen"),
+        candidate.replace("chosen (n : Nat) : Nat", "chosen (n : Nat) : Bool"),
+    ] {
+        fs::write(&file, tampered).unwrap();
+        assert!(
+            check(&problem, &worker, &env, timeout)
+                .await
+                .unwrap_err()
+                .contains("math_original_declaration_changed")
+        );
+    }
+
+    fs::write(
+        &file,
+        candidate.replace(
+            "chosen (n : Nat) : Nat := fixed n",
+            "chosen (n : Nat) : Nat := if False then sorryAx _ false else fixed n",
+        ),
+    )
+    .unwrap();
+    let unsupported_axiom = check(&problem, &worker, &env, timeout).await.unwrap();
+    assert_eq!(unsupported_axiom["passed"], false, "{unsupported_axiom}");
+    assert!(
+        unsupported_axiom["verification"]["results"][0]["axioms"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sorryAx")),
+        "{unsupported_axiom}"
+    );
+
+    fs::write(&file, candidate).unwrap();
+    let checked = check(&problem, &worker, &env, timeout).await.unwrap();
+    assert_eq!(checked["passed"], true, "{checked}");
+    assert!(current(&problem, &worker, &checked).await.unwrap());
+    let outcome = evaluate(&problem, &checked, &env, timeout).await.unwrap();
+    assert_eq!(outcome["status"], "passed", "{outcome}");
+    let final_check = &outcome["verification"]["verification"];
+    assert_ne!(
+        final_check["sessionId"],
+        checked["verification"]["sessionId"]
+    );
+    assert_eq!(final_check["results"][0]["theoremName"], "Fixture.chosen");
+    assert_eq!(
+        final_check["results"][0]["receiptId"],
+        checked["verification"]["results"][0]["receiptId"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires Bun fixture bootstrap, bwrap and the pinned Lean compiler"]
 async fn committed_frozen_library_replays_in_independent_environments() {
     let temp = tempfile::tempdir().unwrap();
     let ws = temp.path().join("main");

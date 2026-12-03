@@ -14,8 +14,10 @@ cargo build --locked --release -p theorem-os --bin theorem-os --bin theorem-os-a
 ./bin/theorem-os check-finite --input examples/finite/old-b1-nine-constraints.json
 ```
 
-To run outside the checkout, copy `target/release/theorem-os` to an installation
-directory on the Linux host. The installed binary can run `example replay` and
+Download the Linux x86-64 archive from the successful Rust Linux CLI GitHub
+Actions run or [build the same archive locally](linux-cli.md). To install only
+the CLI from a local build, copy `target/release/theorem-os` to an installation
+directory. The installed binary can run `example replay` and
 `build --native-only` without the checkout or a JavaScript runtime. For an
 installed binary, build manifests default to
 `${XDG_STATE_HOME:-$HOME/.local/state}/theorem-os`. Set `--state-root` to save
@@ -38,6 +40,10 @@ run output outside the proof workspace. Use the same arguments and add
 Supply `--library-pack PACK.json` at preparation to pin a local library pack
 into the starting commit. The solver and independent verifier both check the
 frozen modules.
+Use `--definition-targets Name,Namespace.Other` at preparation for definitions
+whose bodies are part of the task. Lean checks those implementations and any
+theorems that depend on them. Existing definitions outside the target list stay
+frozen.
 
 For a live team, replace `--workers 1` with `--agent-team 2` and select the
 patched backend with `--codex /absolute/path/to/codex`. The CLI defaults to
@@ -46,6 +52,11 @@ patched backend with `--codex /absolute/path/to/codex`. The CLI defaults to
 The team size includes the Lead.
 Use the Sub2API profile or a Responses profile whose model supports Codex
 multi-agent v2.
+To verify a live provider and the patched backend on a new disposable task, run
+`bun scripts/test-native-live-team.ts /absolute/path/to/codex /path/to/new-output`.
+It uses the configured provider within a turn and token limit, interrupts after
+a member turn is acknowledged, and records the resumed team and independent Lean
+checks in `evidence.json`.
 
 For Mathlib 4.36.0, prepare with `--environment mathlib` and use a manifest
 from `build --native-only`. Install the built packages at the revisions in the
@@ -71,6 +82,10 @@ kernel replays the candidate declarations against the sealed Mathlib base.
 Keep the package tree and saved image available when resuming. The first run
 creates the image in the run directory. You can reuse it across runs with
 `--proof-environment-cache-dir /absolute/path/to/private/cache`.
+For a task with explicit imports that depend on Lake build artifacts, pass
+`--compiled-mathlib` at run time and again on resume. It uses the same trusted
+compiled image. For example, a candidate can add `Mathlib.Data.Nat.Init` even
+though its full dependency tree cannot be rebuilt by the source-only path.
 
 | Native entry                                                                         | Contract retained                                                                                                        |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -106,7 +121,7 @@ creates the image in the run directory. You can reuse it across runs with
 
 `check-lean --health` checks the pinned compiler and holds the sealed package lease for the duration of the probe. Use either `--workspace` for a Lean project or `--worktree` for a worker directory. `run check-statement` checks files at a frozen Git commit using Bubblewrap and Lean. It supports TOML projects with local modules and Git dependencies already installed under `.lake/packages` at the revisions in the committed Lake manifest. Rust checks the tracked package files and seals the package tree before the offline check. The advisory report records the digest of the image, including any precompiled package files. Statement checking allows `sorry` in proof bodies.
 
-With `run --workers 1 --no-explanations` and either the default Sub2API profile or a simple Codex Responses profile, Rust runs the public tutorial and supported prepared `theorem-os.lean-task.v1` problems. The native path accepts a pristine `Submission.lean` of up to 65,536 bytes, distinct ASCII declaration names, theorem targets, and imports from the pinned toolchain's `Init`, `Std` and `Lean` modules or from an explicit frozen local library pack. A Rust-only manifest also supports the Mathlib imports described above. Host-selected library bindings, definition targets, and other external package environments use the frozen solver host. The standalone binary supports `run --startup-only` on prepared projects. Adding `--check-statement` saves Lean diagnostics for the original committed statement and checks frozen library modules before marking the run prepared. Rust and the source host can resume each other's standard Lean preparations.
+With `run --workers 1 --no-explanations` and either the default Sub2API profile or a simple Codex Responses profile, Rust runs the public tutorial and supported prepared `theorem-os.lean-task.v1` problems. The native path accepts a pristine `Submission.lean` of up to 65,536 bytes, distinct ASCII declaration names, theorem and designated definition targets, and imports from the pinned toolchain's `Init`, `Std` and `Lean` modules or from an explicit frozen local library pack. A Rust-only manifest also supports the Mathlib imports described above. Host-selected library bindings and other external package environments use the frozen solver host. The standalone binary supports `run --startup-only` on prepared projects. Adding `--check-statement` saves Lean diagnostics for the original committed statement and checks frozen library modules before marking the run prepared. Rust and the source host can resume each other's standard Lean preparations.
 
 `bootstrap-lean-task` writes the pinned Lake environment, sources, root commit and receipt. Run `bun scripts/test-native-task-bootstrap.ts` to compare the root commit and receipt bytes in all six current environments and read each host’s output with the other.
 
@@ -114,7 +129,12 @@ The receipt reader authenticates ordinary Lean tasks in every currently supporte
 
 Rust reconstructs ordinary Lean tasks from the Git root commit, compares the receipt against the original declarations and protected files, and resumes the saved Codex thread under its turn and token limits. The proof check and the independent final evaluation each export the original and candidate in separate sandboxes. A fresh Lean kernel checks the candidate against the frozen target types and definitions. When the run uses a local library pack, the verifier reads the modules at the frozen Git revision and replays their exported declarations before checking the proof. For supported explicit Git package imports, both checks rebuild the imported modules from verified sources. Top-level `import Mathlib` uses the sealed compiled base described above.
 
-With a manifest from `build --native-only`, Rust starts the Lead and members in separate worktrees and resumes their Codex threads from the run directory. It persists mailbox ownership and acknowledgments across recovery. Members report research through the collaboration tools. The Lead integrates their findings into the complete candidate for independent Lean acceptance. Structured lemma delivery, adoption and route approval remain available through the full solver bundle.
+With a manifest from `build --native-only`, Rust starts the Lead and members in separate worktrees and resumes their Codex threads from the run directory. It persists mailbox ownership and acknowledgments across recovery. Members can use `theoremos_team` to submit new helper theorems in `Submission.lean`. The host stops the contributor and independently checks the proposed declarations before the Lead can adopt them. The host checks the merged draft before accepting an adoption. Final Lean acceptance still covers every original target.
+
+Pass `--plan-approval` to ask the Lead for a plan before assigning team work.
+Read the saved version with `theorem-os inspect --run RESULT.json --format plan`, then
+queue `theorem-os edit --run RESULT.json --approve-plan VERSION`. The gate waits
+for approval of that exact version and remains in place across resume.
 
 Both installed command names and `bun run math` use `bin/theorem-os`. The launcher uses the release binary in its own checkout for migrated commands. It keeps the full command list and runs the original host for other modes, including historical team runs. A checkout without a release binary uses Bun. To invoke the reference implementation explicitly, use `bun bin/math.ts`. The standalone executable under `target/release` lists its own supported modes.
 

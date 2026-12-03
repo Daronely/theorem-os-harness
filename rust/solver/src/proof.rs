@@ -4,6 +4,7 @@ mod external;
 mod imports;
 mod kernel;
 mod packages;
+pub mod team_delivery;
 use crate::receipts::receipt_id;
 use checkpoint::{Git, checkpoint, frozen};
 use serde_json::{Value, json};
@@ -231,28 +232,42 @@ fn bound(problem: &Value, check: &Value) -> bool {
                     && row["sourceDeclarationHash"] == target["declarationHash"]
             })
 }
-fn target_names(source: &str, goals: &[Value]) -> Result<Vec<String>> {
+fn target_kinds<'a>(source: &'a str, goals: &[Value]) -> Result<Vec<&'a str>> {
     let regions = declarations::scan(source, Mode::Named);
     let qualified = declarations::qualified_names(source, &regions);
-    let mut names = Vec::new();
+    let mut kinds = Vec::new();
     for goal in goals {
         let name = string(goal, "theoremName")?;
-        if qualified
-            .iter()
-            .zip(&regions)
-            .filter(|(q, r)| {
-                q.as_str() == name
-                    && r.kind == "theorem"
-                    && goal["declarationHash"] == hash(&r.declaration_type)
-            })
-            .count()
-            != 1
-        {
+        let mut matches = qualified.iter().zip(&regions).filter(|(q, r)| {
+            q.as_str() == name && goal["declarationHash"] == hash(&r.declaration_type)
+        });
+        let Some((_, region)) = matches.next() else {
+            return Err("math_original_declaration_changed".into());
+        };
+        if matches.next().is_some() {
             return Err("math_original_declaration_changed".into());
         }
-        names.push(name.to_owned());
+        // The source declaration hash covers the name, parameters and type. Keep
+        // the command as well, since e.g. def and abbrev share a kernel kind.
+        kinds.push(if region.kind == "theorem" {
+            "theorem"
+        } else {
+            source[region.start..]
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .next()
+                .unwrap()
+        });
     }
-    Ok(names)
+    Ok(kinds)
+}
+fn target_names(source: &str, original: &str, goals: &[Value]) -> Result<Vec<String>> {
+    if target_kinds(original, goals)? != target_kinds(source, goals)? {
+        return Err("math_original_declaration_changed".into());
+    }
+    goals
+        .iter()
+        .map(|goal| string(goal, "theoremName").map(str::to_owned))
+        .collect()
 }
 async fn verify(
     git: &Git<'_>,
@@ -273,7 +288,8 @@ async fn verify(
     let source = snapshot.source;
     let source_digest = snapshot.digest;
     let goals = targets(problem)?;
-    let names = target_names(&source, goals)?;
+    let original = string(&problem["contract"], "formalStatement")?;
+    let names = target_names(&source, original, goals)?;
     let masked = declarations::masked(&source);
     static DRAFT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?-u:\b)(?:(sorry)(?-u:\b)|(admit)(?-u:\b)|axiom\s+([A-Za-z0-9_'.]+))")
@@ -307,7 +323,7 @@ async fn verify(
     } else {
         kernel::replay(
             &source,
-            string(&problem["contract"], "formalStatement")?,
+            original,
             &names,
             (&snapshot.modules, &snapshot.module_setups),
             (identity.is_some(), image.as_ref()),

@@ -30,6 +30,9 @@ pub trait TeamHost: Send + Sync + 'static {
         params: Value,
         connection: Connection,
     ) -> impl Future<Output = std::result::Result<Value, CallbackError>> + Send;
+    fn tool(&self, _params: Value) -> impl Future<Output = Option<Value>> + Send {
+        std::future::ready(None)
+    }
     /// Delivered in wire order, including events preceding the turn/start response.
     fn notification(&self, method: &str, params: Value);
 }
@@ -343,7 +346,9 @@ impl TeamTurn {
                 Progress::CallbackStarted => pending += 1,
                 Progress::CallbackSettled { operation, reply } => {
                     pending = pending.saturating_sub(1);
-                    handoff.acknowledge(&operation, &reply?)?;
+                    if operation != "tool" {
+                        handoff.acknowledge(&operation, &reply?)?;
+                    }
                 }
             }
             if pending == 0
@@ -503,6 +508,30 @@ async fn dispatch(
                     host.notification(&method, if params.is_null() { json!({}) } else { params });
                     continue;
                 };
+                let method = method.to_owned();
+                if method == "item/tool/call" {
+                    let params = frame["params"].take();
+                    let event = peer.identity.get().and_then(|(thread, _)| {
+                        if params["threadId"] != *thread { return None; }
+                        let turn = params["turnId"].as_str()?;
+                        let event = TurnEvent {thread:thread.clone(),turn:turn.into(),event:Progress::CallbackStarted};
+                        let _ = peer.turns.send(event.clone());
+                        Some(event)
+                    });
+                    let host = host.clone();
+                    callbacks.spawn(async move {
+                        let frame = match host.tool(params).await {
+                            Some(reply) => json!({"id":id,"result":reply}),
+                            None => unsupported(&id),
+                        };
+                        let event = event.map(|mut event| {
+                            event.event = Progress::CallbackSettled {operation:"tool".into(),reply:Ok(json!({}))};
+                            event
+                        });
+                        (frame, event)
+                    });
+                    continue;
+                }
                 if method != CONTROL {
                     wire.write(unsupported(&id))?;
                     continue;

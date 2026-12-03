@@ -234,18 +234,23 @@ pub(super) async fn replay(
 ) -> std::result::Result<Vec<Value>, Failure> {
     let (external, image) = dependencies;
     let (modules, module_setups) = sources;
-    let imports = Imports::resolve_with_base(original, modules, external, image.is_some())
+    let mut imports = Imports::resolve_with_base(original, modules, external, image.is_some())
         .map_err(unavailable)?
         .ok_or_else(|| unavailable("native_proof_requires_toolchain_imports"))?;
-    if (!modules.is_empty() || image.is_some())
-        && Imports::resolve_with_base(source, modules, external, image.is_some())
-            .map_err(unavailable)?
-            .is_none()
-    {
-        return Err(Failure {
-            status: "failed",
-            message: "native_proof_requires_frozen_imports".into(),
-        });
+    if !modules.is_empty() || image.is_some() {
+        let candidate_imports =
+            Imports::resolve_with_base(source, modules, external, image.is_some())
+                .map_err(unavailable)?
+                .ok_or_else(|| Failure {
+                    status: "failed",
+                    message: "native_proof_requires_frozen_imports".into(),
+                })?;
+        if image.is_some() {
+            // Both exports and the final kernel use the same authenticated compiled base.
+            imports.compiler.extend(candidate_imports.compiler);
+            imports.compiler.sort();
+            imports.compiler.dedup();
+        }
     }
     let compiler = compiler(env).map_err(unavailable)?;
     let runner = Runner {

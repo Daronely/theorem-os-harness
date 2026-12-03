@@ -3,10 +3,11 @@ use serde_json::json;
 use std::path::Path;
 use theoremos_library::{author::read_pack, io, lean_task};
 
-const HELP: &str = "theorem-os bootstrap-lean-task --source FILE --task-file FILE --workspace DIR [--environment ID] [--library-pack FILE]
+const HELP: &str = "theorem-os bootstrap-lean-task --source FILE --task-file FILE --workspace DIR [--environment ID] [--library-pack FILE] [--definition-targets NAME,NAME]
 
 Freeze a Lean source file and its task description in a new Git workspace.
 The default environment is standard Lean. An explicit library pack must be frozen.
+Use --definition-targets with comma-separated qualified names to mark construction holes.
 Print the preparation receipt as JSON.";
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -18,6 +19,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "workspace",
             "environment",
             "library-pack",
+            "definition-targets",
         ],
     )?;
     if flags.contains_key("help") {
@@ -34,6 +36,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     });
     if flags.contains_key("environment") {
         input["environment"] = json!(required(&flags, "environment")?);
+    }
+    if flags.contains_key("definition-targets") {
+        let names: Vec<_> = required(&flags, "definition-targets")?
+            .split(',')
+            .map(str::trim)
+            .collect();
+        input["definitionTargets"] = json!(names);
     }
     if flags.contains_key("library-pack") {
         let pack = read_pack(required(&flags, "library-pack")?)?;

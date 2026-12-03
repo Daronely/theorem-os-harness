@@ -104,7 +104,9 @@ pub fn build(
 ) -> Result<Value, String> {
     let problem = &state["problem"];
     if !matches!(problem["kind"].as_str(), Some("example" | "lean-task"))
-        || state.get("cooperation").is_some()
+        || (state.get("cooperation").is_some()
+            && !(state["planApproval"] == true
+                && state["agentTeam"]["transport"] == "native-agent-control"))
         || state.get("researchSkill").is_some()
         || !env_file.to_string_lossy().ends_with(".json")
     {

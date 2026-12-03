@@ -17,10 +17,22 @@ const sourceBinary = path.resolve(process.env.THEOREMOS_TEST_CLI ?? path.join(ro
 const installed = process.argv.includes('--installed');
 const sub2api = process.argv.includes('--sub2api');
 const fullMathlib = process.argv.includes('--full-mathlib');
-const mathlib = fullMathlib || process.argv.includes('--mathlib');
-const statement = fullMathlib || process.argv.includes('--check-statement');
+const compiledMathlib = process.argv.includes('--compiled-mathlib');
+const sealedMathlib = fullMathlib || compiledMathlib;
+const mathlib = sealedMathlib || process.argv.includes('--mathlib');
+const definition = process.argv.includes('--definition');
+const approval = process.argv.includes('--approval');
+const handoff = process.argv.includes('--handoff')
+  ? 'valid'
+  : process.argv.includes('--handoff-wrong-type')
+    ? 'wrong-type'
+    : '';
+const statement = sealedMathlib || process.argv.includes('--check-statement');
 const mathlibPackages = process.env.THEOREMOS_TEST_LEAN436_PACKAGES;
 if (mathlib) assert(mathlibPackages, 'Set THEOREMOS_TEST_LEAN436_PACKAGES to a built Lean 4.36 package tree');
+assert(!definition || (!mathlib && !sub2api), 'Use --definition as a separate fixture');
+assert(!approval || (!mathlib && !sub2api && !definition), 'Use --approval as a separate fixture');
+assert(!handoff || (!mathlib && !sub2api && !definition && !approval), 'Use the handoff as a separate fixture');
 if (sub2api) {
   const parent = process.env.THEOREMOS_TEST_PARENT_NET_NS;
   assert(parent && fs.readlinkSync('/proc/self/ns/net') !== parent, 'Run Sub2API in an isolated network namespace');
@@ -81,7 +93,10 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
   const work = path.join(directory, 'work');
   const proof = path.join(directory, 'proof.lean');
   const task = path.join(directory, 'task.md');
-  fs.writeFileSync(task, 'Prove the addition identities.');
+  fs.writeFileSync(
+    task,
+    definition ? 'Construct the function and prove its specification.' : 'Prove the addition identities.',
+  );
   const peer = path.join(directory, 'team-peer');
   fs.copyFileSync(path.join(root, 'tests/fixtures/native-team-peer.py'), peer);
   fs.chmodSync(peer, 0o700);
@@ -94,24 +109,33 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     DEEPSCIENTIST_MATH_ENV_FILE: path.join(directory, 'no.env'),
     TMPDIR: directory,
     FIXTURE_TEAM_PROOF: proof,
+    ...(approval && { FIXTURE_TEAM_APPROVAL: '1' }),
+    ...(handoff && { FIXTURE_TEAM_HANDOFF: handoff }),
     ...(mathlib && {
       DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS: fs.realpathSync(mathlibPackages!),
+    }),
+    ...((mathlib || definition) && {
       FIXTURE_TEAM_LEAN_CHECK: '1',
     }),
     ...(sub2api && { SUB2API_WESTLAKE_API_KEY: 'fixture-host-credential', FIXTURE_TEAM_SUB2API: '1' }),
   };
   if (mathlib) {
     const source = path.join(directory, 'draft.lean');
+    const leaf = 'import Mathlib.Tactic.Linter.DirectoryDependency\n';
     const goal = fullMathlib
       ? 'import Mathlib\ntheorem pinnedNat : ({37} : Finset Nat).card = 1 := by\n'
-      : 'import Mathlib.Tactic.Linter.DirectoryDependency\n' +
-        'theorem pinnedNat (z : Int) (h : 0 ≤ z) : ∃ n : Nat, (n : Int) = z := by\n';
+      : leaf +
+        (compiledMathlib
+          ? 'theorem pinnedNat : 0 < Nat.succ 37 := by\n'
+          : 'theorem pinnedNat (z : Int) (h : 0 ≤ z) : ∃ n : Nat, (n : Int) = z := by\n');
     fs.writeFileSync(source, goal + '  sorry\n');
     fs.writeFileSync(
       proof,
       fullMathlib
         ? goal + '  exact Finset.card_singleton 37\n'
-        : goal.replace('\ntheorem', '\nimport Mathlib.Tactic.Lift\ntheorem') +
+        : compiledMathlib
+          ? goal.replace(leaf, leaf + 'import Mathlib.Data.Nat.Init\n') + "  exact Nat.succ_pos'\n"
+          : goal.replace(leaf, leaf + 'import Mathlib.Tactic.Lift\n') +
             '  lift z to Nat using h with n hn\n  exact ⟨n, rfl⟩\n',
     );
     await exec(
@@ -119,9 +143,39 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
       ['bootstrap-lean-task', '--environment', 'mathlib', '--source', source, '--task-file', task, '--workspace', work],
       { env, cwd },
     );
+  } else if (definition) {
+    const source = path.join(directory, 'draft.lean');
+    const draft =
+      'namespace Fixture\ndef chosen (n : Nat) : Nat := by sorry\n' +
+      'theorem specification (n : Nat) : chosen n = n + 1 := by sorry\nend Fixture\n';
+    fs.writeFileSync(source, draft);
+    fs.writeFileSync(proof, draft.replace('by sorry', 'n + 1').replace('by sorry', 'by rfl'));
+    const { stdout } = await exec(
+      binary,
+      [
+        'bootstrap-lean-task',
+        '--source',
+        source,
+        '--task-file',
+        task,
+        '--workspace',
+        work,
+        '--definition-targets',
+        'Fixture.chosen',
+      ],
+      { env, cwd },
+    );
+    const receipt = JSON.parse(stdout);
+    assert.deepEqual(
+      receipt.publicObligations.map(({ name }: { name: string }) => name),
+      ['Fixture.chosen', 'Fixture.specification'],
+    );
   } else {
     bootstrapLocalExample(work);
-    fs.writeFileSync(proof, LOCAL_EXAMPLE_PROOF);
+    fs.writeFileSync(
+      proof,
+      handoff === 'valid' ? LOCAL_EXAMPLE_PROOF.replace('exact Nat.zero_add n', 'exact helper n') : LOCAL_EXAMPLE_PROOF,
+    );
   }
   const buildOptions = installed ? [] : ['--root', root, '--state-root', directory];
   const { stdout } = await exec(binary, ['build', '--native-only', ...buildOptions], { env, cwd });
@@ -151,60 +205,143 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     '--codex',
     peer,
     '--max-turns',
-    '2',
+    approval ? '3' : '2',
     '--max-run-seconds',
-    fullMathlib ? '250' : '70',
+    sealedMathlib ? '250' : '70',
     '--max-turn-seconds',
     '50',
-    ...(fullMathlib && process.env.THEOREMOS_TEST_MATHLIB_IMAGE_CACHE
+    ...(compiledMathlib ? ['--compiled-mathlib'] : []),
+    ...(sealedMathlib && process.env.THEOREMOS_TEST_MATHLIB_IMAGE_CACHE
       ? ['--proof-environment-cache-dir', process.env.THEOREMOS_TEST_MATHLIB_IMAGE_CACHE]
       : []),
     ...(statement ? ['--check-statement'] : []),
+    ...(approval ? ['--plan-approval'] : []),
   ];
   const solve = async (resume = false) => {
     try {
-      await exec(binary, resume ? [...args, '--resume'] : args, { cwd, env, timeout: fullMathlib ? 600_000 : 90_000 });
+      await exec(binary, resume ? [...args, '--resume'] : args, {
+        cwd,
+        env,
+        timeout: sealedMathlib ? 600_000 : 90_000,
+      });
     } catch (error) {
       if (fs.existsSync(output)) console.error(fs.readFileSync(output, 'utf8'));
       throw error;
     }
     return JSON.parse(fs.readFileSync(output, 'utf8'));
   };
-  const result = await solve();
+  let approvedVersion: string | undefined;
+  if (approval) {
+    const published = path.join(output + '.runtime', 'state.json');
+    const child = spawn(binary, args, { cwd, env, stdio: 'ignore' });
+    const exited = once(child, 'exit');
+    try {
+      const until = Date.now() + 20_000;
+      while (!approvedVersion && child.exitCode === null && Date.now() < until) {
+        if (fs.existsSync(published)) {
+          const pending = readSolverRunState(published);
+          approvedVersion = pending.cooperation?.planVersion;
+          if (approvedVersion) {
+            assert.equal(pending.agentTeam!.workers.length, 0);
+            assert.equal(pending.turns, 1);
+            assert.equal(pending.check, undefined);
+            assert.deepEqual(
+              pending.cooperation!.tasks.map(row => row.task.id),
+              ['goal_1', 'goal_2', 'research_1'],
+            );
+          }
+        }
+        if (!approvedVersion) await delay(30);
+      }
+      assert(approvedVersion, 'Lead did not publish the plan');
+    } finally {
+      child.kill('SIGTERM');
+    }
+    assert.deepEqual(await exited, [4, null]);
+    const edit = (version: string) => exec(binary, ['edit', '--run', output, '--approve-plan', version], { cwd, env });
+    await assert.rejects(edit('stale-version'), /math_plan_approval_version_conflict/);
+    assert.equal(JSON.parse((await edit(approvedVersion)).stdout).status, 'queued');
+  }
+  const result = await solve(approval);
   const state = readSolverRunState(result.stateFile);
   if (statement) {
     const report = JSON.parse(fs.readFileSync(path.join(output + '.runtime', 'statement-diagnostics.json'), 'utf8'));
     assert.equal(report.exitCode, 0);
-    if (mathlib && !fullMathlib) {
+    if (mathlib) {
       assert.match(report.packageSourceDigest, /^[a-f0-9]{64}$/);
-      assert.notEqual(report.packageSourceDigest, result.evaluator.verification.packageSourceDigest);
+      const checkDigest = result.evaluator.verification.packageSourceDigest;
+      if (sealedMathlib) assert.equal(report.packageSourceDigest, checkDigest);
+      else assert.notEqual(report.packageSourceDigest, checkDigest);
     }
   }
   assert.equal(result.status, 'evaluated_passed');
-  assert.equal(state.turns, 2);
+  assert.equal(state.turns, approval ? 3 : 2);
   assert.equal(state.agentTeam!.workers.length, 1);
-  assert.equal(state.agentTeam!.workers[0]!.tasks[0]!.status, 'completed');
+  assert.equal(state.agentTeam!.workers[0]!.tasks[0]!.status, handoff === 'wrong-type' ? 'failed' : 'completed');
   const discussions = state.agentTeam!.nativeControl!.mailbox.filter(mail => mail.sentAt);
   assert.deepEqual(
-    discussions.map(mail => [mail.author, mail.recipient, mail.message?.text]),
+    discussions.slice(0, 2).map(mail => [mail.author, mail.recipient, mail.message?.text]),
     [
       ['/root', '/root/analyst', 'Did you receive the assignment?'],
       ['/root/analyst', '/root', 'I received the assignment.'],
     ],
   );
-  assert.equal(
-    discussions.every(mail => mail.status === 'accepted'),
-    true,
+  assert.equal(discussions.length, handoff ? 3 : 2);
+  assert.deepEqual(
+    discussions.map(mail => mail.status),
+    handoff ? ['uncertain', 'accepted', 'accepted'] : ['accepted', 'accepted'],
   );
   assert.equal(result.evaluator.verification.commit, state.check!.commit);
   assert.notEqual(result.evaluator.verification.verification.sessionId, state.check!.verification!.sessionId);
-  if (mathlib) {
+  if (approval) {
+    assert.equal(state.cooperation!.planApproval!.approvedVersion, approvedVersion);
+    assert.deepEqual(await solve(true), result);
+    console.log(
+      'The installed Rust team stopped at route approval, rejected a stale version, and resumed through final Lean acceptance.',
+    );
+  } else if (handoff) {
+    const team = state.agentTeam!;
+    if (handoff === 'valid') {
+      assert.equal(team.deliveries.length, 1);
+      const delivery = JSON.parse(fs.readFileSync(team.deliveries[0]!.path, 'utf8'));
+      assert.equal(delivery.verification.status, 'kernel_verified');
+      assert.deepEqual(
+        delivery.verification.results.map((row: { name: string }) => row.name),
+        ['Tutorial.helper'],
+      );
+      assert.equal(team.adoptions.length, 1);
+      assert.equal(team.adoptions[0]!.status, 'completed');
+      assert.equal(team.adoptions[0]!.deliveryId, team.deliveries[0]!.id);
+      assert.equal(team.adoptions[0]!.commit, result.evaluator.verification.commit);
+    } else {
+      assert.deepEqual(team.deliveries, []);
+      assert.deepEqual(team.adoptions, []);
+      assert.match(team.workers[0]!.tasks[0]!.error ?? '', /kernel type differs/);
+    }
+    const saved = fs.readFileSync(result.stateFile);
+    assert.deepEqual(await solve(true), result);
+    assert.deepEqual(fs.readFileSync(result.stateFile), saved);
+    console.log(
+      handoff === 'valid'
+        ? 'The stopped worker delivered a checked helper, which the Lead adopted before final Lean acceptance. Resume kept the same adoption.'
+        : 'The host refused a helper with the wrong nominated type and completed the proof without that delivery.',
+    );
+  } else if (definition) {
+    assert.deepEqual(
+      result.evaluator.verification.verification.results.map(({ theoremName }: { theoremName: string }) => theoremName),
+      ['Fixture.chosen', 'Fixture.specification'],
+    );
+    assert.deepEqual(await solve(true), result);
+    console.log(
+      'The installed Rust CLI prepared a definition target, replayed it with its specification, and resumed the same result.',
+    );
+  } else if (mathlib) {
     const checked = result.evaluator.verification;
     assert.match(checked.packageSourceDigest, /^[a-f0-9]{64}$/);
     assert.equal(checked.packageSourceDigest, (state.check as { packageSourceDigest?: string }).packageSourceDigest);
     assert.deepEqual(await solve(true), result);
     console.log(
-      fullMathlib
+      sealedMathlib
         ? 'Rust-only team passed independent kernel replay against the sealed Mathlib image and resumed the same result.'
         : 'Rust-only team checked a new Mathlib import in its worker, replayed its pinned sources independently, and resumed the same result.',
     );

@@ -1,4 +1,5 @@
 use super::{
+    team_approval, team_handoff,
     team_state::{Delivery, Effect, TeamState},
     *,
 };
@@ -6,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use theoremos_solver::{
     codex_child,
     codex_session::{CallbackError, Connection, TeamHost, TeamSession},
+    proof::team_delivery,
     team,
 };
 use tokio::sync::Notify;
@@ -14,6 +16,7 @@ type TeamResult<T> = std::result::Result<T, String>;
 
 struct Runtime {
     team: TeamState,
+    cooperation: Value,
     connections: HashMap<String, Connection>,
     members: HashMap<String, TeamSession>,
     usage: HashMap<String, Value>,
@@ -28,6 +31,8 @@ struct Shared {
     run_id: Value,
     build_digest: Value,
     problem: Value,
+    proof_env: Value,
+    proof_timeout: Duration,
     lead: PathBuf,
     directory: PathBuf,
     profile: PathBuf,
@@ -38,6 +43,7 @@ struct Shared {
     limit: Deadline,
     max_agents: usize,
     max_turns: u64,
+    require_approval: bool,
 }
 
 #[derive(Clone)]
@@ -159,8 +165,13 @@ impl Shared {
             directory(&path).map_err(err)?;
             environment.insert(key.into(), text(&path).map_err(err)?.into());
         }
+        let approval_only =
+            self.require_approval && !team_approval::approved(&self.lock()?.cooperation);
         for (kind, mount) in [
-            ("--bind", worktree.to_owned()),
+            (
+                if approval_only { "--ro-bind" } else { "--bind" },
+                worktree.to_owned(),
+            ),
             ("--bind", profile.to_owned()),
             ("--ro-bind", self.directory.join("worker-tools")),
             ("--ro-bind", self.directory.join("environment-solver.json")),
@@ -209,6 +220,7 @@ impl Shared {
                 "runId":self.run_id,"buildDigest":self.build_digest,
                 "problemReceiptDigest":self.problem["receiptDigest"],
                 "archive":runtime.team.archive,
+                "cooperation":runtime.cooperation,
                 "allocatedTurns":runtime.allocated_turns,
                 "usage":runtime.usage
             }),
@@ -305,9 +317,10 @@ impl Shared {
         settings["cwd"] = json!(worktree);
         settings["excludeTurns"] = true.into();
         settings["developerInstructions"] = format!(
-            "Work in your isolated worktree at {}. Research the Lead's assignment and report findings to the Lead through native collaboration. The Lead integrates the proof and the host checks it independently. Do not open other writers' worktrees. Use exec_command with login false.",
+            "Work in your isolated worktree at {}. Research the Lead's assignment and report findings through native collaboration. You can submit new helper theorems in Submission.lean with theoremos_team. Supply each qualified Lean name and complete closed type. Leave existing declarations unchanged and return after submitting so the host can stop your writer and check the helpers. Do not open other writers' worktrees. Use exec_command with login false.",
             worktree.display()
         ).into();
+        settings["dynamicTools"] = json!([team_handoff::definition(false, false)]);
         let config = settings["config"].as_object_mut().unwrap();
         if let Some(catalog) = config.get_mut("model_catalog_json") {
             let source = PathBuf::from(catalog.as_str().ok_or("math_team_model_catalog_invalid")?);
@@ -390,6 +403,64 @@ impl Shared {
         Ok(id)
     }
 
+    async fn check_submission(
+        &self,
+        actor: &str,
+        thread: &str,
+        task_id: &str,
+    ) -> Option<TeamResult<Value>> {
+        let (worker, submission, session) = {
+            let mut runtime = self.lock().ok()?;
+            let worker = runtime.team.archive["workers"]
+                .as_array()?
+                .iter()
+                .find(|worker| worker["id"] == actor)?
+                .clone();
+            let submission = worker["tasks"]
+                .as_array()?
+                .iter()
+                .find(|task| task["id"] == task_id)?
+                .clone();
+            submission.get("declarations")?;
+            let Some(session) = runtime.members.remove(thread) else {
+                return Some(Err("math_team_delivery_writer_stop_unconfirmed".into()));
+            };
+            runtime.connections.remove(thread);
+            runtime.team.detach(actor);
+            (worker, submission, session)
+        };
+        Some(
+            async {
+                session.stop().await?;
+                let worktree = Path::new(value_text(&worker, "worktree")?);
+                let seed = value_text(&worker, "seedCommit")?;
+                let proof = tokio::time::timeout_at(
+                    self.limit,
+                    team_delivery::check(
+                        &self.problem,
+                        worktree,
+                        seed,
+                        &submission["declarations"],
+                        &self.proof_env,
+                        self.proof_timeout,
+                    ),
+                )
+                .await
+                .map_err(|_| "math_proof_check_timeout")??;
+                team_handoff::persist(
+                    &self.directory,
+                    &self.lease,
+                    &self.run_id,
+                    &self.problem,
+                    (actor, task_id),
+                    submission["summary"].as_str().unwrap_or(""),
+                    proof,
+                )
+            }
+            .await,
+        )
+    }
+
     async fn start_member(
         self: &Arc<Self>,
         worker: Value,
@@ -423,6 +494,15 @@ impl Shared {
         let shared = self.clone();
         tokio::spawn(async move {
             let result = turn.wait(shared.limit).await;
+            let completed = result
+                .as_ref()
+                .is_ok_and(|turn| turn["status"] == "completed");
+            let checked = if completed {
+                shared.check_submission(&actor, &thread, &task).await
+            } else {
+                None
+            };
+            let mut notice = None;
             if let Ok(mut runtime) = shared.lock() {
                 if let Some(worker) = runtime.team.archive["workers"]
                     .as_array_mut()
@@ -430,9 +510,6 @@ impl Shared {
                     .iter_mut()
                     .find(|w| w["id"] == actor)
                 {
-                    let completed = result
-                        .as_ref()
-                        .is_ok_and(|turn| turn["status"] == "completed");
                     worker["phase"] = "finished".into();
                     worker["status"] = (if completed { "idle" } else { "interrupted" }).into();
                     let saved = worker["tasks"]
@@ -448,12 +525,41 @@ impl Shared {
                     })
                     .into();
                     saved["finishedAt"] = millis().into();
+                    let message = match checked {
+                        Some(Ok(reference)) => {
+                            saved["deliveryId"] = reference["id"].clone();
+                            let message = format!(
+                                "Host checked helper delivery {}. Use theoremos_team with operation=inspect or operation=adopt, passing its deliveryId.",
+                                reference["id"].as_str().unwrap()
+                            );
+                            runtime.team.archive["deliveries"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(reference);
+                            Some(message)
+                        }
+                        Some(Err(error)) => {
+                            saved["status"] = "failed".into();
+                            let error: String = error.chars().take(4000).collect();
+                            saved["error"] = error.clone().into();
+                            Some(format!(
+                                "Host rejected the helper delivery from {actor}: {error}"
+                            ))
+                        }
+                        None => None,
+                    };
+                    if let Some(message) = message {
+                        notice = runtime.team.checked_notice(&actor, &message).ok().flatten();
+                    }
                     if !completed {
                         runtime.connections.remove(&thread);
                         runtime.team.detach(&actor);
                     }
                 }
                 let _ = shared.save(&runtime);
+            }
+            if let Some(delivery) = notice {
+                let _ = shared.deliver(delivery).await;
             }
             shared.changed.notify_waiters();
         });
@@ -556,6 +662,15 @@ impl Host {
             changed.as_mut().enable();
             let effect = {
                 let mut runtime = self.shared.lock()?;
+                if self.shared.require_approval
+                    && !team_approval::approved(&runtime.cooperation)
+                    && matches!(
+                        request["operation"].as_str(),
+                        Some("spawn" | "ensureChildLoaded" | "sendInput")
+                    )
+                {
+                    return Err(team_approval::REQUIRED.into());
+                }
                 let effect = runtime.team.request(&self.actor, &request)?;
                 self.shared.save(&runtime)?;
                 effect
@@ -596,6 +711,45 @@ impl TeamHost for Host {
         _connection: Connection,
     ) -> std::result::Result<Value, CallbackError> {
         self.handle(params).await.map_err(CallbackError::Input)
+    }
+    async fn tool(&self, params: Value) -> Option<Value> {
+        if params["tool"] != "theoremos_team" {
+            return None;
+        }
+        let result: TeamResult<Value> = (|| {
+            let mut runtime = self.shared.lock()?;
+            if !runtime.team.owns_turn(&self.actor, &params) {
+                return Err("math_agent_tool_turn_mismatch".into());
+            }
+            let request = &params["arguments"];
+            let reply = if request["operation"] == "publish_plan" {
+                if self.actor != "lead" || !self.shared.require_approval {
+                    return Err("math_team_operation_unsupported".into());
+                }
+                team_approval::publish(request, &self.shared.problem, &mut runtime.cooperation)?
+            } else {
+                if self.shared.require_approval && !team_approval::approved(&runtime.cooperation) {
+                    return Err(team_approval::REQUIRED.into());
+                }
+                team_handoff::request(
+                    &self.shared.directory,
+                    &self.shared.run_id,
+                    &self.shared.problem,
+                    &mut runtime.team.archive,
+                    &self.actor,
+                    request,
+                )?
+            };
+            self.shared.save(&runtime)?;
+            Ok(reply)
+        })();
+        let (success, content) = match result {
+            Ok(result) => (true, result),
+            Err(error) => (false, json!({"ok":false,"error":error})),
+        };
+        Some(
+            json!({"success":success,"contentItems":[{"type":"inputText","text":content.to_string()}]}),
+        )
     }
     fn notification(&self, method: &str, params: Value) {
         if method != "thread/tokenUsage/updated" {
@@ -641,13 +795,52 @@ fn checkpoint(run_dir: &Path, state: &Value) -> Result<Option<Value>> {
     }
     let mut check = state.clone();
     check["agentTeam"] = saved["archive"].clone();
+    if saved["cooperation"].is_object() {
+        check["cooperation"] = saved["cooperation"].clone();
+    }
     edit::schema::validate(&check)?;
     Ok(Some(saved))
+}
+
+fn recover_workers(archive: &mut Value) -> Result<()> {
+    let addressed: std::collections::HashSet<_> = archive["nativeControl"]["mailbox"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|mail| mail["threadId"].as_str().map(str::to_owned))
+        .collect();
+    let workers = archive["workers"]
+        .as_array_mut()
+        .ok_or("math_team_native_checkpoint_invalid")?;
+    // A reservation saved before the first task can have no resumable Codex thread.
+    // Release it so the Lead can retry the spawn. Retain anything that has received input.
+    workers.retain(|worker| {
+        !worker["tasks"].as_array().is_some_and(Vec::is_empty)
+            || !worker["native"]["submissionId"].is_null()
+            || worker["native"]["threadId"]
+                .as_str()
+                .is_some_and(|thread| addressed.contains(thread))
+    });
+    for worker in workers {
+        if worker["status"] == "running" || worker["status"] == "preparing" {
+            worker["status"] = "interrupted".into();
+            worker["phase"] = "finished".into();
+            for task in worker["tasks"].as_array_mut().unwrap() {
+                if task["status"] == "running" {
+                    task["status"] = "interrupted".into();
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn restore(run_dir: &Path, state: &mut Value) -> Result<()> {
     if let Some(saved) = checkpoint(run_dir, state)? {
         state["agentTeam"] = saved["archive"].clone();
+        if saved["cooperation"].is_object() && !team_approval::approved(&state["cooperation"]) {
+            state["cooperation"] = saved["cooperation"].clone();
+        }
         let count = state["turns"]
             .as_u64()
             .unwrap_or(0)
@@ -658,6 +851,34 @@ pub(super) fn restore(run_dir: &Path, state: &mut Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) async fn adopt_pending(run: &mut Run<'_>, deadline: Deadline) -> Result<()> {
+    let outcomes = team_handoff::apply(run, deadline).await?;
+    if outcomes.is_empty() {
+        return Ok(());
+    }
+    let mut saved = checkpoint(run.dir, run.state)?.ok_or("math_team_native_checkpoint_invalid")?;
+    for outcome in outcomes {
+        let index = outcome["index"]
+            .as_u64()
+            .ok_or("math_team_native_checkpoint_invalid")? as usize;
+        let adoption = &mut run.state["agentTeam"]["adoptions"][index];
+        adoption["status"] = outcome["status"].clone();
+        for key in ["commit", "receiptId", "error"] {
+            if let Some(value) = outcome.get(key) {
+                adoption[key] = value.clone();
+            }
+        }
+    }
+    saved["archive"] = run.state["agentTeam"].clone();
+    write(
+        &run.dir.join("agent-team/control.json"),
+        &saved,
+        0o600,
+        run.lease,
+    )?;
+    run.save()
 }
 
 pub(super) async fn run(
@@ -693,6 +914,28 @@ pub(super) async fn run(
         1,
     );
     settings["developerInstructions"] = instructions.into();
+    let require_approval = run.state["planApproval"] == true;
+    settings["dynamicTools"] = json!([team_handoff::definition(true, require_approval)]);
+    let mut message = message.clone();
+    if require_approval {
+        let original = message
+            .as_str()
+            .ok_or("math_team_native_identity_required")?;
+        message = if team_approval::approved(&run.state["cooperation"]) {
+            format!("The owner approved this plan. Use the native team tools to carry it out.\n{}\n\n{original}",
+                canonical(&run.state["cooperation"]["tasks"])).into()
+        } else {
+            format!("The owner requires route approval before any proof work. Leave Lean sources untouched and do not dispatch members. Call theoremos_team with operation=publish_plan, one objective for every original target, and optional investigations. Return when the host has saved the plan.\n\n{original}").into()
+        };
+    }
+    let feedback = team_handoff::feedback(&run.state["agentTeam"]);
+    if !feedback.is_empty() {
+        message = format!(
+            "{feedback}\n{}",
+            value_text(&json!({"message":message}), "message")?
+        )
+        .into();
+    }
     settings["excludeTurns"] = true.into();
     let directory_path = run.dir.join("agent-team");
     directory(&directory_path)?;
@@ -701,20 +944,7 @@ pub(super) async fn run(
         .as_ref()
         .map(|doc| doc["archive"].clone())
         .unwrap_or_else(|| run.state["agentTeam"].clone());
-    for worker in archive["workers"]
-        .as_array_mut()
-        .ok_or("math_team_native_checkpoint_invalid")?
-    {
-        if worker["status"] == "running" || worker["status"] == "preparing" {
-            worker["status"] = "interrupted".into();
-            worker["phase"] = "finished".into();
-            for task in worker["tasks"].as_array_mut().unwrap() {
-                if task["status"] == "running" {
-                    task["status"] = "interrupted".into();
-                }
-            }
-        }
-    }
+    recover_workers(&mut archive)?;
     let saved_usage = saved
         .as_ref()
         .map(|doc| serde_json::from_value(doc["usage"].clone()))
@@ -724,6 +954,7 @@ pub(super) async fn run(
     let shared = Arc::new(Shared {
         runtime: Mutex::new(Runtime {
             team: TeamState::new(archive)?,
+            cooperation: run.state["cooperation"].clone(),
             connections: HashMap::new(),
             members: HashMap::new(),
             usage: saved_usage,
@@ -735,6 +966,8 @@ pub(super) async fn run(
         run_id: run.state["runId"].clone(),
         build_digest: run.state["buildDigest"].clone(),
         problem: run.state["problem"].clone(),
+        proof_env: json!(run.env),
+        proof_timeout: duration(run.limits, "proofTimeoutMs"),
         lead: run.runtime.to_owned(),
         directory: run.dir.to_owned(),
         profile: run.profile.path.clone(),
@@ -747,6 +980,7 @@ pub(super) async fn run(
             .as_u64()
             .ok_or("math_team_native_checkpoint_invalid")? as usize,
         max_turns: run.limits["maxTurns"].as_f64().unwrap_or(0.0) as u64,
+        require_approval,
     });
     let _stop = StopTeam(shared.clone());
     {
@@ -862,8 +1096,23 @@ pub(super) async fn run(
     }
     let runtime = shared.lock()?;
     run.state["agentTeam"] = runtime.team.archive.clone();
+    if runtime.cooperation.is_object() {
+        let newly_published = run.state["cooperation"].is_null();
+        run.state["cooperation"] = runtime.cooperation.clone();
+        if newly_published {
+            run.save()?;
+            emit(
+                "plan_approval_requested",
+                run.state,
+                json!({"planVersion":runtime.cooperation["planVersion"]}),
+            );
+        }
+    }
     run.state["turns"] = runtime.allocated_turns.into();
     let turn = outcome?;
+    if require_approval && !team_approval::approved(&runtime.cooperation) {
+        return Ok("planning".into());
+    }
     Ok(turn["status"].as_str().unwrap_or("failed").into())
 }
 
@@ -872,4 +1121,29 @@ pub(super) struct Launch {
     pub environment: HashMap<String, String>,
     pub settings: Value,
     pub binding: Value,
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn releases_spawn_reservations_without_losing_member_work() {
+        let mut archive = json!({
+            "nativeControl":{"mailbox":[{"threadId":"addressed"}]},
+            "workers":[
+                {"status":"preparing","native":{"threadId":"reserved"},"tasks":[]},
+                {"status":"preparing","native":{"threadId":"addressed"},"tasks":[]},
+                {"status":"running","native":{"threadId":"started","submissionId":"turn"},
+                    "tasks":[{"status":"completed"},{"status":"running"}]}
+            ]
+        });
+        recover_workers(&mut archive).unwrap();
+        let workers = archive["workers"].as_array().unwrap();
+        assert_eq!(workers.len(), 2);
+        assert_eq!(workers[0]["native"]["threadId"], "addressed");
+        assert_eq!(workers[1]["native"]["threadId"], "started");
+        assert_eq!(workers[1]["tasks"][0]["status"], "completed");
+        assert_eq!(workers[1]["tasks"][1]["status"], "interrupted");
+    }
 }

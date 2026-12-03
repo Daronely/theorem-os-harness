@@ -40,11 +40,6 @@ pub(super) async fn reference(
         || receipt["toolchain"] != "leanprover/lean4:v4.36.0"
         || receipt.get("libraryBinding").is_some()
         || source.len() > 65536
-        || regions.iter().filter(|r| r.kind == "theorem").count()
-            != receipt["publicObligations"]
-                .as_array()
-                .ok_or(RESTRICTED)?
-                .len()
         || regions.len() != receipt["declarations"].as_array().ok_or(RESTRICTED)?.len()
         || names.iter().any(|name| {
             !local.insert(name.rsplit('.').next().unwrap())

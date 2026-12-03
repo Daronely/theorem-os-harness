@@ -181,7 +181,11 @@ pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String>
     let root = git.root.join(project);
     constraints::check(&root, problem).map_err(|e| e.to_string())?;
     let source = fs::read_to_string(root.join("Submission.lean")).map_err(|e| e.to_string())?;
-    super::target_names(&source, super::targets(problem)?)?;
+    super::target_names(
+        &source,
+        string(&problem["contract"], "formalStatement")?,
+        super::targets(problem)?,
+    )?;
     for args in [
         vec![
             "diff",

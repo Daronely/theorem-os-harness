@@ -16,6 +16,8 @@ turn = None
 spawned_child = None
 received = set()
 worktree = None
+planning = False
+handoff = os.environ.get("FIXTURE_TEAM_HANDOFF")
 sub2api = os.environ.get("FIXTURE_TEAM_SUB2API")
 if sub2api:
     assert "SUB2API_WESTLAKE_API_KEY" not in os.environ
@@ -55,8 +57,16 @@ def finish():
     send(method="item/completed", params=dict(threadId=thread, turnId=turn,
         item=dict(id="no-proof", type="agentMessage", text="Research saved.")))
     send(method="turn/completed", params=dict(threadId=thread, turn=dict(id=turn, status="completed", items=[])))
-    report("turnFinished", outcome=dict(turnId=turn, threadId=thread, status={"completed": None}))
-    report("releaseTurn", turnId=turn)
+    report("turnFinished", "finish-" + turn, outcome=dict(turnId=turn, threadId=thread, status={"completed": None}))
+    report("releaseTurn", "release-" + turn, turnId=turn)
+
+def team_tool(operation, **arguments):
+    send(id="team-" + operation, method="item/tool/call", params=dict(threadId=thread,
+        turnId=turn, tool="theoremos_team", callId=operation, arguments=dict(operation=operation, **arguments)))
+
+def tool_result(frame):
+    assert frame["result"]["success"], frame
+    return json.loads(frame["result"]["contentItems"][0]["text"])
 
 def save_proof():
     project = json.loads((worktree / ".scratch/worker-project.json").read_text())["projectRelative"]
@@ -74,7 +84,7 @@ for line in sys.stdin:
     frame = json.loads(line)
     method, params = frame.get("method"), frame.get("params", {})
     identifier = frame.get("id")
-    if worktree is not None:
+    if worktree is not None and not planning:
         with open(worktree / ".scratch/peer.jsonl", "a") as log:
             log.write(json.dumps([method, identifier, frame.get("error")]) + "\n")
     def reply(result):
@@ -90,6 +100,9 @@ for line in sys.stdin:
         worktree = Path(config["cwd"])
         bootstrap = params.get("bootstrap")
         resuming_root = method == "thread/resume" and not bootstrap
+        planning = os.environ.get("FIXTURE_TEAM_APPROVAL") and method == "thread/start"
+        if planning:
+            assert config["dynamicTools"][0]["name"] == "theoremos_team"
         if bootstrap:
             assert bootstrap["hostOverrides"]["workspaceRelocation"] == {
                 "from": bootstrap["config"]["cwd"], "to": config["cwd"],
@@ -125,6 +138,18 @@ for line in sys.stdin:
                 input=message("Inspect the public assignment and report.", "triggerTurn"),
                 startOptions={"parentTurnId": turn})
     elif identifier == "peer-spawn":
+        if planning:
+            assert "math_team_plan_approval_required" in frame["error"]["message"], frame
+            project = json.loads((worktree / ".scratch/worker-project.json").read_text())["projectRelative"]
+            try:
+                with (worktree / project / "Submission.lean").open("r+"):
+                    raise AssertionError("writer had access before approval")
+            except OSError as error:
+                assert error.errno == 30, error
+            send(id="plan-tool", method="item/tool/call", params=dict(threadId=thread, turnId=turn, tool="theoremos_team", callId="plan",
+                arguments=dict(operation="publish_plan", goals=[dict(theoremName="Tutorial." + name, objective="Prove " + name)
+                    for name in ("add_zero", "zero_add")], investigations=["Check Nat induction lemmas."])))
+            continue
         assert not frame.get("error"), frame
         spawned_child = frame["result"]["result"]["agent"]["threadId"]
         report("send", "question", caller=ROOT, target={"kind":"id","threadId":spawned_child},input=message("Did you receive the assignment?"))
@@ -141,8 +166,43 @@ for line in sys.stdin:
             elif thread == ROOT and text == "I received the assignment.":
                 # Replay the original operation ID, then await its already-recorded result.
                 report("send","question",caller=ROOT,target={"kind":"id","threadId":spawned_child},input=message("Did you receive the assignment?"))
+            elif thread == ROOT and handoff and text.startswith("Host checked helper delivery "):
+                assert handoff == "valid", text
+                delivery_id = text.split()[4].removesuffix(".")
+                team_tool("inspect", deliveryId=delivery_id)
+            elif thread == ROOT and handoff and text.startswith("Host rejected the helper delivery "):
+                assert handoff == "wrong-type" and "kernel type differs" in text, text
+                save_proof()
+                finish()
     elif identifier == "peer-answer":
         assert not frame.get("error"), frame
+        if handoff:
+            project = json.loads((worktree / ".scratch/worker-project.json").read_text())["projectRelative"]
+            source = worktree / project / "Submission.lean"
+            helper = "theorem helper (n : Nat) : 0 + n = n := by exact Nat.zero_add n\n\n"
+            source.write_text(source.read_text().replace("theorem add_zero", helper + "theorem add_zero"))
+            expected_type = "∀ n : Nat, 0 + n = n" if handoff == "valid" else "∀ n : Nat, n + 0 = n"
+            team_tool("submit", summary="A helper for zero addition.", declarations=[
+                dict(file="Submission.lean", name="Tutorial.helper", type=expected_type)
+            ])
+            continue
+        finish()
+    elif identifier == "team-submit":
+        assert tool_result(frame)["status"] == "pending-writer-stop", frame
+        finish()
+    elif identifier == "team-inspect":
+        detail = tool_result(frame)
+        assert detail["verification"]["status"] == "kernel_verified", detail
+        assert detail["declarations"][0]["name"] == "Tutorial.helper", detail
+        save_proof()
+        team_tool("adopt", deliveryId=detail["id"])
+    elif identifier == "team-adopt":
+        assert tool_result(frame)["adoption"]["status"] == "queued", frame
+        finish()
+    elif identifier == "plan-tool":
+        assert frame["result"]["success"], frame
+        detail = json.loads(frame["result"]["contentItems"][0]["text"])
+        assert detail["status"] == "pending", detail
         finish()
     elif identifier == "peer-ensureChildLoaded":
         assert not frame.get("error"), frame
@@ -150,6 +210,8 @@ for line in sys.stdin:
         finish()
     elif identifier == "peer-question" and len(received) > 0 and turn is not None:
         assert not frame.get("error"), frame
+        if handoff:
+            continue
         if interrupted := os.environ.get("FIXTURE_TEAM_INTERRUPT"):
             (worktree / ".scratch/team-interrupt-ready").write_text(spawned_child)
             continue

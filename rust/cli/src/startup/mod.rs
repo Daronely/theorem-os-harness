@@ -379,8 +379,8 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     let native_team = solving && v["agent-team"].is_string() && native_build;
     for arg in args.iter().filter_map(|s| s.strip_prefix("--")) {
         let key = arg.split('=').next().unwrap();
-        if (native_team && matches!(key, "agent-team" | "skill-loading"))
-            || (native_build && key == "proof-environment-cache-dir")
+        if (native_team && matches!(key, "agent-team" | "skill-loading" | "plan-approval"))
+            || (native_build && matches!(key, "proof-environment-cache-dir" | "compiled-mathlib"))
         {
             continue;
         }
@@ -567,14 +567,23 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     {
         return Err(RESTRICTED.into());
     }
-    let limits = theoremos_solver::limits(&v, &strategy, false)?;
+    let limits = theoremos_solver::limits(&v, &strategy, saved["planApproval"] == true)?;
+    if continuing && (saved["planApproval"] == true) != (limits["planApproval"] == true) {
+        return Err("math_resume_plan_approval_changed".into());
+    }
     let mut problem = reference["problem"].clone();
     problem["workspace"] = json!(workspace);
     problem["activeProblemPath"] = json!(receipt_file);
     problem["baseCommit"] = commit.clone().into();
     problem["receiptDigest"] = digest(canonical(&receipt)).into();
     let mathlib = lean_task && receipt["environment"] == "mathlib";
-    let compiled_mathlib = if mathlib && theoremos_solver::proof::uses_full_mathlib(&problem)? {
+    let use_compiled_mathlib = v["compiled-mathlib"] == true;
+    if use_compiled_mathlib && !mathlib {
+        return Err("--compiled-mathlib requires a prepared Mathlib task.".into());
+    }
+    let compiled_mathlib = if mathlib
+        && (use_compiled_mathlib || theoremos_solver::proof::uses_full_mathlib(&problem)?)
+    {
         let budget = limits["preparationMs"].as_f64().unwrap() as u64;
         let time = if budget == 0 {
             Duration::ZERO
@@ -662,6 +671,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         },
     });
     if native_team {
+        if limits["planApproval"] == true {
+            expected["planApproval"] = true.into();
+        }
         expected["researchDelegation"] =
             json!({"mode":"team","maxAgents":strategy["maxAgents"].as_f64().unwrap() as u64});
         expected["agentTeam"] = json!({
@@ -702,7 +714,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             || (uses_relay && saved["threadId"].is_string() && !native_codex_dir)
             || saved["usageBeforeThread"].is_object()
             || saved["researchSkill"].is_object()
-            || saved["cooperation"].is_object()
+            || (saved["cooperation"].is_object() && !(native_team && saved["planApproval"] == true))
         {
             return Err(RESTRICTED.into());
         }

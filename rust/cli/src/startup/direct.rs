@@ -8,6 +8,8 @@ use std::rc::Rc;
 use theoremos_solver::sub2api_auth::{AuthCommand, Credential, Source};
 use theoremos_solver::{codex_session::Session, direct_context, proof, research};
 use tokio::{signal::unix::Signal, time::Instant as Deadline};
+mod team_approval;
+mod team_handoff;
 mod team_runtime;
 mod team_state;
 
@@ -681,6 +683,37 @@ impl Run<'_> {
         loop {
             let problem = self.state["problem"].clone();
             let env = json!(self.env);
+            if self.state["planApproval"] == true
+                && self.state["cooperation"].is_object()
+                && !team_approval::approved(&self.state["cooperation"])
+            {
+                emit(
+                    "plan_approval_wait_started",
+                    self.state,
+                    json!({"planVersion":self.state["cooperation"]["planVersion"]}),
+                );
+                let started = Deadline::now();
+                loop {
+                    if team_approval::consume(self)? {
+                        break;
+                    }
+                    if Deadline::now() >= deadline {
+                        return Err("math_run_stopped".into());
+                    }
+                    tokio::time::sleep_until(
+                        (Deadline::now() + Duration::from_millis(250)).min(deadline),
+                    )
+                    .await;
+                }
+                let waiting = self.state["solveWaitingMs"].as_u64().unwrap_or(0);
+                self.state["solveWaitingMs"] =
+                    (waiting + started.elapsed().as_millis() as u64).into();
+                self.save()?;
+                emit("plan_approval_wait_ended", self.state, json!({}));
+            }
+            if self.state["researchDelegation"]["mode"] == "team" {
+                team_runtime::adopt_pending(self, deadline).await?;
+            }
             if self.state["check"]["passed"] == true {
                 let check = &self.state["check"];
                 if !proof::current_with_env(&problem, self.runtime, check, &env).await? {
@@ -798,6 +831,7 @@ impl Run<'_> {
     pub(super) async fn execute(mut self, int: &mut Signal, term: &mut Signal) -> Result<u8> {
         let now = millis();
         self.state["solveStartedAt"] = now.into();
+        self.state["solveWaitingMs"] = 0.into();
         self.state.as_object_mut().unwrap().remove("error");
         if self.state["usageAccounting"].is_null() {
             self.state["usageAccounting"] =
@@ -850,11 +884,15 @@ impl Run<'_> {
                 json!({"status":"error","reason":reason})
             };
         }
-        if !(stopped && self.state["phase"] == "checking") {
+        let awaiting_approval = self.state["planApproval"] == true
+            && self.state["cooperation"].is_object()
+            && !team_approval::approved(&self.state["cooperation"]);
+        if !(awaiting_approval || (stopped && self.state["phase"] == "checking")) {
             self.state["phase"] = "finished".into();
         }
         self.state["solveFinishedAt"] = millis().into();
-        self.state["solveWaitingMs"] = 0.into();
+        let waited = self.state["solveWaitingMs"].as_u64().unwrap_or(0);
+        self.state["solveWaitingMs"] = waited.into();
         self.save()?;
         let verdict = research::conclusion(serde_json::from_value(
             json!({"aborted":stopped,"evaluation":evaluation["status"],"limited":self.state["tokenBudget"].get("reason").is_some()}),
@@ -869,7 +907,7 @@ impl Run<'_> {
             "evaluator": evaluation, "solver_ready_receipt_valid": passed,
             "completion_signal_valid": evaluation["status"] == "passed",
             "solution_commit": passed.then_some(&self.state["check"]["commit"]),
-            "solveWallMs": elapsed,"solveExecutionMs": elapsed,"solveWaitingMs": 0,
+            "solveWallMs": elapsed,"solveExecutionMs": elapsed.saturating_sub(waited),"solveWaitingMs": waited,
         });
         if let Some(usage) = self.state.get("usage") {
             output["usage"] = usage.clone();

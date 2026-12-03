@@ -110,6 +110,28 @@ impl TeamState {
             text(&self.workers()[self.worker(actor)?]["native"], "threadId")
         }
     }
+    pub fn owns_turn(&self, actor: &str, call: &Value) -> bool {
+        let Ok(thread) = self.thread(actor) else {
+            return false;
+        };
+        call["threadId"] == thread
+            && self
+                .admitted
+                .get(thread)
+                .is_some_and(|(_, turn)| call["turnId"] == turn.as_str())
+    }
+    pub fn checked_notice(&mut self, member: &str, message: &str) -> Result<Option<Delivery>> {
+        let from = self.thread(member)?.to_owned();
+        let to = self.thread("lead")?.to_owned();
+        self.queue(
+            &from,
+            &to,
+            "message",
+            &json!({"kind":"plaintext","text":message}),
+            &uuid()?,
+        )?;
+        self.next_delivery(&to)
+    }
     fn path(&self, thread: &str) -> Result<&str> {
         if self.archive["nativeControl"]["rootThreadId"] == thread {
             Ok("/root")
@@ -468,6 +490,8 @@ impl TeamState {
                 }
                 let turn = text(payload, "turnId")?;
                 if lead {
+                    self.admitted
+                        .insert(thread.clone(), (String::new(), turn.into()));
                     self.archive["nativeControl"]["rootAgent"]["status"] = json!("running");
                 } else {
                     let idx = self.worker(actor)?;
@@ -501,6 +525,11 @@ impl TeamState {
                     != Some(&req["threadId"])
                 {
                     return Err("math_team_native_turn_identity_changed".into());
+                }
+                if self.admitted.get(&thread).is_some_and(|(_, turn)| {
+                    outcome.get("turnId").or_else(|| outcome.get("turn_id")) == Some(&json!(turn))
+                }) {
+                    self.admitted.remove(&thread);
                 }
                 if lead {
                     self.archive["nativeControl"]["rootAgent"]["status"] =

@@ -8,9 +8,14 @@ open Lean
 private def readExport (file : String) := IO.FS.withFile file .read fun h =>
   LeanExport.parseStream (.ofHandle h)
 
+private def sameTargetKind : ConstantInfo → ConstantInfo → Bool
+  | .thmInfo _, .thmInfo _ | .defnInfo _, .defnInfo _ | .opaqueInfo _, .opaqueInfo _ => true
+  | _, _ => false
+
 unsafe def main (args : List String) : IO Unit := do
   let (modules, separatorAndNames) := args.span (· != "--")
   let "--" :: names := separatorAndNames | throw <| IO.userError "Missing target argument separator"
+  let targets := names.map String.toName
   initSearchPath (← findSysroot)
   let original ← readExport "original.ndjson"
   let candidate ← readExport "candidate.ndjson"
@@ -41,19 +46,19 @@ unsafe def main (args : List String) : IO Unit := do
       if let some expected := frozen[name]? then
         unless expected.levelParams == info.levelParams && expected.type == info.type do
           throw <| IO.userError s!"The kernel type differs from the original: {name}"
-        -- A proof referencing an original definition must typecheck with its original value.
-        -- Only proofs may change. The candidate must still supply each target theorem itself.
-        if !expected.isTheorem then selected := expected
+        -- Replay definitions outside the target list using their original values.
+        -- The candidate must supply its own value for each construction target.
+        if !expected.isTheorem && !targets.contains name then selected := expected
       additions := additions.insert name selected
   let verified := Environment.ofKernelEnv (← base.toKernelEnv.replay additions)
   let ctx : Core.Context := {fileName := "", fileMap := default, options := ({} : Options).setBool `pp.deepTerms true}
   let mut results : Array Json := #[]
-  for text in names do
-    let name := text.toName
-    let some (.thmInfo expected) := goals.find? name | throw <| IO.userError s!"Missing frozen theorem: {name}"
-    let some (.thmInfo actual) := verified.find? name | throw <| IO.userError s!"Missing verified theorem: {name}"
-    unless additions.contains name && expected.levelParams == actual.levelParams && expected.type == actual.type do
-      throw <| IO.userError s!"The kernel type differs from the original theorem: {name}"
+  for (text, name) in names.zip targets do
+    let some expected := goals.find? name | throw <| IO.userError s!"Missing frozen target: {name}"
+    let some actual := verified.find? name | throw <| IO.userError s!"Missing verified target: {name}"
+    unless additions.contains name && sameTargetKind expected actual &&
+        expected.levelParams == actual.levelParams && expected.type == actual.type do
+      throw <| IO.userError s!"The kernel declaration differs from the original target: {name}"
     let axioms ← (collectAxioms name : CoreM _).toIO' ctx {env := verified}
     let signature ← ((PrettyPrinter.ppSignature name).run' : CoreM _).toIO' ctx {env := goals}
     results := results.push <| Json.mkObj [("name", toJson text), ("type", toJson signature.fmt.pretty),

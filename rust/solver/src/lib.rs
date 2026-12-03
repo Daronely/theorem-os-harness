@@ -34,6 +34,7 @@ const FLAGS: &[&str] = &[
     "no-explanations",
     "startup-only",
     "check-statement",
+    "compiled-mathlib",
     "help",
     "plan-approval",
     "portfolio-exploration",
@@ -350,7 +351,7 @@ pub fn strategy(
             || v["method"] != "direct"
             || v["scheduler"] != "plan"
             || nonempty(v, "module-plan")
-            || v["plan-approval"] == true)
+            || (v["plan-approval"] == true && !delegated))
     {
         return Err("math_skill_research_requires_single_independent_direct".into());
     }

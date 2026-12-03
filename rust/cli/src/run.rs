@@ -15,13 +15,17 @@ A Rust-only manifest also accepts Mathlib 4.36 tasks with explicit imports the v
 from pinned Git source. Put built packages in the project or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.
 For import Mathlib, point DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS at a complete, trusted compiled
 package tree. The run binds a read-only image of it. Reuse that image with --proof-environment-cache-dir.
+For explicit Mathlib imports that need Lake build artifacts, use --compiled-mathlib with the same
+trusted package tree. Include the flag again when resuming.
 A build made with --native-only omits automatic explanations. With the full solver bundle, pass
 --no-explanations to select the independent Rust path. The solver can resume its thread between turns
 and verifies completed candidates with Lean.
-theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--resume]
+theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--plan-approval] [--resume]
 Run a live Codex team with a manifest from build --native-only. Use --codex FILE
 to select a TheoremOS AgentControl backend. The Lead integrates member findings
-and Lean checks the final proof independently. Full bundles retain the legacy team path.";
+and Lean checks the final proof independently. With --plan-approval, approve the
+saved route with theorem-os edit --run FILE --approve-plan VERSION.
+Full bundles retain the legacy team path.";
 
 pub fn run(args: &[String]) -> Result<u8, String> {
     if args.iter().any(|arg| arg == "--help") {
