@@ -163,16 +163,15 @@ async fn snapshot(
 }
 
 /// Load the executable Lake configuration separately from the statement sources.
-/// The later checks consume only its declarative Lake settings.
 async fn translate_lakefile(
     snapshot: &Snapshot,
     toolchain: &Path,
     timeout: Duration,
-) -> Result<()> {
+) -> Result<Option<PathBuf>> {
     let source = snapshot.project.join("lakefile.lean");
     let target = snapshot.project.join("lakefile.toml");
     if !source.exists() {
-        return Ok(());
+        return Ok(None);
     }
     if target.exists() {
         return Err("native_statement_requires_one_committed_lakefile".into());
@@ -180,7 +179,8 @@ async fn translate_lakefile(
     let config = snapshot.directory.path().join("lake-config");
     fs::create_dir(&config).map_err(error)?;
     fs::create_dir(config.join(".lake")).map_err(error)?;
-    fs::rename(source, config.join("lakefile.lean")).map_err(error)?;
+    let original = config.join("lakefile.lean");
+    fs::rename(source, &original).map_err(error)?;
     let args = [
         "/bin/sh",
         "-ceu",
@@ -197,7 +197,8 @@ async fn translate_lakefile(
             String::from_utf8_lossy(&translated.stderr).trim()
         ));
     }
-    fs::write(target, translated.stdout).map_err(error)
+    fs::write(target, translated.stdout).map_err(error)?;
+    Ok(Some(original))
 }
 
 pub(super) fn toolchain(pin: &str) -> Result<PathBuf> {
@@ -285,8 +286,24 @@ pub async fn check(
     files: &[String],
     timeout: Duration,
 ) -> Result<Value> {
+    check_with_lake_targets(workspace, commit, files, &[], timeout).await
+}
+
+pub async fn check_with_lake_targets(
+    workspace: &str,
+    commit: &str,
+    files: &[String],
+    targets: &[String],
+    timeout: Duration,
+) -> Result<Value> {
     if files.is_empty() {
         return Err("check-statement requires at least one --file".into());
+    }
+    if targets
+        .iter()
+        .any(|t| t.trim().is_empty() || t.starts_with('-'))
+    {
+        return Err("--lake-build requires a Lake target name".into());
     }
     let started = Instant::now();
     let remaining = || {
@@ -326,7 +343,7 @@ pub async fn check(
             "math_lean_toolchain_unavailable: compiler differs from frozen lean-toolchain".into(),
         );
     }
-    translate_lakefile(&snapshot, &toolchain, remaining()?).await?;
+    let original = translate_lakefile(&snapshot, &toolchain, remaining()?).await?;
     let path = snapshot
         .project
         .to_str()
@@ -347,6 +364,34 @@ pub async fn check(
         "requestedFiles":files,"exitCode":0,"timedOut":false,"messages":[],"phases":[]});
     if let Some(packages) = &packages {
         report["packageEnvironmentDigest"] = packages.identity().clone();
+    }
+    if !targets.is_empty() {
+        let config = if let Some(original) = original {
+            // Dependency pins and the committed source graph have already been resolved.
+            fs::remove_file(snapshot.project.join("lakefile.toml")).map_err(error)?;
+            fs::rename(original, snapshot.project.join("lakefile.lean")).map_err(error)?;
+            "lakefile.lean"
+        } else {
+            "lakefile.toml"
+        };
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(fs::read(snapshot.project.join(config)).map_err(error)?)
+        );
+        report["lakeBuildTargets"] = json!(targets);
+        let mut args = vec!["lake".into(), "build".into()];
+        args.extend_from_slice(targets);
+        let built = isolated_with_packages(
+            &snapshot.project,
+            &toolchain,
+            &args,
+            remaining()?,
+            packages.as_ref(),
+        )
+        .await;
+        if !record_phase(&mut report, config, &digest, built) {
+            return Ok(report);
+        }
     }
     for module in &graph {
         let relative = Path::new(&module.file)

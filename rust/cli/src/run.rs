@@ -1,10 +1,11 @@
 use std::time::Duration;
 
-const HELP: &str = "theorem-os run check-statement --workspace LEAN_PROJECT --commit FULL_GIT_ID --file FILE [--file FILE ...] [--timeout-seconds N]
+const HELP: &str = "theorem-os run check-statement --workspace LEAN_PROJECT --commit FULL_GIT_ID --file FILE [--file FILE ...] [--lake-build TARGET ...] [--timeout-seconds N]
 
 Elaborate committed Lean targets and read the JSON diagnostics on stdout. The
 project needs a pinned Lean toolchain and one committed Lake configuration.
-For lakefile.lean the check uses the declarative settings Lake can translate to TOML.
+Use --lake-build TARGET for each prerequisite to build offline before the check.
+Targets can read the committed Lean sources and write artifacts under .lake.
 Install and build the locked Git packages in .lake/packages.
 An exit code of 0 permits sorry in statement bodies.
 theorem-os run --startup-only --workers 1 --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--check-statement] [--resume]
@@ -62,6 +63,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     let mut workspace = None;
     let mut commit = None;
     let mut files = Vec::new();
+    let mut targets = Vec::new();
     let mut timeout = Duration::ZERO;
     let mut args = args[1..].iter().map(String::as_str);
     while let Some(arg) = args.next() {
@@ -70,7 +72,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             .map_or((arg, None), |(k, v)| (k, Some(v)));
         if !matches!(
             key,
-            "--workspace" | "--commit" | "--file" | "--timeout-seconds"
+            "--workspace" | "--commit" | "--file" | "--lake-build" | "--timeout-seconds"
         ) {
             return Err(format!("Unknown check-statement argument: {key}"));
         }
@@ -85,6 +87,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             "--workspace" => workspace = Some(value),
             "--commit" => commit = Some(value),
             "--file" => files.push(value.into()),
+            "--lake-build" => targets.push(value.into()),
             "--timeout-seconds" => {
                 timeout =
                     Duration::from_secs(value.parse().map_err(|_| "invalid --timeout-seconds")?)
@@ -96,10 +99,11 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?
-        .block_on(theoremos_solver::statement::check(
+        .block_on(theoremos_solver::statement::check_with_lake_targets(
             workspace.ok_or("--workspace is required")?,
             commit.ok_or("--commit is required")?,
             &files,
+            &targets,
             timeout,
         ))?;
     println!("{report}");

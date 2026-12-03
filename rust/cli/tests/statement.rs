@@ -20,6 +20,10 @@ fn git(repo: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().into()
 }
 fn check(project: &Path, commit: &str, file: &str) -> Output {
+    check_with_args(project, commit, file, &[])
+}
+
+fn check_with_args(project: &Path, commit: &str, file: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_theorem-os"))
         .env("PATH", "/no-runtime")
         .args(["run", "check-statement", "--workspace"])
@@ -32,6 +36,7 @@ fn check(project: &Path, commit: &str, file: &str) -> Output {
             "--timeout-seconds",
             "15",
         ])
+        .args(args)
         .output()
         .unwrap()
 }
@@ -172,6 +177,96 @@ fn elaborates_only_committed_inputs_in_an_offline_namespace() {
 }
 
 #[test]
+#[ignore = "requires Linux Bubblewrap and installed Lean 4.36.0"]
+fn builds_a_committed_lake_target_before_elaborating_the_statement() {
+    let temp = tempfile::tempdir().unwrap();
+    let project = temp.path();
+    for (file, source) in [
+        ("lean-toolchain", "leanprover/lean4:v4.36.0\n"),
+        (
+            "lake-manifest.json",
+            r#"{"version":"1.2.0","packagesDir":".lake/packages","packages":[],"name":"fixture","lakeDir":".lake"}"#,
+        ),
+        (
+            "lakefile.lean",
+            r#"import Lake
+open Lake DSL
+package fixture
+
+target prepare pkg : System.FilePath := Job.async do
+  let path := pkg.buildDir / "prepared.txt"
+  IO.FS.createDirAll path.parent.get!
+  IO.FS.writeFile path "prepared"
+  return path
+"#,
+        ),
+        (
+            "Goal.lean",
+            r#"import Lean
+open Lean Elab Command in
+run_cmd do
+  unless (← IO.FS.readFile ".lake/build/prepared.txt") == "prepared" do
+    throwError "incorrect prerequisite"
+theorem goal : True := by sorry
+"#,
+        ),
+    ] {
+        fs::write(project.join(file), source).unwrap();
+    }
+    git(project, &["init", "-q"]);
+    git(project, &["add", "."]);
+    git(
+        project,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@localhost",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "fixture",
+        ],
+    );
+    let commit = git(project, &["rev-parse", "HEAD"]);
+    fs::write(project.join("lakefile.lean"), "uncommitted config edit\n").unwrap();
+
+    let without_build = check(project, &commit, "Goal.lean");
+    assert_eq!(without_build.status.code(), Some(1));
+    let without_build: Value = serde_json::from_slice(&without_build.stdout).unwrap();
+    assert_eq!(without_build["phases"][0]["file"], "Goal.lean");
+
+    let checked = check_with_args(project, &commit, "Goal.lean", &["--lake-build", "prepare"]);
+    assert!(
+        checked.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&checked.stdout),
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let report: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(report["sourceDigest"], without_build["sourceDigest"]);
+    assert_eq!(report["lakeBuildTargets"], serde_json::json!(["prepare"]));
+    assert_eq!(report["phases"][0]["file"], "lakefile.lean");
+    assert_eq!(report["phases"][1]["file"], "Goal.lean");
+
+    let failed = check_with_args(
+        project,
+        &commit,
+        "Goal.lean",
+        &["--lake-build", "missingTarget"],
+    );
+    assert_eq!(failed.status.code(), Some(1));
+    let failed: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(failed["phases"].as_array().unwrap().len(), 1);
+    assert!(failed["stderr"].as_str().unwrap().contains("missingTarget"));
+    assert!(!project.join(".lake").exists());
+    assert_eq!(
+        fs::read_to_string(project.join("lakefile.lean")).unwrap(),
+        "uncommitted config edit\n"
+    );
+}
+
+#[test]
 #[ignore = "requires Bubblewrap, the sealed image tools and installed Lean 4.36.0"]
 fn elaborates_with_a_local_dependency_at_the_committed_revision() {
     let temp = tempfile::tempdir().unwrap();
@@ -250,7 +345,7 @@ fn elaborates_with_a_local_dependency_at_the_committed_revision() {
     fs::write(
         project.join("lakefile.lean"),
         format!(
-            "import Lake\nopen Lake DSL\npackage checker\nrequire pinned from git \"https://example.invalid/pinned.git\" @ \"{rev}\"\n"
+            "import Lake\nopen Lake DSL\npackage checker\nrequire pinned from git \"https://example.invalid/pinned.git\" @ \"{rev}\"\n\ntarget prepare : Unit := Job.async (pure ())\n"
         ),
     )
     .unwrap();
@@ -265,6 +360,18 @@ fn elaborates_with_a_local_dependency_at_the_committed_revision() {
     let dsl: Value = serde_json::from_slice(&checked.stdout).unwrap();
     assert_eq!(dsl["commit"], pin);
     assert_ne!(dsl["sourceDigest"], report["sourceDigest"]);
+    let built = check_with_args(&project, &pin, "Goal.lean", &["--lake-build", "prepare"]);
+    assert!(
+        built.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let built: Value = serde_json::from_slice(&built.stdout).unwrap();
+    assert_eq!(
+        built["packageEnvironmentDigest"],
+        dsl["packageEnvironmentDigest"]
+    );
     assert_eq!(fs::read_dir(project.join(".lake")).unwrap().count(), 1);
     // A moving branch (or a local source change at the same HEAD) is not the frozen package.
     let lock_file = project.join("lake-manifest.json");
