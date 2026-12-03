@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_EXAMPLE_PROOF } from '../src/math/localExample';
+import { mathDigest } from '../src/math/mathRuntimeIo';
 import { SingleSolverProofHandoff } from '../src/solver/singleSolverProofHandoff';
 import { captureLeanCompletion } from './helpers/leanCompletion';
 import { localExample } from './helpers/solver';
@@ -79,6 +81,36 @@ describe('single solver advisory proof handoff', () => {
     expect(() => handoff.output.validate(captureLeanCompletion(project))).toThrow(
       'math_single_solver_diagnostics_incomplete',
     );
+  });
+
+  it('surfaces a repeated blocking error once, and resets after successful progress or a new turn', () => {
+    const stall = vi.fn(),
+      ready = vi.fn(),
+      handoff = new SingleSolverProofHandoff(example.problem, example.workspace, ready, stall);
+    const diagnostic = captureLeanCompletion(project);
+    const failed = (message: string) => ({
+      ...diagnostic,
+      exitCode: 1,
+      blockingError: { file: 'Submission.lean', fingerprint: mathDigest(message), attempt: randomUUID() },
+    });
+    const review = handoff.output.reviewIncomplete!;
+    expect(review(failed('rewrite mismatch'), 'turn-1')).toBeUndefined();
+    expect(review(failed('rewrite mismatch'), 'turn-1')).toContain('same blocking diagnostic');
+    expect(review(failed('rewrite mismatch'), 'turn-1')).toBeUndefined();
+    expect(stall).toHaveBeenCalledExactlyOnceWith({
+      file: 'Submission.lean',
+      failures: 2,
+      repeatedDiagnostic: true,
+    });
+    expect(review(diagnostic, 'turn-1')).toBeUndefined();
+    expect(review(failed('omega'), 'turn-1')).toBeUndefined();
+    expect(review(failed('omega'), 'turn-2')).toBeUndefined();
+    expect(review(failed('rewrite mismatch'), 'turn-2')).toBeUndefined();
+    expect(review(failed('unsolved goal'), 'turn-2')).toContain('three times');
+    expect(stall).toHaveBeenCalledTimes(2);
+    expect(ready).not.toHaveBeenCalled();
+    handoff.output.validate(diagnostic);
+    expect(ready).toHaveBeenCalledTimes(1);
   });
 
   it('does not resubmit rejected unchanged sources, and allows a repaired candidate', () => {

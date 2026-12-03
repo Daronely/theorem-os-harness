@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { build } from 'esbuild';
+import { buildMathResources } from './build-math-resources';
 
 /**
  * The commands an Agent's shell runs, bundled into one directory outside the application: the web worker hides
@@ -51,12 +52,13 @@ const result = await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  minify: true,
-  ...(addon && {
-    define: {
+  define: {
+    ...buildMathResources(root, output),
+    ...(addon && {
       __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(crypto.createHash('sha256').update(addon).digest('hex')),
-    },
-  }),
+    }),
+  },
+  minify: true,
   legalComments: 'none',
   metafile: true,
   banner: {
@@ -83,4 +85,13 @@ if (native) {
   fs.chmodSync(dispatcher, 0o755);
   for (const name of migrated) fs.linkSync(dispatcher, path.join(output, name + '.native'));
 }
-console.log(JSON.stringify({ output, files: fs.readdirSync(output).sort() }));
+console.log(
+  JSON.stringify({
+    output,
+    files: fs
+      .readdirSync(output, { withFileTypes: true })
+      .filter(entry => !entry.isDirectory())
+      .map(entry => entry.name)
+      .sort(),
+  }),
+);

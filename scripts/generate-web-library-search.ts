@@ -32,7 +32,7 @@ for (const file of catalog.moduleFiles) {
     ),
   };
 }
-const output = fileURLToPath(new URL('../src/math/frozenLibrarySearchData.json', import.meta.url));
+const output = fileURLToPath(new URL('../resources/theorem-os-library/search-data.json', import.meta.url));
 fs.writeFileSync(output, JSON.stringify(index, null, 2) + '\n');
 console.log(
   `Generated search metadata for ${catalog.moduleCount} modules / ${catalog.declarationCount} interfaces (${index.catalogDigest}).`,

@@ -796,7 +796,7 @@ type NativeProcess = Readonly<{
   leanModuleFile(name: string): string;
   allowedLeanSource(file: string): boolean;
   leanToolchainReadiness(projectRoot: string, env: NodeJS.ProcessEnv, timeoutMs?: number): LeanToolchainReadiness;
-  parseLeanDiagnosticOutput(output: string): { messages: LeanDiagnosticMessage[]; raw: string };
+  parseLeanDiagnosticOutput(output: string): { messages: LeanDiagnosticMessage[]; raw: string; unlocated: string[] };
   proofReceiptsMatch(...args: EvidenceArguments): boolean;
   attributeProofReceipts(
     ...args: EvidenceArguments

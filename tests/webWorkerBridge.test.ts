@@ -605,6 +605,21 @@ describe('isolated Web worker bridge', () => {
     expect(saved.dependencySources!.some(item => item.file === saved.file)).toBe(false);
   });
 
+  it('withholds a committed source snapshot if an owned dependency is a Git symlink', async () => {
+    const f = fixture(),
+      dependency = 'Link.lean';
+    fs.symlinkSync('Submission.lean', path.join(f.project, dependency));
+    f.state.problem.ownedFiles = ['Submission.lean', dependency];
+    f.state.cooperation!.canonicalCommit = f.commit();
+    f.state.cooperation!.tasks = f.state.cooperation!.tasks.slice(1);
+    f.state.cooperation!.history = [];
+    f.save();
+
+    const { observation } = await handleWebWorkerCommand({ type: 'capture' }, { activeRunFile: f.activeRunFile });
+    expect(observation!.sources).toEqual([]);
+    expect(observation!.coverage.sources).toBe('partial');
+  });
+
   it('rejects a different solver without the exact previous identity and next library round', async () => {
     const f = fixture(),
       options = { webRunId: 'web-fixture', directory: f.directory };

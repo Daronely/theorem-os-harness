@@ -3,11 +3,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mathDigest, canonicalMathJson, mathFileIdentity } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath } from '../math/paths';
-import type { MathAgentHarnessId } from './agentSession';
+import type { MathAgentHarnessId, MathAgentOptions } from './agentSession';
 import { createCodexMathSession } from './codexSession';
-import { createClaudeCodeMathSession } from './claudeCodeSession';
-import { createOpenCodeMathSession } from './openCodeSession';
-import { createCliMathSession } from './cliSession';
 import { readCliConfiguration, CLI_CONFIGURATION_FILE } from './cliConfiguration';
 import { locateHarnessExecutable, sealedRuntimeIdentity } from './sealedHarness';
 export { planMathAgentSession } from './agentSessionPlan';
@@ -70,11 +67,25 @@ export function researchHarness(id: string) {
     case 'codex':
       return { id, open: createCodexMathSession, nativeSkills: true } as const;
     case 'claude-code':
-      return { id, open: createClaudeCodeMathSession, nativeSkills: false } as const;
+      return {
+        id,
+        open: async (options: MathAgentOptions) =>
+          (await import('./claudeCodeSession')).createClaudeCodeMathSession(options),
+        nativeSkills: false,
+      } as const;
     case 'opencode':
-      return { id, open: createOpenCodeMathSession, nativeSkills: false } as const;
+      return {
+        id,
+        open: async (options: MathAgentOptions) =>
+          (await import('./openCodeSession')).createOpenCodeMathSession(options),
+        nativeSkills: false,
+      } as const;
     case 'cli':
-      return { id, open: createCliMathSession, nativeSkills: false } as const;
+      return {
+        id,
+        open: async (options: MathAgentOptions) => (await import('./cliSession')).createCliMathSession(options),
+        nativeSkills: false,
+      } as const;
     default:
       throw new Error('invalid --harness');
   }

@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
-import { limitMathOutput, runLeanProcess } from './mathProcess';
+import { limitMathOutput, runLeanProcess, type LeanLockProgress } from './mathProcess';
 import {
   assertMathConstructionSources,
   LAKE_CONFIGURATION_FILES as configurationFiles,
@@ -68,6 +69,7 @@ async function runWorkerLean(
   timeoutMs: number,
   signal: AbortSignal | undefined,
   outputLimit: number,
+  onLockProgress?: LeanLockProgress,
 ) {
   const startedAt = Date.now(),
     deadlineAt = startedAt + timeoutMs;
@@ -117,6 +119,7 @@ async function runWorkerLean(
         signal,
         outputCapture: 'head',
         outputLimit,
+        onLockProgress,
         stopGraceMs: 0,
       },
     );
@@ -143,6 +146,9 @@ export async function runLeanDiagnostics(input: {
   dependenciesOnly?: boolean;
   excludedFiles?: readonly string[];
   onProgress?: (file: string) => void;
+  onLockProgress?: LeanLockProgress;
+  /** Supply each module's captured streams before applying the JSON preview limit. */
+  onCompilerOutput?: (stdout: string, stderr: string) => void;
   /** Host projections retain a larger diagnostic window than ordinary model prompts. */
   outputLimit?: number;
   /** Only the host's frozen library-pack preparation may share compiler outputs across projects. */
@@ -300,7 +306,10 @@ export async function runLeanDiagnostics(input: {
     stderr = '';
   const messages: LeanDiagnosticMessage[] = [],
     diagnosticArtifacts: LeanDiagnosticArtifactReference[] = [];
-  const finish = <T extends { exitCode: number | null; timedOut: boolean; aborted?: boolean }>(result: T): T => {
+  const finish = <T extends { exitCode: number | null; timedOut: boolean; aborted?: boolean }>(
+    result: T,
+    blockingError?: { file: string; fingerprint: string },
+  ): T => {
     const record = {
       schema: 'theoremos.lean-diagnostics-latest.v1',
       authority: 'advisory-lean-process',
@@ -313,6 +322,7 @@ export async function runLeanDiagnostics(input: {
       exitCode: result.exitCode,
       timedOut: result.timedOut,
       aborted: result.aborted ?? false,
+      ...(blockingError && { blockingError: { ...blockingError, attempt: randomUUID() } }),
       diagnosticArtifacts,
     };
     if (nativeProcess) nativeProcess.saveLatestLeanDiagnostics(project, record);
@@ -338,7 +348,12 @@ export async function runLeanDiagnostics(input: {
       const file = path.join(project, reference.path);
       assertMathCanonicalPath(file);
       const text = fs.readFileSync(file, 'utf8');
-      return mathDigest(text) === reference.digest;
+      if (mathDigest(text) !== reference.digest) return false;
+      if (input.onCompilerOutput) {
+        const artifact = JSON.parse(text);
+        input.onCompilerOutput(artifact.stdout, artifact.stderr);
+      }
+      return true;
     } catch {
       return false;
     }
@@ -506,6 +521,7 @@ export async function runLeanDiagnostics(input: {
               remainingMs,
               input.signal,
               DIAGNOSTIC_CAPTURE_LIMIT,
+              input.onLockProgress,
             )
           : await runMathematicsSandboxedCommand({
               checkoutRoot: project,
@@ -523,6 +539,7 @@ export async function runLeanDiagnostics(input: {
               timeoutMs: Math.max(1, deadline - Date.now()),
               outputCapture: 'head',
               outputLimit: DIAGNOSTIC_CAPTURE_LIMIT,
+              onLockProgress: input.onLockProgress,
             });
       };
       const shared =
@@ -562,6 +579,7 @@ export async function runLeanDiagnostics(input: {
         ...(shared.hit ? { cacheSource: 'shared' as const } : {}),
       });
       const retained = retain(module.file, result);
+      input.onCompilerOutput?.(result.stdout, result.stderr);
       if (sourceIdentity() !== sourceDigest)
         return finish({
           exitCode: 1,
@@ -575,14 +593,15 @@ export async function runLeanDiagnostics(input: {
         moduleStderr = cap(renderLeanDiagnosticOutput(result.stderr));
       stdout = appendOutput(stdout, moduleStdout);
       stderr = appendOutput(stderr, moduleStderr);
-      if (result.exitCode !== 0 || result.timedOut || result.aborted || !result.started)
-        return finish({
-          ...result,
-          stdout: moduleStdout,
-          stderr: moduleStderr,
-          phases,
-          ...summary(),
-        });
+      if (result.exitCode !== 0 || result.timedOut || result.aborted || !result.started) {
+        const firstError = retained.observed.find(message => message.severity === 'error');
+        return finish(
+          { ...result, stdout: moduleStdout, stderr: moduleStderr, phases, ...summary() },
+          firstError && result.started && !result.timedOut && !result.aborted && result.exitCode
+            ? { file: module.file, fingerprint: mathDigest(firstError.message.replace(/\s+/gu, ' ').trim()) }
+            : undefined,
+        );
+      }
       if (fs.existsSync(absoluteOutput)) {
         const artifact = artifactDigest(absoluteOutput);
         cache[module.file] = {

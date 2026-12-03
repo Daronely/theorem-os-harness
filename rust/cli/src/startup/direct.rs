@@ -6,7 +6,10 @@ use super::{
 };
 use std::rc::Rc;
 use theoremos_solver::sub2api_auth::{AuthCommand, Credential, Source};
-use theoremos_solver::{codex_session::Session, direct_context, proof, research};
+use theoremos_solver::{
+    codex_session::{Session, TurnAction},
+    direct_context, proof, research,
+};
 use tokio::{signal::unix::Signal, time::Instant as Deadline};
 mod team_approval;
 mod team_handoff;
@@ -603,6 +606,7 @@ impl Run<'_> {
             .join(self.state["problem"]["projectRelative"].as_str().unwrap());
         let parent = project.join(".lake");
         let diagnostic_file = parent.join("lean-diagnostics-latest.json");
+        let mut feedback = LeanFeedback::new(&diagnostic_file);
         let mut checkpoint_digest = None;
         self.state["dispatchCounts"]["proof"] =
             (self.state["dispatchCounts"]["proof"].as_u64().unwrap_or(0) + 1).into();
@@ -621,7 +625,7 @@ impl Run<'_> {
         let parent = text(&parent)?;
         let work = session.run(turn, Some((&watch, parent)), limit, |method, params| {
             let mut state = ledger.state.borrow_mut();
-            let mut should_interrupt = false;
+            let mut action = TurnAction::Continue;
             match method {
                 "fs/changed" | "turn/acknowledged" => {
                     if method == "turn/acknowledged" {
@@ -632,10 +636,13 @@ impl Run<'_> {
                     if checkpoint_digest.is_none()
                         && let Some(bytes) = validated_diagnostic(&project, &diagnostic_file, &state["problem"]) {
                         checkpoint_digest = Some(digest(bytes));
-                        should_interrupt = true;
+                        action = TurnAction::Submit;
                         emit("proof_ready_checkpoint_requested", &state, json!({
                             "workerId": "solver", "reason": "current-lean-diagnostics"
                         }));
+                    } else if let Some(notice) = feedback.observe(&diagnostic_file) {
+                        action = TurnAction::Steer(notice);
+                        emit("lean_stall_feedback_requested", &state, json!({"workerId":"solver"}));
                     }
                 }
                 "thread/tokenUsage/updated" => {
@@ -652,10 +659,10 @@ impl Run<'_> {
                     let event = if method == "item/started" { "item_started" } else { "item_completed" };
                     Self::activity(&mut state, event, params["item"]["type"].as_str());
                 }
-                _ => return Ok(false),
+                _ => return Ok(TurnAction::Continue),
             }
             ledger.save(&state).map_err(|error| error.to_string())?;
-            Ok(should_interrupt)
+            Ok(action)
         });
         let outcome = if let Some(relay) = relay {
             // Dropping the relay future closes its active exchanges and settles their attempts.
@@ -927,6 +934,80 @@ impl Run<'_> {
             json!({"status":verdict["status"],"output":self.output}),
         );
         Ok(verdict["code"].as_u64().unwrap() as u8)
+    }
+}
+
+struct LeanFeedback {
+    last_attempt: Option<String>,
+    streak: Option<(String, String, String, usize)>,
+    warned: bool,
+}
+
+impl LeanFeedback {
+    fn new(file: &Path) -> Self {
+        Self {
+            last_attempt: Self::read(file).and_then(|record| {
+                record["blockingError"]["attempt"]
+                    .as_str()
+                    .map(str::to_owned)
+            }),
+            streak: None,
+            warned: false,
+        }
+    }
+
+    fn read(file: &Path) -> Option<Value> {
+        serde_json::from_slice(&edit::read(file, 2_000_000).ok()?).ok()
+    }
+
+    fn observe(&mut self, file: &Path) -> Option<&'static str> {
+        let record = Self::read(file)?;
+        if record["schema"] != "theoremos.lean-diagnostics-latest.v1"
+            || record["authority"] != "advisory-lean-process"
+            || record["timedOut"] != false
+            || record["aborted"] != false
+        {
+            return None;
+        }
+        if record["exitCode"] == 0 {
+            self.streak = None;
+            self.warned = false;
+            return None;
+        }
+        let blocking = &record["blockingError"];
+        let attempt = blocking["attempt"].as_str()?;
+        let file = blocking["file"].as_str()?;
+        if !record["exitCode"].as_i64().is_some_and(|code| code != 0)
+            || self.last_attempt.as_deref() == Some(attempt)
+            || !record["sourceFiles"]
+                .as_array()?
+                .iter()
+                .any(|entry| entry["file"] == file)
+        {
+            return None;
+        }
+        let environment = record["environmentDigest"].as_str()?;
+        let fingerprint = blocking["fingerprint"].as_str()?;
+        self.last_attempt = Some(attempt.to_owned());
+        let previous = self
+            .streak
+            .as_ref()
+            .filter(|(env, name, _, _)| env == environment && name == file);
+        let count = previous.map_or(1, |(_, _, _, count)| count + 1);
+        let repeated = previous.is_some_and(|(_, _, digest, _)| digest == fingerprint);
+        if previous.is_none() {
+            self.warned = false;
+        }
+        self.streak = Some((environment.into(), file.into(), fingerprint.into(), count));
+        if self.warned || (!repeated && count < 3) {
+            return None;
+        }
+        self.warned = true;
+        Some(if repeated {
+            "Lean returned the same blocking diagnostic on consecutive checks. Isolate the failing step in a scratch probe and inspect the goal before and after one change. Use that result to choose your next proof step."
+        } else {
+            "Lean checks have failed three times in the same file. Run one focused scratch probe that can distinguish your current approach from an alternative. Use the result to decide which approach to continue."
+        })
     }
 }
 

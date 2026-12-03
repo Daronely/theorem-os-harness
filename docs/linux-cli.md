@@ -24,10 +24,22 @@ Use `./bin/theorem-os example prepare --dir ./tutorial` to prepare a new
 single-agent tutorial. The installed CLI creates a Rust build manifest for the
 tutorial and saves it with the case.
 
-Single-agent online runs also need Codex and a provider profile. Teams need the
-patched TheoremOS Codex backend. Build it from its pinned source, keep `codex`
-and `codex-code-mode-host` together, and select its `codex` executable with
-`--codex /absolute/path/to/codex`. See the [backend build instructions](https://github.com/HuggingMath/theorem-os/blob/main/scripts/codex-backend/README.md).
+Single-agent online runs also need Codex and a provider profile. For teams,
+download `codex-backend-linux-x86_64` from a successful
+[Codex Backend Linux run](https://github.com/HuggingMath/theorem-os/actions/workflows/codex-backend-linux.yml).
+The backend archive contains both executables and their build record. Extract
+the Actions artifact, then verify and unpack its tarball.
+
+```sh
+sha256sum -c theoremos-codex-backend-x86_64-linux-gnu-*.tar.gz.sha256
+tar -xzf theoremos-codex-backend-x86_64-linux-gnu-*.tar.gz
+```
+
+Keep `bin/codex` and `bin/codex-code-mode-host` together. Select the extracted
+`bin/codex` with `--codex /absolute/path/to/bin/codex`. On Ubuntu 24.04, the
+backend uses the system OpenSSL 3 libraries (`libssl3t64`). You can also build
+the backend from its pinned source using the
+[backend build instructions](https://github.com/HuggingMath/theorem-os/blob/main/scripts/codex-backend/README.md).
 
 Mathlib tasks need the locked packages for their Lean environment. Install
 Bubblewrap and FUSE support (`squashfuse`, `squashfs-tools`, `fuse3` on Ubuntu)

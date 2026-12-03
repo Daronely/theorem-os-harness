@@ -28,6 +28,11 @@ const BUNDLES: &[(&str, &str)] = &[
     ("search-lean", "scripts/mathematics/searchLean.ts"),
     ("check-lean", "scripts/mathematics/checkLean.ts"),
 ];
+const RESOURCES: &[&str] = &[
+    "openai-cartier-support/environment.json",
+    "openai-character-support/environment.json",
+    "theorem-os-library/search-data.json",
+];
 const DESKTOP: &[&str] = &["electron", "react", "react-dom", "@office-ai/platform"];
 const NATIVE_MANIFEST: &str = "theorem-os.native-build-manifest.v1";
 
@@ -323,6 +328,22 @@ fn compile(root: &Path, output: &Path, native: Option<&str>) -> Result<()> {
     for (name, entry) in BUNDLES {
         command.arg(format!("{name}={entry}"));
     }
+    let mut resource_digests = serde_json::Map::new();
+    for name in RESOURCES {
+        let relative = Path::new("resources").join(name);
+        let bytes = fs::read(root.join(&relative))?;
+        let target = output.join(relative);
+        fs::create_dir_all(target.parent().unwrap())?;
+        write_frozen(&target, &bytes, 0o444)?;
+        resource_digests.insert(
+            (*name).into(),
+            format!("{:x}", Sha256::digest(&bytes)).into(),
+        );
+    }
+    command.arg(format!(
+        "--define:__THEOREMOS_RESOURCE_DIGESTS__={}",
+        Value::Object(resource_digests)
+    ));
     if let Some(hash) = native {
         command.arg(format!(
             "--define:__THEOREMOS_NATIVE_PROCESS_SHA256__=\"{hash}\""

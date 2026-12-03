@@ -30,6 +30,7 @@ export type MathProcessResult = {
 };
 
 const PROCESS_STOP_GRACE_MS = 1_000;
+export type LeanLockProgress = (event: 'lean_lock_waiting' | 'lean_lock_acquired') => void;
 
 /** Share a compile slot across solver processes; waiting uses the normal cancellation and deadline. */
 export function runLeanProcess(
@@ -37,7 +38,7 @@ export function runLeanProcess(
   args: string[],
   options: Parameters<typeof runMathProcess>[2] & {
     bwrapPidNamespace?: boolean;
-    onLockProgress?: (event: 'lean_lock_waiting' | 'lean_lock_acquired') => void;
+    onLockProgress?: LeanLockProgress;
   },
 ) {
   const lock = (options.env ?? process.env).DEEPSCIENTIST_MATH_LEAN_LOCK;

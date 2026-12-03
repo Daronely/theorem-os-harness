@@ -815,9 +815,9 @@ describe('isolated solver and host acceptance', () => {
   it('rechecks host policy after preparation without a historical knowledge catalog', async () => {
     const f = hostedKnowledgeFixture();
     const applyLibrary = vi.spyOn(directSolverModules.M2, 'applyLibrary');
-    host.connectivity.mockImplementation(async () => {
+    host.prepare.mockImplementationOnce(async () => {
       fs.appendFileSync(f.configPath, ' ');
-      return { status: 'reachable', httpStatus: 401 };
+      return { exitCode: 0, timedOut: false, phases: [] };
     });
     expect(await runSolver(f.hostedArgs, directory)).toBe(1);
     expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toMatchObject({
@@ -4995,7 +4995,9 @@ describe('isolated solver and host acceptance', () => {
     host.createSession.mockImplementation(() => {
       throw new Error('fixture-library-should-close-before-model');
     });
+    host.connectivity.mockResolvedValue({ status: 'unavailable' });
     expect(await runSolver(args, directory)).toBe(0);
+    expect(host.connectivity).not.toHaveBeenCalled();
     expect(host.createSession).not.toHaveBeenCalled();
     const solved = readSolverRunState(`${output}.runtime/state.json`);
     const savedSource = committedSource(
@@ -5044,12 +5046,12 @@ describe('isolated solver and host acceptance', () => {
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining(diagnostics));
   });
 
-  it.each([false, true])('blocks an unreachable provider before dependencies or a model, startup=%s', async startup => {
+  it('reports an unreachable provider during explicit startup checks', async () => {
     host.connectivity.mockResolvedValue({
       status: 'unavailable',
       diagnostics: 'Provider connection failed. Check the proxy on this host.',
     });
-    expect(await runSolver([...args, ...(startup ? ['--startup-only'] : [])], directory)).toBe(1);
+    expect(await runSolver([...args, '--startup-only'], directory)).toBe(1);
     expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toMatchObject({
       status: 'runtime_error',
       reason: 'math_codex_provider_unreachable',

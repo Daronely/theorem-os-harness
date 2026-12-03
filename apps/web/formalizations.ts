@@ -251,6 +251,13 @@ export class WebFormalizations {
     ];
     return { running: this.running + this.auditsRunning, waiting };
   }
+  /** The saved association of an owned formalization, without reading or verifying its evidence. */
+  link(owner: string, id: string): Pick<WebFormalization, 'id' | 'runId'> | undefined {
+    const record = this.record(owner, id);
+    if (!record || record.owner !== owner) return undefined;
+    const { id: linkedId, runId } = record.formalization;
+    return runId ? { id: linkedId, runId } : { id: linkedId };
+  }
   counts() {
     return queueCounts(this.queueState());
   }

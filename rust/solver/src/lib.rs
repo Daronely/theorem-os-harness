@@ -32,6 +32,7 @@ const TEAM: &str = "math_native_team_required: use --agent-team N for collaborat
 const FLAGS: &[&str] = &[
     "resume",
     "no-explanations",
+    "no-original-tactics",
     "startup-only",
     "check-statement",
     "compiled-mathlib",

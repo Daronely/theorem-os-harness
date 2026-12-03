@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import {
   readContinuationInput,
+  readContinuationContents,
   freezeContinuationInput,
   readContinuationSnapshot,
   copyContinuationSnapshot,
@@ -242,7 +243,7 @@ describe('frozen advisory continuation attachments', () => {
     expect(() => readContinuationPage(snapshot.file, snapshot.digest, 'notes')).toThrow(
       'math_continuation_identity_changed',
     );
-    expect(() => continuationContextSection(snapshot, 'bun bin/math.ts', '.')).toThrow(
+    expect(() => readContinuationContents(snapshot.file, snapshot.digest, identity)).toThrow(
       'math_continuation_identity_changed',
     );
   });
@@ -269,6 +270,7 @@ describe('frozen advisory continuation attachments', () => {
       other = path.join(runtime, snapshot.manifest.attachments[1].contentPath);
     fs.unlinkSync(other);
     expect(() => readContinuationSnapshot(snapshot.file, snapshot.digest, identity)).toThrow();
+    expect(() => readContinuationContents(snapshot.file, snapshot.digest, identity)).toThrow();
     expect(() => readContinuationPage(snapshot.file, snapshot.digest, 'notes')).toThrow();
     expect(() => copyContinuationSnapshot(snapshot, path.join(root, 'worker'))).toThrow();
   });

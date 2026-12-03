@@ -7,14 +7,13 @@ import type { MathAgentOptions } from '../runtime/agentSession';
 import type { SolverRunState } from './archive';
 import { compileContextSections, type ContextSection } from './contextCompiler';
 import { continuationContextSection, readContinuationSnapshot } from './continuationInput';
-import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import { solverProofFeedback } from './feedback';
 import type { ContextAccess, ContextBundle, ResearchDispatchOptions } from './modules/context';
 import type { SolverProblem } from './problem';
 import { materializeResearchToolHelp } from './researchToolHelp';
-import { buildResearchToolGuide } from './researchToolGuide';
+import { buildResearchToolGuide, researchToolCommand } from './researchToolGuide';
 import { agentTeamInstructions, agentTeamWorkerDeliveryHelp, agentTeamWorkerSection } from './agentTeamContext';
-import { agentTeamOverview, agentTeamRecentEvents } from './agentTeamViews';
+import { agentTeamDispatchBudget, agentTeamDispatchTask, agentTeamRecentEvents } from './agentTeamViews';
 import { agentTeamProfileSection, eligibleAgentTeamProfiles, resolveAgentTeamLeadProfile } from './agentTeamProfiles';
 
 /** Leave the last fifth of a bounded team turn for request settlement and handoff. */
@@ -24,24 +23,24 @@ export function teamTurnTiming(maxTurnMs: number): Pick<MathAgentOptions, 'turnT
     : {};
 }
 
-export function executionLimitsSection(limits: NonNullable<ContextAccess['executionLimits']>): ContextSection {
+export function executionLimitsSections(limits: ContextAccess['executionLimits']): ContextSection[] {
+  if (!limits) return [];
   const remaining = limits.remainingRunMs();
-  return {
-    id: 'execution-limits',
-    kind: 'feedback',
-    text:
-      'Execution limits at this dispatch (milliseconds; null means unlimited):\n' +
-      JSON.stringify({
-        remainingRunMs: Number.isFinite(remaining) ? Math.max(0, Math.floor(remaining)) : null,
-        turnCheckpointMs: limits.turnCheckpointMs ?? null,
-        turnTimeoutMs: limits.turnTimeoutMs ?? null,
-      }) +
-      '\n' +
-      'The stage checkpoint stops new paid requests after the current response and its tools finish. ' +
-      'The hard turn limit and remaining run time can interrupt in-flight work and make usage unavailable. ' +
-      'Save useful sources and RESEARCH.md, communicate findings and arrange handoff before the stage checkpoint. ' +
-      'A checkpoint retains this research; it does not accept a proof or enlarge any allowance.',
-  };
+  const remainingRunMs = Number.isFinite(remaining) ? Math.max(0, Math.floor(remaining)) : undefined;
+  const { turnCheckpointMs, turnTimeoutMs } = limits;
+  if (remainingRunMs === undefined && turnTimeoutMs === undefined && turnCheckpointMs === undefined) return [];
+  return [
+    {
+      id: 'execution-limits',
+      kind: 'feedback',
+      text:
+        'Execution limits (milliseconds):\n' +
+        JSON.stringify({ remainingRunMs, turnCheckpointMs, turnTimeoutMs }) +
+        (turnCheckpointMs === undefined
+          ? ''
+          : '\nSave sources and RESEARCH.md by the checkpoint. New requests stop after current work settles.'),
+    },
+  ];
 }
 
 /** Only selected after this frozen responsibility was actually dispatched to the same native thread. */
@@ -53,36 +52,48 @@ export function skillResearchContinuationSection(
     id: 'same-thread-skill-research',
     kind: 'continuation',
     text:
-      'Continue the same original research in this saved thread using the pinned skill. ' +
-      'The full frozen task and original statement are already in this thread; their source and acceptance rules still apply. ' +
-      'Read current owned sources and RESEARCH.md before relying on saved claims.\n' +
+      'Continue the frozen task in this thread.\n' +
       JSON.stringify({ problemReceiptDigest: problem.receiptDigest, environmentDigest: state.environmentDigest }),
   };
 }
 
 export function agentTeamContextSection(state: Readonly<SolverRunState>): ContextSection {
-  const overview = agentTeamOverview(state);
+  const team = state.agentTeam;
   return {
     id: 'agent-team',
     kind: 'feedback',
     text:
       'Team observations (advisory; receive updates through native messages):\n' +
       JSON.stringify({
-        ...overview,
-        recentEvents: agentTeamRecentEvents(state.agentTeam, 'lead'),
-        latestSequence: state.agentTeam?.events.at(-1)?.sequence ?? 0,
+        workers: team?.workers
+          .filter(worker => worker.status !== 'stopped')
+          .map(worker => {
+            const current =
+              worker.tasks.find(task => task.status === 'running') ??
+              worker.tasks.find(task => task.status === 'queued') ??
+              worker.tasks.findLast(task => task.status === 'paused');
+            return {
+              id: worker.id,
+              nativePath: worker.native?.agentPath,
+              status: worker.status,
+              activity: worker.activity,
+              task: current && agentTeamDispatchTask(current),
+            };
+          }),
+        budget: agentTeamDispatchBudget(state),
+        recentEvents: agentTeamRecentEvents(team, 'lead'),
         inbox:
-          'Native messages carry addressed updates. Use history for complete tasks and inspect or inspect-research for saved results. Native acceptance and latestSequence are not read acknowledgments.',
+          'Native messages carry addressed updates. Use route_summary for routes and deliveries, history for prior tasks, and inspect or inspect-research for saved evidence.',
       }),
   };
 }
 
 /** Stable host contracts and current facts; research methods live in the pinned skill. */
-export function buildSkillResearchContext(
+export function prepareSkillResearchContext(
   problem: SolverProblem,
   state: Readonly<SolverRunState>,
   access: ContextAccess & { researchSkill: MathAgentSkill },
-): ContextBundle & { inboxThrough?: number; inboxPreviewThrough?: number } {
+) {
   const skill = access.researchSkill;
   assertMathAgentSkillsCurrent([skill]);
   if (
@@ -96,15 +107,18 @@ export function buildSkillResearchContext(
     if (!access.knowledgeDigest || access.knowledgeDigest !== state.knowledgeDigest)
       throw new Error('math_knowledge_identity_changed');
   } else if (state.knowledgeDigest) throw new Error('math_knowledge_identity_missing');
-  const { command, help, leanCheckCommand, longCommandSummary } = buildResearchToolGuide(
+  const delegation = state.researchDelegation;
+  const team = delegation?.mode === 'team';
+  const soloWorkspace = state.researchSkillWorkflow === 'full' && !team && !state.commonResearchSkill;
+  const { help, leanCheckCommand } = buildResearchToolGuide(
     problem,
     access,
     state.environmentDigest,
-    state.researchDelegation?.mode === 'team',
+    team,
+    soloWorkspace,
   );
   const project = path.join(access.worktree, problem.projectRelative);
-  const team = state.researchDelegation?.mode === 'team';
-  const teamWorker = state.researchDelegation?.mode === 'team' && access.teamRole?.role === 'worker';
+  const teamWorker = team && access.teamRole?.role === 'worker';
   if (teamWorker && !access.teamAssignment) throw new Error('math_team_assignment_missing');
   const mathGuide = access.mathTools && mathToolGuide(access.mathTools, access.worktree);
   const toolSummary = mathGuide ? help.section('math-tools', mathGuide.detail, mathGuide.summary) : '';
@@ -122,6 +136,8 @@ export function buildSkillResearchContext(
     'The request is consumed after the turn, and its host feedback is saved at .scratch/declaration-feedback.json. ' +
     'It never claims the original problem is solved. ' +
     'At a soft milestone, record progress and the exact obstruction in fewer than 20 lines in RESEARCH.md, then return.';
+  if (state.compactSoloResearch)
+    help.section('research-methods', 'Optional research references: ' + path.relative(access.worktree, skill.path), '');
   help.section(
     'delivery',
     teamWorker
@@ -140,7 +156,7 @@ export function buildSkillResearchContext(
   // Stable instructions survive both the full M4 wrapper and same-thread continuations.
   // Coordinator identity comes from the host, never from an assignment's Profiles line.
   const leadProfile = team && !teamWorker ? resolveAgentTeamLeadProfile(skill).section : undefined;
-  const cards = state.researchDelegation?.mode === 'team' ? state.researchDelegation.personalExperts?.cards : undefined;
+  const cards = team ? delegation.personalExperts?.cards : undefined;
   const cardCatalogue =
     !teamWorker && cards?.length
       ? 'User expert cards: select a relevant ID with Profiles:. Only its assigned member receives the card text. ' +
@@ -149,8 +165,7 @@ export function buildSkillResearchContext(
         ) +
         '\n\n'
       : '';
-  const preferred =
-    !teamWorker && state.researchDelegation?.mode === 'team' ? state.researchDelegation.preferredProfiles : undefined;
+  const preferred = team && !teamWorker ? delegation.preferredProfiles : undefined;
   const preferenceInstruction = preferred?.length
     ? 'User-preferred member profiles: ' +
       eligibleAgentTeamProfiles(path.dirname(skill.path))
@@ -160,52 +175,38 @@ export function buildSkillResearchContext(
       '. ' +
       'Select these or other relevant catalogue IDs with Profiles:.\n\n'
     : '';
-  const instructions =
-    (state.researchDelegation?.mode === 'team'
-      ? agentTeamInstructions(access.teamRole ?? { id: 'lead', role: 'lead' }, state.researchDelegation.maxAgents)
-      : '') +
-    (leadProfile ? leadProfile.text + '\n\n' : '') +
-    preferenceInstruction +
-    cardCatalogue +
-    (teamWorker
-      ? 'Research the current Lead assignment in this isolated worktree using the pinned theoremos-research skill. ' +
-        'The frozen original problem is background and source constraints; the assignment defines the result you own.\n'
-      : 'Research the fixed original mathematics problem in this isolated worktree using the pinned theoremos-research skill.\n') +
-    `Lean project: ${project}. Editable Lean paths relative to it: ${JSON.stringify(editable)}. ` +
-    'Submit Lean code, including new helpers, only in these files. ' +
-    (team ? 'Each member has a separate worktree and its own copy of these paths. ' : '') +
-    `Save public notes in ${path.join(access.worktree, 'RESEARCH.md')} and experiments or requests under the documented .scratch paths.\n` +
-    'Edit only permitted bodies of original declarations. Keep their kinds, names, types, hypotheses, options and scopes fixed. ' +
-    'Preserve trusted files, frozen definitions and existing imports. In a Mathlib project, editable files may import pinned Mathlib or Mathlib.* without cycles. ' +
-    'Proofs must be free of sorry, admit, native_decide, unsafe and new axioms. You may submit standalone helpers while unrelated goals remain open.\n' +
-    'Do not read external candidate solutions. Leave the pinned Skill, host help, configuration and receipts unchanged. ' +
-    'Only independent host checks of every frozen original target after writer shutdown establish acceptance. ' +
-    'Choose your own decomposition. Follow reported execution limits.\n' +
-    (team ? '' : 'Native child delegation is disabled in this run.\n') +
-    (leanCheckCommand ? `Lean check for an editable file (run from any directory):\n${leanCheckCommand}\n` : '') +
-    toolSummary +
-    (leadProfile ? '' : longCommandSummary) +
-    help.instruction(access.worktree) +
-    mathematicsRuntimeInstruction(access.environment.DEEPSCIENTIST_MATH_ENV_FILE);
-  const originalProblem: ContextSection = {
-    id: 'original-problem',
-    kind: 'problem',
-    text:
-      (teamWorker ? 'Frozen original problem (background for your current Lead assignment):\n' : '') +
-      access.taskText +
-      '\n\n' +
-      JSON.stringify({
-        problemReceiptDigest: problem.receiptDigest,
-        environmentDigest: state.environmentDigest,
-        statement: problem.contract.informalStatement,
-        formalStatement: problem.contract.formalStatement,
-        assumptions: problem.contract.assumptions,
-        targets: problem.targets,
-        baselineCommit: problem.baseCommit,
-        ownedFiles: problem.ownedFiles,
-        frozenFiles: Object.keys(problem.frozenFiles ?? {}),
-      }),
-  };
+  const instructions = [
+    teamWorker
+      ? 'Research the current Lead assignment. The frozen original problem supplies background and source constraints; the assignment defines the result you own.'
+      : 'Prove the frozen original Lean targets.',
+    team && agentTeamInstructions(access.teamRole ?? { id: 'lead', role: 'lead' }, delegation.maxAgents),
+    leadProfile?.text,
+    preferenceInstruction,
+    cardCatalogue,
+    soloWorkspace
+      ? 'Your shell starts in the worktree root. Edit these paths: ' +
+        JSON.stringify(editable.map(file => path.join(problem.projectRelative, file))) +
+        '.'
+      : `Lean project: ${project}. Editable Lean paths relative to it: ${JSON.stringify(editable)}.`,
+    'Follow the task’s edit scope within the editable files. For a proof-only task, put helper facts inside the original proof using have or let. ' +
+      'Preserve original declaration kinds, names, types, hypotheses, options and scopes, along with frozen definitions and existing imports.',
+    problem.leanTaskEnvironment === 'standard'
+      ? 'This project uses the Lean standard library. Tactics such as simp and omega are available. Mathlib tactics such as ring and nlinarith are unavailable.'
+      : 'Pinned Mathlib imports are allowed in Mathlib projects without cycles.',
+    'Proofs must be free of sorry, admit, native_decide, unsafe and new axioms. Work independently of external candidate solutions. Leave configuration, the Skill, host help and receipts intact.',
+    leanCheckCommand &&
+      'Check a first attempt early and use Lean’s goals and errors to revise it:\n' + leanCheckCommand,
+    `For a probe, save ${JSON.stringify(path.join(project, '.scratch/tmp/Probe.lean'))} and check it with only --file '.scratch/tmp/Probe.lean'.`,
+    'Save progress in worktree-root RESEARCH.md before returning. The host confirms writer shutdown before checking saved sources. Only independent checks of all original targets can accept the proof.',
+    !teamWorker && 'When all original targets compile without proof holes, return for independent verification.',
+    state.compactSoloResearch
+      ? 'Find other tools, delivery formats and optional research guidance in .scratch/theoremos-help.md.'
+      : 'Use the pinned theoremos-research Skill for research methods. Find tools and delivery formats in .scratch/theoremos-help.md.',
+    toolSummary,
+    mathematicsRuntimeInstruction(access.environment.DEEPSCIENTIST_MATH_ENV_FILE),
+  ]
+    .filter(Boolean)
+    .join('\n');
   const mandatory: ContextSection[] = [];
   const feedback = [
     access.sourceFeedback,
@@ -216,10 +217,11 @@ export function buildSkillResearchContext(
     .filter(Boolean)
     .join('\n\n');
   if (feedback) mandatory.push({ id: 'host-feedback', kind: 'feedback', text: feedback });
-  if (state.researchDelegation?.mode === 'team' && access.teamRole?.role !== 'worker')
-    mandatory.push(agentTeamContextSection(state));
+  const teamObservation = team && !teamWorker ? agentTeamContextSection(state) : undefined;
+  if (teamObservation) mandatory.push(teamObservation);
   const declarationFeedback = path.join(access.worktree, '.scratch/declaration-feedback.json');
-  if (!teamWorker && fs.existsSync(declarationFeedback))
+  const hasDeclarationFeedback = !teamWorker && fs.existsSync(declarationFeedback);
+  if (hasDeclarationFeedback)
     mandatory.push({
       id: 'declaration-feedback',
       kind: 'feedback',
@@ -227,20 +229,16 @@ export function buildSkillResearchContext(
     });
   if (Boolean(access.continuation) !== Boolean(state.continuationDigest))
     throw new Error('math_continuation_identity_missing');
-  if (access.continuation) {
-    const snapshot = readContinuationSnapshot(access.continuation.file, state.continuationDigest!, {
+  const continuation =
+    access.continuation &&
+    readContinuationSnapshot(access.continuation.file, state.continuationDigest!, {
       taskDigest: state.taskDigest,
       problemReceiptDigest: problem.receiptDigest,
     });
-    mandatory.push(continuationContextSection(snapshot, command, problem.projectRelative));
-  }
   mandatory.push({
     id: 'saved-work',
     kind: 'sources',
-    text:
-      'Read the current owned source files, relevant definitions and worktree-root RESEARCH.md before extending a remembered or inherited argument. ' +
-      `The current owned declaration index is ${path.join(access.worktree, DECLARATION_INDEX_FILE)}. ` +
-      'Current files and complete references remain available even when their full text is not included in this message. Continue the original research from saved work.',
+    text: 'Read current Lean sources and worktree-root RESEARCH.md as needed to continue saved work.',
   });
   const workerContext = teamWorker
     ? agentTeamWorkerSection(state, access.teamRole!, access.teamAssignment!)
@@ -248,14 +246,60 @@ export function buildSkillResearchContext(
   const workerSections = workerContext
     ? [workerContext.section, agentTeamProfileSection(skill, access.teamAssignment!.message, cards)]
     : [];
+  return {
+    instructions,
+    mandatory,
+    teamObservation,
+    hasDeclarationFeedback,
+    continuation,
+    workerContext,
+    workerSections,
+  };
+}
+
+export function buildSkillResearchContext(
+  problem: SolverProblem,
+  state: Readonly<SolverRunState>,
+  access: ContextAccess & { researchSkill: MathAgentSkill },
+): ContextBundle & { inboxThrough?: number; inboxPreviewThrough?: number } {
+  const { instructions, mandatory, continuation, workerContext, workerSections } = prepareSkillResearchContext(
+    problem,
+    state,
+    access,
+  );
+  const attachments =
+    continuation &&
+    continuationContextSection(continuation, researchToolCommand(access.root, access.tools), problem.projectRelative);
+  const originalProblem: ContextSection = {
+    id: 'original-problem',
+    kind: 'problem',
+    text:
+      (workerContext ? 'Frozen original problem (background for your current Lead assignment):\n' : '') +
+      access.taskText +
+      '\n\n' +
+      JSON.stringify({
+        problemReceiptDigest: problem.receiptDigest,
+        environmentDigest: state.environmentDigest,
+        ...(problem.contract.informalStatement === access.taskText
+          ? {}
+          : { statement: problem.contract.informalStatement }),
+        formalStatement: problem.contract.formalStatement,
+        assumptions: problem.contract.assumptions,
+        targets: problem.targets,
+        baselineCommit: problem.baseCommit,
+        ownedFiles: problem.ownedFiles,
+        frozenFiles: Object.keys(problem.frozenFiles ?? {}),
+      }),
+  };
   const compile = (options: ResearchDispatchOptions = {}) =>
     compileContextSections({
       instructions,
       mandatory: [
         ...workerSections,
-        ...(access.executionLimits ? [executionLimitsSection(access.executionLimits)] : []),
+        ...executionLimitsSections(access.executionLimits),
         options.continuation ? skillResearchContinuationSection(problem, state) : originalProblem,
         ...mandatory,
+        ...(attachments ? [attachments] : []),
         ...(options.checkpointInstruction
           ? [{ id: 'checkpoint', kind: 'checkpoint' as const, text: options.checkpointInstruction }]
           : []),
@@ -264,13 +308,19 @@ export function buildSkillResearchContext(
       maxOptionalContextBytes: access.maxOptionalContextBytes,
       inlineManifest: false,
     });
+  const full = compile();
   const continued = compile({ continuation: true });
   return {
     instructions,
-    ...compile(),
+    ...full,
     continuationMessage: continued.message,
     continuationManifest: continued.manifest,
-    compileDispatch: compile,
+    compileDispatch: options =>
+      options.checkpointInstruction || access.executionLimits
+        ? compile(options)
+        : options.continuation
+          ? continued
+          : full,
     inboxThrough: workerContext?.inboxThrough,
     inboxPreviewThrough: workerContext?.inboxPreviewThrough,
     scope: 'original-problem-and-allowed-library',

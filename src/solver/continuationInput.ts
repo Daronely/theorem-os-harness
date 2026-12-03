@@ -206,8 +206,7 @@ export function freezeContinuationInput(input: ContinuationInput, runtimeDirecto
   return readContinuationSnapshot(file, input.digest, manifest);
 }
 
-/** Resume and readers use only pinned blobs, even when original paths have disappeared or changed. */
-export function readContinuationSnapshot(
+function readFrozenManifest(
   file: string,
   expectedDigest: string,
   expected?: ContinuationIdentity,
@@ -219,45 +218,47 @@ export function readContinuationSnapshot(
   const manifest = validateSnapshot(parseMathJson(loaded.text, 'math_continuation_snapshot_invalid'));
   if (canonicalMathJson(manifest) !== loaded.text) throw new Error('math_continuation_snapshot_invalid');
   assertIdentity(manifest, expected);
-  const checked = new Set<string>();
-  for (const item of manifest.attachments)
-    if (!checked.has(item.sha256)) {
-      readContent(path.join(path.dirname(resolved), item.contentPath), item, true);
-      checked.add(item.sha256);
-    }
   return { file: resolved, digest: expectedDigest, manifest };
 }
 
-const frozenContents = (current: ContinuationSnapshot) =>
-  new Map(
-    current.manifest.attachments.map(item => [
-      item.sha256,
-      readContent(path.join(path.dirname(current.file), item.contentPath), item, true),
-    ]),
-  );
+/** Visit every distinct blob, without retaining text unless the caller needs it. */
+function verifyFrozenContents(snapshot: ContinuationSnapshot, consume?: (sha256: string, text: string) => void) {
+  const directory = path.dirname(snapshot.file);
+  const unique = new Map(snapshot.manifest.attachments.map(item => [item.sha256, item]));
+  for (const item of unique.values()) {
+    const text = readContent(path.join(directory, item.contentPath), item, true);
+    consume?.(item.sha256, text);
+  }
+}
+
+/** Resume and readers use only pinned blobs, even when original paths have disappeared or changed. */
+export function readContinuationSnapshot(file: string, expectedDigest: string, expected?: ContinuationIdentity) {
+  const snapshot = readFrozenManifest(file, expectedDigest, expected);
+  verifyFrozenContents(snapshot);
+  return snapshot;
+}
 
 /** Verified frozen bodies keyed by content digest; identical attachments share one text. */
 export function readContinuationContents(file: string, expectedDigest: string, expected?: ContinuationIdentity) {
-  const snapshot = readContinuationSnapshot(file, expectedDigest, expected);
-  return { snapshot, contents: frozenContents(snapshot) as ReadonlyMap<string, string> };
+  const snapshot = readFrozenManifest(file, expectedDigest, expected);
+  const contents = new Map<string, string>();
+  verifyFrozenContents(snapshot, (sha256, text) => contents.set(sha256, text));
+  return { snapshot, contents: contents as ReadonlyMap<string, string> };
 }
 
 export function copyContinuationSnapshot(snapshot: ContinuationSnapshot, projectRoot: string): ContinuationSnapshot {
-  const current = readContinuationSnapshot(snapshot.file, snapshot.digest, snapshot.manifest);
-  return freezeContinuationInput(
-    { ...current, contents: frozenContents(current) },
-    path.join(path.resolve(projectRoot), '.lake'),
-  );
+  const { snapshot: current, contents } = readContinuationContents(snapshot.file, snapshot.digest, snapshot.manifest);
+  return freezeContinuationInput({ ...current, contents }, path.join(path.resolve(projectRoot), '.lake'));
 }
 
 const shellArgument = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
+/** Format the snapshot that the caller already checked through readContinuationSnapshot. */
 export function continuationContextSection(
-  snapshot: ContinuationSnapshot,
+  current: ContinuationSnapshot,
   command: string,
   projectRelative: string,
 ): ContextSection {
-  const current = readContinuationSnapshot(snapshot.file, snapshot.digest, snapshot.manifest);
   const packet = {
     schema: 'theorem-os.continuation-index.v1',
     authority: 'advisory-continuation',
@@ -296,10 +297,14 @@ export function readContinuationPage(
     maxBytes > 16000
   )
     throw new Error('math_continuation_read_options_invalid');
-  const current = readContinuationSnapshot(file, expectedDigest),
+  const current = readFrozenManifest(file, expectedDigest),
     item = current.manifest.attachments.find(item => item.id === id);
-  if (!item) throw new Error('math_continuation_attachment_not_found');
-  const text = readContent(path.join(path.dirname(current.file), item.contentPath), item, true);
+  let text: string | undefined;
+  verifyFrozenContents(current, (sha256, content) => {
+    if (sha256 === item?.sha256) text = content;
+  });
+  if (!item || text === undefined) throw new Error('math_continuation_attachment_not_found');
+  const body = text;
   if (offset > text.length || splitsSurrogate(text, offset)) throw new Error('math_continuation_read_position_invalid');
   const packet = (end: number) => ({
     schema: 'theorem-os.continuation-page.v1' as const,
@@ -317,9 +322,9 @@ export function readContinuationPage(
     endOffsetExclusive: true as const,
     startOffset: offset,
     endOffset: end,
-    text: text.slice(offset, end),
-    truncated: end < text.length,
-    ...(end < text.length ? { nextOffset: end } : {}),
+    text: body.slice(offset, end),
+    truncated: end < body.length,
+    ...(end < body.length ? { nextOffset: end } : {}),
   });
-  return largestFittingPage(text, offset, text.length, maxBytes, packet, 'math_continuation_read_budget_too_small');
+  return largestFittingPage(body, offset, body.length, maxBytes, packet, 'math_continuation_read_budget_too_small');
 }

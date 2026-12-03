@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { buildMathResources } from './build-math-resources';
 import { mathBuildFile, mathBuildSource, MATH_RUNTIME_BUNDLES } from '../src/math/mathBuildManifest';
 import { canonicalMathJson, writeMathJsonDurable, syncMathDirectory } from '../src/math/mathRuntimeIo';
 import { isMathPathWithin } from '../src/math/paths';
@@ -46,7 +47,10 @@ if (args.includes('--help') || args.includes('-h')) {
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    ...(nativeDigest ? { define: { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) } } : {}),
+    define: {
+      ...buildMathResources(root, bundleRoot),
+      ...(nativeDigest && { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) }),
+    },
     loader: { '.py': 'text', '.lean': 'text' },
     tsconfig: path.join(root, 'tsconfig.json'),
     metafile: true,

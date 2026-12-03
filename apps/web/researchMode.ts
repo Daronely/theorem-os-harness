@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from '../../src/solver/teamCapacity';
+import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from '../../src/solver/teamCapacity';
 import {
   retiredPortfolioMessage,
   retiredResearchCoordinationMessage,
@@ -13,7 +13,7 @@ export const webPortfolioSecondsSchema = z.number().int().min(1).max(86_400);
 
 /** Team preset for Web callers. Capacity counts the Lead and its isolated members. */
 export function webAgentTeamPreset(
-  capacity = 3,
+  capacity = DEFAULT_TEAM_AGENTS,
 ): Pick<WebRunInput, 'researchMode' | 'workers' | 'coordination' | 'nativeTeamCapacity'> {
   return {
     researchMode: 'skill',
@@ -59,7 +59,7 @@ export function webResearchModeError(
       return '原生团队容量必须为 2 至 8 人（含 Lead）。';
     if (provider?.harness && provider.harness !== 'codex') return '原生团队需要 Codex 执行器。';
     if (
-      input.researchMode !== 'skill' ||
+      input.researchMode === 'legacy' ||
       input.workers !== 1 ||
       input.coordination !== 'independent' ||
       input.modulePlan
@@ -68,27 +68,24 @@ export function webResearchModeError(
   }
   if (input.researchMode !== undefined && !['legacy', 'skill'].includes(input.researchMode)) return '研究方式无效。';
   if (input.skillLoading !== undefined && !['native', 'file'].includes(input.skillLoading)) return '技能加载方式无效。';
-  if (input.researchMode !== 'skill')
+  if (input.researchMode !== 'skill' && input.nativeTeamCapacity === undefined)
     return input.skillLoading === undefined ? undefined : '技能加载选项需要 Skill 研究方式。';
 }
 
 export function webResearchArguments(input: WebRunInput, provider?: Pick<WebProvider, 'harness'>): string[] {
   const error = retiredWebRunInputError(input) ?? webResearchModeError(input, provider);
   if (error) throw new Error(error);
-  return input.researchMode === 'skill'
-    ? [
-        '--research-mode',
-        'skill',
-        '--skill-loading',
-        input.skillLoading ?? webDefaultSkillLoading(provider),
-        ...(input.nativeTeamCapacity
-          ? ['--skill-delegation', 'team', '--skill-max-agents', String(input.nativeTeamCapacity)]
-          : []),
-        ...(input.nativeTeamPreferredProfiles?.length
-          ? ['--skill-preferred-profiles', input.nativeTeamPreferredProfiles.join(',')]
-          : []),
-      ]
-    : [];
+  const team = input.nativeTeamCapacity;
+  if (!team && input.researchMode !== 'skill') return [];
+  return [
+    ...(team ? ['--agent-team', String(team)] : ['--research-mode', 'skill']),
+    ...(input.skillLoading && input.skillLoading !== webDefaultSkillLoading(provider)
+      ? ['--skill-loading', input.skillLoading]
+      : []),
+    ...(input.nativeTeamPreferredProfiles?.length
+      ? ['--skill-preferred-profiles', input.nativeTeamPreferredProfiles.join(',')]
+      : []),
+  ];
 }
 
 /** A Skill changes research methods; only the execution arrangement controls collaboration. */

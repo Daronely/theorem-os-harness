@@ -12,8 +12,7 @@ import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
 import { isMathPathWithin } from '../../src/math/paths';
 import { researchHarness } from '../../src/runtime/researchHarness';
 import { sub2apiModelCatalog } from '../../src/runtime/sub2api';
-import { type SolverModules } from '../../src/solver/modules';
-import { configurableSolverModules } from '../../src/solver/modules/custom';
+import { configurableRuntimeModules, type RuntimeSolverModules } from '../../src/solver/modules/runtime';
 import { solverModuleConfiguration } from '../../src/solver/modules/moduleIdentity';
 import { researchWorkers } from '../../src/solver/modules/organization';
 import { readSolverProblem } from '../../src/solver/problem';
@@ -296,9 +295,7 @@ export function configureWebProofSearchEnvironment(
 export type WebAgentIsolation = { tools: string; hiddenRoots: readonly string[] };
 
 const webProofProgressInstructions = `Public mathematical progress for the user:
-Use public commentary messages in the language of the original problem. At the start of this turn and when meaningful mathematical progress or a change of approach occurs, explain the current proof route and why it applies. As relevant, state concrete lemma statements and their hypotheses, the mathematical conclusions established so far, how Lean feedback changes the approach, and what you will verify next. Use formulas and coherent mathematical explanations to make the results understandable. Distinguish proposed arguments, local Lean checks and independent host acceptance.
-Write user-facing mathematical explanations and observed results; keep private reasoning and scratch work private. Continue to maintain RESEARCH.md and the required protocol JSON, and also provide the public explanation through commentary. Keep the existing delivery contracts, allowed edits and independent proof acceptance unchanged.
-Continue the assigned work in this same turn after each update. Updates need no extra model request or user confirmation. Give updates at meaningful points; an update is not required before every command.`;
+Use public commentary in the problem's language at the start and when the math or approach changes. Briefly share the claim and assumptions, relevant Lean feedback, and next check. Distinguish proposals, local checks, and host acceptance. Keep private reasoning private and continue working after each update.`;
 
 export function webSolverModules(
   request: WorkerInput,
@@ -308,8 +305,8 @@ export function webSolverModules(
     solverRunId?: () => string | undefined;
   },
   isolation?: WebAgentIsolation,
-): SolverModules {
-  const base = configurableSolverModules(request.input.modulePlan, request.input.coordination, request.input.workers);
+): RuntimeSolverModules {
+  const base = configurableRuntimeModules(request.input.modulePlan, request.input.coordination, request.input.workers);
   const identity = webByokModuleIdentity(solverModuleConfiguration(base));
   let sessions = 0;
   return {
@@ -487,7 +484,6 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
   fs.writeFileSync(process.env.DEEPSCIENTIST_MATH_ENV_FILE, '', { mode: 0o400, flag: 'wx' });
   const originalLog = console.log;
   let sampleArtifact: (() => void) | undefined;
-  let artifactTimer: ReturnType<typeof setInterval> | undefined;
   let observationTimer: ReturnType<typeof setInterval> | undefined;
   let capturePending: Promise<unknown> | undefined;
   const capture = (final = false) =>
@@ -547,8 +543,8 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
         workspace: receipt.workspaceRoot,
         receiptFile: receipt.activeProblemPath,
       });
-    artifactTimer = setInterval(() => sampleArtifact?.(), 1_500);
     observationTimer = setInterval(() => {
+      sampleArtifact?.();
       void capture();
     }, 1_500);
     const buildState = path.dirname(path.dirname(path.dirname(buildIndex.buildManifestRef)));
@@ -628,11 +624,8 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
             webHarnessModel(request.provider, request.input.model),
             '--effort',
             request.input.effort,
-            '--workers',
-            String(request.input.workers),
             '--no-explanations',
-            '--coordination',
-            request.input.coordination,
+            ...(request.input.coordination === 'cooperative' ? ['--coordination', 'cooperative'] : []),
             '--max-turns',
             String(round.limits.maxTurns),
             ...researchArguments,
@@ -685,7 +678,6 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
         await capture(true);
       },
     });
-    clearInterval(artifactTimer);
     clearInterval(observationTimer);
     const raw = completed.raw;
     const report = Object.fromEntries(
@@ -758,7 +750,6 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     });
     send({ type: 'result', result: { status: String(raw.status || 'runtime_error'), proof, report } });
   } catch (error) {
-    clearInterval(artifactTimer);
     clearInterval(observationTimer);
     await capturePending;
     await capture(true);
@@ -771,7 +762,6 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     });
     process.exitCode = 1;
   } finally {
-    clearInterval(artifactTimer);
     clearInterval(observationTimer);
     request.input.apiKey = '';
     console.log = originalLog;

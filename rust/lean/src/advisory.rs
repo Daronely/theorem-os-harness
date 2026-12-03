@@ -219,6 +219,9 @@ impl Session {
         if let Some(t) = &self.tool {
             latest["toolIdentity"] = t.as_str().into();
         }
+        if let Some(blocking) = result.get("blockingError") {
+            latest["blockingError"] = blocking.clone();
+        }
         artifacts::latest(&self.root, latest)
     }
     fn finish(&self, mut result: Value) -> Result<Value> {
@@ -377,6 +380,20 @@ impl Session {
             || result["aborted"] == true
             || result["started"] != true
         {
+            if result["exitCode"].as_i64().is_some_and(|code| code != 0)
+                && result["timedOut"] == false
+                && result["aborted"] != true
+                && let Some(detail) = self
+                    .messages
+                    .iter()
+                    .find(|m| m["severity"] == "error")
+                    .and_then(|m| m["message"].as_str())
+                && let Ok(attempt) = fs::read_to_string("/proc/sys/kernel/random/uuid")
+            {
+                let fingerprint = hash(detail.split_whitespace().collect::<Vec<_>>().join(" "));
+                result["blockingError"] =
+                    json!({"file":p.file,"fingerprint":fingerprint,"attempt":attempt.trim()});
+            }
             result["stdout"] = out.into();
             result["stderr"] = err.into();
             return self.finish(result);

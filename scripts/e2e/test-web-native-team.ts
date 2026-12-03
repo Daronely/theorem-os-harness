@@ -101,7 +101,7 @@ if (process.argv.includes('--serve')) {
       assert.equal(await page.locator('#plan-approval').isVisible(), true);
       assert.equal(await page.locator('#plan-approval').isChecked(), false);
       const capacity = page.locator('#native-team-capacity');
-      assert.equal(await capacity.inputValue(), '3');
+      assert.equal(await capacity.inputValue(), '4');
       assert.deepEqual(await capacity.locator('option').allTextContents(), ['2', '3', '4', '5', '6', '7', '8']);
       await capacity.selectOption('8');
       await page.locator('#model').fill('fixture');
@@ -183,18 +183,7 @@ if (process.argv.includes('--serve')) {
     assert.equal(request.input.workers, 1);
     assert.equal(request.input.planApproval, undefined);
     assert.equal(request.input.modulePlan, undefined);
-    assert.deepEqual(args, [
-      '--research-mode',
-      'skill',
-      '--skill-loading',
-      'native',
-      '--skill-delegation',
-      'team',
-      '--skill-max-agents',
-      '8',
-      '--skill-preferred-profiles',
-      'D011,engineer',
-    ]);
+    assert.deepEqual(args, ['--agent-team', '8', '--skill-preferred-profiles', 'D011,engineer']);
     const { requestId: _replay, ...newSubmission } = response.request().postDataJSON();
     const resubmit = (nativeTeamCapacity: number, preferences: string[] = ['engineer']) =>
       page.evaluate(
@@ -341,7 +330,7 @@ if (process.argv.includes('--serve')) {
     assert.equal(retried.status(), 201, await retried.text());
     const retriedRequest = retried.request().postDataJSON();
     assert.notEqual(retriedRequest.requestId, missingId);
-    assert.equal(retriedRequest.nativeTeamCapacity, 3);
+    assert.equal(retriedRequest.nativeTeamCapacity, 4);
     assert.equal(retriedRequest.workers, 1);
     assert.equal(retriedRequest.source, input.source);
     assert.equal(retriedRequest.task, input.task);
@@ -436,11 +425,11 @@ if (process.argv.includes('--serve')) {
     await page.locator('#import-task-dialog[open]').waitFor();
     const previewFacts = await page.locator('#import-facts').innerText();
     assert.match(previewFacts, /Codex 原生团队/u);
-    assert.match(previewFacts, /团队人数上限（含 Lead）\s+3/u);
+    assert.match(previewFacts, /团队人数上限（含 Lead）\s+4/u);
     assert.doesNotMatch(previewFacts, /模块方案|任务协作/u);
     await page.locator('#confirm-import').click();
     await page.locator('#run-settings[open]').waitFor();
-    assert.equal(await page.locator('#native-team-capacity').inputValue(), '3');
+    assert.equal(await page.locator('#native-team-capacity').inputValue(), '4');
     console.log(
       'Native team browser checks passed, including submission replay, knowledge settings, rate limit recovery, and importing legacy drafts.',
     );

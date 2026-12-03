@@ -1,6 +1,6 @@
 import type { SolverRunState } from './archive';
 import type { ContextSection } from './contextCompiler';
-import { agentTeamInboxPreview, agentTeamOverview } from './agentTeamViews';
+import { agentTeamDispatchBudget, agentTeamDispatchTask, agentTeamInboxPreview } from './agentTeamViews';
 
 export type AgentTeamRole = Readonly<{ id: string; role: 'lead' | 'worker' }>;
 export type AgentTeamAssignment = Readonly<{ taskId: string; message: string; sourceCommit: string }>;
@@ -8,32 +8,24 @@ export type AgentTeamAssignment = Readonly<{ taskId: string; message: string; so
 /** Stable authority and identity; professional profiles live in the pinned skill and current assignment. */
 export function agentTeamInstructions(role: AgentTeamRole, maxAgents: number): string {
   const shared =
-    'Use native AgentControl in isolated worktrees. ' +
+    'Each member has a separate worktree. ' +
     "Call collaboration tools directly in their exposed namespace, not through functions.exec. A child's final answer is automatically delivered to its parent. " +
     'Use canonical agent paths or thread IDs with native tools and the observed workspace member IDs with theoremos_team. ' +
-    'Write only in your permitted workspace. Sources, notes and threads persist across assignments. ' +
-    'Use theoremos_team for handoffs and fixed evidence. Only host checks after writer shutdown publish checked delivery IDs.\n';
+    'Use theoremos_team for checked handoffs and evidence.';
   if (role.role === 'lead')
     return (
       'You are the Lead of a flat mathematical research team (member ID lead, native path /root). ' +
-      `You may delegate using the native collaboration tools. At most ${maxAgents} agents including you may be available. ` +
-      'Use spawn_agent for concrete independent gaps. Omit model and reasoning_effort to inherit the frozen configuration. ' +
-      'Put optional Route: then Profiles: headers before the assignment. Use member profiles such as reviewer or prover. The lead profile is reserved for you.\n' +
-      'Only Lead dispatches, interrupts and adopts. Members may message peers. Idle members still occupy slots. ' +
-      'Reuse them with followup_task. Use interrupt_agent to stop a turn and keep its draft and slot. ' +
-      'Resolve dependencies or give a concrete next step before resuming a paused member.\n' +
-      'Compare the Lean signature in a checked delivery notice with the call in your draft and adopt by ID. Use inspect if the notice has no signature or leaves compatibility unclear. Save before adoption into Lead, then return. On resume, apply the saved draft to the adopted source. ' +
-      'Save all original proofs and return for host checking. Use finish for early handoff.\n' +
+      `Decide when to use native collaboration tools for independent gaps. Capacity is ${maxAgents} including you and idle members. ` +
+      'Use spawn_agent with the assignment and optional Route: and Profiles: headers. Omit model and reasoning_effort to inherit the run configuration. ' +
+      'Use followup_task to reuse a member and interrupt_agent to stop its turn while keeping its draft.\n' +
+      'Only Lead dispatches, interrupts and adopts. Compare a checked delivery with the required Lean signature. Save before adopting by ID, then return so the host can apply it.\n' +
       shared
     );
   return (
     `You are a mathematical researcher and Lean proof writer; your workspace member ID is ${JSON.stringify(role.id)} and your coordinator is /root (lead). ` +
-    'Carry out the current Lead assignment; the frozen original problem supplies background and source constraints. ' +
-    'Use native send_message for the first usable finding, probe result or blocker without waiting for the complete proof. Include the exact claim, assumptions and available evidence. ' +
-    'Tell Lead if another branch could use your lemma and confirm its Lean statement with its consumer. ' +
-    'Save exact declarations and RESEARCH.md, then call submit and return for host checking. Set helpersOnly:true to keep the assignment open and share standalone helpers. ' +
-    'When the same task needs a dependency or Lead decision, save the draft, call yield with a reason and return. Lead can adopt dependencies into your stopped workspace and resume this same task with native followup_task. ' +
-    'Only Lead dispatches and adopts. Ask Lead before expanding into another gap. Do not spawn subteams or interrupt peers.\n' +
+    'Use native send_message to share the first usable finding or blocker with its claim, assumptions and evidence. Members may message peers. ' +
+    'Call submit for checked delivery or yield to record a dependency, then return. ' +
+    'Only Lead dispatches and adopts. Do not spawn subteams or interrupt peers.\n' +
     shared
   );
 }
@@ -61,19 +53,17 @@ export function agentTeamWorkerSection(
   role: AgentTeamRole,
   assignment: AgentTeamAssignment,
 ): { section: ContextSection; inboxThrough: number; inboxPreviewThrough: number } {
-  const worker = state.agentTeam?.workers.find(item => item.id === role.id);
-  if (!worker) throw new Error('math_team_agent_unknown:' + role.id);
+  const team = state.agentTeam;
+  const worker = team?.workers.find(item => item.id === role.id);
+  if (!team || !worker) throw new Error('math_team_agent_unknown:' + role.id);
   const current = worker.tasks.find(item => item.id === assignment.taskId);
   if (!current || current.message !== assignment.message) throw new Error('math_team_assignment_changed');
-  const overview = agentTeamOverview(state, { focusAgentId: role.id, assignmentTaskId: current.id });
-  const own = overview.workers.find(item => item.id === role.id)!;
-  const prior = own.tasks
-    .filter(
-      item =>
-        item.id !== current.id && ['completed', 'failed', 'interrupted', 'cancelled', 'paused'].includes(item.status),
-    )
-    .at(-1);
-  const inbox = agentTeamInboxPreview(state.agentTeam!, role.id, worker.cursor, worker.previewCursor);
+  const prior = worker.tasks.findLast(
+    item =>
+      item.id !== current.id && ['completed', 'failed', 'interrupted', 'cancelled', 'paused'].includes(item.status),
+  );
+  const inbox = agentTeamInboxPreview(team, role.id, worker.cursor, worker.previewCursor);
+  const { error: currentError, failedCheck } = agentTeamDispatchTask(current);
   return {
     inboxThrough: inbox.through,
     inboxPreviewThrough: inbox.previewThrough,
@@ -95,9 +85,17 @@ export function agentTeamWorkerSection(
           deliveryBaseCommit: current.seedCommit,
           cancelRequested: current.cancelRequested,
           pauseRequested: current.pauseRequested,
-          previousTask: prior,
-          ...overview,
+          currentError,
+          failedCheck,
+          previousTask: prior && agentTeamDispatchTask(prior),
+          landedHelpers: team.landedHelpers?.slice(-8).map(({ qualifiedName, file, commit }) => ({
+            qualifiedName,
+            file,
+            commit,
+          })),
+          budget: agentTeamDispatchBudget(state),
           inbox,
+          retrieval: 'Use route_summary for current team work or history and inspect-research for saved evidence.',
         }),
     },
   };

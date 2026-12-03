@@ -21,7 +21,7 @@ struct DisplayEntry {
 }
 static INDEX: LazyLock<Display> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
-        "../../../src/math/frozenLibrarySearchData.json"
+        "../../../resources/theorem-os-library/search-data.json"
     ))
     .unwrap()
 });

@@ -40,6 +40,7 @@ export function buildResearchToolGuide(
   >,
   environmentDigest: string,
   team = false,
+  soloWorkspace = false,
 ) {
   const command = researchToolCommand(access.root, access.tools);
   const help = new ResearchToolHelpBuilder();
@@ -57,32 +58,15 @@ export function buildResearchToolGuide(
   );
   const file =
     problem.targets.find(target => editable.has(target.proofPath))?.proofPath ?? editable.values().next().value;
+  const targetFiles = [...new Set(problem.targets.map(target => target.proofPath))];
   const leanCheckCommand =
-    file && `${command} check-lean --worktree ${quote(access.worktree)} --file ${quote(file)} --timeout-seconds 0`;
-  const report = team ? 'native send_message' : undefined;
+    file &&
+    (soloWorkspace
+      ? `${command} check-lean --worktree . ${(targetFiles.length ? targetFiles : [file]).map(name => '--file ' + quote(name)).join(' ')} --timeout-seconds 0 --brief`
+      : `${command} check-lean --worktree ${quote(access.worktree)} --file ${quote(file)} --timeout-seconds 0`);
   const longCommandSummary = help.section(
     'long-commands',
-    longCommandGuidance +
-      '\n\n' +
-      'Start a foreground calculation and get control back while it runs.\n' +
-      'exec_command ' +
-      JSON.stringify({
-        cmd: 'python3 -u .scratch/tmp/experiment.py',
-        workdir: access.worktree,
-        login: false,
-        yield_time_ms: 1000,
-        max_output_tokens: 1000,
-      }) +
-      '\n' +
-      'Replace the example session ID with the one returned by exec_command.\n' +
-      'write_stdin ' +
-      JSON.stringify({ session_id: 12345, chars: '', yield_time_ms: 5000, max_output_tokens: 1000 }) +
-      '\n' +
-      'To interrupt just this command, send Ctrl-C.\n' +
-      'write_stdin ' +
-      JSON.stringify({ session_id: 12345, chars: '\u0003', yield_time_ms: 1000, max_output_tokens: 1000 }) +
-      '\n' +
-      'Before a handoff, collect finished outputs and settle any commands you are leaving. After a session restart, continue from completed batches.',
+    longCommandGuidance,
     'Use a pollable session and saved progress for a long calculation.',
   );
   help.section(
@@ -94,23 +78,12 @@ export function buildResearchToolGuide(
           ? 'To test a peer result, append --candidate followed by its actual message:, research: or delivery: reference to this single-file check. '
           : '')
       : '') +
-      'Repeat --file for all relevant saved source files. Paths are relative to the Lean project, without its prefix. ' +
-      'For a concrete claim or library application, save a focused probe and check it before expanding the surrounding proof. ' +
-      'Read classification, firstBlocking and diagnosticArtifacts; stdout is JSON and stderr is progress. Poll unfinished processes. ' +
-      'An infrastructure-error identifies an environment fault; leanStarted:false confirms compilation did not start. Preserve proof work and report error.code, error.fingerprint and error.recovery to Lead/host. ' +
-      'Retry after an environment repair or changed health result; repeating the same failed command does not repair its environment. ' +
-      'Sandbox /proc cannot establish whether a host helper died. Use check-lean --health --worktree with this same worktree to check namespace visibility, lease and pinned tools. ' +
-      'Preserve the compiler exit status: use check-lean directly; for a manual shell check, capture output to a file and save the exit status before displaying a preview. ' +
-      'A pipeline ending in head or a successful cat/echo is not evidence that Lean passed. ' +
-      'Digests use the diagnostic tool scheme; an unchanged successful result can be reused. A local diagnostic is advisory.\n' +
-      `rg --line-number --ignore-case --fixed-strings --max-count 12 -- 'KEYWORD' ${quote(path.join(access.worktree, DECLARATION_INDEX_FILE))}\n` +
-      'Use native exec_command for text lookup and source reads, and native apply_patch for edits. ' +
-      'The JSONL declaration index records names, project-relative files, lines and indexed types. ' +
-      'Read matching source with its surrounding scopes, imports and complete type; the index is a lexical aid. ' +
-      'A ripgrep exit code of 1 means no match. Choose literal terms or an explicit pattern as appropriate; ' +
-      'do not infer that a declaration is absent from one search miss. ' +
-      (report
-        ? `Share a useful probe result or blocker through ${report}, with its saved source path and exact diagnostic; private tool output is not a team report.`
+      'Pass project-relative paths. Repeat --file to check multiple sources. Preserve the Lean exit status. ' +
+      'Use --brief for positions and goals, or the default JSON output for firstBlocking and diagnosticArtifacts. ' +
+      `On an infrastructure error, save your work and run ${command} check-lean --worktree ${quote(access.worktree)} --health.\n` +
+      `Look up local declarations with rg -F -- 'NAME' ${quote(path.join(access.worktree, DECLARATION_INDEX_FILE))}. Read the declaration in its source before using it.\n` +
+      (team
+        ? 'Share a useful probe result or blocker through native send_message, with its saved source path and exact diagnostic.'
         : 'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.'),
     '',
   );

@@ -37,6 +37,8 @@ export type MathAgentOptions = {
   model: string;
   effort: string;
   instructions: string;
+  /** The host supplies the workspace and tool guidance for a solo proof writer. */
+  soloProofWorkspace?: boolean;
   skills?: readonly MathAgentSkill[];
   tools?: MathAgentTools;
   /** Host backend for Codex's built-in collaboration tools, with isolated native children. */
@@ -77,6 +79,8 @@ export type MathAgentOptions = {
   completedOutput?: {
     file: string;
     validate: (value: unknown) => void;
+    /** Review advisory outputs that did not qualify as a completed submission. */
+    reviewIncomplete?: (value: unknown, turnId: string) => string | undefined;
     validationFeedback?: (error: unknown, output: { text: string; turnId: string }) => string;
   };
   signal?: AbortSignal;

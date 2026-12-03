@@ -23,6 +23,7 @@ readline.createInterface({input: process.stdin}).on('line', line => {
   if (call.method === 'skills/list') {
     const mode = process.env.FIXTURE_SKILL_MODE;
     if (mode === 'unsupported') return send({id:call.id,error:{code:-32601,message:'unavailable'}});
+    if (mode === 'changed') fs.appendFileSync(process.env.FIXTURE_SKILL_PATH, '\nChanged during discovery.\n');
     return reply({data:[{cwd:p.cwds[0], errors:mode === 'error' ? [{path:process.env.FIXTURE_SKILL_PATH,message:'invalid'}] : [],
       skills:mode === 'missing' ? [] : [{name:'fixture-research',path:mode === 'wrong-path' ? '/wrong/SKILL.md' : process.env.FIXTURE_SKILL_PATH,
         enabled:mode !== 'disabled',description:'fixture',scope:'repo'}]}]});
@@ -112,12 +113,23 @@ describe('versioned Codex research skills', () => {
     const skill = readMathAgentSkill(skillFile);
     session = await createCodexMathSession({
       ...options(),
+      soloProofWorkspace: true,
       skills: [skill],
       ...(resume ? { threadId: 'saved-skill-thread' } : {}),
     });
     expect(await session.run('Research the exact task.', 'first', root, () => {})).toBe('completed');
     expect(await session.run('Continue from your artifacts.', 'second', root, () => {})).toBe('completed');
-    expect(calls().find(call => call.method === 'skills/list').params).toEqual({ cwds: [root], forceReload: true });
+    const threadMethod = resume ? 'thread/resume' : 'thread/start';
+    const dispatch = calls().filter(call => ['skills/list', threadMethod].includes(call.method));
+    expect(dispatch.map(call => call.method)).toEqual(['skills/list', threadMethod]);
+    expect(dispatch[1].params.config).toMatchObject({
+      include_permissions_instructions: false,
+      include_environment_context: false,
+      default_permissions: 'math-worker',
+      'permissions.math-worker.filesystem': { [root]: 'write' },
+    });
+    expect(dispatch[1].params.developerInstructions).toContain(JSON.stringify(root));
+    expect(dispatch[0].params).toEqual({ cwds: [root], forceReload: true });
     expect(
       calls().find(call => call.method === (resume ? 'thread/resume' : 'thread/start')).params.config,
     ).toMatchObject({ 'features.multi_agent': false, 'features.multi_agent_v2': false, 'features.goals': false });
@@ -147,13 +159,14 @@ describe('versioned Codex research skills', () => {
     ['wrong-path', 'math_codex_skill_not_discovered:fixture-research'],
     ['disabled', 'math_codex_skill_disabled:fixture-research'],
     ['error', 'math_codex_skill_discovery_error:fixture-research'],
-  ])('fails %s native discovery without a fallback or model turn', async (mode, error) => {
+    ['changed', 'math_codex_skill_changed:fixture-research'],
+  ])('rejects %s native discovery before creating a thread', async (mode, error) => {
     const configured = options();
     configured.environment!.FIXTURE_SKILL_MODE = mode;
     await expect(createCodexMathSession({ ...configured, skills: [readMathAgentSkill(skillFile)] })).rejects.toThrow(
       error,
     );
-    expect(calls().some(call => call.method === 'turn/start')).toBe(false);
+    expect(calls().some(call => ['thread/start', 'turn/start'].includes(call.method))).toBe(false);
   });
 
   it('rejects changed references before any subsequent model turn', async () => {

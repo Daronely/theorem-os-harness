@@ -16,7 +16,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { mathProofEnvironmentWorkerEnvironment } from '../math/mathProofEnvironment';
-import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
+import { assertMathCanonicalPath, isMathPathWithin, outermostMathPaths } from '../math/paths';
 import { startChatCompletionsBridge } from './chatCompletionsBridge';
 import { WESTLAKE_NATIVE_TEAM_UNSUPPORTED, WESTLAKE_PROVIDER, validateWestlakeModel } from './westlake';
 import { SUB2API_PROVIDER } from './sub2api';
@@ -144,9 +144,7 @@ export function mathWorkerPermissionConfig(
   );
   // A root below another hidden root (a home symlink into /tmp, say) is already covered, and the sandbox
   // cannot create its mount point inside the hidden parent, so only the outermost roots are kept.
-  const hidden = [...new Set(candidates)].filter(
-    root => !candidates.some(parent => parent !== root && isMathPathWithin(parent, root)),
-  );
+  const hidden = outermostMathPaths(candidates);
   return {
     default_permissions: MATH_WORKER_PERMISSION_PROFILE,
     [`permissions.${MATH_WORKER_PERMISSION_PROFILE}.filesystem`]: {
@@ -672,7 +670,7 @@ async function openCodexMathSession(
       };
       drainTurnRequests();
     });
-  let checkCompletedOutput: (() => void) | undefined;
+  let checkCompletedOutput: ((reviewIncomplete?: boolean) => void) | undefined;
   let completedOutputWatch: { id: string; file: string; changed(): void } | undefined;
   let checkTurnCheckpoint: ((atRequestBoundary?: boolean) => boolean) | undefined;
   const requestGate: ModelRequestGate = identity => {
@@ -702,6 +700,15 @@ async function openCodexMathSession(
     if (checkTurnCheckpoint?.()) throw new Error('math_codex_turn_checkpoint');
     let deferredFence: NotificationFence | undefined;
     await options.requestGate?.beforeRequest?.(signal);
+    // The next request can arrive before the file watcher reports a completed Lean check.
+    if (
+      options.completedOutput?.reviewIncomplete &&
+      turn === requestTurn &&
+      !signal.aborted &&
+      !turnSettled &&
+      !turnStopping
+    )
+      checkCompletedOutput?.(true);
     if ([...notices].some(notice => notice.waitForRequest)) {
       // A settled response may still be executing its submission tool. The next
       // request proves those tools have finished; prefer their valid output to steer.
@@ -923,13 +930,9 @@ async function openCodexMathSession(
             // Codex high effort otherwise emits ExplicitRequestOnly after the host's
             // delegation instructions. Use its native per-session mode override.
             multiAgentModeHintText: options.nativeAgentControl?.bootstrap
-              ? 'You are a member of an explicitly requested flat team. Carry out the Lead assignment and exchange findings through native messages. ' +
-                'Send the first usable finding, probe result or blocker without waiting for a complete proof. ' +
-                'Do not spawn sub-agents or dispatch, redirect or interrupt other members. Ask Lead when responsibility or a dependency needs to change.'
-              : 'You are the Lead of an explicitly requested flat team. Use native delegation for distinct gaps. ' +
-                'Follow the pinned Lead charter for scouting, review and formal assignments. For a helper route, check your route probe while an independent reviewer challenges its riskiest premise. ' +
-                'Once both support the route, record them and dispatch the exact helper types promptly. The route probe is your assembly draft. ' +
-                'If the task requires a member to prove a helper, keep the dependent target open in Submission.lean until you adopt it. ' +
+              ? 'You are a member of an explicitly requested flat team. Carry out the Lead assignment. ' +
+                'Do not spawn sub-agents or dispatch, redirect or interrupt other members.'
+              : 'You are the Lead of an explicitly requested flat team. Follow the pinned Lead charter. ' +
                 'Only Lead dispatches or interrupts members. Members may message one another.',
           } as const)
         : {}),
@@ -1425,6 +1428,7 @@ async function openCodexMathSession(
     await nativeControl?.initialize();
     const inherited = profileConfig.mcp_servers;
     const disabled = Object.fromEntries(Object.keys(inherited ?? {}).map(name => [name, { enabled: false }]));
+    const soloWorkspace = options.soloProofWorkspace && !isolated && !nativeControl && !options.readOnlyWorkspace;
     const settings = {
       model: options.model,
       cwd: isolated?.workspace ?? options.workspace,
@@ -1433,11 +1437,20 @@ async function openCodexMathSession(
       ...(isolated ? { baseInstructions: formalizationBaseInstructions } : {}),
       developerInstructions:
         options.instructions +
+        (soloWorkspace
+          ? '\n\nYour working directory is ' +
+            JSON.stringify(options.workspace) +
+            '. Write only inside this workspace. Host-private paths are unreadable. ' +
+            'Network access is restricted. Respect access denials without retrying with elevated permissions.'
+          : '') +
         '\n\n' +
         'For every exec_command call, explicitly set "login": false. Omit justification and sandbox_permissions entirely. ' +
         'If the tool rejects the arguments before execution, retry with corrected arguments. Inspect exit errors and unclear results before deciding whether to retry.',
       config: {
         mcp_servers: disabled,
+        // The native sandbox enforces the complete profile. Its two default prompt blocks
+        // would enumerate the same private paths in both prose and XML on every request.
+        ...(soloWorkspace ? { include_permissions_instructions: false, include_environment_context: false } : {}),
         'features.apps': false,
         'features.plugins': false,
         // Only the frozen, explicitly selected mathematics skills belong in these
@@ -1457,7 +1470,7 @@ async function openCodexMathSession(
             }
           : {}),
         // Native role files cannot narrow inherited writer permissions; profiles cannot enable children implicitly.
-        ...(!nativeControl && (options.skills?.length || options.tools)
+        ...(!nativeControl && (options.soloProofWorkspace || options.skills?.length || options.tools)
           ? {
               'features.multi_agent': false,
               'features.multi_agent_v2': false,
@@ -1507,6 +1520,13 @@ async function openCodexMathSession(
     // already failed to fit one frame; cumulative totals of the next turn still include the skipped replay.
     const metadataOnlyResume =
       forceMetadataOnlyResume || usesRequestReceipts || (nativeControl && !options.requestGate);
+    if (skills.some(skill => skill.loading === 'native')) {
+      // Refresh discovery before the thread caches the skill list.
+      const discovered = await rpc.request('skills/list', { cwds: [options.workspace], forceReload: true });
+      assertMathAgentSkillsDiscovered(discovered, options.workspace, skills);
+      assertMathAgentSkillsCurrent(skills);
+      options.signal?.throwIfAborted();
+    }
     const request = threadDispatch(
       options.threadId ?? '',
       Boolean(metadataOnlyResume),
@@ -1572,16 +1592,12 @@ async function openCodexMathSession(
       )
         throw new Error('math_codex_sandbox_profile_mismatch');
     }
-    if (skills.some(skill => skill.loading === 'native')) {
-      const discovered = await rpc.request('skills/list', { cwds: [options.workspace], forceReload: true });
-      assertMathAgentSkillsDiscovered(discovered, options.workspace, skills);
-      assertMathAgentSkillsCurrent(skills);
-    }
     options.signal?.throwIfAborted();
     if (nativeControl)
       await nativeControl.bind(
         result.agentControl ?? (await rpc.request('theoremos/agentControl/snapshot', { threadId })),
       );
+    const boundThreadId = threadId;
     let skillsDispatched = false;
     return {
       threadId,
@@ -1703,8 +1719,9 @@ async function openCodexMathSession(
         let cancelTimer: (() => void) | undefined;
         let cancelCheckpointTimer: (() => void) | undefined;
         let outputWatchId: string | undefined;
-        let checkOutput: ((allowFeedback?: boolean, stopped?: boolean) => void) | undefined;
+        let checkOutput: ((allowFeedback?: boolean, stopped?: boolean, review?: boolean) => void) | undefined;
         let submittedDigest: string | undefined;
+        let reviewedOutputDigest: string | undefined;
         let interruptDeadline: NodeJS.Timeout | undefined;
         try {
           if (options.completedOutput) {
@@ -1724,12 +1741,19 @@ async function openCodexMathSession(
             if (typeof watched.path !== 'string' || !path.isAbsolute(watched.path))
               throw new Error('math_codex_output_watch_path_missing');
             completedOutputWatch.file = path.join(watched.path, path.basename(nativeFile));
+            if (options.completedOutput.reviewIncomplete) {
+              try {
+                reviewedOutputDigest = mathDigest(readMathText(file, 2_000_000));
+              } catch {
+                // A prior diagnostic is optional. Only review new output from this turn.
+              }
+            }
           }
           const initialEnvelope = options.nativeAgentControl?.initialInput;
           const started = await rpc.request(
             initialEnvelope ? 'theoremos/agentControl/input' : 'turn/start',
             initialEnvelope
-              ? memberInput(initialEnvelope, threadId, message, !skillsDispatched, skillsDispatched ? [] : skills)
+              ? memberInput(initialEnvelope, boundThreadId, message, !skillsDispatched, skillsDispatched ? [] : skills)
               : nativeProcess
                 ? nativeProcess.codexTurnDispatch({
                     threadId,
@@ -1834,7 +1858,7 @@ async function openCodexMathSession(
           if (options.completedOutput) {
             // A file submission ends this role. Report it after the native turn
             // settles; the caller still confirms process shutdown before acceptance.
-            checkOutput = (allowFeedback = true, stopped = false) => {
+            checkOutput = (allowFeedback = true, stopped = false, review = allowFeedback) => {
               if ((!stopped && (submitted || checkpoint)) || !activeTurn || options.signal?.aborted) return;
               let outputText: string, value: unknown;
               try {
@@ -1855,6 +1879,18 @@ async function openCodexMathSession(
               try {
                 options.completedOutput!.validate(value);
               } catch (error) {
+                const reviewIncomplete = options.completedOutput!.reviewIncomplete;
+                if (review && reviewIncomplete && !turnSettled && !turnStopping) {
+                  const outputDigest = mathDigest(outputText);
+                  if (outputDigest !== reviewedOutputDigest) {
+                    reviewedOutputDigest = outputDigest;
+                    const notice = reviewIncomplete(value, activeTurn);
+                    if (notice)
+                      void notify(notice, usesRequestReceipts ? { waitForRequest: true } : { mode: 'advisory' }).catch(
+                        () => {},
+                      );
+                  }
+                }
                 const feedback = options.completedOutput!.validationFeedback;
                 if (
                   !allowFeedback ||
@@ -1894,8 +1930,8 @@ async function openCodexMathSession(
               if (!turnSettled) stopAfterRequests();
             };
             // Admission has already passed beforeRequest's notification fence. Only
-            // accept valid submissions here; the watcher queues repair feedback safely.
-            checkCompletedOutput = () => checkOutput?.(false);
+            // accept valid submissions there. Review incomplete outputs before the fence.
+            checkCompletedOutput = (reviewIncomplete = false) => checkOutput?.(false, false, reviewIncomplete);
             checkOutput();
           }
           if (options.turnCheckpointMs)

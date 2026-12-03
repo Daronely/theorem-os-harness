@@ -7,10 +7,13 @@ const position = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const goalText = (message: string) => /(?:^|\n)unsolved goals\n([\s\S]+)/u.exec(message)?.[1];
 
-function rawMessages(output: string): LeanDiagnosticMessage[] {
+function rawMessages(output: string, unlocated: string[]): LeanDiagnosticMessage[] {
   return output.split(/(?=^.+:\d+:\d+:\s*(?:error|warning|info)(?:\([^\n)]*\))?:)/mu).flatMap(block => {
     const header = /^(.+):(\d+):(\d+):\s*(error|warning|info)(?:\(([^\n)]*)\))?:\s*([\s\S]*)/u.exec(block);
-    if (!header) return [];
+    if (!header) {
+      if (block.trim()) unlocated.push(block.trimEnd());
+      return [];
+    }
     const message = header[6].trimEnd();
     return [
       {
@@ -31,10 +34,11 @@ function rawMessages(output: string): LeanDiagnosticMessage[] {
 export function parseLeanDiagnosticOutput(output: string) {
   if (nativeProcess) return nativeProcess.parseLeanDiagnosticOutput(output);
   const messages: LeanDiagnosticMessage[] = [],
-    raw: string[] = [];
+    raw: string[] = [],
+    unlocated: string[] = [];
   let pending: string[] = [];
   const flush = () => {
-    messages.push(...rawMessages(pending.join('\n')));
+    messages.push(...rawMessages(pending.join('\n'), unlocated));
     pending = [];
   };
   for (const line of output.split('\n')) {
@@ -54,12 +58,12 @@ export function parseLeanDiagnosticOutput(output: string) {
       typeof value === 'object' &&
       !Array.isArray(value) &&
       typeof value.data === 'string' &&
-      ['error', 'warning', 'info'].includes(value.severity)
+      ['error', 'warning', 'info', 'information'].includes(value.severity)
     ) {
       flush();
       messages.push({
         format: 'lean-json',
-        severity: value.severity,
+        severity: value.severity === 'information' ? 'info' : value.severity,
         message: value.data,
         ...(typeof value.fileName === 'string' ? { file: value.fileName } : {}),
         ...(position(value.pos?.line) && position(value.pos?.column)
@@ -78,7 +82,7 @@ export function parseLeanDiagnosticOutput(output: string) {
   }
   flush();
   const fallback = raw.join('\n');
-  return { messages, raw: fallback };
+  return { messages, raw: fallback, unlocated };
 }
 
 export function renderLeanDiagnosticMessage(message: LeanDiagnosticMessage) {

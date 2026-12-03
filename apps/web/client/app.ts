@@ -1,4 +1,5 @@
 import { webSkillWithoutCooperation } from '../researchMode';
+import { DEFAULT_TEAM_AGENTS } from '../../../src/solver/teamCapacity';
 import { renderPersonalExpertPicker, renderTeamProfilePicker } from './teamProfilePicker';
 import type { WebTeamProfile } from '../shared';
 import {
@@ -2518,7 +2519,6 @@ async function recoverDraft() {
     renderDraftRecovery();
   }
 }
-const defaultNativeTeamCapacity = 3;
 const planApprovalAvailable = () =>
   field('research-mode').value === 'native-team' && Boolean(state.session?.runtime.nativeTeam);
 function usesNativeTeam(providerId: string) {
@@ -2531,9 +2531,10 @@ function syncResearchMode() {
   const mode = field('research-mode') as HTMLSelectElement,
     loading = field('skill-loading') as HTMLSelectElement;
   const teamAvailable = Boolean(provider && !portable && state.session?.runtime.nativeTeam);
-  if (!submissionIdentity.unresolved) mode.value = portable ? 'skill' : 'native-team';
-  for (const option of loading.options) option.disabled = portable && option.value === 'native';
-  if (portable && mode.value === 'skill') loading.value = 'file';
+  if (!submissionIdentity.unresolved) {
+    mode.value = teamAvailable ? 'native-team' : 'skill';
+    if (portable) loading.value = 'file';
+  }
   const efforts = field('effort') as HTMLSelectElement;
   for (const option of efforts.options) {
     const supported =
@@ -2545,8 +2546,7 @@ function syncResearchMode() {
   }
   if (Array.from(efforts.options).find(option => option.value === efforts.value)?.disabled)
     efforts.value = provider?.efforts?.[0] ?? 'high';
-  const team = mode.value === 'native-team',
-    skill = team || mode.value === 'skill';
+  const team = mode.value === 'native-team';
   field('workers').disabled = true;
   for (const radio of document.querySelectorAll<HTMLInputElement>('input[name="coordination"]')) radio.disabled = true;
   patchText(element('#current-research-mode'), team ? t('Codex 原生团队') : t('单 Agent 研究'));
@@ -2554,7 +2554,6 @@ function syncResearchMode() {
   if (team) refreshPersonalExperts();
   element('#native-team-profiles').hidden = !state.session?.runtime.nativeTeamPreferences && !draftTeamProfiles.length;
   element('#native-team-unavailable').hidden = !team || teamAvailable;
-  element('#skill-loading-field').hidden = !skill || portable;
   element('.plan-approval-option').hidden = !team;
 }
 function draftChanged(persist = true) {
@@ -2645,7 +2644,7 @@ function applyTaskDraft(draft: TaskDraft, fixedEnvironment?: WebEnvironment) {
   field('template').value = template?.id ?? '';
   element<HTMLInputElement>(`input[name="coordination"][value="${draft.coordination}"]`).checked = true;
   field('research-mode').value = draft.nativeTeamCapacity ? 'native-team' : (draft.researchMode ?? 'legacy');
-  field('native-team-capacity').value = String(draft.nativeTeamCapacity ?? defaultNativeTeamCapacity);
+  field('native-team-capacity').value = String(draft.nativeTeamCapacity ?? DEFAULT_TEAM_AGENTS);
   setDraftTeamProfiles(draft.nativeTeamPreferredProfiles);
   field('skill-loading').value = draft.skillLoading ?? 'native';
   element<HTMLInputElement>('#plan-approval').checked = Boolean(draft.planApproval);
@@ -2718,8 +2717,10 @@ async function importTaskFile(file: File) {
     element('#import-filename').textContent = file.name;
     const provider = state.session?.providers.find(provider => provider.id === draft.providerId);
     const portable = Boolean(provider?.harness && provider.harness !== 'codex');
-    const nativeTeam = unresolved ? Boolean(draft.nativeTeamCapacity) : !portable;
-    const teamSize = draft.nativeTeamCapacity ?? defaultNativeTeamCapacity;
+    const nativeTeam = unresolved
+      ? Boolean(draft.nativeTeamCapacity)
+      : Boolean(provider && !portable && state.session.runtime.nativeTeam);
+    const teamSize = draft.nativeTeamCapacity ?? DEFAULT_TEAM_AGENTS;
     const workers = unresolved ? draft.workers : '1';
     const plan = draft.modulePlan;
     const schedulerLabels = {
@@ -7031,7 +7032,7 @@ function applyReusedRun(
     if (raise) field(raise.id).value = String(raise.to);
     element<HTMLInputElement>(`input[name="coordination"][value="${run.coordination}"]`).checked = true;
     field('research-mode').value = run.nativeTeamCapacity ? 'native-team' : (run.researchMode ?? 'legacy');
-    const capacity = run.nativeTeamCapacity ?? defaultNativeTeamCapacity;
+    const capacity = run.nativeTeamCapacity ?? DEFAULT_TEAM_AGENTS;
     field('native-team-capacity').value = String(
       recovery === 'workers' ? Math.max(MIN_TEAM_AGENTS, capacity - 1) : capacity,
     );

@@ -6,7 +6,6 @@ WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY rust/ rust/
 COPY src/math/runtimeEnvironmentKeys.json src/math/runtimeEnvironmentKeys.json
-COPY src/math/frozenLibrarySearchData.json src/math/frozenLibrarySearchData.json
 COPY src/math/mathlibTheoremAliasData.json src/math/mathSearchConceptData.json src/math/mathlibAdditiveData.json src/math/
 COPY resources/ resources/
 RUN cargo build --locked --release --bin theorem-os --bin theorem-os-agent \

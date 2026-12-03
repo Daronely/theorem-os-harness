@@ -8,7 +8,7 @@ import { writeSolverRunState } from '../src/solver/archive';
 import { checkDeclarationArtifacts, writeDeclarationArtifacts } from '../src/solver/declarationArtifacts';
 import { checkKnowledgeApplications } from '../src/solver/knowledgeApplications';
 import type { KnowledgeUse } from '../src/solver/knowledgeUsage';
-import { checkSolverProof, hasFreshSolverCheck } from '../src/solver/modules/evidence';
+import { checkSolverProof } from '../src/solver/modules/evidence';
 import { committedSource, commitSolverSources, readSolverProblem } from '../src/solver/problem';
 import { buildTheoremKnowledge, getKnowledgeTheorem, searchTheoremKnowledge } from '../src/solver/theoremKnowledge';
 import { getKnowledgeSource } from '../src/solver/theoremKnowledgeSource';
@@ -206,7 +206,6 @@ describe('independent skill artifacts consumed in a different real Lean project'
       30_000,
     );
     expect(check.passed).toBe(true);
-    expect(hasFreshSolverCheck(check)).toBe(true);
     expect(check.commit).toBe(current.commit);
     expect(check.commit).not.toBe(producerCommit);
     expect(check.verification.results).toHaveLength(current.problem.targets.length);
@@ -240,7 +239,6 @@ describe('independent skill artifacts consumed in a different real Lean project'
       30_000,
     );
     expect(check.passed).toBe(false);
-    expect(hasFreshSolverCheck(check)).toBe(false);
     observations.push({
       stage: 'missing-premise-rejected',
       application: result!.application!.check,

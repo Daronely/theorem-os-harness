@@ -935,7 +935,8 @@ export class DockerWebRunner implements WebRunner {
   };
 
   async readiness() {
-    if (this.cached && Date.now() - this.cached.at < 10_000) return this.cached.result;
+    // The worker image changes only on deployment; outlive the 30 s client poll so listings rarely start docker.
+    if (this.cached && Date.now() - this.cached.at < 60_000) return this.cached.result;
     const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
     if (host) {
       const packet = await nativeDockerOperation(host, 'inspect', this.config.workerImage);

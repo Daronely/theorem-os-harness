@@ -2,7 +2,7 @@ import { nativeProcess } from '../math/nativeProcess';
 
 export type ResearchStep = 'poll' | 'approve' | 'recover' | 'admit' | 'dispatch' | 'settle' | 'verify' | 'done';
 export type DispatchOutcome = 'stopped' | 'rebuild';
-export type SettlementOutcome = 'planning' | 'unsupported' | 'rejected' | 'helpers';
+export type SettlementOutcome = 'planning' | 'unsupported' | 'rejected' | 'helpers' | 'draft';
 export type ResearchObservation =
   | { after: 'poll'; aborted: boolean; review: boolean }
   | { after: 'approve'; released: boolean }

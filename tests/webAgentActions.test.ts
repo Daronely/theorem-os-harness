@@ -878,16 +878,11 @@ describe('Agent actions as the run owner sees them', () => {
         expect(turns).toHaveLength(2);
         for (const [index, args] of turns.entries()) {
           expect(args[0].startsWith(`${messages[index]}\n\nPublic mathematical progress for the user:`)).toBe(true);
-          expect(args[0]).toContain('public commentary messages in the language of the original problem');
-          expect(args[0]).toContain('concrete lemma statements and their hypotheses');
-          expect(args[0]).toContain('how Lean feedback changes the approach');
-          expect(args[0]).toContain('what you will verify next');
-          expect(args[0]).toContain('keep private reasoning and scratch work private');
-          expect(args[0]).toContain(
-            'Keep the existing delivery contracts, allowed edits and independent proof acceptance unchanged',
-          );
-          expect(args[0]).toContain('Continue the assigned work in this same turn');
-          expect(args[0]).toContain('an update is not required before every command');
+          expect(args[0]).toContain("public commentary in the problem's language");
+          expect(args[0]).toContain('claim and assumptions');
+          expect(args[0]).toContain('Lean feedback, and next check');
+          expect(args[0]).toContain('Distinguish proposals, local checks, and host acceptance');
+          expect(args[0]).toContain('continue working after each update');
           expect(args.slice(1)).toEqual([`turn-${index}`, own, onStarted]);
         }
       } finally {

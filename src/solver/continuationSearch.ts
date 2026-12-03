@@ -138,12 +138,17 @@ export function referencePassages(text: string): { start: number; end: number }[
 
 const indexes = new Map<string, ReferenceIndex>();
 
-/** Built from verified frozen bodies once per snapshot digest and kind set; callers verify the snapshot itself. */
-function referenceIndex(snapshot: ContinuationSnapshot, kinds: readonly ContinuationAttachmentKind[]): ReferenceIndex {
-  const key = `${snapshot.digest}:${kinds.join(',')}`,
+/** A cached index still requires the current snapshot to have passed its file checks. */
+function loadReferenceIndex(
+  file: string,
+  expectedDigest: string,
+  kinds: readonly ContinuationAttachmentKind[],
+  verified?: ContinuationSnapshot,
+) {
+  const key = `${expectedDigest}:${kinds.join(',')}`,
     cached = indexes.get(key);
-  if (cached) return cached;
-  const { contents } = readContinuationContents(snapshot.file, snapshot.digest, snapshot.manifest);
+  if (cached) return { snapshot: verified ?? readContinuationSnapshot(file, expectedDigest), index: cached };
+  const { snapshot, contents } = readContinuationContents(file, expectedDigest, verified?.manifest);
   const passages: Passage[] = [],
     postings = new Map<string, number[]>(),
     texts = new Map<string, string>();
@@ -175,7 +180,7 @@ function referenceIndex(snapshot: ContinuationSnapshot, kinds: readonly Continua
   const index = { passages, texts, postings, averageLength: passages.length ? total / passages.length : 0 };
   if (indexes.size >= maxIndexes) indexes.delete(indexes.keys().next().value!);
   indexes.set(key, index);
-  return index;
+  return { snapshot, index };
 }
 
 /** BM25 (k1 = 1.2, b = 0.75); equal scores keep manifest attachment order, then offset order. */
@@ -298,8 +303,8 @@ export function searchContinuation(
   options: ContinuationSearchOptions = {},
 ) {
   const { limit, maxBytes, kinds } = validateSearch([query], options),
-    snapshot = readContinuationSnapshot(file, expectedDigest);
-  const search = searchPacket(snapshot, referenceIndex(snapshot, kinds), kinds, query, limit);
+    { snapshot, index } = loadReferenceIndex(file, expectedDigest, kinds);
+  const search = searchPacket(snapshot, index, kinds, query, limit);
   for (let count = search.count; count >= 0; count--) {
     const value = search.packet(count);
     if (Buffer.byteLength(JSON.stringify(value)) + 1 <= maxBytes) return value;
@@ -315,8 +320,7 @@ export function searchContinuationBatch(
   options: ContinuationSearchOptions = {},
 ) {
   const { limit, maxBytes, kinds } = validateSearch(queries, options),
-    snapshot = readContinuationSnapshot(file, expectedDigest);
-  const index = referenceIndex(snapshot, kinds),
+    { snapshot, index } = loadReferenceIndex(file, expectedDigest, kinds),
     searches = queries.map(query => searchPacket(snapshot, index, kinds, query, limit));
   const counts = searches.map(search => search.count);
   for (;;) {
@@ -345,7 +349,7 @@ export function continuationReferenceSection(
   query: string,
 ): ContextSection | undefined {
   if (!snapshot.manifest.attachments.some(item => item.kind === 'reference')) return undefined;
-  const index = referenceIndex(snapshot, ['reference']),
+  const { index } = loadReferenceIndex(snapshot.file, snapshot.digest, ['reference'], snapshot),
     parsed = queryTerms(query);
   const hits = rank(index, parsed.terms, autoHits).map(({ passage, score, terms }) => ({
     id: passage.id,

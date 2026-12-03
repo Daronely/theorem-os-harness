@@ -12,6 +12,7 @@ import { assertSolverSources, git } from '../src/solver/problem';
 import { localExample } from './helpers/solver';
 import { bindResearchHarness, researchHarness } from '../src/runtime/researchHarness';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
+import * as connectivity from '../src/runtime/codexConnectivity';
 
 vi.mock('../src/math/mathBuildManifest', async original => ({
   ...(await original<typeof import('../src/math/mathBuildManifest')>()),
@@ -81,38 +82,53 @@ describe('opt-in skill research CLI and pinned identity', () => {
         .filter(event => event.event === 'rejected'),
     ).toContainEqual(expect.objectContaining({ reason }));
 
-  it('prepares one researcher and pins the full skill without creating task or role state', async () => {
-    expect(await runSolver([...args, '--research-mode', 'skill'], root, modules)).toBe(0);
+  it('prepares one public solo writer and resumes its saved handoff policy', async () => {
+    vi.spyOn(connectivity, 'checkCodexProviderConnectivity').mockResolvedValue({ status: 'reachable' });
+    const profile = path.join(example.directory, 'offline-profile');
+    fs.mkdirSync(profile);
+    const flags = [...args, '--workers', '1', '--harness-profile', profile, '--codex', process.execPath];
+    expect(await runSolver(flags, root, undefined, undefined, 'cli')).toBe(0);
     const saved = state();
     expect(saved).toMatchObject({
       researchMode: 'skill',
       coordination: 'independent',
       workerCount: 1,
       researchSkill: { name: 'theoremos-research', loading: 'native' },
+      compactSoloResearch: true,
+      originalTacticsEnabled: true,
       turns: 0,
     });
-    expect(saved.workers).toBeUndefined();
-    expect(saved.cooperation).toBeUndefined();
-    expect(saved.threadId).toBeUndefined();
-    expect(open).not.toHaveBeenCalled();
+    for (const key of ['workers', 'cooperation', 'researchDelegation', 'threadId', 'savedEditChecks'])
+      expect(saved).not.toHaveProperty(key);
     const projected = readMathAgentSkill(path.join(saved.worktree, '.agents/skills/theoremos-research/SKILL.md'));
     expect(researchSkillIdentity(projected)).toEqual(saved.researchSkill);
     prepareResearchSkill(root, saved.worktree, saved.researchSkill!, saved.problem);
     expect(() => assertSolverSources(saved.problem, saved.worktree)).not.toThrow();
     expect(git(example.workspace, ['rev-parse', 'HEAD'])).toBe(example.problem.baseCommit);
+    writeSolverRunState(output + '.runtime/state.json', { ...saved, savedEditChecks: true });
+    expect(await runSolver([...flags, '--resume'], root, undefined, undefined, 'cli')).toBe(0);
+    expect(state()).toMatchObject({ runId: saved.runId, compactSoloResearch: true, savedEditChecks: true, turns: 0 });
   });
 
-  it('inherits the frozen strategy and explicit file loading on resume', async () => {
-    expect(await runSolver([...args, '--research-mode', 'skill', '--skill-loading', 'file'], root, modules)).toBe(0);
-    const before = state();
-    expect(await runSolver([...args, '--resume'], root, modules)).toBe(0);
-    expect(state()).toMatchObject({
-      runId: before.runId,
-      researchMode: 'skill',
-      researchSkill: before.researchSkill,
-      turns: 0,
-    });
-    expect(open).not.toHaveBeenCalled();
+  it('accepts a missing historical method digest on resume only with default module objects', async () => {
+    vi.spyOn(connectivity, 'checkCodexProviderConnectivity').mockResolvedValue({ status: 'reachable' });
+    const profile = path.join(example.directory, 'offline-profile');
+    fs.mkdirSync(profile);
+    const flags = [...args, '--harness-profile', profile, '--codex', process.execPath];
+    expect(await runSolver(flags, root)).toBe(0);
+    const historical = state();
+    delete historical.methodDigest;
+    historical.coordination = 'cooperative';
+    const stateFile = output + '.runtime/state.json';
+    const resume = [...flags, '--resume'];
+    for (const defaults of [undefined, directSolverModules]) {
+      writeSolverRunState(stateFile, historical);
+      expect(await runSolver(resume, root, defaults)).toBe(0);
+      expect(state().runId).toBe(historical.runId);
+    }
+    writeSolverRunState(stateFile, historical);
+    expect(await runSolver(resume, root, { ...directSolverModules })).toBe(1);
+    rejected('math_resume_identity_changed');
   });
 
   const harnessArguments = (id: 'claude-code' | 'opencode') => {
@@ -156,29 +172,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
     };
   };
 
-  it.each(['claude-code', 'opencode'] as const)(
-    'prepares and resumes %s with the same portable Skill and frozen native binding',
-    async id => {
-      const h = harnessArguments(id);
-      expect(await runSolver([...args, ...h.flags], root, modules)).toBe(0);
-      const before = state();
-      expect(before).toMatchObject({
-        researchMode: 'skill',
-        workerCount: 1,
-        coordination: 'independent',
-        researchSkill: { loading: 'file' },
-        agentHarness: { id, executable: h.executable, profile: h.profile },
-        turns: 0,
-      });
-      expect(await runSolver([...args, '--resume'], root, modules)).toBe(0);
-      expect(state().agentHarness).toEqual(before.agentHarness);
-      expect(state().model).toBe(before.model);
-      expect(state().methodDigest).toBe(before.methodDigest);
-      expect(open).not.toHaveBeenCalled();
-    },
-  );
-
-  it('inherits an explicitly pinned Codex executable and profile without changing historical defaults', async () => {
+  it('resumes an explicit file Skill and Codex binding without requiring the startup flags', async () => {
     const h = harnessArguments('claude-code');
     const flags = [...h.flags];
     flags[flags.indexOf('claude-code')] = 'codex';
@@ -188,20 +182,34 @@ describe('opt-in skill research CLI and pinned identity', () => {
     const before = state();
     expect(before.agentHarness).toMatchObject({ id: 'codex', profile: h.profile, executable: h.executable });
     expect(await runSolver([...args, '--resume'], root, modules)).toBe(0);
-    expect(state().agentHarness).toEqual(before.agentHarness);
+    expect(before.researchSkill?.loading).toBe('file');
+    expect(state()).toMatchObject({
+      runId: before.runId,
+      agentHarness: before.agentHarness,
+      researchMode: 'skill',
+      researchSkill: before.researchSkill,
+      turns: 0,
+    });
     expect(open).not.toHaveBeenCalled();
   });
 
   it.each(['claude-code', 'opencode'] as const)(
-    'executes an actual %s protocol process through the shared Skill solver',
+    'runs and resumes the %s protocol with its frozen Skill, binding and usage',
     async id => {
       const h = harnessArguments(id);
-      const execution = [...args.filter(arg => arg !== '--startup-only'), ...h.flags, '--max-turns', '1'];
+      const execution = args.filter(arg => arg !== '--startup-only');
       const native = { ...modules, M1: { ...modules.M1, open: researchHarness(id).open } };
-      expect(await runSolver(execution, root, native)).toBe(4);
+      expect(await runSolver([...execution, ...h.flags, '--max-turns', '1'], root, native)).toBe(4);
       const saved = state();
-      expect(saved.threadId).toBeTruthy();
-      expect(saved.turns).toBe(1);
+      expect(saved).toMatchObject({
+        researchMode: 'skill',
+        workerCount: 1,
+        coordination: 'independent',
+        researchSkill: { loading: 'file' },
+        agentHarness: { id, executable: h.executable, profile: h.profile },
+        threadId: expect.any(String),
+        turns: 1,
+      });
       expect(saved.usage!.totalTokens).toBe(id === 'claude-code' ? 36 : 32);
       expect(saved.usageAccounting).toMatchObject({ reportedTurns: 1, pending: false, incomplete: false });
       expect(saved.tokenBudget!.usageComplete).toBe(true);
@@ -211,9 +219,15 @@ describe('opt-in skill research CLI and pinned identity', () => {
       expect(saved.cooperation).toBeUndefined();
       // Reopening the same native conversation charges the new invocation, rather than taking a maximum.
       expect(await runSolver([...execution, '--resume', '--max-turns', '2'], root, native)).toBe(4);
-      expect(state().threadId).toBe(saved.threadId);
-      expect(state().usage!.totalTokens).toBe(id === 'claude-code' ? 72 : 64);
-      expect(state().usageAccounting!.reportedTurns).toBe(2);
+      expect(state()).toMatchObject({
+        agentHarness: saved.agentHarness,
+        model: saved.model,
+        methodDigest: saved.methodDigest,
+        researchSkill: saved.researchSkill,
+        threadId: saved.threadId,
+        usage: { totalTokens: id === 'claude-code' ? 72 : 64 },
+        usageAccounting: { reportedTurns: 2 },
+      });
     },
   );
 
@@ -488,6 +502,20 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(Boolean(saved.planApproval)).toBe(required);
     expect(await runSolver([...args, '--resume'], root, modules, undefined, 'cli')).toBe(0);
     expect(state().runId).toBe(saved.runId);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('keeps explicit native Skill loading for public solo runs', async () => {
+    const flags = [...args, '--workers', '1', '--skill-loading', 'native'];
+    expect(await runSolver(flags, root, modules, undefined, 'cli')).toBe(0);
+    const before = state();
+    expect(before.researchMode).toBe('skill');
+    expect(before.researchDelegation).toBeUndefined();
+    expect(before.researchSkill?.loading).toBe('native');
+    expect(before.compactSoloResearch).toBeUndefined();
+    expect(await runSolver([...args, '--resume'], root, modules, undefined, 'cli')).toBe(0);
+    expect(state().runId).toBe(before.runId);
+    expect(state().compactSoloResearch).toBe(before.compactSoloResearch);
     expect(open).not.toHaveBeenCalled();
   });
 

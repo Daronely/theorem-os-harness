@@ -48,6 +48,45 @@ function fixture(common: boolean) {
   return { ...base, state, taskText, access, build };
 }
 
+it('gives a solo proof writer editable paths and a check that both work from its starting directory', () => {
+  const f = fixture(false);
+  f.state.researchSkillWorkflow = 'full';
+  const { instructions } = buildResearchContext(f.problem, f.state, f.access);
+  for (const file of f.problem.ownedFiles) {
+    const relative = path.join(f.problem.projectRelative, file);
+    expect(instructions).toContain(JSON.stringify(relative));
+    expect(fs.existsSync(path.join(f.workspace, relative))).toBe(true);
+  }
+  expect(instructions).toContain("check-lean --worktree . --file 'Submission.lean' --timeout-seconds 0 --brief");
+  expect(instructions).toContain('.scratch/tmp/');
+});
+
+it.each([buildSkillResearchContext, buildResearchContext])(
+  'avoids resending an identical informal statement while retaining a distinct task instruction',
+  build => {
+    const f = fixture(false);
+    f.state.researchSkillWorkflow = 'full';
+    const informal = f.problem.contract.informalStatement;
+    const duplicate = finalizeResearchDispatch(build(f.problem, f.state, { ...f.access, taskText: informal }));
+    expect(duplicate.message.split(informal)).toHaveLength(2);
+    const distinct = finalizeResearchDispatch(build(f.problem, f.state, f.access));
+    expect(distinct.message).toContain(informal);
+    expect(distinct.message).toContain(f.taskText);
+  },
+);
+
+it('shows standard-library tactic availability only for a solo solver with a standard Lean task receipt', () => {
+  const f = fixture(false);
+  f.state.researchSkillWorkflow = 'full';
+  const instructions = (leanTaskEnvironment?: 'standard' | 'mathlib') =>
+    buildResearchContext({ ...f.problem, kind: 'lean-task', leanTaskEnvironment }, f.state, f.access).instructions;
+  expect(instructions('standard')).toContain('Mathlib tactics such as ring and nlinarith are unavailable.');
+  for (const environment of ['mathlib', undefined] as const)
+    expect(instructions(environment)).toContain(
+      'Pinned Mathlib imports are allowed in Mathlib projects without cycles.',
+    );
+});
+
 it('gives both native roles their own Lean command and keeps the complete tool catalog in worktree help', () => {
   const f = fixture(false),
     peer = peerWorker(f, 'analyst'),
@@ -160,10 +199,8 @@ it('retains source research and failure feedback on native continuation with a s
   });
   const dispatch = finalizeResearchDispatch(context, { continuation: true });
   expect(dispatch.message).toContain(feedback);
-  expect(dispatch.message).toContain(
-    'Read the current owned source files, relevant definitions and worktree-root RESEARCH.md',
-  );
-  expect(dispatch.message).toContain('Read current owned sources and RESEARCH.md before relying on saved claims.');
+  expect(dispatch.message).toContain('Read current Lean sources and worktree-root RESEARCH.md');
+  expect(dispatch.message.match(/RESEARCH\.md/gu)).toHaveLength(1);
   expect(dispatch.manifest!.included).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ id: 'saved-work', kind: 'sources', required: true }),
@@ -304,7 +341,8 @@ describe.each([
       expect(dispatch.manifest!.usedBytes).toBe(
         Buffer.byteLength(dispatch.instructions) + Buffer.byteLength(dispatch.message),
       );
-      return JSON.parse(dispatch.message.split('\n').find(line => line.startsWith('{"remainingRunMs"'))!);
+      const limits = dispatch.message.split('Execution limits (milliseconds):\n')[1]!.split('\n')[0]!;
+      return JSON.parse(limits);
     };
     expect(readLimits(finalizeResearchDispatch(context))).toEqual({
       remainingRunMs: 1_200_000,
@@ -321,10 +359,18 @@ describe.each([
       ...f.access,
       executionLimits: { ...teamTurnTiming(Infinity), remainingRunMs: () => Infinity },
     });
-    expect(readLimits(finalizeResearchDispatch(unbounded))).toEqual({
-      remainingRunMs: null,
-      turnCheckpointMs: null,
-      turnTimeoutMs: null,
+    for (const continuation of [false, true]) {
+      const dispatch = finalizeResearchDispatch(unbounded, { continuation });
+      expect(dispatch.manifest!.included.some(item => item.id === 'execution-limits')).toBe(false);
+      expect(dispatch.message).not.toContain('Execution limits');
+    }
+    const turnOnly = buildResearchContext(f.problem, f.state, {
+      ...f.access,
+      executionLimits: { ...teamTurnTiming(300_000), remainingRunMs: () => Infinity },
+    });
+    expect(readLimits(finalizeResearchDispatch(turnOnly))).toEqual({
+      turnCheckpointMs: 240_000,
+      turnTimeoutMs: 300_000,
     });
   });
 

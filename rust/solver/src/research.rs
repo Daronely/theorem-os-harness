@@ -15,6 +15,7 @@ pub enum Settlement {
     Unsupported,
     Rejected,
     Helpers,
+    Draft,
     Proof,
 }
 
@@ -77,7 +78,8 @@ pub fn next(observation: Observation) -> &'static str {
             outcome: self::Dispatch::Rebuild,
         }
         | Settle {
-            outcome: Settlement::Planning | Settlement::Helpers | Settlement::Rejected,
+            outcome:
+                Settlement::Planning | Settlement::Helpers | Settlement::Rejected | Settlement::Draft,
         }
         | Verify => "poll",
     }

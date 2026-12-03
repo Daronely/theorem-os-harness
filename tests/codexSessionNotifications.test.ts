@@ -116,6 +116,7 @@ async function fixture(
     turnCheckpointMs?: number;
     completedOutput?: boolean;
     validationFeedback?: boolean;
+    reviewIncomplete?: (value: unknown, turnId: string) => string | undefined;
     submitTool?: boolean;
     holdSteerAbort?: boolean;
     beforeRequest?: (requestNumber: number) => void;
@@ -221,7 +222,7 @@ async function fixture(
     onUsageIncomplete: () => {
       incompleteUsage++;
     },
-    ...(extra.completedOutput || extra.validationFeedback
+    ...(extra.completedOutput || extra.validationFeedback || extra.reviewIncomplete
       ? {
           completedOutput: {
             file: path.join(directory, 'OUTPUT.json'),
@@ -230,6 +231,7 @@ async function fixture(
               validatedOutputs++;
             },
             ...(extra.validationFeedback ? { validationFeedback: feedback } : {}),
+            reviewIncomplete: extra.reviewIncomplete,
           },
         }
       : {}),
@@ -820,6 +822,34 @@ describe('soft notifications at real provider request boundaries', () => {
       expect(incompleteUsage).toBe(0);
     },
   );
+
+  it('reviews a new diagnostic at admission before the watcher arrives and steers before paying for the next request', async () => {
+    const reviewIncomplete = vi.fn(() => 'Review the stalled proof step.');
+    const { running } = await fixture('sub2api', {
+      reviewIncomplete,
+      holdAck: true,
+      beforeRequest: requestNumber => {
+        if (requestNumber === 2)
+          fs.writeFileSync(path.join(directory, 'OUTPUT.json'), JSON.stringify({ approved: false }));
+      },
+    });
+    streams[0].finish();
+    await expect.poll(() => receipts.length).toBe(1);
+    control('request');
+    await expect
+      .poll(() => trace().filter(item => item.event === 'steer'))
+      .toMatchObject([{ expectedTurnId: 'first-turn', input: [{ text: 'Review the stalled proof step.' }] }]);
+    expect(streams).toHaveLength(1);
+    expect(reviewIncomplete).toHaveBeenCalledExactlyOnceWith({ approved: false }, 'first-turn');
+    control('ack');
+    await expect.poll(() => streams.length).toBe(2);
+    fs.writeFileSync(path.join(directory, 'OUTPUT.json'), JSON.stringify({ approved: true }));
+    await expect.poll(() => validatedOutputs).toBe(1);
+    streams[1].finish();
+    expect(await running).toBe('submitted');
+    expect(receipts).toHaveLength(2);
+    expect(receipts.every(receipt => receipt.complete)).toBe(true);
+  });
 
   it('keeps missing upstream usage visible even when a valid output was submitted', async () => {
     const { running } = await fixture('sub2api', { completedOutput: true });

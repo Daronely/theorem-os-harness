@@ -99,6 +99,12 @@ describe('standalone build identity', () => {
     fs.writeFileSync(f.source, 'export const originalTarget = false;');
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_source_changed');
   });
+  it('rejects a renamed source even when the file count, sizes and contents stay the same', () => {
+    const f = fixture();
+    readMathBuildManifest(f.file, f.root, f.bundleRoot);
+    fs.renameSync(f.source, path.join(path.dirname(f.source), 'RenamedProof.ts'));
+    expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_source_changed');
+  });
   it('rejects changed solver bundles', () => {
     const f = fixture();
     fs.writeFileSync(path.join(f.bundleRoot, MATH_RUNTIME_BUNDLES[0]), 'changed');
@@ -124,6 +130,20 @@ describe('standalone build identity', () => {
 
 describe('standalone CLI', () => {
   const cli = path.resolve('bin/math.ts');
+  it('runs the packaged Lean diagnostic when the shell has no source tree or dependencies', () => {
+    const checkout = temp();
+    const entry = path.join(checkout, 'bin/math.ts');
+    const bundle = path.join(checkout, 'out/main/check-lean.js');
+    fs.mkdirSync(path.dirname(entry));
+    fs.mkdirSync(path.dirname(bundle), { recursive: true });
+    fs.copyFileSync(cli, entry);
+    fs.writeFileSync(bundle, 'console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 1;');
+    const args = ['--file', 'folder with spaces/Submission.lean'];
+    const result = spawnSync('bun', [entry, 'check-lean', ...args], { cwd: checkout, encoding: 'utf8' });
+    expect(result.stderr).toBe('');
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout)).toEqual(args);
+  });
   it('shows run help before building but directs proof runs to build the frozen bundle', () => {
     const checkout = temp();
     const entry = path.join(checkout, 'bin/math.ts');

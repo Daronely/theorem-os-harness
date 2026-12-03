@@ -55,19 +55,25 @@ export function vacuityProbeProof(mathlib: boolean, grind = false): string {
   );
 }
 
-/** `grind` is checked on Lean 4.24.0 through 4.36.0; an unreadable, unrecognized or older toolchain omits it. */
-export function toolchainHasGrind(projectRoot: string): boolean {
-  let toolchain: string;
+export function projectTacticSupport(projectRoot: string): { grind: boolean; inductionWithLocals: boolean } {
+  let toolchain = '';
   try {
     toolchain = fs.readFileSync(path.join(projectRoot, 'lean-toolchain'), 'utf8').trim();
   } catch {
-    return false;
+    // Without a toolchain pin, retain only the portable tactics.
   }
   const match = /^leanprover\/lean4:v(\d+)\.(\d+)\.\d+(?:-rc\d+)?$/u.exec(toolchain);
-  return !!match && (Number(match[1]) > 4 || (Number(match[1]) === 4 && Number(match[2]) >= 24));
+  return {
+    grind: !!match && (Number(match[1]) > 4 || (Number(match[1]) === 4 && Number(match[2]) >= 24)),
+    inductionWithLocals: toolchain === 'leanprover/lean4:v4.36.0',
+  };
 }
 
-function importsMathlib(projectRoot: string, file: string): boolean {
+export function toolchainHasGrind(projectRoot: string): boolean {
+  return projectTacticSupport(projectRoot).grind;
+}
+
+export function importsMathlib(projectRoot: string, file: string): boolean {
   try {
     return mathLocalModuleBuildOrder(projectRoot, file).some(module =>
       mathConstructionImports(fs.readFileSync(path.join(projectRoot, module.file), 'utf8')).some(

@@ -8,7 +8,12 @@ The build applies two reviewable patches:
   `codex-rollout-trace` for `codex-app-server`. External dependencies,
   sources and checksums are unchanged.
 - `agent-control.patch` adds the TheoremOS protocol adapter to the official
-  AgentControl implementation. It excludes `Cargo.lock`.
+  AgentControl implementation. It also batches plugin manifest metadata requests
+  during native Skill discovery using the scan's filesystem permissions. The
+  nearest valid manifest still determines the namespace. If the filesystem
+  cannot serve the batch, discovery retries with individual requests. When
+  matching local filesystem permissions, the backend resolves the rule paths
+  and their depths once per operation.
 
 These patches are changes made by TheoremOS. The upstream code shown in them
 comes from [OpenAI Codex at the pinned revision](https://github.com/openai/codex/tree/3d86e43b075adeba2193ec5c22ac92f55afd82e6).
@@ -52,6 +57,19 @@ All Cargo targets, logs and binaries stay under `--output`. The build installs
 restarted. Source edits beyond the checked-in patches are preserved and rejected,
 so freeze the adapter patch before running a final build.
 
+The [Codex Backend Linux workflow](https://github.com/HuggingMath/theorem-os/actions/workflows/codex-backend-linux.yml)
+publishes an x86-64 archive for Ubuntu 24.04. To archive a local build, pass its
+output directory as the second argument.
+
+```bash
+bash scripts/package-codex-backend.sh /path/to/packages /path/to/backend-build
+```
+
+The script matches both binaries and the adapter against the pinned build
+record. The tarball includes the patch files, licenses and build record. The
+workflow verifies the checksum after packaging and probes AgentControl and
+Code Mode from the extracted archive against fixed loopback Responses.
+
 New team runs pin the executable's real path and digest and record
 `agentTeam.transport: native-agent-control`. Startup failures are reported
 through the native backend. Use a compatible provider profile such as the
@@ -82,8 +100,10 @@ profile, including metered requests before and after Lead cold resume.
 
 The built runtime link installs this backend for new local CLI team runs.
 The Web worker Dockerfile builds the same pinned source on Debian Bookworm and
-installs both executables in `/opt/theoremos-codex-backend/`. Ordinary runs keep
-the stock Codex binary. The worker build probes AgentControl and executes a Code
+installs both executables in `/opt/theoremos-codex-backend/`. Solo runs use
+stock Codex by default. To use batched discovery in a new solo run, pass
+`--harness-executable /absolute/path/to/bin/codex` with the backend built above.
+The worker build probes AgentControl and executes a Code
 Mode call as the worker user with fixed loopback responses before labeling the image
 `org.theoremos.native-agent-control=v1`. The Web service also checks
 `org.theoremos.native-team-workflow=v1`, which identifies support for native

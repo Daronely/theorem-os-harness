@@ -28,6 +28,12 @@ enum Input {
 mod team;
 pub use team::{CallbackError, Connection, TeamHost, TeamSession};
 
+pub enum TurnAction {
+    Continue,
+    Submit,
+    Steer(&'static str),
+}
+
 /// The two clients share the child, sockets, framing and writer-stop confirmation.
 struct Wire {
     child: CodexChild,
@@ -228,7 +234,7 @@ impl Session {
         spec: Turn,
         watch: Option<(&str, &str)>,
         deadline: Instant,
-        mut observe: impl FnMut(&str, &Value) -> Result<bool>,
+        mut observe: impl FnMut(&str, &Value) -> Result<TurnAction>,
     ) -> Result<String> {
         let params = codex_dispatch::turn(spec);
         if params["threadId"] != self.thread || self.thread.is_empty() {
@@ -251,20 +257,12 @@ impl Session {
             .filter(|id| !id.is_empty())
             .ok_or("math_codex_turn_missing")?
             .to_owned();
-        let early_submit = observe(
+        let action = observe(
             "turn/acknowledged",
             &json!({"threadId":self.thread,"turnId":turn}),
         )?;
         let mut wrote = false;
-        let mut interrupted = early_submit;
-        if early_submit {
-            self.request(
-                "turn/interrupt",
-                json!({"threadId":self.thread,"turnId":turn}),
-                deadline,
-            )
-            .await?;
-        }
+        let mut interrupted = self.apply_turn_action(action, &turn, deadline).await?;
         let outcome = loop {
             let frame = match self.pending.pop_front() {
                 Some(frame) => {
@@ -282,17 +280,9 @@ impl Session {
                 continue;
             }
             if method == "fs/changed" {
-                if !interrupted
-                    && watch.is_some_and(|(id, _)| p["watchId"] == id)
-                    && observe(method, p)?
-                {
-                    interrupted = true;
-                    self.request(
-                        "turn/interrupt",
-                        json!({"threadId":self.thread,"turnId":turn}),
-                        deadline,
-                    )
-                    .await?;
+                if !interrupted && watch.is_some_and(|(id, _)| p["watchId"] == id) {
+                    let action = observe(method, p)?;
+                    interrupted = self.apply_turn_action(action, &turn, deadline).await?;
                 }
             } else if method == "turn/completed" {
                 if p["turn"]["id"] != turn {
@@ -332,6 +322,37 @@ impl Session {
                 .await?;
         }
         Ok(outcome)
+    }
+    async fn apply_turn_action(
+        &mut self,
+        action: TurnAction,
+        turn: &str,
+        deadline: Instant,
+    ) -> Result<bool> {
+        match action {
+            TurnAction::Submit => {
+                self.request(
+                    "turn/interrupt",
+                    json!({"threadId":self.thread,"turnId":turn}),
+                    deadline,
+                )
+                .await?;
+                Ok(true)
+            }
+            TurnAction::Steer(text) => {
+                // The turn may already have completed while the watch notification was queued.
+                let _ = self
+                    .request(
+                        "turn/steer",
+                        json!({"threadId":self.thread,"expectedTurnId":turn,
+                        "input":[{"type":"text","text":text,"text_elements":[]}]}),
+                        deadline,
+                    )
+                    .await;
+                Ok(false)
+            }
+            TurnAction::Continue => Ok(false),
+        }
     }
     pub fn stop(&mut self) -> Result<()> {
         self.wire.stop()

@@ -82,6 +82,8 @@ export type TaskContextInput = Readonly<{
   checkpoint?: string;
   /** Frozen source projection containing complete context and fixed definitions, with proof bodies omitted. */
   frozenContexts?: Readonly<Record<string, string>>;
+  /** An ordinary single solver can read the full source directly in its worktree. */
+  soloWorkspace?: boolean;
   maxContextBytes?: number;
   environmentDigest?: string;
   /** Optional hints have their own allowance; exact mathematical contracts never use it. */
@@ -231,9 +233,7 @@ function originalProblemSection(input: TaskContextInput): ContextSection {
     path: sourcePath(problem, file),
     bytes,
     sha256: digest,
-    retrieval:
-      'This statement is large, so it is cited rather than repeated. Read the complete text with git show COMMIT:PATH in this isolated worktree. ' +
-      'The frozen source context below shows the same declarations, scopes and headers with proof and long definition bodies omitted.',
+    retrieval: 'Read this large statement in full with git show COMMIT:PATH in this worktree.',
   });
 }
 
@@ -477,12 +477,22 @@ function checkedHelperReference(input: TaskContextInput, node: TaskRecord, compa
   };
 }
 
-function sourceReferences(input: TaskContextInput) {
+function sourceReferences(input: TaskContextInput, soloWorkspace: boolean) {
   const problem = input.problem;
   if (!present(problem.baseCommit)) return missing('frozen-source-commit');
   if (!problem.declarations || !Array.isArray(problem.ownedFiles)) return missing('frozen-declarations');
   const frozen = problem.frozenFiles ?? {};
   const files = problem.ownedFiles.filter(file => file.endsWith('.lean') && !Object.hasOwn(frozen, file));
+  if (soloWorkspace) {
+    for (const file of files)
+      if (path.posix.basename(file) === 'Solution.lean') return missing(`forbidden-source:${file}`);
+    return {
+      baseCommit: problem.baseCommit,
+      editableLeanFiles: files.map(file => sourcePath(problem, file)),
+      retrieval:
+        'Read relevant source and imports in this worktree as needed. Use git show COMMIT:PATH for the original bytes.',
+    };
+  }
   for (const file of files)
     if (typeof input.frozenContexts?.[file] !== 'string') return missing(`frozen-context:${file}`);
   return {
@@ -966,24 +976,31 @@ export function compileTaskContext(input: TaskContextInput): { message: string; 
     ...(node.task.kind === 'goal' ? { exactFrozenHeader: frozenHeader(problem, node) } : {}),
     evidence: taskEvidence(problem, node, input.environmentDigest),
   }));
-  const mandatory: ContextSection[] = input.taskSwitch
-    ? []
-    : [
-        originalProblemSection(input),
-        section('original-assumptions', 'problem', 'Frozen assumptions and problem identity:', {
-          problemReceiptDigest: problem.receiptDigest,
-          statementHash: problem.contract.statementHash,
-          leanStatementHash: problem.contract.leanStatementHash,
-          informalStatement: problem.contract.informalStatement,
-          assumptions: problem.contract.assumptions,
-        }),
-        section(
-          'frozen-sources',
-          'sources',
-          'Frozen source context and immutable retrieval references:',
-          sourceReferences(input),
-        ),
-      ];
+  const initialSolo = Boolean(
+    input.soloWorkspace && !action && !input.cooperation && !input.taskSwitch && !input.compactedResume,
+  );
+  const mandatory: ContextSection[] = [];
+  if (!input.taskSwitch) {
+    mandatory.push(
+      originalProblemSection(input),
+      section('original-assumptions', 'problem', 'Frozen assumptions and problem identity:', {
+        problemReceiptDigest: problem.receiptDigest,
+        ...(initialSolo
+          ? {}
+          : { statementHash: problem.contract.statementHash, leanStatementHash: problem.contract.leanStatementHash }),
+        ...(problem.contract.informalStatement === input.taskText
+          ? {}
+          : { informalStatement: problem.contract.informalStatement }),
+        assumptions: problem.contract.assumptions,
+      }),
+      section(
+        'frozen-sources',
+        'sources',
+        initialSolo ? 'Lean sources:' : 'Frozen source context and immutable retrieval references:',
+        sourceReferences(input, initialSolo),
+      ),
+    );
+  }
   if (input.taskSwitch)
     mandatory.push({
       id: 'same-route-task-switch',
@@ -1206,11 +1223,16 @@ export function compileTaskContext(input: TaskContextInput): { message: string; 
           'Use the displayed commit and path to read frozen Lean source. Missing or changed records grant no proof acceptance.',
       });
   }
-  if (!input.taskSwitch)
-    mandatory.push(
-      section('declaration-order', 'sources', 'Frozen declaration order by file:', frozenDeclarationOrder(input)),
-      section('original-targets', 'problem', 'Original targets:', problem.targets),
-    );
+  if (!input.taskSwitch) {
+    if (!initialSolo)
+      mandatory.push(
+        section('declaration-order', 'sources', 'Frozen declaration order by file:', frozenDeclarationOrder(input)),
+      );
+    const targets = initialSolo
+      ? problem.targets.map(({ proofPath, theoremName }) => ({ proofPath, theoremName }))
+      : problem.targets;
+    mandatory.push(section('original-targets', 'problem', 'Original targets:', targets));
+  }
   mandatory.push(...(input.mandatory ?? []));
   const { sections: deliveries, findingSources } = optionalDeliveries(input, required, byId, omitted);
   const active = action?.kind === 'task' ? action.task : undefined;
@@ -1443,6 +1465,7 @@ export function compileTaskContext(input: TaskContextInput): { message: string; 
     [...required],
     maxBytes,
     maxOptionalBytes,
+    !initialSolo,
   );
 }
 
@@ -1492,6 +1515,7 @@ function compileSections(
 ) {
   const selected: ContextSection[] = [];
   const omissionReasons = new Map<string, ContextOmissionReason>();
+  const instructionsBytes = Buffer.byteLength(instructions);
   const optionalBytes = (items: readonly ContextSection[]) =>
     items.reduce((total, item) => total + Buffer.byteLength(item.text) + 2, 0);
   const render = (selected: readonly ContextSection[], mandatoryBytes?: number) => {
@@ -1524,6 +1548,11 @@ function compileSections(
           .map(item => ({ id: item.id, kind: item.kind, reason: omissionReasons.get(item.id) ?? ('budget' as const) })),
       ],
     };
+    if (!embedManifest) {
+      manifest.usedBytes = instructionsBytes + Buffer.byteLength(content);
+      manifest.mandatoryBytes = mandatoryBytes ?? manifest.usedBytes;
+      return { message: content, manifest };
+    }
     const omissionPreview =
       manifest.omitted.length <= 16
         ? undefined
@@ -1547,8 +1576,8 @@ function compileSections(
       const inlineManifest = omissionPreview
         ? { ...summary, manifestRef: 'CONTEXT-MANIFEST.json', ...omissionPreview }
         : manifest;
-      message = embedManifest ? content + '\n\nContext compilation manifest:\n' + json(inlineManifest) : content;
-      const usedBytes = Buffer.byteLength(instructions) + Buffer.byteLength(message);
+      message = content + '\n\nContext compilation manifest:\n' + json(inlineManifest);
+      const usedBytes = instructionsBytes + Buffer.byteLength(message);
       if (usedBytes === manifest.usedBytes) break;
       manifest.usedBytes = usedBytes;
       if (mandatoryBytes === undefined) manifest.mandatoryBytes = usedBytes;
@@ -1561,6 +1590,26 @@ function compileSections(
       throw new TaskContextError('math_context_mandatory_overflow', `${result.manifest.usedBytes}>${maxBytes}`);
     return result;
   };
+  if (!optional.length) return mandatoryResult();
+  if (!embedManifest) {
+    const mandatoryBytes = instructionsBytes + Buffer.byteLength(mandatory.map(item => item.text).join('\n\n'));
+    if (mandatoryBytes > maxBytes)
+      throw new TaskContextError('math_context_mandatory_overflow', `${mandatoryBytes}>${maxBytes}`);
+    let usedBytes = mandatoryBytes;
+    let usedOptionalBytes = 0;
+    for (const item of optional) {
+      const bytes = Buffer.byteLength(item.text);
+      const messageBytes = bytes + (mandatory.length || selected.length ? 2 : 0);
+      if (usedBytes + messageBytes > maxBytes) omissionReasons.set(item.id, 'budget');
+      else if (usedOptionalBytes + bytes + 2 > maxOptionalBytes) omissionReasons.set(item.id, 'optional-budget');
+      else {
+        selected.push(item);
+        usedBytes += messageBytes;
+        usedOptionalBytes += bytes + 2;
+      }
+    }
+    return render(selected, mandatoryBytes);
+  }
   let mandatoryBytes = mandatoryResult().manifest.usedBytes;
   for (const item of optional) {
     const candidate = render([...selected, item], mandatoryBytes);

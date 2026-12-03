@@ -138,8 +138,8 @@ const inputSchema = z
     maxTurns: z.union([z.literal(0), z.number().int().min(1).max(webLimits.maxTurns)]).default(0),
     maxRunSeconds: z.union([z.literal(0), z.number().int().min(30).max(webLimits.maxRunSeconds)]).default(0),
     maxTotalTokens: z.union([z.literal(0), z.number().int().min(10_000).max(webLimits.maxTotalTokens)]).default(0),
-    workers: z.number().int().min(1).max(webLimits.maxWorkers),
-    coordination: z.enum(['cooperative', 'independent']),
+    workers: z.number().int().min(1).max(webLimits.maxWorkers).default(1),
+    coordination: z.enum(['cooperative', 'independent']).default('independent'),
     autoExplain: z.boolean().optional(),
     explanationLanguage: z.enum(['zh', 'en']).optional(),
     researchMode: z.enum(['legacy', 'skill']).optional(),
@@ -857,6 +857,7 @@ export function createWebService(
           throw error;
         }
       },
+      formalizationLink: (owner, id) => formalizations.link(owner, id),
       commandReceipt: (owner, runId, id) => jobs.commandReceipt(owner, runId, id),
     },
     (owner, call, signal) => explainer.ask(owner, call, signal),
@@ -1129,7 +1130,8 @@ export function createWebService(
     const requestId = bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined);
     // Confirmed statements retain their exact artifact bytes; ordinary Lean drafts keep the existing normalization.
     if (!submitted.formalizationId) submitted.source = submitted.source.trim();
-    if (webProviderHarness(provider) !== 'codex') {
+    const codex = webProviderHarness(provider) === 'codex';
+    if (!codex) {
       submitted.researchMode ??= 'skill';
       submitted.skillLoading ??= 'file';
     }
@@ -1161,8 +1163,8 @@ export function createWebService(
     if (harnessError) throw new HttpError(400, harnessError);
     const researchModeError = webResearchModeError(creationInput, provider);
     if (researchModeError) throw new HttpError(400, researchModeError);
-    if (submitted.planApproval && webProviderHarness(provider) !== 'codex')
-      throw new HttpError(400, '先审计划需要 Codex 原生团队。');
+    const teamEligible = codex && submitted.researchMode !== 'legacy' && !submitted.modulePlan;
+    if (submitted.planApproval && !teamEligible) throw new HttpError(400, '先审计划需要 Codex 原生团队。');
     // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
     const apiKey = typed || heldKey(session, provider);
     if (!apiKey) throw new HttpError(400, '请填写 API Key。');
@@ -1174,16 +1176,17 @@ export function createWebService(
     if (!readiness.ready) throw new HttpError(503, '运行环境尚未就绪，请先构建 worker 镜像。');
     if ((submitted.nativeTeamCapacity || submitted.planApproval) && !readiness.nativeTeam)
       throw new HttpError(503, '当前运行镜像未安装原生团队后端。');
+    // Preserve explicit module experiments and expert assets submitted for the classic solo runner.
+    const customSolo =
+      submitted.modulePlan || submitted.researchSelection?.agent || submitted.researchSelection?.skills?.length;
     const input = {
       ...submitted,
       apiKey,
       environment: submitted.environment ?? webDefaults.environment,
       coordination: 'independent' as const,
-      ...(webProviderHarness(provider) === 'codex' && readiness.nativeTeam
-        ? webAgentTeamPreset(submitted.nativeTeamCapacity)
-        : {}),
+      researchMode: submitted.researchMode ?? (customSolo ? undefined : ('skill' as const)),
+      ...(teamEligible && readiness.nativeTeam ? webAgentTeamPreset(submitted.nativeTeamCapacity) : {}),
     };
-    if (input.nativeTeamCapacity && input.modulePlan) throw new HttpError(400, '原生团队不使用自定义模块方案。');
     if (input.libraryProposalOrigin) research.validateLibraryProposalOrigin(owner, input.libraryProposalOrigin);
     if (input.budgetOrigin) {
       const origin = research.projects.resolveBinding(owner, input.budgetOrigin.projectId, input.budgetOrigin.runId);

@@ -34,8 +34,8 @@ if(call.method==='initialize')return reply({});
 if(call.method==='thread/start'||call.method==='thread/resume'){workspace=p.cwd;thread=p.threadId||thread;
 return reply({thread:{id:thread},model:p.model,reasoningEffort:p.config.model_reasoning_effort,
 approvalPolicy:'never',activePermissionProfile:{id:'math-worker'}});}
-if(call.method==='skills/list')return reply({data:[{cwd:workspace,errors:[],skills:[{name:'theoremos-research',
-path:path.join(workspace,'.agents/skills/theoremos-research/SKILL.md'),enabled:true}]}]});
+if(call.method==='skills/list')return reply({data:[{cwd:p.cwds[0],errors:[],skills:[{name:'theoremos-research',
+path:path.join(p.cwds[0],'.agents/skills/theoremos-research/SKILL.md'),enabled:true}]}]});
 if(call.method==='turn/start'){
 if(!recovery&&phase==='request-before-ack'){mark();return;}
 const turn=p.clientUserMessageId;reply({turn:{id:turn}});

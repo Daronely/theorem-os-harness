@@ -3,7 +3,7 @@ import { canonicalMathJson } from '../math/mathRuntimeIo';
 import { nativeProcess } from '../math/nativeProcess';
 import type { SolverRunState } from './archive';
 import { legacyCollaborationRetired } from './researchRetirement';
-import { MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
+import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
 
 function raw(args: string[]) {
   return parseArgs({
@@ -30,6 +30,7 @@ function raw(args: string[]) {
       'evaluator-timeout-seconds': { type: 'string', default: '0' },
       'proof-timeout-seconds': { type: 'string', default: '0' },
       'no-explanations': { type: 'boolean' },
+      'no-original-tactics': { type: 'boolean' },
       'explanation-language': { type: 'string' },
       'proof-environment-cache-dir': { type: 'string' },
       'startup-only': { type: 'boolean' },
@@ -85,7 +86,7 @@ export function parseRunOptions(args: string[], entryPoint: string): RunValues {
       );
     const codex = (values.harness ?? 'codex') === 'codex';
     if (codex && values.workers === undefined && values['research-mode'] !== 'legacy' && !values['skill-delegation'])
-      values['agent-team'] ??= values['skill-max-agents'] ?? '4';
+      values['agent-team'] ??= values['skill-max-agents'] ?? String(DEFAULT_TEAM_AGENTS);
   }
   if (values['agent-team'] !== undefined) {
     if (
@@ -168,7 +169,9 @@ export function resolveRunStrategy(
   const delegationMode = values['skill-delegation'] ?? savedConfiguration?.researchDelegation?.mode;
   if ((delegationMode && (!skillMode || delegationMode !== 'team')) || (values['skill-max-agents'] && !delegationMode))
     throw new Error('invalid --skill-delegation');
-  const maxAgents = Number(values['skill-max-agents'] ?? savedConfiguration?.researchDelegation?.maxAgents ?? 4);
+  const maxAgents = Number(
+    values['skill-max-agents'] ?? savedConfiguration?.researchDelegation?.maxAgents ?? DEFAULT_TEAM_AGENTS,
+  );
   if (
     delegationMode &&
     (!Number.isSafeInteger(maxAgents) || maxAgents < MIN_TEAM_AGENTS || maxAgents > MAX_TEAM_AGENTS)

@@ -5,7 +5,7 @@ import { readSolverRunState, type DispatchWaitObservation, type SolverRunState }
 import { canonicalMathJson, mathDigest, readMathJson } from '../math/mathRuntimeIo';
 import { taskGroup, taskVersion, type TaskRecord } from './tasks';
 import { researchFailureCategory } from './modules/search';
-import { buildProofContinuation, recordedTaskProofStatus } from './progress';
+import { buildProofContinuation, recordedTaskProofStatus, type RecordedTaskEvidence } from './progress';
 import { aggregateUsage, buildTokenBudget, summarizeUsageObservation } from './usageBudget';
 import { captureObligationSnapshot } from './obligationProgress';
 import {
@@ -49,7 +49,7 @@ export function readRunInspection(run: string) {
   return { stateFile, state, result, snapshot: runInspectionSnapshot(state, result) };
 }
 
-function proofRecord(node: TaskRecord, state: SolverRunState) {
+function proofRecord(node: RecordedTaskEvidence, state: SolverRunState) {
   const proof = node.integratedCheck ?? node.proof;
   if (!proof) return { status: 'none' as const };
   return {
@@ -64,6 +64,38 @@ function proofRecord(node: TaskRecord, state: SolverRunState) {
     conditions: proof.conditions ?? [],
     receiptIds: proof.verification.results.map(result => result.receiptId).filter(Boolean),
     actualReferences: proof.references,
+  };
+}
+
+export function projectRunInspectionTask(
+  state: SolverRunState,
+  node: Omit<TaskRecord, 'proof' | 'integratedCheck'> & RecordedTaskEvidence,
+) {
+  return {
+    id: node.task.id,
+    kind: node.task.kind,
+    objective: node.task.objective,
+    group: taskGroup(node.task),
+    status: node.status,
+    control: node.task.status ?? 'active',
+    ...(node.capacityExploration ? { capacityExploration: node.capacityExploration } : {}),
+    owner: node.task.ownerId ?? node.assignment?.workerId,
+    version: taskVersion(node.task),
+    theorem: node.task.theoremName,
+    type: node.task.type,
+    informalStatement: node.task.informalStatement,
+    informalProof: node.task.informalProof,
+    citations: node.task.citations ?? [],
+    premises: node.task.premises ?? [],
+    plannedDependencies: node.task.dependsOn,
+    attempts: node.attempts,
+    proof: proofRecord(node, state),
+    feedback: node.feedback,
+    feedbackCategory: researchFailureCategory(node.feedback),
+    finding: node.finding,
+    parkedBy: node.routeParking ?? [],
+    parkedRoutes: node.parkedRoutes ?? {},
+    ...(state.taskUsage?.[node.task.id] ? { usage: state.taskUsage[node.task.id] } : {}),
   };
 }
 
@@ -94,6 +126,7 @@ function teamDetails(
   state: SolverRunState,
   result: Record<string, unknown> | undefined,
   tokenBudget: ReturnType<typeof buildTokenBudget>,
+  workerLimit?: number,
 ) {
   const teamMode = state.researchDelegation?.mode === 'team';
   const resultMatches = matchesObservation(state, result);
@@ -136,7 +169,7 @@ function teamDetails(
               runtimeConfiguration: state.agentTeam.nativeControl.rootRuntimeConfiguration,
             },
             budget: teamBudget,
-            overview: agentTeamOverview({ ...state, tokenBudget }, { budget: teamBudget }),
+            overview: agentTeamOverview({ ...state, tokenBudget }, { budget: teamBudget, workerLimit }),
             workers: (state.agentTeam?.workers ?? []).map(worker => ({
               id: worker.id,
               status: worker.status,
@@ -169,7 +202,9 @@ function teamDetails(
   };
 }
 
-function sourceRunInspection(state: SolverRunState, result?: Record<string, unknown>) {
+type InspectionOptions = { teamWorkerLimit?: number; snapshot?: ReturnType<typeof runInspectionSnapshot> };
+
+function sourceRunInspection(state: SolverRunState, result?: Record<string, unknown>, options: InspectionOptions = {}) {
   const skillMode = state.researchMode === 'skill' && !state.workers;
   const teamMode = state.researchDelegation?.mode === 'team';
   const scouts = portfolioUsageRecords(state);
@@ -199,13 +234,14 @@ function sourceRunInspection(state: SolverRunState, result?: Record<string, unkn
       ? (result.evaluator as Record<string, unknown>)
       : undefined;
   const tasks = cooperative?.tasks ?? [];
-  const checked = tasks.filter(node => proofRecord(node, state).status === 'checked');
+  const projectedTasks = tasks.map(node => projectRunInspectionTask(state, node));
+  const checked = tasks.filter((_node, index) => projectedTasks[index]!.proof.status === 'checked');
   const scheduled = (state.workers ?? []).filter(worker => worker.scheduling);
   const working = scheduled.filter(worker => worker.scheduling!.status === 'working');
   return {
     schema: 'deepscientist.math.inspection.v1',
     runId: state.runId,
-    snapshot: runInspectionSnapshot(state, result),
+    snapshot: options.snapshot ?? runInspectionSnapshot(state, result),
     evidence: 'recorded-not-replayed',
     phase: state.phase,
     recordedOutcome: resultMatches ? result?.status : undefined,
@@ -290,7 +326,7 @@ function sourceRunInspection(state: SolverRunState, result?: Record<string, unkn
           },
         }
       : {}),
-    ...teamDetails(state, result, tokenBudget),
+    ...teamDetails(state, result, tokenBudget, options.teamWorkerLimit),
     continuation: buildProofContinuation(tasks, {
       groups: cooperative?.groups,
       environmentDigest: state.environmentDigest,
@@ -352,32 +388,7 @@ function sourceRunInspection(state: SolverRunState, result?: Record<string, unkn
         .map(node => node.task.id),
     },
     groups: cooperative?.groups ?? [],
-    tasks: (cooperative?.tasks ?? []).map(node => ({
-      id: node.task.id,
-      kind: node.task.kind,
-      objective: node.task.objective,
-      group: taskGroup(node.task),
-      status: node.status,
-      control: node.task.status ?? 'active',
-      ...(node.capacityExploration ? { capacityExploration: node.capacityExploration } : {}),
-      owner: node.task.ownerId ?? node.assignment?.workerId,
-      version: taskVersion(node.task),
-      theorem: node.task.theoremName,
-      type: node.task.type,
-      informalStatement: node.task.informalStatement,
-      informalProof: node.task.informalProof,
-      citations: node.task.citations ?? [],
-      premises: node.task.premises ?? [],
-      plannedDependencies: node.task.dependsOn,
-      attempts: node.attempts,
-      proof: proofRecord(node, state),
-      feedback: node.feedback,
-      feedbackCategory: researchFailureCategory(node.feedback),
-      finding: node.finding,
-      parkedBy: node.routeParking ?? [],
-      parkedRoutes: node.parkedRoutes ?? {},
-      ...(state.taskUsage?.[node.task.id] ? { usage: state.taskUsage[node.task.id] } : {}),
-    })),
+    tasks: projectedTasks,
     workers: researchers.map(worker => ({
       id: worker.id,
       role: worker.role,
@@ -433,9 +444,14 @@ function sourceRunInspection(state: SolverRunState, result?: Record<string, unkn
 
 export type InspectionBase = ReturnType<typeof sourceRunInspection>;
 
-export function buildRunInspection(state: SolverRunState, result?: Record<string, unknown>): InspectionBase {
-  if (nativeProcess) return nativeProcess.buildInspectionBase(state, result);
-  return sourceRunInspection(state, result);
+export function buildRunInspection(
+  state: SolverRunState,
+  result?: Record<string, unknown>,
+  options: InspectionOptions = {},
+): InspectionBase {
+  if (nativeProcess && options.teamWorkerLimit === undefined && options.snapshot === undefined)
+    return nativeProcess.buildInspectionBase(state, result);
+  return sourceRunInspection(state, result, options);
 }
 
 export function exportRunPlan(state: SolverRunState) {

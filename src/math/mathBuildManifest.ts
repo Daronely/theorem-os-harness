@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { assertMathCanonicalPath, isMathPathWithin } from './paths';
-import { canonicalMathJson, mathFileIdentity, readMathJson } from './mathRuntimeIo';
+import { mathFileIdentity, readMathJson } from './mathRuntimeIo';
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const fileSchema = z.object({ path: z.string(), bytes: z.number().int().nonnegative(), sha256: hash }).strict();
+type MathBuildFile = z.infer<typeof fileSchema>;
 const sourceSchema = z
   .object({
     root: z.string(),
@@ -37,9 +38,9 @@ export const MATH_BUILD_INPUTS = [
   'bin/math.ts',
   'scripts/mathematics/searchLean.ts',
 ] as const;
-const checkedFiles = new Map<string, { identity: string; value: z.infer<typeof fileSchema> }>();
+const checkedFiles = new Map<string, { identity: string; value: MathBuildFile }>();
 
-export function mathBuildFile(file: string): z.infer<typeof fileSchema> {
+export function mathBuildFile(file: string): MathBuildFile {
   assertMathCanonicalPath(file);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
@@ -104,6 +105,10 @@ export function mathBuildSource(
   return { root, commit: provenance.sourceCommit, submodules: [], inputs };
 }
 
+function sameBuildFile(expected: MathBuildFile, actual: MathBuildFile): boolean {
+  return expected.path === actual.path && expected.bytes === actual.bytes && expected.sha256 === actual.sha256;
+}
+
 export function readMathBuildManifest(file: string, root: string, bundleRoot: string): MathBuildManifest {
   assertMathCanonicalPath(file);
   if ((fs.lstatSync(file).mode & 0o222) !== 0) throw new Error('math_build_manifest_not_frozen');
@@ -116,10 +121,15 @@ export function readMathBuildManifest(file: string, root: string, bundleRoot: st
     MATH_RUNTIME_BUNDLES.some(name => !manifest.bundles.some(item => item.path === path.join(bundleRoot, name)))
   )
     throw new Error('math_build_manifest_identity');
-  if (canonicalMathJson(mathBuildSource(root)) !== canonicalMathJson(manifest.source))
+  const source = mathBuildSource(root);
+  if (
+    manifest.source.commit !== source.commit ||
+    manifest.source.submodules.length !== 0 ||
+    manifest.source.inputs.length !== source.inputs.length ||
+    manifest.source.inputs.some((entry, index) => !sameBuildFile(entry, source.inputs[index]))
+  )
     throw new Error('math_build_source_changed');
   for (const entry of manifest.bundles)
-    if (canonicalMathJson(mathBuildFile(entry.path)) !== canonicalMathJson(entry))
-      throw new Error('math_build_artifact_changed');
+    if (!sameBuildFile(entry, mathBuildFile(entry.path))) throw new Error('math_build_artifact_changed');
   return manifest;
 }

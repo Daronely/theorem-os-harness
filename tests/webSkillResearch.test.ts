@@ -9,7 +9,7 @@ import { WebResearchProjects } from '../apps/web/researchProjects';
 import type { WebResearchProblems } from '../apps/web/researchProblems';
 import { webAgentTeamPreset, webResearchArguments, webResearchModeError } from '../apps/web/researchMode';
 import { webSolverModules } from '../apps/web/worker';
-import { directSolverModules } from '../src/solver/modules';
+import { directRuntimeModules } from '../src/solver/modules/runtime';
 import { decodeTaskDraft, encodeTaskDraft, type TaskDraft } from '../apps/web/client/draft';
 import { leanProblemDraft } from '../apps/web/client/problemDrafts';
 import { matchesProblemRun } from '../apps/web/problemDraftSubmission';
@@ -127,17 +127,8 @@ describe('Web Skill research arrangement and frozen identity', () => {
     const selected = { ...draft(), nativeTeamCapacity: 3 };
     expect(decodeTaskDraft(JSON.parse(encodeTaskDraft(selected)))).toEqual(selected);
     expect(leanProblemDraft(selected).draft.nativeTeamCapacity).toBe(3);
-    const team = input({ ...webAgentTeamPreset(), skillLoading: 'file' });
-    expect(webResearchArguments(team, provider)).toEqual([
-      '--research-mode',
-      'skill',
-      '--skill-loading',
-      'file',
-      '--skill-delegation',
-      'team',
-      '--skill-max-agents',
-      '3',
-    ]);
+    const team = input({ ...webAgentTeamPreset(3), skillLoading: 'file' });
+    expect(webResearchArguments(team, provider)).toEqual(['--agent-team', '3', '--skill-loading', 'file']);
     expect(webResearchArguments({ ...team, planApproval: true }, provider)).toEqual(
       webResearchArguments(team, provider),
     );
@@ -219,7 +210,7 @@ describe('Web Skill research arrangement and frozen identity', () => {
     expect(run.observation?.sequence).toBe(1);
   });
   it('forwards explicit Skill arguments and refuses to execute a retired host team', () => {
-    expect(webResearchArguments(input())).toEqual(['--research-mode', 'skill', '--skill-loading', 'native']);
+    expect(webResearchArguments(input())).toEqual(['--research-mode', 'skill']);
     expect(webResearchArguments(input({ skillLoading: 'file' }))).toEqual([
       '--research-mode',
       'skill',
@@ -243,8 +234,8 @@ describe('Web Skill research arrangement and frozen identity', () => {
       retiredResearchCoordinationMessage,
     );
     const modules = webSolverModules({ id: 'fixture', input: input(), provider });
-    expect(modules.M3).toBe(directSolverModules.M3);
-    expect(modules.M5).toBe(directSolverModules.M5);
+    expect(modules.M3).toBe(directRuntimeModules.M3);
+    expect(modules.M5).toBe(directRuntimeModules.M5);
     expect(
       webSolverModules({ id: 'fixture', input: input(), provider }, undefined, {
         tools: '/offline/agent-tools/math.mjs',

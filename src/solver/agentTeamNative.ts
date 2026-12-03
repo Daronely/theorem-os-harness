@@ -320,7 +320,7 @@ export class AgentTeamNativeControl {
   }
 
   /** A null sender denotes the host; member names, including "host", retain their identity. */
-  async advisory(from: string | null, to: string, message: string): Promise<void> {
+  async advisory(from: string | null, to: string, message: string, hostEventSequence?: number): Promise<void> {
     if (from === to || !this.archive.nativeControl) return;
     const sender =
       from === null
@@ -329,7 +329,7 @@ export class AgentTeamNativeControl {
           ? this.archive.nativeControl.rootThreadId
           : this.worker(from).native!.threadId;
     const recipient = to === 'lead' ? this.archive.nativeControl.rootThreadId : this.worker(to).native!.threadId;
-    await this.queue(sender, recipient, { kind: 'plaintext', text: message });
+    await this.queue(sender, recipient, { kind: 'plaintext', text: message }, 'advisory', hostEventSequence);
   }
 
   private async queue(
@@ -337,6 +337,7 @@ export class AgentTeamNativeControl {
     recipient: string,
     message: Json,
     kind: 'advisory' | 'discussion' | 'completion' = 'advisory',
+    hostEventSequence?: number,
     record?: (id: string) => void,
   ): Promise<string> {
     const id = crypto.randomUUID(),
@@ -353,6 +354,7 @@ export class AgentTeamNativeControl {
       recipient: target,
       ...(kind === 'completion' ? { communication: message } : { message }),
       status: 'queued',
+      ...(hostEventSequence === undefined ? {} : { hostEventSequence }),
       ...(kind === 'discussion'
         ? { sentAt: Date.now(), originTaskId: member?.tasks.find(task => task.status === 'running')?.id }
         : {}),
@@ -673,7 +675,7 @@ export class AgentTeamNativeControl {
           return this.inOrder(target, async () => {
             const snapshot = this.snapshot(target);
             const metadata = object(snapshot.kind === 'loaded' ? object(snapshot.agent).metadata : snapshot.metadata);
-            const submissionId = await this.queue(caller, target, object(input.message), 'discussion', id =>
+            const submissionId = await this.queue(caller, target, object(input.message), 'discussion', undefined, id =>
               record?.({ threadId: target, metadata, submissionId: id }),
             );
             return { threadId: target, metadata, submissionId };
@@ -749,7 +751,9 @@ export class AgentTeamNativeControl {
           if (payload.completionMessage && typeof payload.completionMessage === 'object') {
             const parent = text(payload.parentThreadId);
             if (parent !== native.parentThreadId) throw new Error('math_team_native_parent_changed');
-            await this.queue(caller, parent, object(payload.completionMessage), 'completion', () => record?.({}));
+            await this.queue(caller, parent, object(payload.completionMessage), 'completion', undefined, () =>
+              record?.({}),
+            );
           }
         }
         this.save();

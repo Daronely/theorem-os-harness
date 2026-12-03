@@ -537,6 +537,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     });
     const start = calls.find(call => call.method === 'thread/start').params;
     expect(start.config.allow_login_shell).toBe(false);
+    expect(start.config).not.toHaveProperty('include_permissions_instructions');
+    expect(start.config).not.toHaveProperty('include_environment_context');
     expect(start).not.toHaveProperty('dynamicTools');
     expect(calls.some(call => call.method.startsWith('theoremos/agentControl/'))).toBe(false);
     expect(start.developerInstructions).toContain(options.instructions);

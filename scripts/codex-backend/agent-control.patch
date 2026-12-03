@@ -2876,6 +2876,26 @@ index b11e9bfa..c1c360b7 100644
          let startup_context = ThreadStartupContext {
              history_initialization,
              instructions,
+diff --git a/codex-rs/exec-server/src/lib.rs b/codex-rs/exec-server/src/lib.rs
+index 6240e8ab..65fe2e39 100644
+--- a/codex-rs/exec-server/src/lib.rs
++++ b/codex-rs/exec-server/src/lib.rs
+@@ -100,6 +100,7 @@ pub use codex_file_system::FileSystemReadStream;
+ pub use codex_file_system::FileSystemResult;
+ pub use codex_file_system::FileSystemSandboxContext;
+ pub use codex_file_system::GetMetadataOptions;
++pub use codex_file_system::MAX_METADATA_BATCH_PROBES;
+ pub use codex_file_system::ReadDirectoryEntry;
+ pub use codex_file_system::ReadFileOptions;
+ pub use codex_file_system::RemoveOptions;
+@@ -110,6 +111,7 @@ pub use codex_file_system::WalkOptions;
+ pub use codex_file_system::WalkOutcome;
+ pub use codex_file_system::WindowsSandboxSelection;
+ pub use codex_file_system::WriteFileOptions;
++pub use codex_file_system::metadata_batch_fits;
+ pub use codex_network_proxy::TcpUpstreamProxy;
+ pub use codex_protocol::shell_environment::CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN_ENV_VAR;
+ pub use environment::CODEX_EXEC_SERVER_NOISE_CHATGPT_ACCOUNT_ID_ENV_VAR;
 diff --git a/codex-rs/exec/src/lib.rs b/codex-rs/exec/src/lib.rs
 index 2907eb56..5258a3fa 100644
 --- a/codex-rs/exec/src/lib.rs
@@ -3061,6 +3081,267 @@ index 92d94baa..36a1d609 100644
  pub struct NetworkRule {
      pub host: String,
      pub protocol: NetworkRuleProtocol,
+diff --git a/codex-rs/ext/skills/src/loader/io_test_support.rs b/codex-rs/ext/skills/src/loader/io_test_support.rs
+index 3abebbe5..be879377 100644
+--- a/codex-rs/ext/skills/src/loader/io_test_support.rs
++++ b/codex-rs/ext/skills/src/loader/io_test_support.rs
+@@ -24,6 +24,7 @@ use tokio::sync::Semaphore;
+ #[derive(Clone, Copy)]
+ pub(super) enum ManifestMetadataBehavior {
+     Immediate,
++    Batch,
+     WaitForSkillRead,
+ }
+ 
+@@ -31,6 +32,7 @@ pub(super) struct RecordingFileSystem<'a> {
+     inner: &'a dyn ExecutorFileSystem,
+     read_files: Mutex<Vec<PathUri>>,
+     metadata_files: Mutex<Vec<PathUri>>,
++    pub(super) metadata_batches: Mutex<Vec<Vec<PathUri>>>,
+     pub(super) walks: AtomicUsize,
+     manifest_metadata_behavior: ManifestMetadataBehavior,
+     skill_read_started: AtomicBool,
+@@ -56,6 +58,7 @@ impl<'a> RecordingFileSystem<'a> {
+             inner,
+             read_files: Mutex::new(Vec::new()),
+             metadata_files: Mutex::new(Vec::new()),
++            metadata_batches: Mutex::new(Vec::new()),
+             walks: AtomicUsize::new(/*v*/ 0),
+             manifest_metadata_behavior,
+             skill_read_started: AtomicBool::new(/*v*/ false),
+@@ -169,6 +172,29 @@ impl ExecutorFileSystem for RecordingFileSystem<'_> {
+         self.inner.get_metadata(path, options, sandbox)
+     }
+ 
++    fn get_metadata_batch<'a>(
++        &'a self,
++        paths: &'a [PathUri],
++        options: GetMetadataOptions,
++        sandbox: Option<&'a FileSystemSandboxContext>,
++    ) -> ExecutorFileSystemFuture<'a, Vec<std::io::Result<FileMetadata>>> {
++        self.metadata_batches.lock().unwrap().push(paths.to_vec());
++        if matches!(
++            self.manifest_metadata_behavior,
++            ManifestMetadataBehavior::Batch
++        ) {
++            Box::pin(async move {
++                let mut results = Vec::with_capacity(paths.len());
++                for path in paths {
++                    results.push(self.inner.get_metadata(path, options, sandbox).await);
++                }
++                Ok(results)
++            })
++        } else {
++            Box::pin(async { Err(std::io::ErrorKind::Unsupported.into()) })
++        }
++    }
++
+     fn read_directory<'a>(
+         &'a self,
+         path: &'a PathUri,
+diff --git a/codex-rs/ext/skills/src/loader/namespace.rs b/codex-rs/ext/skills/src/loader/namespace.rs
+index d991b6c4..07d66e4a 100644
+--- a/codex-rs/ext/skills/src/loader/namespace.rs
++++ b/codex-rs/ext/skills/src/loader/namespace.rs
+@@ -2,7 +2,12 @@ use std::collections::HashMap;
+ use std::collections::HashSet;
+ 
+ use codex_exec_server::EnvironmentAccess;
++use codex_exec_server::GetMetadataOptions;
++use codex_exec_server::MAX_METADATA_BATCH_PROBES;
++use codex_exec_server::metadata_batch_fits;
+ use codex_utils_path_uri::PathUri;
++use codex_utils_plugins::DISCOVERABLE_PLUGIN_MANIFEST_PATHS;
++use codex_utils_plugins::plugin_namespace::plugin_namespace_from_manifest_uri;
+ use codex_utils_plugins::plugin_namespace_for_root_uri;
+ use futures::StreamExt;
+ 
+@@ -71,6 +76,13 @@ impl SkillNamespaceResolver {
+         let lookup_roots = std::iter::once(root.clone())
+             .chain(namespace_roots.iter().cloned())
+             .collect::<Vec<_>>();
++        let candidate_roots = lookup_roots
++            .iter()
++            .flat_map(PathUri::ancestors)
++            .chain(plugin_roots.iter().cloned())
++            .collect::<HashSet<_>>();
++        let manifest_files = probe_manifest_files(fs, candidate_roots).await;
++        let manifest_files = manifest_files.as_ref();
+         let mut pending_lookups = lookup_roots
+             .iter()
+             .cloned()
+@@ -89,7 +101,21 @@ impl SkillNamespaceResolver {
+             namespaces_by_root.extend(
+                 futures::stream::iter(probe_roots)
+                     .map(|manifest_root| async move {
+-                        let namespace = plugin_namespace_for_root_uri(fs, &manifest_root).await;
++                        let namespace = match manifest_files {
++                            Some(files) => {
++                                let first = DISCOVERABLE_PLUGIN_MANIFEST_PATHS
++                                    .iter()
++                                    .find_map(|path| files.get(&manifest_root.join(path).ok()?));
++                                match first {
++                                    Some(path) => {
++                                        plugin_namespace_from_manifest_uri(fs, &manifest_root, path)
++                                            .await
++                                    }
++                                    None => None,
++                                }
++                            }
++                            None => plugin_namespace_for_root_uri(fs, &manifest_root).await,
++                        };
+                         (manifest_root, namespace)
+                     })
+                     .buffered(MAX_CONCURRENT_SKILL_LOADS)
+@@ -163,6 +189,48 @@ impl SkillNamespaceResolver {
+     }
+ }
+ 
++/// Each eligible root is probed once per scan. Only metadata is prefetched:
++/// namespace resolution still reads the closest applicable manifest first.
++async fn probe_manifest_files(
++    fs: &dyn EnvironmentAccess,
++    roots: HashSet<PathUri>,
++) -> Option<HashSet<PathUri>> {
++    let candidates = roots
++        .into_iter()
++        .flat_map(|root| {
++            DISCOVERABLE_PLUGIN_MANIFEST_PATHS
++                .iter()
++                .filter_map(move |path| root.join(path).ok())
++        })
++        .collect::<Vec<_>>();
++    let mut remaining = candidates.as_slice();
++    let mut files = HashSet::new();
++    while !remaining.is_empty() {
++        let mut len = remaining.len().min(MAX_METADATA_BATCH_PROBES);
++        while !metadata_batch_fits(&remaining[..len]) {
++            len /= 2;
++            if len == 0 {
++                return None;
++            }
++        }
++        let (batch, rest) = remaining.split_at(len);
++        let results = fs
++            .get_metadata_batch(batch, GetMetadataOptions::default())
++            .await
++            .ok()?;
++        if results.len() != batch.len() {
++            return None;
++        }
++        for (path, result) in batch.iter().zip(results) {
++            if result.is_ok_and(|metadata| metadata.is_file) {
++                files.insert(path.clone());
++            }
++        }
++        remaining = rest;
++    }
++    Some(files)
++}
++
+ /// The completed namespace resolution for a skill root.
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub(crate) enum ResolvedSkillNamespace {
+diff --git a/codex-rs/ext/skills/src/loader/namespace_tests.rs b/codex-rs/ext/skills/src/loader/namespace_tests.rs
+index d5e172c9..9daa94b3 100644
+--- a/codex-rs/ext/skills/src/loader/namespace_tests.rs
++++ b/codex-rs/ext/skills/src/loader/namespace_tests.rs
+@@ -1,3 +1,4 @@
++use codex_exec_server::ExecutorFileSystem;
+ use codex_exec_server::FileSystemEnvironmentAccessor;
+ use codex_exec_server::LOCAL_FS;
+ #[cfg(unix)]
+@@ -9,6 +10,7 @@ use pretty_assertions::assert_eq;
+ use std::collections::HashSet;
+ use std::fs;
+ use std::path::Path;
++use std::sync::Arc;
+ use tempfile::TempDir;
+ 
+ #[cfg(unix)]
+@@ -17,6 +19,8 @@ use crate::loader::HostSkillRoot;
+ use crate::loader::load_host_skill_root;
+ 
+ use super::SkillNamespaceResolver;
++use crate::loader::io_test_support::ManifestMetadataBehavior;
++use crate::loader::io_test_support::RecordingFileSystem;
+ 
+ fn canonical_uri(path: &Path) -> PathUri {
+     PathUri::from_host_native_path(fs::canonicalize(path).expect("canonical path"))
+@@ -91,6 +95,9 @@ async fn nearest_valid_manifest_overrides_or_falls_back_to_outer_namespace() {
+     write_manifest(&plugin_root, r#"{"name":"outer"}"#);
+     let nested_root = write_manifest(&nested_plugin, r#"{"name":"nested"}"#);
+     let invalid_root = write_manifest(&invalid_plugin, "not json");
++    let secondary = invalid_plugin.join(".claude-plugin/plugin.json");
++    fs::create_dir_all(secondary.parent().unwrap()).unwrap();
++    fs::write(&secondary, r#"{"name":"lower-priority"}"#).unwrap();
+     let direct_skill = write_skill(&skills_root, "direct");
+     let nested_skill = write_skill(&nested_plugin, "skills/search");
+     let fallback_skill = write_skill(&invalid_plugin, "skills/fallback");
+@@ -109,6 +116,63 @@ async fn nearest_valid_manifest_overrides_or_falls_back_to_outer_namespace() {
+     );
+ }
+ 
++#[tokio::test]
++async fn shared_ancestors_are_batched_and_a_failed_text_read_falls_back_to_the_parent() {
++    let temp = TempDir::new().unwrap();
++    let outer = temp.path().join("outer");
++    let nested = outer.join("nested");
++    let outer_uri = write_manifest(&outer, r#"{"name":"outer"}"#);
++    let nested_uri = write_manifest(&nested, "");
++    let unreadable = nested.join(".codex-plugin/plugin.json");
++    fs::write(&unreadable, [0xff]).unwrap();
++    let secondary = nested.join(".claude-plugin/plugin.json");
++    fs::create_dir_all(secondary.parent().unwrap()).unwrap();
++    fs::write(&secondary, r#"{"name":"lower-priority"}"#).unwrap();
++    let left = write_skill(&nested, "left");
++    let right = write_skill(&nested, "right");
++    let roots = HashSet::from([left.parent().unwrap(), right.parent().unwrap()]);
++    for behavior in [
++        ManifestMetadataBehavior::Batch,
++        ManifestMetadataBehavior::Immediate,
++    ] {
++        let recording = Arc::new(RecordingFileSystem::new(LOCAL_FS.as_ref(), behavior));
++        let executor: Arc<dyn ExecutorFileSystem> = recording.clone();
++        let resolver = SkillNamespaceResolver::discover(
++            &FileSystemEnvironmentAccessor::unrestricted(&executor),
++            &nested_uri,
++            &[left.clone(), right.clone()],
++            HashSet::new(),
++            roots.clone(),
++        )
++        .await;
++        for skill in [&left, &right] {
++            assert_eq!(
++                resolver.for_skill(&nested_uri, skill).qualify("skill"),
++                "outer:skill"
++            );
++        }
++        let calls = recording.calls();
++        let mut reads = vec![
++            canonical_uri(&unreadable),
++            outer_uri.join(".codex-plugin/plugin.json").unwrap(),
++        ];
++        reads.sort_by_key(ToString::to_string);
++        assert_eq!(calls.read_files, reads);
++        let batches = recording.metadata_batches.lock().unwrap();
++        assert!(batches.iter().any(|paths| paths.len() > 1));
++        if matches!(behavior, ManifestMetadataBehavior::Batch) {
++            let paths = batches.iter().flatten().collect::<Vec<_>>();
++            assert_eq!(
++                paths.iter().copied().collect::<HashSet<_>>().len(),
++                paths.len()
++            );
++            assert!(calls.metadata_files.is_empty());
++        } else {
++            assert!(calls.metadata_files.contains(&canonical_uri(&unreadable)));
++        }
++    }
++}
++
+ #[cfg(unix)]
+ #[tokio::test]
+ async fn symlinked_external_directories_do_not_inherit_plugin_namespace() {
 diff --git a/codex-rs/protocol/src/capabilities.rs b/codex-rs/protocol/src/capabilities.rs
 index 651861e4..2f48fe20 100644
 --- a/codex-rs/protocol/src/capabilities.rs
@@ -3287,6 +3568,324 @@ index 34fe6fdb..5f625ca8 100644
  pub struct PermissionProfileSnapshot {
      permission_profile: PermissionProfile,
      active_permission_profile: Option<ActivePermissionProfile>,
+diff --git a/codex-rs/protocol/src/permissions.rs b/codex-rs/protocol/src/permissions.rs
+index 96e590c8..9dbe0b08 100644
+--- a/codex-rs/protocol/src/permissions.rs
++++ b/codex-rs/protocol/src/permissions.rs
+@@ -293,6 +293,67 @@ pub struct FileSystemSandboxPolicyContext<'a> {
+     pub temporary_directories: Option<&'a [PathUri]>,
+ }
+ 
++/// Lexical roots used to select the deepest matching rule. All environment
++/// bindings belong to one policy context; native alias checks stay at the call site.
++enum PreparedAccessRules {
++    Unrestricted,
++    Restricted {
++        convention: PathConvention,
++        entries: Vec<(PathUri, FileSystemAccessMode, usize)>,
++    },
++    Invalid,
++}
++
++impl PreparedAccessRules {
++    fn new(policy: &FileSystemSandboxPolicy, context: &FileSystemSandboxPolicyContext<'_>) -> Self {
++        match policy.kind {
++            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
++                return Self::Unrestricted;
++            }
++            FileSystemSandboxKind::Restricted => {}
++        }
++        let Some(convention) = context.cwd.infer_path_convention() else {
++            return Self::Invalid;
++        };
++        if context.cwd.lexical_depth().is_none() {
++            return Self::Invalid;
++        }
++
++        let mut entries = Vec::new();
++        for (root, access) in policy.resolved_entries(context) {
++            match root.lexical_depth() {
++                Some(depth) => entries.push((root, access, depth)),
++                None if root.is_opaque() => {}
++                None => return Self::Invalid,
++            }
++        }
++        Self::Restricted {
++            convention,
++            entries,
++        }
++    }
++
++    fn resolve(&self, path: &PathUri) -> FileSystemAccessMode {
++        match self {
++            Self::Unrestricted => FileSystemAccessMode::Write,
++            Self::Restricted {
++                convention,
++                entries,
++            } if path.infer_path_convention() == Some(*convention)
++                && path.lexical_depth().is_some() =>
++            {
++                entries
++                    .iter()
++                    .filter(|(root, _, _)| path.starts_with(root))
++                    .max_by_key(|(_, access, depth)| (*depth, *access))
++                    .map(|(_, access, _)| *access)
++                    .unwrap_or(FileSystemAccessMode::Deny)
++            }
++            Self::Restricted { .. } | Self::Invalid => FileSystemAccessMode::Deny,
++        }
++    }
++}
++
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ struct ResolvedFileSystemEntry {
+     path: AbsolutePathBuf,
+@@ -1037,43 +1098,7 @@ impl FileSystemSandboxPolicy {
+         path: &PathUri,
+         context: &FileSystemSandboxPolicyContext<'_>,
+     ) -> FileSystemAccessMode {
+-        match self.kind {
+-            FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => {
+-                return FileSystemAccessMode::Write;
+-            }
+-            FileSystemSandboxKind::Restricted => {}
+-        }
+-
+-        let Some(convention) = context.cwd.infer_path_convention() else {
+-            return FileSystemAccessMode::Deny;
+-        };
+-        if path.infer_path_convention() != Some(convention)
+-            || path.lexical_depth().is_none()
+-            || context.cwd.lexical_depth().is_none()
+-        {
+-            return FileSystemAccessMode::Deny;
+-        }
+-
+-        let Some(entries) = self.resolved_entries(context).into_iter().try_fold(
+-            Vec::new(),
+-            |mut entries, (root, access)| {
+-                match root.lexical_depth() {
+-                    Some(depth) => entries.push((root, access, depth)),
+-                    None if root.is_opaque() => {}
+-                    None => return None,
+-                }
+-                Some(entries)
+-            },
+-        ) else {
+-            return FileSystemAccessMode::Deny;
+-        };
+-
+-        entries
+-            .into_iter()
+-            .filter(|(root, _, _)| path.starts_with(root))
+-            .max_by_key(|(_, access, depth)| (*depth, *access))
+-            .map(|(_, access, _)| access)
+-            .unwrap_or(FileSystemAccessMode::Deny)
++        PreparedAccessRules::new(self, context).resolve(path)
+     }
+ 
+     pub fn can_write_path(
+@@ -1081,11 +1106,18 @@ impl FileSystemSandboxPolicy {
+         path: &PathUri,
+         context: &FileSystemSandboxPolicyContext<'_>,
+     ) -> bool {
+-        if !self.resolve_access(path, context).can_write() {
+-            return false;
+-        }
+-        self.has_full_disk_write_access_with_context(context)
+-            || self.metadata_write_denial(path, context).is_none()
++        self.can_write_with_access(path, context, self.resolve_access(path, context))
++    }
++
++    fn can_write_with_access(
++        &self,
++        path: &PathUri,
++        context: &FileSystemSandboxPolicyContext<'_>,
++        access: FileSystemAccessMode,
++    ) -> bool {
++        access.can_write()
++            && (self.has_full_disk_write_access_with_context(context)
++                || self.metadata_write_denial(path, context).is_none())
+     }
+ 
+     fn metadata_write_denial(
+diff --git a/codex-rs/protocol/src/permissions/local_aliases.rs b/codex-rs/protocol/src/permissions/local_aliases.rs
+index c3badbb3..d2ccd33c 100644
+--- a/codex-rs/protocol/src/permissions/local_aliases.rs
++++ b/codex-rs/protocol/src/permissions/local_aliases.rs
+@@ -11,10 +11,13 @@ use super::FileSystemSandboxPolicyContext;
+ use super::FileSystemSpecialPath;
+ #[cfg(target_os = "macos")]
+ use super::PROTECTED_METADATA_PATH_NAMES;
++use super::PreparedAccessRules;
+ use super::local_temporary_directories;
+ use codex_utils_absolute_path::AbsolutePathBuf;
++use codex_utils_path_uri::PathConvention;
+ use codex_utils_path_uri::PathUri;
+ use std::borrow::Cow;
++use std::collections::HashSet;
+ #[cfg(target_os = "macos")]
+ use std::ffi::CString;
+ use std::io;
+@@ -58,6 +61,8 @@ impl LocalPolicyContext {
+ /// case aliases without changing executor-independent path comparisons.
+ pub struct LocalFileSystemPolicyMatcher<'a> {
+     policy: Cow<'a, FileSystemSandboxPolicy>,
++    access: PreparedAccessRules,
++    exact_denials: HashSet<PathUri>,
+     context: FileSystemSandboxPolicyContext<'a>,
+ }
+ 
+@@ -104,7 +109,21 @@ impl FileSystemSandboxPolicy {
+                     .push(FileSystemSandboxEntry::new(normalized.into(), access));
+             }
+         }
++        let access = PreparedAccessRules::new(&policy, context);
++        let exact_denials = match &access {
++            PreparedAccessRules::Restricted {
++                convention: PathConvention::Posix,
++                entries,
++            } => entries
++                .iter()
++                .filter(|(_, mode, _)| *mode == FileSystemAccessMode::Deny)
++                .map(|(root, _, _)| root.clone())
++                .collect(),
++            _ => HashSet::new(),
++        };
+         Ok(LocalFileSystemPolicyMatcher {
++            access,
++            exact_denials,
+             policy,
+             context: *context,
+         })
+@@ -115,7 +134,11 @@ impl LocalFileSystemPolicyMatcher<'_> {
+     /// Check write access, preserving failures to establish native path equivalence.
+     pub fn can_write_path(&self, path: &PathUri) -> io::Result<bool> {
+         self.with_path(path, |path| -> io::Result<bool> {
+-            let writable = self.policy.can_write_path(path, &self.context);
++            let writable = self.policy.can_write_with_access(
++                path,
++                &self.context,
++                self.resolve_normalized_access(path),
++            );
+             #[cfg(target_os = "macos")]
+             if writable
+                 && !self
+@@ -154,10 +177,19 @@ impl LocalFileSystemPolicyMatcher<'_> {
+     }
+ 
+     pub(super) fn resolve_access(&self, path: &PathUri) -> FileSystemAccessMode {
+-        self.with_path(path, |path| self.policy.resolve_access(path, &self.context))
++        self.with_path(path, |path| self.resolve_normalized_access(path))
+             .unwrap_or(FileSystemAccessMode::Deny)
+     }
+ 
++    fn resolve_normalized_access(&self, path: &PathUri) -> FileSystemAccessMode {
++        // A validated root equal to the target has the greatest possible match depth.
++        // Deny wins every tie, including equivalent spellings of the same POSIX path.
++        if !self.exact_denials.is_empty() && self.exact_denials.contains(path) {
++            return FileSystemAccessMode::Deny;
++        }
++        self.access.resolve(path)
++    }
++
+     fn with_path<T>(&self, path: &PathUri, evaluate: impl FnOnce(&PathUri) -> T) -> io::Result<T> {
+         let path = if cfg!(target_os = "macos") {
+             Cow::Owned(PathUri::from(
+diff --git a/codex-rs/protocol/src/permissions_tests.rs b/codex-rs/protocol/src/permissions_tests.rs
+index 11293b34..1765359b 100644
+--- a/codex-rs/protocol/src/permissions_tests.rs
++++ b/codex-rs/protocol/src/permissions_tests.rs
+@@ -258,6 +258,89 @@ fn uri_matcher_resolves_selected_executor_paths() {
+     );
+ }
+ 
++#[test]
++fn prepared_access_matches_single_path_resolution_for_nested_rules() -> anyhow::Result<()> {
++    let cwd = PathUri::parse("file:///workspace")?;
++    let context = FileSystemSandboxPolicyContext {
++        cwd: &cwd,
++        workspace_roots: std::slice::from_ref(&cwd),
++        user_home_dir: None,
++        temporary_directories: None,
++    };
++    let mut entries = vec![
++        FileSystemSandboxEntry::new(cwd.clone().into(), FileSystemAccessMode::Read),
++        FileSystemSandboxEntry::new(cwd.join("draft")?.into(), FileSystemAccessMode::Write),
++        FileSystemSandboxEntry::new(cwd.join("draft")?.into(), FileSystemAccessMode::Read),
++        FileSystemSandboxEntry::new(cwd.join("draft/notes")?.into(), FileSystemAccessMode::Deny),
++        FileSystemSandboxEntry::new(cwd.join("draft/notes")?.into(), FileSystemAccessMode::Read),
++        FileSystemSandboxEntry::new(
++            cwd.join("draft/notes/public")?.into(),
++            FileSystemAccessMode::Write,
++        ),
++    ];
++    let paths = [
++        "file:///",
++        "file:///workspace",
++        "file:///workspace/draft",
++        "file:///workspace/drafts/todo",
++        "file:///workspace/draft/notes",
++        "file:///workspace/draft/notes/ideas.txt",
++        "file:///workspace/draft/notes/public/final.txt",
++        "file:///workspace/draft/meeting%20notes.txt",
++        "file:///unrelated",
++    ]
++    .map(|p| PathUri::parse(p).unwrap());
++    for _ in 0..2 {
++        let policy = FileSystemSandboxPolicy::restricted(entries.clone());
++        let prepared = policy.prepare_local_matching(&context)?;
++        for path in &paths {
++            assert_eq!(
++                prepared.resolve_access(path),
++                policy.resolve_access(path, &context),
++                "resolving {path}"
++            );
++        }
++        entries.reverse();
++    }
++    Ok(())
++}
++
++#[test]
++fn local_matcher_rebinds_workspace_roots_between_operations() -> anyhow::Result<()> {
++    let temp = TempDir::new()?;
++    let cwd = PathUri::from_host_native_path(temp.path().canonicalize()?)?;
++    let first = cwd.join("first")?;
++    let second = cwd.join("second")?;
++    let mut policy = FileSystemSandboxPolicy::restricted(vec![
++        FileSystemSandboxEntry::new(
++            FileSystemPath::Special {
++                value: FileSystemSpecialPath::ProjectRoots { subpath: None },
++            },
++            FileSystemAccessMode::Write,
++        ),
++        FileSystemSandboxEntry::new(first.clone().into(), FileSystemAccessMode::Deny),
++    ]);
++    for _ in 0..2 {
++        for (active, writable) in [(&first, None), (&second, Some(&second))] {
++            let context = FileSystemSandboxPolicyContext {
++                cwd: &cwd,
++                workspace_roots: std::slice::from_ref(active),
++                user_home_dir: None,
++                temporary_directories: None,
++            };
++            let matcher = policy.prepare_local_matching(&context)?;
++            for root in [&first, &second] {
++                assert_eq!(
++                    matcher.can_write_path(&root.join("child")?)?,
++                    writable == Some(root)
++                );
++            }
++        }
++        policy.entries.reverse();
++    }
++    Ok(())
++}
++
+ #[test]
+ fn uri_matcher_uses_validated_native_components_for_precedence() {
+     let path = |path| PathUri::parse(path).expect("valid path URI");
 diff --git a/codex-rs/tui/src/app/app_server_event_targets.rs b/codex-rs/tui/src/app/app_server_event_targets.rs
 index 34e923a0..85f94820 100644
 --- a/codex-rs/tui/src/app/app_server_event_targets.rs
@@ -3370,3 +3969,26 @@ index bae49e84..31b257ec 100644
              | ServerRequest::AttestationGenerate { .. }
              | ServerRequest::ChatgptAuthTokensRefresh { .. }
              | ServerRequest::ApplyPatchApproval { .. }
+diff --git a/codex-rs/utils/plugins/src/plugin_namespace.rs b/codex-rs/utils/plugins/src/plugin_namespace.rs
+index f64c3897..cbe832a1 100644
+--- a/codex-rs/utils/plugins/src/plugin_namespace.rs
++++ b/codex-rs/utils/plugins/src/plugin_namespace.rs
+@@ -105,8 +105,17 @@ pub async fn plugin_namespace_for_root_uri(
+             Ok(_) | Err(_) => {}
+         }
+     }
++    plugin_namespace_from_manifest_uri(fs, plugin_root, &manifest_path?).await
++}
++
++/// Read the selected manifest through the same filesystem that identified it.
++pub async fn plugin_namespace_from_manifest_uri(
++    fs: &dyn EnvironmentAccess,
++    plugin_root: &PathUri,
++    manifest: &PathUri,
++) -> Option<String> {
+     let contents = fs
+-        .read_file_text(&manifest_path?, ReadFileOptions::default())
++        .read_file_text(manifest, ReadFileOptions::default())
+         .await
+         .ok()?;
+     let RawPluginManifestName { name: raw_name } = serde_json::from_str(&contents).ok()?;
