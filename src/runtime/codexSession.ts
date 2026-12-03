@@ -487,7 +487,7 @@ async function openCodexMathSession(
       };
       drainTurnRequests();
     });
-  let checkCompletedOutput: (() => void) | undefined;
+  let checkCompletedOutput: ((reviewIncomplete?: boolean) => void) | undefined;
   let completedOutputWatch: { id: string; file: string; changed(): void } | undefined;
   let checkTurnCheckpoint: ((atRequestBoundary?: boolean) => boolean) | undefined;
   const requestGate: ModelRequestGate = identity => {
@@ -517,6 +517,15 @@ async function openCodexMathSession(
     if (checkTurnCheckpoint?.()) throw new Error('math_codex_turn_checkpoint');
     let deferredFence: NotificationFence | undefined;
     await options.requestGate?.beforeRequest?.(signal);
+    // The next request can arrive before the file watcher reports a completed Lean check.
+    if (
+      options.completedOutput?.reviewIncomplete &&
+      turn === requestTurn &&
+      !signal.aborted &&
+      !turnSettled &&
+      !turnStopping
+    )
+      checkCompletedOutput?.(true);
     if ([...notices].some(notice => notice.waitForRequest)) {
       // A settled response may still be executing its submission tool. The next
       // request proves those tools have finished; prefer their valid output to steer.
@@ -1532,8 +1541,9 @@ async function openCodexMathSession(
         let cancelTimer: (() => void) | undefined;
         let cancelCheckpointTimer: (() => void) | undefined;
         let outputWatchId: string | undefined;
-        let checkOutput: ((allowFeedback?: boolean, stopped?: boolean) => void) | undefined;
+        let checkOutput: ((allowFeedback?: boolean, stopped?: boolean, review?: boolean) => void) | undefined;
         let submittedDigest: string | undefined;
+        let reviewedOutputDigest: string | undefined;
         let interruptDeadline: NodeJS.Timeout | undefined;
         try {
           if (options.completedOutput) {
@@ -1553,6 +1563,13 @@ async function openCodexMathSession(
             if (typeof watched.path !== 'string' || !path.isAbsolute(watched.path))
               throw new Error('math_codex_output_watch_path_missing');
             completedOutputWatch.file = path.join(watched.path, path.basename(nativeFile));
+            if (options.completedOutput.reviewIncomplete) {
+              try {
+                reviewedOutputDigest = mathDigest(readMathText(file, 2_000_000));
+              } catch {
+                // A prior diagnostic is optional. Only review new output from this turn.
+              }
+            }
           }
           const initialEnvelope = options.nativeAgentControl?.initialInput;
           const initialInput = initialEnvelope
@@ -1683,7 +1700,7 @@ async function openCodexMathSession(
           if (options.completedOutput) {
             // A file submission ends this role. Report it after the native turn
             // settles; the caller still confirms process shutdown before acceptance.
-            checkOutput = (allowFeedback = true, stopped = false) => {
+            checkOutput = (allowFeedback = true, stopped = false, review = allowFeedback) => {
               if ((!stopped && (submitted || checkpoint)) || !activeTurn || options.signal?.aborted) return;
               let outputText: string, value: unknown;
               try {
@@ -1704,6 +1721,18 @@ async function openCodexMathSession(
               try {
                 options.completedOutput!.validate(value);
               } catch (error) {
+                const reviewIncomplete = options.completedOutput!.reviewIncomplete;
+                if (review && reviewIncomplete && !turnSettled && !turnStopping) {
+                  const outputDigest = mathDigest(outputText);
+                  if (outputDigest !== reviewedOutputDigest) {
+                    reviewedOutputDigest = outputDigest;
+                    const notice = reviewIncomplete(value, activeTurn);
+                    if (notice)
+                      void notify(notice, usesRequestReceipts ? { waitForRequest: true } : { mode: 'advisory' }).catch(
+                        () => {},
+                      );
+                  }
+                }
                 const feedback = options.completedOutput!.validationFeedback;
                 if (
                   !allowFeedback ||
@@ -1743,8 +1772,8 @@ async function openCodexMathSession(
               if (!turnSettled) stopAfterRequests();
             };
             // Admission has already passed beforeRequest's notification fence. Only
-            // accept valid submissions here; the watcher queues repair feedback safely.
-            checkCompletedOutput = () => checkOutput?.(false);
+            // accept valid submissions there. Review incomplete outputs before the fence.
+            checkCompletedOutput = (reviewIncomplete = false) => checkOutput?.(false, false, reviewIncomplete);
             checkOutput();
           }
           if (options.turnCheckpointMs)

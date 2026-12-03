@@ -77,6 +77,8 @@ export type MathAgentOptions = {
   completedOutput?: {
     file: string;
     validate: (value: unknown) => void;
+    /** Review advisory outputs that did not qualify as a completed submission. */
+    reviewIncomplete?: (value: unknown, turnId: string) => string | undefined;
     validationFeedback?: (error: unknown, output: { text: string; turnId: string }) => string;
   };
   signal?: AbortSignal;

@@ -172,7 +172,7 @@ export function buildSkillResearchContext(
         'The frozen original problem is background and source constraints; the assignment defines the result you own.\n'
       : 'Research the fixed original mathematics problem in this isolated worktree using the pinned theoremos-research skill.\n') +
     `Lean project: ${project}. Editable Lean paths relative to it: ${JSON.stringify(editable)}. ` +
-    'Submit Lean code, including new helpers, only in these files. ' +
+    'Follow the task’s edit scope within these files. For a proof-only task, keep the surrounding source unchanged and put helper facts inside the original proof using have or let. ' +
     (team ? 'Each member has a separate worktree and its own copy of these paths. ' : '') +
     `Save public notes in ${path.join(access.worktree, 'RESEARCH.md')} and experiments or requests under the documented .scratch paths.\n` +
     'Edit only permitted bodies of original declarations. Keep their kinds, names, types, hypotheses, options and scopes fixed. ' +
