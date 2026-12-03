@@ -945,6 +945,25 @@ pub(super) async fn run(
         .map(|doc| doc["archive"].clone())
         .unwrap_or_else(|| run.state["agentTeam"].clone());
     recover_workers(&mut archive)?;
+    if !require_approval || team_approval::approved(&run.state["cooperation"]) {
+        let paused = archive["workers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|worker| {
+                worker["status"] == "interrupted" && worker["native"]["submissionId"].is_string()
+            })
+            .filter_map(|worker| worker["native"]["agentPath"].as_str())
+            .collect::<Vec<_>>();
+        if !paused.is_empty() {
+            message = format!(
+                "Recovered members with interrupted turns: {}. To continue any of these members, call followup_task with its existing full path before waiting. They have no active turn until then.\n\n{}",
+                paused.join(", "),
+                value_text(&json!({"message":message}), "message")?
+            )
+            .into();
+        }
+    }
     let saved_usage = saved
         .as_ref()
         .map(|doc| serde_json::from_value(doc["usage"].clone()))
