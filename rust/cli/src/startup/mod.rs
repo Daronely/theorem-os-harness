@@ -531,7 +531,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     }
     let lease = Lease::acquire(&run_dir, "run.lock")?;
     let resume = v["resume"] == true;
-    let saved = if resume {
+    let mut saved = if resume {
         let state = json_file(&state_file)?;
         edit::schema::validate(&state)?;
         state
@@ -586,6 +586,16 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     problem["activeProblemPath"] = json!(receipt_file);
     problem["baseCommit"] = commit.clone().into();
     problem["receiptDigest"] = digest(canonical(&receipt)).into();
+    // Older native archives omitted this field. Recover it from the authenticated receipt.
+    if lean_task
+        && let Some(saved_problem) = saved.get_mut("problem").and_then(Value::as_object_mut)
+        && !saved_problem.contains_key("leanTaskEnvironment")
+    {
+        saved_problem.insert(
+            "leanTaskEnvironment".into(),
+            problem["leanTaskEnvironment"].clone(),
+        );
+    }
     let mathlib = lean_task && receipt["environment"] == "mathlib";
     let use_compiled_mathlib = v["compiled-mathlib"] == true;
     if use_compiled_mathlib && !mathlib {

@@ -61,6 +61,9 @@ for line in sys.stdin:
             activePermissionProfile={'id':config['default_permissions']}))
     elif method in ('fs/watch','fs/unwatch'):
         reply({'path':params.get('path','/')})
+    elif method == 'turn/interrupt':
+        # The host can request a proof checkpoint as soon as the turn is acknowledged.
+        reply({})
     elif method == 'turn/start':
         turn = params['clientUserMessageId']
         reply({'turn':{'id':turn,'status':'inProgress'}})

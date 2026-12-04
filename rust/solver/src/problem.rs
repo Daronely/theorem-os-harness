@@ -403,6 +403,10 @@ pub async fn from_authenticated_receipt(
         "receiptDigest":digest(canonical_json(receipt)),"contract":receipt["contract"],"targets":targets,
         "trustedFiles":trusted,"ownedFiles":owned,"activeProblemPath":receipt["activeProblemPath"],
     }).as_object().unwrap().clone());
+    if kind == "lean-task" {
+        problem["leanTaskEnvironment"] =
+            receipt["environment"].as_str().unwrap_or("standard").into();
+    }
     if let Some(binding) = receipt.get("libraryBinding") {
         problem["libraryBinding"] = binding.clone();
         problem["libraryHostTask"] = json!({"taskId":binding["taskId"]});

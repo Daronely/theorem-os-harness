@@ -83,6 +83,13 @@ try {
   const manifest: string = JSON.parse(build.stdout).buildManifestRef;
   fs.writeFileSync(task, 'Prepare the public tutorial.');
   const hosted = path.join(source, 'scripts/mathematics/runMathProof.ts');
+  // Check cross-host recovery for the same standalone strategy on both hosts.
+  const preflight = (mode: string, args: string[], extra: string[]) =>
+    exec(
+      mode === 'native' ? binary : process.execPath,
+      mode === 'native' ? ['run', ...args, ...extra] : [hosted, '--research-mode', 'legacy', ...args, ...extra],
+      { cwd: source, env },
+    );
   for (const first of ['native', 'hosted']) {
     const workspace = path.join(directory, first, 'workspace');
     const receipt = bootstrapLocalExample(workspace);
@@ -103,11 +110,7 @@ try {
       '--build-manifest',
       manifest,
     ];
-    const start = (mode: string, ...extra: string[]) =>
-      exec(mode === 'native' ? binary : process.execPath, [mode === 'native' ? 'run' : hosted, ...args, ...extra], {
-        cwd: source,
-        env,
-      });
+    const start = (mode: string, ...extra: string[]) => preflight(mode, args, extra);
     const created = await start(first);
     const events = created.stdout
       .trim()
@@ -194,11 +197,7 @@ try {
       '--build-manifest',
       manifest,
     ];
-    const run = (mode: string, ...extra: string[]) =>
-      exec(mode === 'native' ? binary : process.execPath, [mode === 'native' ? 'run' : hosted, ...args, ...extra], {
-        cwd: source,
-        env,
-      });
+    const run = (mode: string, ...extra: string[]) => preflight(mode, args, extra);
     status = 407;
     await assert.rejects(run(first), (e: unknown) => (e as { code: number }).code === 1);
     const failure = json(output);
@@ -267,18 +266,22 @@ try {
     manifest,
   ];
   const runOnce = (argv: string[]) =>
-    exec(binary, ['run', '--codex', fake, '--max-turns', '1', '--max-run-seconds', '30', ...argv], {
-      cwd: source,
-      env,
-      timeout: 60_000,
-    });
+    exec(
+      binary,
+      ['run', '--codex', fake, '--no-explanations', '--max-turns', '1', '--max-run-seconds', '30', ...argv],
+      {
+        cwd: source,
+        env,
+        timeout: 60_000,
+      },
+    );
   const incomplete = (e: unknown) => {
     const error = e as { code: number; stdout: string; stderr: string };
     assert.equal(error.code, 4, error.stdout + error.stderr);
     return true;
   };
   await exec(binary, ['run', '--startup-only', ...args], { cwd: source, env });
-  await assert.rejects(runOnce(['--resume', ...args]), incomplete);
+  await assert.rejects(runOnce(['--resume', ...args]), incomplete, 'prepared run must remain incomplete');
   const terminal = json(output);
   assert.equal(terminal.status, 'incomplete', JSON.stringify(terminal));
   assert.equal(terminal.turns, 1);
@@ -292,11 +295,15 @@ try {
   bootstrapLocalExample(freshWorkspace);
   const newOutput = path.join(directory, 'fresh-session', 'result.json');
   const freshArgs = args.map(arg => (arg === workspace ? freshWorkspace : arg === output ? newOutput : arg));
-  await assert.rejects(runOnce(freshArgs), incomplete);
+  await assert.rejects(runOnce(freshArgs), incomplete, 'fresh run must remain incomplete');
   assert.equal(json(newOutput).status, 'incomplete');
   assert.equal(json(newOutput).usage.totalTokens, 4);
   assert.equal(readSolverRunState(json(newOutput).stateFile).turns, 1);
-  await assert.rejects(runOnce(['--resume', ...freshArgs]), incomplete);
+  await assert.rejects(
+    runOnce(['--resume', ...freshArgs]),
+    incomplete,
+    'finished incomplete run must remain incomplete',
+  );
   assert.equal(readSolverRunState(json(newOutput).stateFile).turns, 1);
   const proofWorkspace = path.join(directory, 'accepted', 'workspace');
   bootstrapLocalExample(proofWorkspace);
@@ -441,6 +448,15 @@ try {
     { cwd: source, env: nativeEnv },
   );
   assert.deepEqual(fs.readFileSync(ordinaryReport.stateFile), savedOrdinary);
+  const historicalState = json(ordinaryReport.stateFile);
+  delete historicalState.problem.leanTaskEnvironment;
+  const historicalArchive = JSON.stringify(historicalState);
+  fs.writeFileSync(ordinaryReport.stateFile, historicalArchive);
+  await invokeOrdinary('--resume');
+  assert.equal(fs.readFileSync(ordinaryReport.stateFile, 'utf8'), historicalArchive);
+  historicalState.problem.leanTaskEnvironment = 'mathlib';
+  fs.writeFileSync(ordinaryReport.stateFile, JSON.stringify(historicalState));
+  await assert.rejects(invokeOrdinary('--resume'), /math_resume_identity_changed/u);
   // The original target uses a definition from a committed pack. Both verifier
   // sessions must reconstruct the target under the same frozen library.
   const packedWorkspace = path.join(directory, 'packed-standard', 'workspace');
@@ -855,7 +871,6 @@ try {
   bootstrapLocalExample(teamWorkspace);
   const teamOutput = path.join(directory, 'team', 'result.json');
   const teamPeer = path.join(directory, 'team-peer');
-  const teamLog = path.join(teamOutput + '.runtime', 'worktree', '.scratch', 'peer.jsonl');
   fs.copyFileSync(path.join(root, 'tests/fixtures/native-team-peer.py'), teamPeer);
   fs.chmodSync(teamPeer, 0o700);
   const teamFlags = [
@@ -907,7 +922,7 @@ try {
   assert.equal(teamState.agentTeam?.nativeControl?.rootThreadId, 'offline-team-root', JSON.stringify(teamResult));
   assert.equal(teamState.turns, 2);
   assert.equal(fs.readFileSync(ownerLog, 'utf8'), 'owner\n');
-  assert(fs.readFileSync(teamLog, 'utf8').includes('peer-turnFinished'));
+  assert.equal(teamState.agentTeam!.operations.filter(op => op.key === 'native:offline-team-root-question').length, 1);
   assert.equal(teamResult.status, 'incomplete');
   await assert.rejects(
     exec(packageEntry, ['run', '--resume', ...teamFlags], { cwd: directory, env: teamTestEnv, timeout: 65000 }),
