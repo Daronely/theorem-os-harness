@@ -249,7 +249,15 @@ mod tests {
         assert_eq!(both["leaseStarts"], 2);
         assert_eq!(both["imageBytes"], 123);
         drop(a);
-        let one = status();
+        // The server can answer a status request before its poll loop observes the EOF.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let one = loop {
+            let current = status();
+            if current["leaseEnds"] != 0 || Instant::now() >= deadline {
+                break current;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
         assert_eq!(one["leaseEnds"], 1);
         assert_eq!(one["activeLeaseCount"], 1);
         assert!(one["overlapMilliseconds"].as_f64().unwrap() > 0.0);
