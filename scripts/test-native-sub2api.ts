@@ -278,6 +278,7 @@ args = []
     path.join(dir, 'accepted-peer'),
     `
 def answer(data, params):
+    assert json.loads(params['input'][0]['text'].rsplit(chr(10) * 2, 1)[-1]) == data
     reply = {'inputDigest':data['inputDigest'], 'sections':[]}
     final = data['batch']['final']
     if data['schema'].endswith('-write-input.v1'):

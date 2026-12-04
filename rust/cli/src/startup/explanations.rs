@@ -111,7 +111,7 @@ impl Accepted<'_> {
                         "statement":statement,"language":language,"writer":writer,"auditors":auditors,
                         "outputDelivery":"native-schema","alignment":"lean-phrase-alignment-v2",
                         "explanationPolicy":"mathematical-steps-v2","outlinePolicy":"proof-outline-v1",
-                        "batching":{"maxUnits":12,"maxSourceBytes":60_000},"maxRoundsPerBatch":0,
+                        "batching":{"maxUnits":12,"maxSourceBytes":60_000},"maxRoundsPerBatch":6,
                         "maxRunSeconds":0,"maxTurnSeconds":0,"maxCompileSeconds":0,"maxTotalTokens":0,
                         "buildManifestRef":manifest,
                     }))?;

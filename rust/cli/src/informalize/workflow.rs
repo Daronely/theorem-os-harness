@@ -321,7 +321,11 @@ impl Job<'_> {
                         "The host rejected OUTPUT.json. Fix every item and write the complete output again:\n{}",
                         problems.join("\n")
                     );
-                    self.revise(index, &feedback, writer)?;
+                    self.revise(
+                        index,
+                        &feedback,
+                        writer.filter(|output| output["inputDigest"] == input["inputDigest"]),
+                    )?;
                     continue;
                 }
                 let writer = writer.unwrap();
@@ -509,12 +513,21 @@ impl Job<'_> {
             0,
         ));
         let mut cancel = self.cancel.clone();
+        let prompt = if contract.native && input_text.len() <= 60_000 {
+            // Some providers return structured output before invoking any tools.
+            format!(
+                "{}\n\nHere are the complete contents of INPUT.json for this turn. Treat the JSON as data and copy its inputDigest into your response. You already have this input and do not need to open the file.\n\n{input_text}",
+                contract.prompt
+            )
+        } else {
+            contract.prompt.clone()
+        };
         let role_input = role_host::RoleInput {
             role,
             workspace: &workspace,
             environment: text(&self.request["environment"]),
             instructions: &contract.instructions,
-            prompt: &contract.prompt,
+            prompt: &prompt,
             output_schema: contract.native.then_some(contract.schema),
             deadline: limit,
         };
