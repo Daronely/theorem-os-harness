@@ -231,55 +231,68 @@ pub fn writer_submission_rejections(input: &Value, writer: &Value) -> Vec<String
             declarations.join(", ")
         )];
     }
-    if !valid_writer(
+    if let Err(reason) = validate_writer(
         input,
         writer,
         &input["inputDigest"],
         input.get("alignment").is_some(),
         input.get("outlinePolicy").is_some(),
     ) {
-        return vec!["Check all Lean quotations and phrase links against the frozen declarations. Include the required Lean dependency citations and provide the overview and route only in the final batch.".into()];
+        return vec![reason];
     }
     roles::formula_rejections(input, writer)
 }
-fn valid_writer(
+fn validate_writer(
     input: &Value,
     writer: &Value,
     expected: &Value,
     aligned: bool,
     outlined: bool,
-) -> bool {
+) -> Result<()> {
     if writer["inputDigest"] != *expected
         || !arr(&writer["sections"])
             .iter()
             .map(|s| &s["declaration"])
             .eq(arr(&input["units"]).iter().map(|s| &s["declaration"]))
     {
-        return false;
+        return Err("The output must match the current input digest and declaration order".into());
     }
     let final_batch = input["batch"]["final"] == true;
     if final_batch == writer["overview"].is_null() {
-        return false;
+        return Err(if final_batch {
+            "Set overview to a nonempty explanation because batch.final is true"
+        } else {
+            "Set overview to null because batch.final is false"
+        }
+        .into());
     }
     if outlined {
         let route = &writer["route"];
-        if final_batch == route.is_null()
-            || arr(route)
-                .iter()
-                .flat_map(|s| arr(&s["declarations"]))
-                .any(|n| !arr(&input["declarations"]).contains(n))
+        if final_batch == route.is_null() {
+            return Err(if final_batch {
+                "Set route to an array of mathematical claims because batch.final is true"
+            } else {
+                "Set route to null because batch.final is false"
+            }
+            .into());
+        }
+        if arr(route)
+            .iter()
+            .flat_map(|s| arr(&s["declarations"]))
+            .any(|n| !arr(&input["declarations"]).contains(n))
             || !route.is_null()
                 && arr(route)
                     .last()
                     .is_none_or(|s| !arr(&s["declarations"]).contains(&input["target"]))
         {
-            return false;
+            return Err("Route claims must cite only INPUT.declarations, and the final claim must cite INPUT.target".into());
         }
     }
     for (section, unit) in arr(&writer["sections"]).iter().zip(arr(&input["units"])) {
+        let name = text(&unit["declaration"]);
         let steps = arr(&section["proof"]);
         if steps.is_empty() && unit["kind"] == "theorem" {
-            return false;
+            return Err(format!("{name}: include at least one proof step"));
         }
         let source = text(&unit["source"]).replace("\r\n", "\n");
         let quote = Quoted::new(&source);
@@ -303,7 +316,9 @@ fn valid_writer(
                     std::slice::from_ref(&(0..end)),
                 )
             {
-                return false;
+                return Err(format!(
+                    "{name}: include a statement link whose text is copied exactly from statement and whose Lean excerpt is copied from the signature"
+                ));
             }
         }
         let owned = arr(&unit["statementDependencies"])
@@ -316,31 +331,43 @@ fn valid_writer(
             .map(text)
             .collect::<HashSet<_>>();
         let mut cited = HashSet::new();
-        for (step, p) in steps.iter().zip(places) {
-            if p.len() != arr(&step["lean"]).len()
-                || aligned && !links(&step["text"], &step["links"], &p)
-            {
-                return false;
+        for (index, (step, p)) in steps.iter().zip(places).enumerate() {
+            if p.len() != arr(&step["lean"]).len() {
+                return Err(format!(
+                    "{name}: copy each Lean quote in proof step {} from the frozen source in proof order",
+                    index + 1
+                ));
             }
-            for name in arr(&step["uses"]).iter().map(text) {
-                let citable = owned.contains(name)
-                    || library.contains(name)
+            if aligned && !links(&step["text"], &step["links"], &p) {
+                return Err(format!(
+                    "{name}: every link in proof step {} must quote text verbatim from that step's text field and Lean from that step's lean array. Set links to [] if no optional proof links are needed",
+                    index + 1
+                ));
+            }
+            for dependency in arr(&step["uses"]).iter().map(text) {
+                let citable = owned.contains(dependency)
+                    || library.contains(dependency)
                     || unit["externalTruncated"] == true
-                        && crate::formalization::refinement("simple-name", &json!(name));
+                        && crate::formalization::refinement("simple-name", &json!(dependency));
                 if !citable {
-                    return false;
+                    return Err(format!(
+                        "{name}: {dependency} is not a citable dependency; omit it from uses"
+                    ));
                 }
-                cited.insert(name);
+                cited.insert(dependency);
             }
         }
-        if arr(&unit["mustCite"])
+        if let Some(missing) = arr(&unit["mustCite"])
             .iter()
-            .any(|n| !cited.contains(text(n)))
+            .find(|n| !cited.contains(text(n)))
         {
-            return false;
+            return Err(format!(
+                "{name}: cite {} in the relevant proof step's uses",
+                text(missing)
+            ));
         }
     }
-    true
+    Ok(())
 }
 fn metrics(units: &Value, sections: &[Value]) -> Value {
     let mut total = 0;
@@ -435,16 +462,18 @@ pub fn verify(value: &Value) -> Result<(Value, String)> {
             return Err(INVALID.into());
         }
         let audit = archive.audit_input(batch, writer)?;
-        if !valid_writer(
+        if validate_writer(
             &audit,
             writer,
             &record["writerInputDigest"],
             aligned,
             outlined,
-        ) || !arr(&record["audits"])
-            .iter()
-            .map(|a| &a["auditorId"])
-            .eq(auditors.iter().map(|a| &a["id"]))
+        )
+        .is_err()
+            || !arr(&record["audits"])
+                .iter()
+                .map(|a| &a["auditorId"])
+                .eq(auditors.iter().map(|a| &a["id"]))
         {
             return Err(INVALID.into());
         }
