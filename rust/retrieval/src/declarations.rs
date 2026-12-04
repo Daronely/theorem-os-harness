@@ -60,7 +60,15 @@ struct Scope<'a> {
 }
 
 pub fn searchable(raw: &str) -> Vec<Declaration> {
-    let text = Text::new(raw);
+    let mut text = Text::new(raw);
+    // `deriving instance C for T` generates a declaration without naming it C.
+    let generated_instances: Vec<_> = re!(r"(?-u:\b)deriving\s+instance(?-u:\b)")
+        .find_iter(&text.masked)
+        .map(|m| m.end() - "instance".len()..m.end())
+        .collect();
+    for keyword in generated_instances {
+        text.masked.replace_range(keyword, "        ");
+    }
     let headers = declarations(&text);
     let clean = &text.masked;
     let mut output = Vec::with_capacity(headers.len());
