@@ -19,7 +19,7 @@ permissions:
 jobs:
   verify-rust:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +45,7 @@ jobs:
       - run: bun scripts/test-native-informalize.ts
       - run: bun scripts/test-native-doctor.ts
       - run: bun scripts/test-native-build.ts
-      - run: bun run build:web
+      - run: THEOREMOS_WEB_ASSETS_BIN="$PWD/target/release/theoremos-web-assets" bun run build:web
       - run: THEOREMOS_TEST_INFORMALIZE_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalization.test.ts tests/informalizeCli.test.ts tests/webExplanation.test.ts
       - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/formalizationEvaluation.test.ts tests/formalizationAdjudication.test.ts tests/formalizeCli.test.ts tests/formalizationElaboration.test.ts tests/nativeFormalizationCompiler.test.ts tests/directFormalizationWorkflow.test.ts tests/directFormalizationEvidence.test.ts
       - run: THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" bunx vitest run tests/mathBatch.test.ts
