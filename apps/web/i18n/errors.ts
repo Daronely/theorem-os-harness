@@ -35,7 +35,7 @@ export const errors: Record<string, string> = {
   '研究方式无效。': 'Invalid research mode.',
   '当前运行镜像未安装原生团队后端。': 'The worker image does not include the native team backend.',
   '原生团队容量必须为 2 至 8 人（含 Lead）。': 'Choose a native team capacity of 2 to 8, including Lead.',
-  '原生团队需要 Codex 执行器。': 'Native teams require the Codex harness.',
+  '此版本只支持 Codex 执行器。': 'This version supports the Codex harness.',
   '角色偏好仅适用于 Codex 原生团队。': 'Profile preferences require a native Codex team.',
   '当前运行镜像不支持个人专家资料。请移除专家资产或更新运行镜像。':
     'This worker image does not support personal experts. Remove the selected expert assets or update the worker image.',
@@ -180,14 +180,12 @@ export const errors: Record<string, string> = {
   '模型服务拒绝了这个 API Key，请检查所属服务商与权限。':
     'The provider rejected this API key. Check its provider and permissions.',
   '模型服务暂时限流，请稍后再检查。': 'The provider is rate limiting requests. Check again shortly.',
-  '此服务通过配置的 CLI 调用；本次没有调用模型，连接将在执行时验证。':
-    'This service uses the configured CLI. No model was called; the connection will be checked when it runs.',
-  '服务未提供可查询的模型列表；Key、模型与 {0} 兼容性将在发送时验证。':
-    'The service did not provide a model list. The key, model and {0} compatibility will be checked when you submit.',
+  '服务未提供可查询的模型列表；Key、模型与 Responses API 兼容性将在发送时验证。':
+    'The service did not provide a model list. The key, model and Responses API compatibility will be checked when you submit.',
   '模型列表中没有找到这个名称，请核对服务商的模型名；本次没有调用模型。':
     "This name was not found in the model list. Check the provider's model name. No model was called.",
-  'Key 可访问模型列表，所选模型在列表中。本次没有调用模型；实际发送仍需服务支持 {0}。':
-    'The key can access the model list and the selected model is listed. No model was called; submission still requires {0} support.',
+  'Key 可访问模型列表，所选模型在列表中。本次没有调用模型；实际发送仍需服务支持 Responses API。':
+    'The key can access the model list and the selected model is listed. No model was called; submission still requires Responses API support.',
   '提交请求标识无效。': 'The submission request ID is invalid.',
   '提交请求标识无效或不一致。': 'The submission request IDs are invalid or do not match.',
   '同一提交请求不能使用不同的题目或配置。':
@@ -281,10 +279,6 @@ export const errors: Record<string, string> = {
   '接口不存在。': 'Endpoint not found.',
   '验证码格式无效。': 'Invalid verification code format.',
   '账号状态已变更，请重新读取。': 'The account status changed. Reload and try again.',
-  '无法读取检查结果。': 'Could not read the check results.',
-  '无法读取运行镜像状态。': 'Could not read the runtime image status.',
-  '无法启动 Rust 作业执行器。': 'Could not start the Rust job runner.',
-  'Rust 作业执行器意外退出。': 'The Rust job runner exited unexpectedly.',
   '知识查询或分页参数无效。': 'Invalid knowledge query or paging parameters.',
   '服务暂时不可用。': 'The service is temporarily unavailable.',
   '服务已重启；保留最后观测与已有证据。本次运行未恢复执行。':

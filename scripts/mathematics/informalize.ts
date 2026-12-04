@@ -333,7 +333,7 @@ export async function informalize(argv: string[]): Promise<number> {
         '  [--formalization DIR] (an approved formalization run or its artifact; its original problem becomes the statement and\n' +
         '    the proof must keep its declarations; excludes --statement-file)\n' +
         `  [--alignment ${INFORMALIZATION_ALIGNMENT}|none] (default ${INFORMALIZATION_ALIGNMENT}: phrases paired with Lean, steps checked against goals)\n` +
-        '  [--language zh|en] [--model deepseek-flash] [--effort max] [--profile DIR] [--codex FILE] [--harness codex|claude-code|opencode|cli --harness-profile DIR --harness-executable FILE] [--auditors 2]\n' +
+        '  [--language zh|en] [--model deepseek-flash] [--effort max] [--profile DIR] [--codex FILE] [--harness codex --harness-profile DIR --harness-executable FILE] [--auditors 2]\n' +
         '  [--explanation-policy mathematical-steps-v1|mathematical-steps-v2|none] (default mathematical-steps-v2: connected reasoning in ordinary mathematical notation)\n' +
         '  [--outline-policy proof-outline-v1|none] (default proof-outline-v1: a one-sentence summary per declaration and a short route to the target, both audited)\n' +
         '  [--max-rounds-per-batch 6] [--max-units-per-batch 12] [--max-batch-source-bytes 60000]\n' +

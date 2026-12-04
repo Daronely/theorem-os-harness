@@ -1,29 +1,19 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { bootstrapLeanTask } from '../src/math/leanTask';
-import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { parseLeadPlan } from '../src/solver/cooperationShared';
 import { formatPlanJson } from '../src/solver/planPatch';
-import { committedSource, commitSolverSources, readSolverProblem, type SolverProblem } from '../src/solver/problem';
+import { type SolverProblem } from '../src/solver/problem';
 import { reviewGoalPaths } from '../src/solver/goalPathReview';
 import type { SolverRunState } from '../src/solver/archive';
 import { buildResearchContext } from '../src/solver/modules/context';
 import { taskCanStart } from '../src/solver/modules/search';
-import { assembleFamilyTask } from '../src/solver/tacticBattery';
 import {
   collapseTaskFamilies,
-  familyAssemblyProof,
   familyParent,
   familyRanges,
   familyType,
   MAX_FAMILY_MEMBERS,
 } from '../src/solver/taskFamilies';
 import { parseCooperationPlan, taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
-import { temporaryDirectory } from './helpers/files';
-import { newestLeanBinary } from './helpers/lean';
-import { conditionalPayloads } from './helpers/conditionalProjection';
 
 const problem = {
   ownedFiles: ['Submission.lean'],
@@ -338,122 +328,4 @@ describe('family lemma tasks', () => {
     expect(start(records({}))).toBe(true);
     expect(start(records({ conditional: false }))).toBe(false);
   });
-
-  it('writes a balanced case split that names every member exactly once', () => {
-    const split = (hi: number, chunk: number) =>
-      familyAssemblyProof('Submission.cases', { lo: 0, hi, chunk, predicate: 'Submission.Good' });
-    expect(split(3, 3)).toBe('fun i hlo hhi => Submission.cases_c0 i hlo hhi');
-    expect(split(6, 3)).toBe(
-      'fun i hlo hhi => (if h0 : i < 3 then Submission.cases_c0 i hlo h0 else Submission.cases_c1 i (Nat.not_lt.mp h0) hhi)',
-    );
-    expect(split(7, 3)).toBe(
-      'fun i hlo hhi => (if h0 : i < 3 then Submission.cases_c0 i hlo h0 else ' +
-        '(if h1 : i < 6 then Submission.cases_c1 i (Nat.not_lt.mp h0) h1 else Submission.cases_c2 i (Nat.not_lt.mp h1) hhi))',
-    );
-    const largest = split(MAX_FAMILY_MEMBERS, 1);
-    expect(largest.match(/\bif h\d+ :/gu)).toHaveLength(MAX_FAMILY_MEMBERS - 1);
-    for (let index = 0; index < MAX_FAMILY_MEMBERS; index++)
-      expect(largest.match(new RegExp(`\\bSubmission\\.cases_c${index}\\b`, 'gu'))).toHaveLength(1);
-    expect(Math.max(...[...largest.matchAll(/h(\d+) :/gu)].map(match => Number(match[1])))).toBe(
-      Math.log2(MAX_FAMILY_MEMBERS) - 1,
-    );
-  });
-});
-
-const lean = newestLeanBinary();
-
-describe.skipIf(!lean)('host family assembly in Lean', () => {
-  const original =
-    'namespace Submission\n\ndef Good (i : Nat) : Prop := i * 0 = 0\n\ntheorem goal : True := by sorry\n\nend Submission\n';
-  const member = (task: CooperativeTask) =>
-    `theorem ${task.theoremName!.slice('Submission.'.length)} : ${task.type}\n  := fun i _ _ => Nat.mul_zero i\n\n`;
-  const compile = (directory: string, source: string, check: string) => {
-    const file = path.join(directory, 'Projected.lean');
-    fs.writeFileSync(file, source + check);
-    const run = spawnSync(lean!, [file], { encoding: 'utf8', timeout: 120_000 });
-    return { status: run.status, output: run.stdout + run.stderr };
-  };
-
-  it('checks the projected conditional assembly and its unconditional form with no axioms', async () => {
-    const directory = temporaryDirectory('task-family-lean-');
-    try {
-      const workspace = path.join(directory, 'workspace');
-      const receipt = bootstrapLeanTask(workspace, { source: original, task: 'Prove the goal.' });
-      const problem = readSolverProblem(workspace, receipt.activeProblemPath),
-        file = path.join(receipt.projectRoot, 'Submission.lean');
-      const plan = parseCooperationPlan(problem, {
-        tasks: [
-          {
-            id: 'table',
-            kind: 'lemma',
-            objective: 'Check the table.',
-            theoremName: 'Submission.table',
-            family: { lo: 0, hi: 7, chunk: 3, predicate: 'Submission.Good' },
-          },
-          ...problem.targets.map(target => ({
-            id: 'goal',
-            kind: 'goal',
-            objective: 'Prove the goal.',
-            theoremName: target.theoremName,
-            dependsOn: ['table'],
-          })),
-        ],
-      });
-      const table = plan.tasks.find(task => task.id === 'table')!,
-        members = plan.tasks.filter(task => task.familyMember === 'table');
-      expect(members.map(task => task.id)).toEqual(['table_c0', 'table_c1', 'table_c2']);
-      // Two members are proved; the third stays an explicit hypothesis of the conditional check.
-      fs.writeFileSync(
-        file,
-        original.replace('theorem goal', members.slice(0, 2).map(member).join('') + 'theorem goal'),
-      );
-      const seed = commitSolverSources(problem, workspace);
-      const assembly = await assembleFamilyTask({
-        problem,
-        task: table,
-        worktree: workspace,
-        seedCommit: seed,
-        context: 'Submission.goal',
-      });
-      expect(assembly).toMatchObject({ status: 'committed', reason: 'family-assembled' });
-      const conditional = createTaskSourceProjector(problem, workspace, assembly.commit!)(table, [], members).get(
-        'Submission.lean',
-      )!;
-      expect(conditionalPayloads(conditional)).toEqual([
-        {
-          declaration: `theorem table : ${table.type}\n  := ${familyAssemblyProof('Submission.table', table.family!).replaceAll('Submission.table_c', '_root_.Submission.table_c')}\n\n`,
-          dependencies: members.map(task => ({ theoremName: task.theoremName, type: task.type })),
-        },
-      ]);
-      expect(conditional).not.toMatch(/theorem (?:table_c\d|goal)\b|\bsorry\b/u);
-      const binders = members
-        .map(task => `(${task.theoremName!.slice('Submission.'.length)} : ${task.type})`)
-        .join(' ');
-      const checked = compile(
-        directory,
-        conditional,
-        `example : ∀ ${binders}, ${table.type} := @Submission.table\n#print axioms Submission.table\n`,
-      );
-      expect(checked, checked.output).toMatchObject({ status: 0 });
-      expect(checked.output).toContain("'Submission.table' does not depend on any axioms");
-
-      // Once the last member is proved, the same assembly checks with no hypotheses.
-      const assembled = committedSource(workspace, assembly.commit!, `${problem.projectRelative}/Submission.lean`);
-      fs.writeFileSync(file, assembled.replace('theorem table ', member(members[2]!) + 'theorem table '));
-      const complete = commitSolverSources(problem, workspace);
-      const unconditional = createTaskSourceProjector(problem, workspace, complete)(table, []).get('Submission.lean')!;
-      expect(unconditional).toContain(
-        `theorem table : ${table.type}\n  := ${familyAssemblyProof('Submission.table', table.family!)}`,
-      );
-      const closed = compile(
-        directory,
-        unconditional,
-        `example : ${table.type} := Submission.table\n#print axioms Submission.table\n`,
-      );
-      expect(closed, closed.output).toMatchObject({ status: 0 });
-      expect(closed.output).toContain("'Submission.table' does not depend on any axioms");
-    } finally {
-      fs.rmSync(directory, { recursive: true, force: true });
-    }
-  }, 180_000);
 });

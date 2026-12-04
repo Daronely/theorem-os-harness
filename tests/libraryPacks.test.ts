@@ -845,14 +845,13 @@ describe('library module guidance in research prompts', () => {
       },
     );
 
-  it('keeps frozen libraries out of editable files and plan proof paths while retaining import guidance', () => {
+  it('keeps frozen libraries read-only while retaining import guidance', () => {
     const lead = build();
     expect(lead.instructions).toContain(
       'Leave all Lean source files, imports and environment configuration unchanged.',
     );
     expect(lead.instructions).toContain('Edit only /proof/RESEARCH.md, /proof/.scratch/plan.json.');
     expect(lead.instructions).toContain('Save RESEARCH.md and delivery logs at these exact worktree-root paths');
-    expect(lead.instructions).toContain('Choose proofPath from ["Submission.lean"]; goals infer');
     const prover = build(lemma);
     expect(prover.instructions).toContain('Edit only /proof/Submission.lean, /proof/RESEARCH.md,');
     expect(prover.instructions).toContain(

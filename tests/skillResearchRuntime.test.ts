@@ -76,7 +76,6 @@ describe('skill research runtime', () => {
     plans: Plan[],
     stop: 'confirmed' | 'missing' | 'unconfirmed' | 'throw' = 'confirmed',
     tools?: string,
-    common = false,
     fullWorkflow = false,
     nativeTeam = false,
     originalTacticsEnabled = false,
@@ -112,7 +111,6 @@ describe('skill research runtime', () => {
             },
           } as const)
         : {}),
-      ...(common ? { commonResearchSkill: { name: skill.name, digest: skill.digest, loading: skill.loading } } : {}),
     });
     const controller = new AbortController();
     const opened: MathAgentOptions[] = [],
@@ -131,7 +129,7 @@ describe('skill research runtime', () => {
         throw new Error('skill-must-not-use-M3');
       });
     const build = vi.fn((...args: Parameters<typeof directSolverModules.M4.build>) => {
-      if (common || fullWorkflow) return directSolverModules.M4.build(...args);
+      if (fullWorkflow) return directSolverModules.M4.build(...args);
       throw new Error('skill-must-not-use-M4');
     });
     const applyLibrary = vi.fn(async () => {
@@ -174,7 +172,6 @@ describe('skill research runtime', () => {
       environment: {},
       retrievalRoot: directory,
       researchSkill: skill,
-      ...(common ? { commonResearchSkill: skill } : {}),
       installedLibrary: {
         digest: 'installed-fixture',
         base: { entries: [], evidence: [], contexts: [], routeFindings: [] },
@@ -262,7 +259,6 @@ describe('skill research runtime', () => {
       ],
       'confirmed',
       undefined,
-      false,
       true,
       false,
       false,
@@ -319,7 +315,7 @@ describe('skill research runtime', () => {
     });
 
   it('selects a checked original tactic commit before opening the model session', async () => {
-    const current = fixture([], 'confirmed', undefined, false, true, false, true);
+    const current = fixture([], 'confirmed', undefined, true, false, true);
     const winner = await current.completion;
     expect(winner?.check.passed).toBe(true);
     expect(current.state.originalTacticAttempt?.commit).toBe(git(current.workspace, ['rev-parse', 'HEAD']));
@@ -341,7 +337,6 @@ describe('skill research runtime', () => {
       ],
       'confirmed',
       undefined,
-      false,
       true,
       false,
       true,
@@ -370,7 +365,6 @@ describe('skill research runtime', () => {
       ],
       'confirmed',
       undefined,
-      false,
       true,
       false,
       false,
@@ -400,7 +394,6 @@ describe('skill research runtime', () => {
       ],
       'confirmed',
       undefined,
-      false,
       true,
     );
     expect(await current.completion).toBeUndefined();
@@ -416,90 +409,84 @@ describe('skill research runtime', () => {
     expect(current.state.cooperation).toBeUndefined();
   });
 
-  it.each([false, true])(
-    'saves natural turns and continues the same thread without cooperation (shared guidance: %s)',
-    async common => {
-      let frozenCommit: string | undefined;
-      const current = fixture(
-        [
-          f => {
-            fs.appendFileSync(f.source, '\n-- first reproducible attempt\n');
-            fs.writeFileSync(f.notes, 'The two original goals remain open.\n');
-          },
-          (f, options) => {
-            frozenCommit = git(f.workspace, ['rev-parse', 'HEAD']);
-            expect(
-              committedSource(f.workspace, frozenCommit, f.problem.projectRelative + '/Submission.lean'),
-            ).toContain('first reproducible attempt');
-            expect(committedSource(f.workspace, frozenCommit, 'RESEARCH.md')).toContain('remain open');
-            expect(f.stops).toHaveBeenCalledTimes(1);
-            expect(options.threadId).toBe('persistent-native-research-thread');
-            fs.appendFileSync(f.notes, 'Next probe recorded durably.\n');
-          },
-        ],
-        'confirmed',
-        undefined,
-        common,
-      );
-      expect(await current.completion).toBeUndefined();
-      expect(frozenCommit).not.toBe(current.problem.baseCommit);
-      expect(current.stops).toHaveBeenCalledTimes(2);
-      expect(current.opened).toHaveLength(2);
-      expect(current.opened[0].skills).toEqual([current.skill]);
-      expect(current.opened[0].turnTimeoutMs).toBeUndefined();
-      expect(current.state.cooperation).toBeUndefined();
-      expect(current.state.workers).toBeUndefined();
-      expect(current.select).not.toHaveBeenCalled();
-      if (common) expect(current.build).toHaveBeenCalledTimes(2);
-      else expect(current.build).not.toHaveBeenCalled();
-      expect(current.applyLibrary).not.toHaveBeenCalled();
-      expect(host.verify).not.toHaveBeenCalled();
-      expect(
-        committedSource(current.workspace, git(current.workspace, ['rev-parse', 'HEAD']), 'RESEARCH.md'),
-      ).toContain('Next probe');
-      expect(current.events.filter(item => item.event === 'research_saved')).toHaveLength(2);
-      expect(
-        current.events.filter(item => item.event === 'context_dispatched').map(item => item.details?.mode),
-      ).toEqual(['full', 'continuation']);
-      expect(current.messages[0]).toContain('Prove both original addition targets.');
-      expect(current.messages[1]).not.toContain('Prove both original addition targets.');
-      expect(current.messages[1]).toContain(current.problem.receiptDigest);
-      expect(current.messages[1]).toContain('RESEARCH.md');
-    },
-  );
+  it('saves natural turns and continues the same thread without cooperation', async () => {
+    let frozenCommit: string | undefined;
+    const current = fixture(
+      [
+        f => {
+          fs.appendFileSync(f.source, '\n-- first reproducible attempt\n');
+          fs.writeFileSync(f.notes, 'The two original goals remain open.\n');
+        },
+        (f, options) => {
+          frozenCommit = git(f.workspace, ['rev-parse', 'HEAD']);
+          expect(committedSource(f.workspace, frozenCommit, f.problem.projectRelative + '/Submission.lean')).toContain(
+            'first reproducible attempt',
+          );
+          expect(committedSource(f.workspace, frozenCommit, 'RESEARCH.md')).toContain('remain open');
+          expect(f.stops).toHaveBeenCalledTimes(1);
+          expect(options.threadId).toBe('persistent-native-research-thread');
+          fs.appendFileSync(f.notes, 'Next probe recorded durably.\n');
+        },
+      ],
+      'confirmed',
+      undefined,
+    );
+    expect(await current.completion).toBeUndefined();
+    expect(frozenCommit).not.toBe(current.problem.baseCommit);
+    expect(current.stops).toHaveBeenCalledTimes(2);
+    expect(current.opened).toHaveLength(2);
+    expect(current.opened[0].skills).toEqual([current.skill]);
+    expect(current.opened[0].turnTimeoutMs).toBeUndefined();
+    expect(current.state.cooperation).toBeUndefined();
+    expect(current.state.workers).toBeUndefined();
+    expect(current.select).not.toHaveBeenCalled();
+    expect(current.build).not.toHaveBeenCalled();
+    expect(current.applyLibrary).not.toHaveBeenCalled();
+    expect(host.verify).not.toHaveBeenCalled();
+    expect(committedSource(current.workspace, git(current.workspace, ['rev-parse', 'HEAD']), 'RESEARCH.md')).toContain(
+      'Next probe',
+    );
+    expect(current.events.filter(item => item.event === 'research_saved')).toHaveLength(2);
+    expect(current.events.filter(item => item.event === 'context_dispatched').map(item => item.details?.mode)).toEqual([
+      'full',
+      'continuation',
+    ]);
+    expect(current.messages[0]).toContain('Prove both original addition targets.');
+    expect(current.messages[1]).not.toContain('Prove both original addition targets.');
+    expect(current.messages[1]).toContain(current.problem.receiptDigest);
+    expect(current.messages[1]).toContain('RESEARCH.md');
+  });
 
-  it.each([false, true])(
-    'restores full task context after native compaction and then resumes concise continuation (shared guidance: %s)',
-    async common => {
-      const current = fixture(
-        [
-          (_f, options) => {
-            options.onActivity?.({ event: 'item_started', itemType: 'contextCompaction' });
-            options.onActivity?.({ event: 'item_completed', itemType: 'contextCompaction' });
-          },
-          () => {},
-          () => {},
-        ],
-        'confirmed',
-        undefined,
-        common,
-      );
-      expect(await current.completion).toBeUndefined();
-      expect(
-        current.events.filter(item => item.event === 'context_dispatched').map(item => item.details?.mode),
-      ).toEqual(['full', 'full', 'continuation']);
-      expect(current.messages[1]).toContain('Prove both original addition targets.');
-      expect(current.messages[1]).toContain(current.problem.receiptDigest);
-      expect(current.messages[2]).not.toContain('Prove both original addition targets.');
-      expect(current.opened.slice(1).map(options => options.threadId)).toEqual([
-        'persistent-native-research-thread',
-        'persistent-native-research-thread',
-      ]);
-      expect(current.state.previousThreadIds).toBeUndefined();
-      expect(current.state.cooperation).toBeUndefined();
-      expect(host.verify).not.toHaveBeenCalled();
-    },
-  );
+  it('restores full task context after native compaction and then resumes concise continuation', async () => {
+    const current = fixture(
+      [
+        (_f, options) => {
+          options.onActivity?.({ event: 'item_started', itemType: 'contextCompaction' });
+          options.onActivity?.({ event: 'item_completed', itemType: 'contextCompaction' });
+        },
+        () => {},
+        () => {},
+      ],
+      'confirmed',
+      undefined,
+    );
+    expect(await current.completion).toBeUndefined();
+    expect(current.events.filter(item => item.event === 'context_dispatched').map(item => item.details?.mode)).toEqual([
+      'full',
+      'full',
+      'continuation',
+    ]);
+    expect(current.messages[1]).toContain('Prove both original addition targets.');
+    expect(current.messages[1]).toContain(current.problem.receiptDigest);
+    expect(current.messages[2]).not.toContain('Prove both original addition targets.');
+    expect(current.opened.slice(1).map(options => options.threadId)).toEqual([
+      'persistent-native-research-thread',
+      'persistent-native-research-thread',
+    ]);
+    expect(current.state.previousThreadIds).toBeUndefined();
+    expect(current.state.cooperation).toBeUndefined();
+    expect(host.verify).not.toHaveBeenCalled();
+  });
 
   it('sends the full frozen task on the first dispatch after a host restart even with a saved native thread', async () => {
     const current = fixture([
@@ -577,7 +564,6 @@ describe('skill research runtime', () => {
       'confirmed',
       undefined,
       false,
-      false,
       true,
     );
     expect(await current.completion).toBeUndefined();
@@ -600,7 +586,6 @@ describe('skill research runtime', () => {
       'confirmed',
       undefined,
       false,
-      false,
       true,
     );
     expect((await current.completion)?.check.passed).toBe(true);
@@ -619,7 +604,6 @@ describe('skill research runtime', () => {
       ],
       'confirmed',
       undefined,
-      false,
       false,
       true,
     );
@@ -1138,13 +1122,7 @@ describe('skill research runtime', () => {
           })),
         };
       });
-      const current = fixture(
-        [f => fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF)],
-        'confirmed',
-        undefined,
-        false,
-        true,
-      );
+      const current = fixture([f => fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF)], 'confirmed', undefined, true);
       await expect(current.completion).rejects.toThrow('math_verification_checkpoint');
       expect(current.applyLibrary).toHaveBeenCalledTimes(current.problem.targets.length);
       expect(current.state.pendingProofCheck).toMatchObject({

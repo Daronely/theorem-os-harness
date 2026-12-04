@@ -9,11 +9,7 @@ import {
 } from '../src/solver/contextCompiler';
 import { rejectedDeliveryReceipt, deliveryReceiptFeedback, type DeliveryReceipt } from '../src/solver/deliveryReceipts';
 import type { DeliveryRecord } from '../src/solver/deliveries';
-import {
-  buildResearchContext,
-  compactedResearchDispatch,
-  finalizeResearchDispatch,
-} from '../src/solver/modules/context';
+import { buildResearchContext, finalizeResearchDispatch } from '../src/solver/modules/context';
 import type { LeanResidualGoal } from '../src/math/leanResidualGoals';
 import type { SolverProblem } from '../src/solver/problem';
 import { prepareResearchDelivery, ResearchAdmissionError } from '../src/solver/researchAdmission';
@@ -271,67 +267,6 @@ function rejectedFindings(maxOptionalContextBytes = 0) {
 }
 
 describe('bounded continuation dispatch', () => {
-  it('keeps exact current inputs in a smaller dispatch after the native summary can omit them', () => {
-    const dependency = helper('dependency', [], '∀ x : Nat, x + 0 = x');
-    const task = helper('current', [dependency.id]),
-      assignment = { taskId: task.id, taskDigest: taskVersion(task), workerId: 'researcher', seedCommit: baseCommit };
-    const cooperation = {
-      tasks: [node(goal), node(dependency), { ...node(task), assignment, feedback: 'Fresh coercion diagnostic' }],
-      history: [1, 2, 3, 4, 5].map(index => ({
-        ...node(helper('prior' + index)),
-        finding: 'Prior route evidence. '.repeat(500),
-      })),
-    };
-    const context = buildResearchContext(problem, { environmentDigest: 'environment', cooperation } as SolverRunState, {
-      root: '/runtime',
-      worktree: '/unavailable/context-budget-fixture',
-      taskText: 'Prove the original target.',
-      retrievalRoot: '/unavailable/context-budget-fixture',
-      environment: {},
-      frozenContexts,
-      assignment: { kind: 'task', task, assignment },
-    });
-    const compacted = compactedResearchDispatch(context, { checkpointInstruction: 'Current checkpoint request.' })!;
-    expect(compacted.message).toContain('Resume the current assignment after thread compaction.');
-    expect(compacted.message).toContain(formal);
-    expect(compacted.message).toContain('n is a natural number');
-    expect(compacted.message).toContain(dependency.type);
-    expect(compacted.message).toContain('Fresh coercion diagnostic');
-    expect(compacted.message).toContain('Current checkpoint request.');
-    expect(compacted.manifest!.requiredTaskIds).toEqual(context.manifest!.requiredTaskIds);
-    expect(Buffer.byteLength(compacted.message)).toBeLessThan(Buffer.byteLength(context.message) / 2);
-    expect(compactedResearchDispatch({ ...context, message: 'Custom context' }, {})).toBeUndefined();
-  });
-
-  it('keeps every host-generated correction obligation available without inlining the backlog', () => {
-    const { context, receipts } = rejectedFindings();
-    expect(new Set(receipts.map(receipt => receipt.id)).size).toBe(1200);
-    expect(
-      Buffer.byteLength(context.instructions) + Buffer.byteLength(context.continuationMessage!),
-    ).toBeLessThanOrEqual(DEFAULT_TASK_CONTEXT_BYTES);
-    for (const message of [context.message, context.continuationMessage!]) {
-      const reference = JSON.parse(
-        message
-          .split('Pending assignment correction receipts (retrieve all before correcting deliveries):\n')[1]
-          .split('\n')[0],
-      );
-      expect(reference).toMatchObject({
-        file: 'COOPERATION.json',
-        field: 'deliveryReceipts',
-        count: receipts.length,
-        status: 'needs-correction',
-      });
-      expect(reference.retrieval).toContain('every current needs-correction row');
-      expect(reference.digest).toBeUndefined();
-    }
-    for (const manifest of [context.manifest!, context.continuationManifest!]) {
-      expect(manifest.omitted).toContainEqual(expect.objectContaining({ id: 'assignment-receipts', kind: 'feedback' }));
-      expect(manifest.included).toContainEqual(
-        expect.objectContaining({ id: 'assignment-receipt-index', required: true }),
-      );
-    }
-  });
-
   it.each([false, true])(
     'accounts for the exact final dispatch and checkpoint instruction (continuation=%s)',
     continuation => {
@@ -366,21 +301,18 @@ describe('bounded continuation dispatch', () => {
     expect(final.manifest!.omitted.filter(item => item.id.startsWith('residual-goal:'))).toHaveLength(8);
   });
 
-  it.each([false, true])(
-    'reselects optional feedback to make room for a required prefix (continuation=%s)',
-    continuation => {
-      diagnostics.goals = residualDiagnostics();
-      const { context } = rejectedFindings(64 * 1024);
-      const before = continuation ? context.continuationManifest! : context.manifest!;
-      expect(before.optionalBytes).toBeGreaterThan(0);
-      const prefix = 'CHECKPOINT_REQUEST\n' + 'x'.repeat(DEFAULT_TASK_CONTEXT_BYTES - before.mandatoryBytes - 10000);
-      const final = finalizeResearchDispatch(context, { continuation, checkpointInstruction: prefix });
-      expect(final.manifest!.optionalBytes).toBeLessThan(before.optionalBytes);
-      expect(final.manifest!.usedBytes).toBe(Buffer.byteLength(final.instructions) + Buffer.byteLength(final.message));
-      expect(final.manifest!.usedBytes).toBeLessThanOrEqual(DEFAULT_TASK_CONTEXT_BYTES);
-      expect(final.message).toContain(prefix);
-    },
-  );
+  it('reselects optional feedback to make room for a required prefix', () => {
+    diagnostics.goals = residualDiagnostics();
+    const { context } = rejectedFindings(64 * 1024);
+    const before = context.manifest!;
+    expect(before.optionalBytes).toBeGreaterThan(0);
+    const prefix = 'CHECKPOINT_REQUEST\n' + 'x'.repeat(DEFAULT_TASK_CONTEXT_BYTES - before.mandatoryBytes - 10000);
+    const final = finalizeResearchDispatch(context, { checkpointInstruction: prefix });
+    expect(final.manifest!.optionalBytes).toBeLessThan(before.optionalBytes);
+    expect(final.manifest!.usedBytes).toBe(Buffer.byteLength(final.instructions) + Buffer.byteLength(final.message));
+    expect(final.manifest!.usedBytes).toBeLessThanOrEqual(DEFAULT_TASK_CONTEXT_BYTES);
+    expect(final.message).toContain(prefix);
+  });
 
   it('refuses an oversized required prefix rather than dropping the checkpoint request', () => {
     const { context } = rejectedFindings();

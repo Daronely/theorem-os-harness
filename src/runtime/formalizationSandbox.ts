@@ -17,7 +17,7 @@ import {
 import { DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT } from '../math/mathProofEnvironmentCache';
 import { projectMathematicsRuntimeEnvironment } from '../math/mathRuntimeEnvironment';
 import { resolveMathematicsLakePackagesCache } from '../math/verifier';
-import { startFormalizationRelay, type NativeRelayProtocol } from './formalizationRelay';
+import { startFormalizationRelay } from './formalizationRelay';
 import type { ModelRequestGate } from './modelRequest';
 import { sub2apiModelCatalog } from './sub2api';
 import {
@@ -43,8 +43,7 @@ const PROTOCOL_FILES = [
 
 // This helper owns the private loopback transport and forwards only the model route over
 // the one socket mounted into this role. It never receives a real provider credential.
-const LAUNCHER = String.raw`import json, os, select, signal, socket, socketserver, subprocess, sys, threading
-allowed = json.loads(os.environ.get('FORMALIZATION_MODEL_ROUTES', '["/v1/responses"]'))
+const LAUNCHER = String.raw`import select, signal, socket, socketserver, subprocess, sys, threading
 class Relay(socketserver.BaseRequestHandler):
     def handle(self):
         upstream = None
@@ -57,7 +56,7 @@ class Relay(socketserver.BaseRequestHandler):
                 data += chunk
             head, body = data.split(b'\r\n\r\n', 1)
             lines = head.split(b'\r\n')
-            if lines[0] not in [b'POST ' + route.encode() + b' HTTP/1.1' for route in allowed]:
+            if lines[0] != b'POST /v1/responses HTTP/1.1':
                 self.request.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 return
             headers = [line for line in lines[1:] if line.split(b':', 1)[0].lower() not in (b'host', b'connection', b'proxy-connection')]
@@ -87,34 +86,6 @@ class Server(socketserver.ThreadingTCPServer):
     def handle_error(self, request, address): pass
 server = Server(('127.0.0.1', 18888), Relay)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-control = None
-if os.environ.get('FORMALIZATION_CONTROL_PORT'):
-    class Control(socketserver.BaseRequestHandler):
-        def handle(self):
-            upstream = None
-            try:
-                upstream = socket.create_connection(('127.0.0.1', int(os.environ['FORMALIZATION_CONTROL_PORT'])), timeout=10)
-                upstream.settimeout(None)
-                readers = [self.request, upstream]
-                while upstream in readers:
-                    ready, _, _ = select.select(readers, [], [])
-                    for source in ready:
-                        chunk = source.recv(65536)
-                        if not chunk:
-                            readers.remove(source)
-                            if source is self.request:
-                                try: upstream.shutdown(socket.SHUT_WR)
-                                except OSError: pass
-                        else: (upstream if source is self.request else self.request).sendall(chunk)
-            except OSError: pass
-            finally:
-                if upstream is not None: upstream.close()
-    class ControlServer(socketserver.ThreadingUnixStreamServer):
-        daemon_threads = True
-        def handle_error(self, request, address): pass
-    control = ControlServer('/control/native.sock', Control)
-    os.chmod('/control/native.sock', 0o600)
-    threading.Thread(target=control.serve_forever, daemon=True).start()
 child = subprocess.Popen(sys.argv[1:], close_fds=True)
 def interrupt(signum, frame):
     try: child.send_signal(signum)
@@ -125,9 +96,6 @@ try: status = child.wait()
 finally:
     server.shutdown()
     server.server_close()
-    if control is not None:
-        control.shutdown()
-        control.server_close()
 sys.exit(status if status >= 0 else 128 - status)
 `;
 
@@ -153,10 +121,6 @@ export type FormalizationSandboxReceipt = Readonly<{
   library?: Readonly<{ root: typeof FORMALIZATION_LIBRARY_ROOT; catalogDigest: string; buildReceiptSha256: string }>;
   auditDirectory: string;
   canary: 'passed';
-  harness?: string;
-  runtimeResources?: readonly Readonly<{ target: string; sha256: string }>[];
-  wireApi?: NativeRelayProtocol['wireApi'];
-  control?: 'private-native-unix-socket';
 }>;
 export type FormalizationSandbox = Readonly<{
   command: string;
@@ -170,24 +134,6 @@ export type FormalizationSandbox = Readonly<{
   modelCatalog?: string;
   receipt: FormalizationSandboxReceipt;
   close: () => Promise<void>;
-  controlSocket?: string;
-  launch: (arguments_: readonly string[]) => {
-    command: string;
-    args: string[];
-    env: NodeJS.ProcessEnv;
-    inheritedFds?: readonly number[];
-  };
-}>;
-export type SealedRuntimeProjection = Readonly<{
-  harness: 'claude-code' | 'opencode' | 'cli';
-  executable: string;
-  command: string;
-  prefixArgs?: readonly string[];
-  mounts?: readonly Readonly<{ source: string; target: string }>[];
-  profileFiles: Readonly<Record<string, string>>;
-  environment: Readonly<Record<string, string>>;
-  relay: NativeRelayProtocol;
-  controlPort?: number;
 }>;
 type Input = Readonly<{
   workspace: string;
@@ -204,7 +150,6 @@ type Input = Readonly<{
   outputSchema?: Record<string, unknown>;
   requestGate?: ModelRequestGate;
   onUsageIncomplete?: () => void;
-  runtime?: SealedRuntimeProjection;
 }>;
 
 function nativeFile(file: string): string {
@@ -329,10 +274,7 @@ export async function warmFormalizationPackages(
 export async function prepareFormalizationSandbox(input: Input): Promise<FormalizationSandbox> {
   if (process.platform !== 'linux') throw new Error('formalization_sandbox_requires_linux');
   input.signal?.throwIfAborted();
-  if (
-    !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(input.model) ||
-    !(input.runtime ? ['none', 'low', 'medium', 'high', 'xhigh', 'max'] : ['low', 'high', 'max']).includes(input.effort)
-  )
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(input.model) || !['low', 'high', 'max'].includes(input.effort))
     throw new Error('formalization_sandbox_model_invalid');
   const workspace = path.resolve(input.workspace);
   assertMathCanonicalPath(workspace);
@@ -351,9 +293,7 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
     canonicalMathJson(input.outputSchema) !== canonicalMathJson(JSON.parse(protocol[2].bytes.toString('utf8')))
   )
     throw new Error('formalization_sandbox_output_schema_mismatch');
-  const executable = input.runtime
-      ? { file: nativeFile(input.runtime.executable), vendor: undefined }
-      : codexExecutable(input.executable, environment),
+  const executable = codexExecutable(input.executable, environment),
     toolchain = leanToolchain(config.toolchain, environment);
   const command = nativeFile('/usr/bin/bwrap');
   const temporary = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-os-formalization-role-')));
@@ -460,10 +400,9 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
       upstreamIdleTimeoutMs: input.upstreamIdleTimeoutMs,
       requestGate: input.requestGate,
       onUsageIncomplete: input.onUsageIncomplete,
-      ...(input.runtime ? { native: input.runtime.relay } : {}),
     });
     const providerId = relay.receipt.providerId,
-      modelCatalog = !input.runtime && providerId === 'sub2api' ? '/profile/models.json' : undefined;
+      modelCatalog = providerId === 'sub2api' ? '/profile/models.json' : undefined;
     const profileConfig = stringifyToml({
       model: input.model,
       model_provider: providerId,
@@ -498,17 +437,9 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
       allow_login_shell: false,
     });
     const catalog = canonicalMathJson(providerId === 'sub2api' ? sub2apiModelCatalog() : { models: [] });
-    const profileFiles = input.runtime?.profileFiles ?? { 'config.toml': profileConfig, 'models.json': catalog };
-    for (const [name, contents] of Object.entries(profileFiles)) {
-      if (path.isAbsolute(name) || name.split(/[\\/]/u).includes('..') || !name || name.includes('\0'))
-        throw new Error('formalization_sandbox_profile_projection_invalid');
-      const selected = path.join(profile, name);
-      fs.mkdirSync(path.dirname(selected), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(selected, contents.replaceAll('__ROLE_MODEL_CAPABILITY__', relay.apiKey), {
-        flag: 'wx',
-        mode: 0o400,
-      });
-    }
+    const profileFiles = { 'config.toml': profileConfig, 'models.json': catalog };
+    for (const [name, contents] of Object.entries(profileFiles))
+      fs.writeFileSync(path.join(profile, name), contents, { flag: 'wx', mode: 0o400 });
     for (const { name, bytes } of protocol)
       fs.writeFileSync(path.join(temporary, name), bytes, { flag: 'wx', mode: 0o400 });
     const native = typeof __THEOREMOS_ROLE_LAUNCHER__ === 'undefined' ? undefined : __THEOREMOS_ROLE_LAUNCHER__;
@@ -594,13 +525,7 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
     ];
     if (executable.vendor) args.push('--ro-bind', executable.vendor, '/opt/codex');
     // Also support a directly supplied native executable without exposing its host parent.
-    args.push('--ro-bind', executable.file, input.runtime?.command ?? COMMAND);
-    for (const mount of input.runtime?.mounts ?? []) args.push('--ro-bind', mount.source, mount.target);
-    const controlDirectory = input.runtime?.controlPort ? path.join(temporary, 'control') : undefined;
-    if (controlDirectory) {
-      fs.mkdirSync(controlDirectory, { mode: 0o700 });
-      args.push('--bind', controlDirectory, '/control');
-    }
+    args.push('--ro-bind', executable.file, COMMAND);
     if (packagesFd !== undefined) args.push('--ro-bind-fd', '3', '/opt/lean-packages');
     if (library) args.push('--ro-bind', librarySnapshot, FORMALIZATION_LIBRARY_ROOT);
     const variables: Record<string, string> = {
@@ -620,16 +545,8 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
         ),
       ].join(':'),
       ...(packageNames.includes('mathlib') ? { MATHLIB_ROOT: '/opt/lean-packages/mathlib' } : {}),
-      ...input.runtime?.environment,
       [CAPABILITY_ENV]: relay.apiKey,
-      ...(input.runtime
-        ? { FORMALIZATION_MODEL_ROUTES: JSON.stringify(input.runtime.relay.routes ?? [input.runtime.relay.route]) }
-        : {}),
-      ...(input.runtime?.controlPort ? { FORMALIZATION_CONTROL_PORT: String(input.runtime.controlPort) } : {}),
     };
-    // The only credential projected to a native process is this disposable role capability.
-    for (const name of Object.keys(variables))
-      if (variables[name] === '__ROLE_MODEL_CAPABILITY__') variables[name] = relay.apiKey;
     args.push(
       '--chdir',
       '/workspace',
@@ -682,13 +599,7 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
       toolchain: config.toolchain,
       environmentDigest: config.dependencyDigest,
       executableSha256: mathDigest(fs.readFileSync(executable.file)),
-      profileDigest: mathDigest(
-        canonicalMathJson(
-          input.runtime
-            ? { files: profileFiles, environment: input.runtime.environment, endpoint: input.runtime.relay.endpoint }
-            : { config: profileConfig, catalog },
-        ),
-      ),
+      profileDigest: mathDigest(canonicalMathJson({ config: profileConfig, catalog })),
       inputSha256: mathDigest(protocol[0].bytes),
       roleInstructionsSha256: mathDigest(protocol[1].bytes),
       outputSchemaSha256: mathDigest(protocol[2].bytes),
@@ -705,36 +616,21 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
       packages,
       auditDirectory: profile,
       canary: 'passed',
-      ...(input.runtime
-        ? {
-            harness: input.runtime.harness,
-            wireApi: input.runtime.relay.wireApi,
-            runtimeResources: (input.runtime.mounts ?? []).map(mount => ({
-              target: mount.target,
-              sha256: mathDigest(fs.readFileSync(mount.source)),
-            })),
-            ...(controlDirectory ? { control: 'private-native-unix-socket' as const } : {}),
-          }
-        : {}),
     };
     fs.writeFileSync(path.join(temporary, 'receipt.json'), canonicalMathJson(receipt), { mode: 0o400, flag: 'wx' });
     audit = true;
     input.signal?.addEventListener('abort', aborted, { once: true });
-    const launch = (arguments_: readonly string[]) => ({
+    return {
       command,
       args: [
         ...args,
         '--',
         ...(native ? [launcher, '__role-launch'] : ['/usr/bin/python3', '-I', launcher]),
-        input.runtime?.command ?? COMMAND,
-        ...(input.runtime?.prefixArgs ?? []),
-        ...arguments_,
+        COMMAND,
+        'app-server',
+        '--listen',
+        'stdio://',
       ],
-      env: { ...SPAWN_ENV },
-      ...(packagesFd === undefined ? {} : { inheritedFds: [packagesFd] }),
-    });
-    return {
-      ...launch(input.runtime ? [] : ['app-server', '--listen', 'stdio://']),
       env: { ...SPAWN_ENV },
       ...(packagesFd === undefined ? {} : { inheritedFds: [packagesFd] }),
       workspace: '/workspace',
@@ -744,8 +640,6 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
       ...(modelCatalog ? { modelCatalog } : {}),
       receipt,
       close,
-      launch,
-      ...(controlDirectory ? { controlSocket: path.join(controlDirectory, 'native.sock') } : {}),
     };
   } catch (cause) {
     await close();

@@ -7,8 +7,4 @@ while [ -L "$entry" ]; do
   case $target in /*) entry=$target ;; *) entry=${entry%/*}/$target ;; esac
 done
 bindir=${entry%/*}
-native=$bindir/../target/release/theorem-os
-if [ -x "$native" ]; then
-  exec "$native" __package "$bindir/math.ts" "$@"
-fi
 exec bun "$bindir/math.ts" "$@"

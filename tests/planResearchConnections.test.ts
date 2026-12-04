@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  continuationResearchTasks,
-  originalGoalTaskFocus,
-  readyResearchTasks,
-  taskDependenciesReady,
-} from '../src/solver/modules/search';
+import { originalGoalTaskFocus, readyResearchTasks, taskDependenciesReady } from '../src/solver/modules/search';
 import { buildProofContinuation } from '../src/solver/progress';
 import { taskVersion, type RouteRecord, type TaskRecord } from '../src/solver/tasks';
 import { integratedProof } from './helpers/taskProof';
@@ -54,16 +49,6 @@ describe('explicit advisory consumer connections', () => {
     expect(buildProofContinuation(tasks)).toEqual(continuation);
     expect(goal).toEqual(original[1]);
     expect(core).toEqual(original[0]);
-  });
-
-  it('prioritizes attributed work over unrelated research while its original proof waits', () => {
-    const { core, research, tasks } = fixture();
-    const waiting = tasks.map(item => (item === core ? { ...core, status: 'blocked' as const } : item));
-    const independent = node('independent', 'research');
-    expect(continuationResearchTasks([independent, ...waiting]).map(item => item.task.id)).toEqual([
-      research.task.id,
-      independent.task.id,
-    ]);
   });
 
   it.each(['paused', 'stopped', 'closed-group', 'spent-group', 'parked', 'settled', 'missing', 'not-goal'] as const)(

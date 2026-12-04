@@ -1,11 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from '../../src/solver/teamCapacity';
-import {
-  retiredPortfolioMessage,
-  retiredResearchCoordinationMessage,
-  type WebProvider,
-  type WebRunInput,
-} from './shared';
+import { retiredPortfolioMessage, retiredResearchCoordinationMessage, type WebRunInput } from './shared';
 
 export const nativeTeamCapacitySchema = z.number().int().min(MIN_TEAM_AGENTS).max(MAX_TEAM_AGENTS);
 export const nativeTeamPreferencesSchema = z.array(z.string().trim().min(1).max(100)).max(256);
@@ -49,7 +44,6 @@ export function webResearchModeError(
     | 'portfolioExploration'
     | 'portfolioSeconds'
   >,
-  provider?: Pick<WebProvider, 'harness'>,
 ): string | undefined {
   if (requestsRetiredPortfolio(input)) return retiredPortfolioMessage;
   if (input.nativeTeamPreferredProfiles?.length && input.nativeTeamCapacity === undefined)
@@ -57,7 +51,6 @@ export function webResearchModeError(
   if (input.nativeTeamCapacity !== undefined) {
     if (!nativeTeamCapacitySchema.safeParse(input.nativeTeamCapacity).success)
       return '原生团队容量必须为 2 至 8 人（含 Lead）。';
-    if (provider?.harness && provider.harness !== 'codex') return '原生团队需要 Codex 执行器。';
     if (
       input.researchMode === 'legacy' ||
       input.workers !== 1 ||
@@ -72,16 +65,14 @@ export function webResearchModeError(
     return input.skillLoading === undefined ? undefined : '技能加载选项需要 Skill 研究方式。';
 }
 
-export function webResearchArguments(input: WebRunInput, provider?: Pick<WebProvider, 'harness'>): string[] {
-  const error = retiredWebRunInputError(input) ?? webResearchModeError(input, provider);
+export function webResearchArguments(input: WebRunInput): string[] {
+  const error = retiredWebRunInputError(input) ?? webResearchModeError(input);
   if (error) throw new Error(error);
   const team = input.nativeTeamCapacity;
   if (!team && input.researchMode !== 'skill') return [];
   return [
     ...(team ? ['--agent-team', String(team)] : ['--research-mode', 'skill']),
-    ...(input.skillLoading && input.skillLoading !== webDefaultSkillLoading(provider)
-      ? ['--skill-loading', input.skillLoading]
-      : []),
+    ...(input.skillLoading && input.skillLoading !== 'native' ? ['--skill-loading', input.skillLoading] : []),
     ...(input.nativeTeamPreferredProfiles?.length
       ? ['--skill-preferred-profiles', input.nativeTeamPreferredProfiles.join(',')]
       : []),
@@ -91,6 +82,3 @@ export function webResearchArguments(input: WebRunInput, provider?: Pick<WebProv
 /** A Skill changes research methods; only the execution arrangement controls collaboration. */
 export const webSkillWithoutCooperation = (input: Pick<WebRunInput, 'researchMode' | 'workers' | 'coordination'>) =>
   input.researchMode === 'skill' && !(input.coordination === 'cooperative' && input.workers > 1);
-
-export const webDefaultSkillLoading = (provider?: Pick<WebProvider, 'harness'>): 'native' | 'file' =>
-  provider?.harness && provider.harness !== 'codex' ? 'file' : 'native';

@@ -94,7 +94,7 @@ function executionSearchSeed(
 }
 
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-function executionInstructions(record: Pick<NextCheckRecord, 'id' | 'check' | 'scope'>): string {
+function executionInstructions(record: Pick<NextCheckRecord, 'check' | 'scope'>): string {
   const execution = record.check.execution;
   if (!execution) return '';
   if (execution.kind === 'application')
@@ -111,36 +111,13 @@ function executionInstructions(record: Pick<NextCheckRecord, 'id' | 'check' | 's
       ' --timeout-seconds 60\n' +
       'Retain the diagnostic artifact and remaining inference; elaboration does not prove the target or any erased helper.'
     );
-  const requestFile = `.scratch/tmp/next-check-${record.id}.json`;
   return (
-    '\nProof-search execution data (advisory; the host does not run commands from this report):\n' +
+    '\nHistorical advisory proof-search data (replay using the pinned runtime that saved it):\n' +
     canonicalMathJson({
       ...execution,
       context: record.scope.executionContext,
       ...(record.scope.executionBasisDigest ? { requiredBasisDigest: record.scope.executionBasisDigest } : {}),
-    }) +
-    '\n' +
-    'Write a request file at ' +
-    requestFile +
-    ' using this template, then fill its tactics array with finite candidates:\n' +
-    canonicalMathJson({
-      branches: [{ ...(execution.node ? { from: execution.node } : {}), tactics: [] }],
-      limits: { timeoutMs: 60_000, maxTransitions: 32 },
-    }) +
-    '\n' +
-    (record.scope.executionBasisDigest
-      ? 'Continue from the matching worker-local COOPERATION.json.proofSearchRecords[taskId].checkpoint using request.resume. ' +
-        'Host checkpoint paths are not worker paths. A changed basis requires a new scoped check.\n'
-      : 'Start with the current worker source. To continue this check, use its worker-local checkpoint from COOPERATION.json.proofSearchRecords.\n') +
-    'theorem-os proof-search --worktree . --file ' +
-    shellQuote(record.scope.executionContext!.file) +
-    ' --theorem ' +
-    shellQuote(record.scope.executionContext!.declaration) +
-    ' --request-file ' +
-    shellQuote(requestFile) +
-    '\n' +
-    'Retain the valid prefix, stuck goals, tried candidates and checkpoint artifact in checkOutcome.evidenceRefs. ' +
-    "A closed candidate must still follow the assigned owner's ready/freeze/checker flow; this investigation grants no source ownership or proof acceptance."
+    })
   );
 }
 

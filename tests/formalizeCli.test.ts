@@ -15,7 +15,6 @@ import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { createMathRetrievalCorpus } from '../src/math/mathRetrievalCorpus';
 import { approvedFormalization } from './helpers/approvedFormalizationFixture';
 import { buildFixture } from './helpers/formalizationFixture';
-import { workflowHarnessFixture } from './helpers/workflowHarnessFixture';
 
 // Build identity is tested separately by mathBuildManifest tests. These CLI tests use a disposable
 // stand-in, create no providers or Lean processes, and never claim semantic or benchmark success.
@@ -100,24 +99,9 @@ async function invoke(args: string[]) {
 }
 
 describe('formalize offline CLI', () => {
-  it.each(['claude-code', 'opencode', 'cli'] as const)(
-    'freezes %s for sealed formalization without launching a process',
-    async harness => {
-      const f = fixture(),
-        selected = workflowHarnessFixture(f.base, harness);
-      expect((await invoke([...f.args, ...selected.flags, '--review-mode', 'independent'])).code).toBe(0);
-      const request = readFormalizationRequest(f.directory);
-      expect(request.agentHarness).toMatchObject(selected.binding);
-      for (const role of [request.workflow!.planner, request.workflow!.backtranslator, ...request.workflow!.reviewers])
-        expect(role.agentHarness).toEqual(request.agentHarness);
-      expect(fs.readdirSync(f.directory)).toEqual(['request.json']);
-    },
-  );
-
-  it('rejects generic CLI sealed formalization without an explicit role projection', async () => {
-    const f = fixture(),
-      selected = workflowHarnessFixture(f.base, 'cli', false);
-    await expect(invoke([...f.args, ...selected.flags])).rejects.toThrow('math_cli_sealed_role_configuration_required');
+  it('rejects a retired harness before creating a request', async () => {
+    const f = fixture();
+    await expect(invoke([...f.args, '--harness', 'cli'])).rejects.toThrow('math_harness_retired');
     expect(fs.existsSync(f.directory)).toBe(false);
   });
 
@@ -683,11 +667,9 @@ describe('formalize offline CLI', () => {
         }),
       );
       fs.writeFileSync(names, 'Nat\nNat\nNat.add\n');
-      const selected = workflowHarnessFixture(f.base, 'cli');
       const options = [
         ...f.args.slice(0, -1),
         build.manifest,
-        ...selected.flags,
         ...retrieval.flags,
         '--retrieval-symbols',
         'lean-exact-names-v1',

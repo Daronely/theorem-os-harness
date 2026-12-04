@@ -581,13 +581,13 @@ describe('Auto request and recovery', () => {
     vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', undefined);
     expect(() => readAutoLibraryRequest(build)).toThrow('auto_library_host_binding_changed');
   });
-  it('forwards the frozen portable prover and rejects configuration changes before consuming its result', async () => {
+  it('forwards the frozen Codex prover and rejects configuration changes before consuming its result', async () => {
     const profile = path.join(directory, 'native-profile'),
       executable = path.join(directory, 'native');
     fs.mkdirSync(profile);
-    fs.writeFileSync(path.join(profile, 'settings.json'), '{}');
+    fs.writeFileSync(path.join(profile, 'config.toml'), 'model="fixture"\n');
     fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-    const agentHarness = bindResearchHarness('claude-code', executable, profile, process.env, 'fixture');
+    const agentHarness = bindResearchHarness('codex', executable, profile);
     const { build, root } = prepare({ model: 'fixture', executable, agentHarness });
     const openSession = vi.fn(async (options: any) => ({
       threadId: 'preset',
@@ -617,11 +617,11 @@ describe('Auto request and recovery', () => {
     }));
     const solve = vi.fn(async (args: string[]) => {
       expect(args).toContain('--harness');
-      expect(args[args.indexOf('--harness') + 1]).toBe('claude-code');
+      expect(args[args.indexOf('--harness') + 1]).toBe('codex');
       expect(args[args.indexOf('--harness-profile') + 1]).toBe(profile);
       expect(args[args.indexOf('--harness-executable') + 1]).toBe(executable);
       expect(args).not.toContain('--codex');
-      fs.appendFileSync(path.join(profile, 'settings.json'), '\n');
+      fs.appendFileSync(path.join(profile, 'config.toml'), '\n');
       return 0;
     });
     const result = await runAutoLibraryBuild(build, root, {

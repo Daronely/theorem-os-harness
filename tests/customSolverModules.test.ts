@@ -156,19 +156,6 @@ describe('browser-safe research module policy', () => {
 });
 
 describe('configured solver strategy rules without inference or Lean calls', () => {
-  it('preserves default module identities and composes existing scheduler presets', () => {
-    expect(configurableSolverModules()).toBe(directSolverModules);
-    expect(configurableSolverModules(defaultResearchModulePlan())).toBe(directSolverModules);
-    expect(configurableSolverModules(plan([custom('M1', { enabled: false })]))).toBe(directSolverModules);
-    for (const scheduler of ['critical-path', 'continuation'] as const) {
-      const actual = configurableSolverModules(plan([], { scheduler }));
-      const expected = configuredSolverModules('direct', scheduler);
-      expect(actual.M3.ready).toBe(expected.M3.ready);
-      expect(actual.M5.assign).toBe(expected.M5.assign);
-      expect(solverMethodDigest(actual, 'cooperative')).toBe(solverMethodDigest(expected, 'cooperative'));
-    }
-  });
-
   it('appends to or replaces the selected strategy while preserving mathematical and source contracts', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const fallback = 'Use installed library lemmas and test uncertain bridges early.';
@@ -195,31 +182,6 @@ describe('configured solver strategy rules without inference or Lean calls', () 
       expect(context.message).toContain('n is a natural number');
       expect(context.sources.problemReceiptDigest).toBe(problem.receiptDigest);
     }
-  });
-
-  it('keeps Lead plan submission and acceptance rules when every optional strategy slot is replaced', () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const configuration = plan((['M1', 'M3', 'M4', 'M5'] as const).map(slot => custom(slot, { mode: 'replace' })));
-    const modules = configurableSolverModules(configuration, 'cooperative', 4);
-    const context = modules.M4.build(
-      problem,
-      state({ cooperation: { tasks: [] } }),
-      access({ assignment: { kind: 'lead', seedCommit: 'fixed-source-commit' } }),
-    );
-    for (const slot of ['M1', 'M3', 'M4', 'M5']) expect(context.instructions).toContain(`CUSTOM_${slot}_INSTRUCTIONS`);
-    expect(context.instructions).toContain('You are the Lead.');
-    expect(context.instructions).toContain('plan-apply --publish');
-    expect(context.instructions).toContain('.scratch/plan.json');
-    expect(context.instructions).toContain('{"tasks":[{"id":"helper","kind":"lemma"');
-    expect(context.instructions).toContain('Include every original target once.');
-    expect(context.instructions).toContain('Exact mathematical interfaces and original assumptions are mandatory');
-    expect(context.instructions).toContain('Unproved dependencies and reviews remain advisory.');
-    expect(context.instructions).not.toContain(
-      'Repair the earliest error; avoid rebuilding dependencies or repeating unchanged checks.',
-    );
-    expect(context.instructions).not.toContain(
-      'Keep this file as a concise current checkpoint; replace obsolete status',
-    );
   });
 
   it.each(['full', 'essential'] as const)(

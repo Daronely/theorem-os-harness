@@ -458,7 +458,7 @@ describe('single researcher continuation', () => {
   );
 
   it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN)(
-    'rechecks a valid helper and a wrong type with real Lean in the native seed path',
+    'rechecks a valid helper and a wrong type with real Lean',
     async () => {
       const f = fixture('theorem');
       addHistoricalHelper(f, 'wrong_type', 'False');
@@ -484,7 +484,7 @@ describe('single researcher continuation', () => {
     120_000,
   );
 
-  it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN)(
+  it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN && process.env.THEOREMOS_TEST_PROCESS_ADDON)(
     'interrupts publication if the frozen projection changes before its native check',
     async () => {
       const f = fixture('theorem');

@@ -10,7 +10,7 @@ import { prepareResearchSkill, researchSkillIdentity } from '../src/solver/resea
 import { runSolver } from '../src/solver/run';
 import { assertSolverSources, git } from '../src/solver/problem';
 import { localExample } from './helpers/solver';
-import { bindResearchHarness, researchHarness } from '../src/runtime/researchHarness';
+import { bindResearchHarness } from '../src/runtime/researchHarness';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
 import * as connectivity from '../src/runtime/codexConnectivity';
 
@@ -131,54 +131,21 @@ describe('opt-in skill research CLI and pinned identity', () => {
     rejected('math_resume_identity_changed');
   });
 
-  const harnessArguments = (id: 'claude-code' | 'opencode') => {
-    const profile = path.join(example.directory, id + '-profile');
+  const harnessArguments = () => {
+    const profile = path.join(root, 'codex-profile');
     fs.mkdirSync(profile);
-    const executable = path.join(example.directory, id + '-peer');
-    fs.copyFileSync(
-      path.join(
-        repository,
-        'tests/fixtures',
-        id === 'claude-code' ? 'claudeCodeProtocolPeer.cjs' : 'openCodeNativePeer.mjs',
-      ),
-      executable,
-    );
-    fs.chmodSync(executable, 0o700);
-    if (id === 'opencode')
-      fs.writeFileSync(
-        path.join(profile, 'opencode.json'),
-        JSON.stringify({
-          provider: {
-            fixture: {
-              npm: '@ai-sdk/openai-compatible',
-              models: { model: { name: 'Fixture', variants: { high: {} } } },
-            },
-          },
-        }),
-      );
+    fs.writeFileSync(path.join(profile, 'config.toml'), 'model="offline-fixture"\n');
+    const executable = fs.realpathSync(process.execPath);
     return {
       profile,
       executable,
-      flags: [
-        '--harness',
-        id,
-        '--harness-profile',
-        profile,
-        '--harness-executable',
-        executable,
-        '--model',
-        id === 'claude-code' ? 'claude-fixture' : 'fixture/model',
-      ],
+      flags: ['--harness-profile', profile, '--harness-executable', executable, '--skill-loading', 'file'],
     };
   };
 
   it('resumes an explicit file Skill and Codex binding without requiring the startup flags', async () => {
-    const h = harnessArguments('claude-code');
-    const flags = [...h.flags];
-    flags[flags.indexOf('claude-code')] = 'codex';
-    expect(
-      await runSolver([...args, ...flags, '--research-mode', 'skill', '--skill-loading', 'file'], root, modules),
-    ).toBe(0);
+    const h = harnessArguments();
+    expect(await runSolver([...args, ...h.flags, '--research-mode', 'skill'], root, modules)).toBe(0);
     const before = state();
     expect(before.agentHarness).toMatchObject({ id: 'codex', profile: h.profile, executable: h.executable });
     expect(await runSolver([...args, '--resume'], root, modules)).toBe(0);
@@ -193,84 +160,15 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it.each(['claude-code', 'opencode'] as const)(
-    'runs and resumes the %s protocol with its frozen Skill, binding and usage',
-    async id => {
-      const h = harnessArguments(id);
-      const execution = args.filter(arg => arg !== '--startup-only');
-      const native = { ...modules, M1: { ...modules.M1, open: researchHarness(id).open } };
-      expect(await runSolver([...execution, ...h.flags, '--max-turns', '1'], root, native)).toBe(4);
-      const saved = state();
-      expect(saved).toMatchObject({
-        researchMode: 'skill',
-        workerCount: 1,
-        coordination: 'independent',
-        researchSkill: { loading: 'file' },
-        agentHarness: { id, executable: h.executable, profile: h.profile },
-        threadId: expect.any(String),
-        turns: 1,
-      });
-      expect(saved.usage!.totalTokens).toBe(id === 'claude-code' ? 36 : 32);
-      expect(saved.usageAccounting).toMatchObject({ reportedTurns: 1, pending: false, incomplete: false });
-      expect(saved.tokenBudget!.usageComplete).toBe(true);
-      expect(saved.check?.passed).not.toBe(true);
-      expect(saved.pendingProofCheck).toBeUndefined();
-      expect(saved.workers).toBeUndefined();
-      expect(saved.cooperation).toBeUndefined();
-      // Reopening the same native conversation charges the new invocation, rather than taking a maximum.
-      expect(await runSolver([...execution, '--resume', '--max-turns', '2'], root, native)).toBe(4);
-      expect(state()).toMatchObject({
-        agentHarness: saved.agentHarness,
-        model: saved.model,
-        methodDigest: saved.methodDigest,
-        researchSkill: saved.researchSkill,
-        threadId: saved.threadId,
-        usage: { totalTokens: id === 'claude-code' ? 72 : 64 },
-        usageAccounting: { reportedTurns: 2 },
-      });
-    },
-  );
-
-  it.each(['configuration', 'executable', 'backend'] as const)(
-    'rejects %s drift before resuming a native conversation',
-    async change => {
-      const h = harnessArguments('claude-code');
-      expect(await runSolver([...args, ...h.flags], root, modules)).toBe(0);
-      const runId = state().runId;
-      if (change === 'configuration') fs.writeFileSync(path.join(h.profile, 'settings.json'), '{"model":"changed"}');
-      if (change === 'executable') fs.appendFileSync(h.executable, '\n// changed binary\n');
-      expect(
-        await runSolver([...args, '--resume', ...(change === 'backend' ? ['--harness', 'codex'] : [])], root, modules),
-      ).toBe(1);
-      rejected('math_resume_harness_identity_changed');
-      expect(state().runId).toBe(runId);
-      expect(open).not.toHaveBeenCalled();
-    },
-  );
-
-  it('checks the native binding again between ordinary turns in the same host process', async () => {
-    const h = harnessArguments('claude-code');
-    vi.mocked(console.log).mockImplementation(line => {
-      if (JSON.parse(String(line)).event === 'research_saved')
-        fs.writeFileSync(path.join(h.profile, 'settings.json'), '{"model":"changed between dispatches"}');
-    });
-    const native = { ...modules, M1: { ...modules.M1, open: researchHarness('claude-code').open } };
-    expect(
-      await runSolver([...args.filter(arg => arg !== '--startup-only'), ...h.flags, '--max-turns', '2'], root, native),
-    ).toBe(1);
-    expect(state()).toMatchObject({ turns: 1, error: 'math_harness_identity_changed' });
-  });
-
-  it('rejects unsupported harness capabilities and missing non-Codex model before creating a session', async () => {
-    await expect(runSolver([...args, '--harness', 'claude-code'], root, modules)).rejects.toThrow(
-      '--model is required',
-    );
-    const h = harnessArguments('claude-code');
-    await expect(runSolver([...args, ...h.flags, '--skill-loading', 'native'], root, modules)).rejects.toThrow(
-      'math_harness_native_skill_loading_unsupported',
-    );
-    await expect(runSolver([...args, ...h.flags, '--codex', 'codex'], root, modules)).rejects.toThrow(
-      '--codex requires',
+  it('keeps retired run records readable and refuses to switch them to Codex on resume', async () => {
+    const h = harnessArguments();
+    expect(await runSolver([...args, ...h.flags, '--research-mode', 'skill'], root, modules)).toBe(0);
+    const saved = state();
+    saved.agentHarness = { ...saved.agentHarness!, id: 'claude-code' };
+    writeSolverRunState(output + '.runtime/state.json', saved);
+    expect(state().agentHarness?.id).toBe('claude-code');
+    await expect(runSolver([...args, '--resume', '--harness', 'codex'], root, modules)).rejects.toThrow(
+      'math_harness_retired',
     );
     expect(open).not.toHaveBeenCalled();
   });
@@ -333,7 +231,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
       const profile = path.join(example.directory, 'westlake-profile');
       prepareWestlakeProfile(profile, 'deepseek-flash', 'high');
       const saved = state();
-      saved.agentHarness = bindResearchHarness('codex', process.execPath, profile, process.env, saved.model);
+      saved.agentHarness = bindResearchHarness('codex', process.execPath, profile);
       saved.agentTeam!.transport = transport;
       const stateFile = output + '.runtime/state.json';
       writeSolverRunState(stateFile, saved);
@@ -519,39 +417,20 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it.each(['claude-code', 'opencode', 'cli'] as const)(
-    'clearly rejects Agent-led team tools on the %s adapter',
-    async id => {
-      await expect(
-        runSolver(
-          [
-            ...args,
-            '--harness',
-            id,
-            '--model',
-            'offline-fixture',
-            '--research-mode',
-            'skill',
-            '--skill-delegation',
-            'team',
-            '--skill-max-agents',
-            '3',
-          ],
-          root,
-          modules,
-        ),
-      ).rejects.toThrow('math_team_requires_codex_dynamic_tools');
-      expect(open).not.toHaveBeenCalled();
-      expect(fs.existsSync(output + '.runtime/state.json')).toBe(false);
-    },
-  );
+  it('rejects a retired executor before creating a run', async () => {
+    await expect(runSolver([...args, '--harness', 'opencode'], root, modules)).rejects.toThrow('math_harness_retired');
+    expect(open).not.toHaveBeenCalled();
+    await expect(runSolver([...args, '--common-research-skill', 'native'], root, modules)).rejects.toThrow(
+      'math_legacy_collaboration_retired',
+    );
+    expect(fs.existsSync(output + '.runtime/state.json')).toBe(false);
+  });
 
   it.each(
     [
       ['--skill-max-agents', '3'],
       ['--skill-preferred-profiles', 'engineer'],
       ['--research-mode', 'skill', '--skill-delegation', 'team', '--skill-max-agents', '9'],
-      ['--research-mode', 'skill', '--skill-loading', 'file', '--common-research-skill', 'native'],
     ].map(flags => ({ flags })),
   )('rejects an incompatible optional research capability $flags', async ({ flags }) => {
     await expect(runSolver([...args, ...flags], root, modules)).rejects.toThrow(/invalid --/u);

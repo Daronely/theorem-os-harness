@@ -22,7 +22,6 @@ import { mathDigest } from '../src/math/mathRuntimeIo';
 import { ADDITION_PROOF, approvedFormalization } from './helpers/approvedFormalizationFixture';
 import { fixtureStatement } from './helpers/formalizationFixture';
 import { LIB_SOURCE, PROOF_SOURCE, informalizationFixture } from './helpers/informalizationFixture';
-import { workflowHarnessFixture } from './helpers/workflowHarnessFixture';
 
 // Build identity is tested by mathBuildManifest tests; these offline CLI tests use the fixture's stand-in build and open no model.
 vi.mock('../src/math/mathBuildManifest', async importOriginal => ({
@@ -75,22 +74,9 @@ async function invoke(args: string[]) {
 }
 
 describe('informalize offline CLI', () => {
-  it.each(['claude-code', 'opencode', 'cli'] as const)(
-    'freezes %s for the sealed explanation writer and auditors',
-    async harness => {
-      const f = fixture(),
-        selected = workflowHarnessFixture(f.base, harness);
-      expect((await invoke([...f.args, ...selected.flags])).code).toBe(0);
-      const { request } = readInformalizationRequest(f.directory);
-      expect(request.writer.agentHarness).toMatchObject(selected.binding);
-      for (const role of request.auditors) expect(role.agentHarness).toEqual(request.writer.agentHarness);
-    },
-  );
-
-  it('rejects a generic CLI without sealed projection before copying proof sources', async () => {
-    const f = fixture(),
-      selected = workflowHarnessFixture(f.base, 'cli', false);
-    await expect(invoke([...f.args, ...selected.flags])).rejects.toThrow('math_cli_sealed_role_configuration_required');
+  it('rejects a retired harness before creating a request', async () => {
+    const f = fixture();
+    await expect(invoke([...f.args, '--harness', 'cli'])).rejects.toThrow('math_harness_retired');
     expect(fs.existsSync(f.directory)).toBe(false);
   });
 

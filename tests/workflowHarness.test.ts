@@ -72,42 +72,16 @@ describe('complete workflow harness selection', () => {
     expect(formalizationModelConfigurationDigest(f.bound)).not.toBe(formalizationModelConfigurationDigest(f.config));
   });
 
-  it.each(['claude-code', 'opencode', 'cli'] as const)(
-    'dispatches %s sealed roles through the frozen production binding',
-    async id => {
-      const f = fixture();
-      fs.writeFileSync(path.join(f.config.profile, 'settings.json'), '{}');
-      fs.writeFileSync(path.join(f.config.profile, 'opencode.json'), '{"provider":{"fixture":{}}}');
-      fs.writeFileSync(
-        path.join(f.config.profile, 'cli.json'),
-        JSON.stringify({
-          schema: 'theorem-os.cli-harness.v1',
-          executable: f.config.executable,
-          args: ['--model', '{model}', '--effort', '{effort}'],
-          efforts: ['high'],
-          sealedRole: {
-            provider: { wireApi: 'responses', baseUrl: 'https://example.com/v1', apiKeyEnvironment: 'FIXTURE_API_KEY' },
-            client: { baseUrlEnvironment: 'OPENAI_BASE_URL', apiKeyEnvironment: 'OPENAI_API_KEY' },
-          },
-        }),
-      );
-      const bound = { ...f.config, agentHarness: bindResearchHarness(id, f.config.executable, f.config.profile) };
-      expect(() => assertWorkflowSessionSupported(bound, { environment: 'standard' })).not.toThrow();
-      const flags = new Map([
-        ['harness', id],
-        ['model', 'fixture'],
-        ['harness-profile', f.config.profile],
-        ['harness-executable', f.config.executable],
-      ]);
-      expect(withWorkflowHarness(flags, f.config, { environment: 'standard' }).agentHarness).toEqual(
-        bound.agentHarness,
-      );
-      model.open.mockResolvedValue(native());
-      const session = await openWorkflowSession(bound, f.options);
-      expect(model.open).toHaveBeenCalledOnce();
-      await session.close();
-    },
-  );
+  it('reads a historical binding and refuses to open its retired executor', async () => {
+    const f = fixture();
+    const saved = formalizationModelConfigurationSchema.parse({
+      ...f.bound,
+      agentHarness: { ...f.bound.agentHarness, id: 'cli' },
+    });
+    expect(saved.agentHarness?.id).toBe('cli');
+    await expect(openWorkflowSession(saved, f.options)).rejects.toThrow('math_harness_retired');
+    expect(model.open).not.toHaveBeenCalled();
+  });
 
   it('uses the production adapter for an explicit Codex binding and checks identity before every dispatch and after closing', async () => {
     const f = fixture(),

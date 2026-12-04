@@ -1,6 +1,5 @@
 import { parseCooperationPlan, type CooperationPlanProblem } from './tasks';
 import { assertPlanTaskTypeContracts } from './taskTypeContract';
-import { limitMathOutput } from '../math/mathProcess';
 import { type ProofCheck } from './modules/evidence';
 import { readMathResponse as block, type DeliveryRecord } from './deliveries';
 import type { LandedHelper } from './incrementalHelpers';
@@ -38,82 +37,11 @@ import type { GoalPathReview } from './goalPathReview';
 import { parseGoalProgressDecision, type GoalProgressDecision, type GoalProgressState } from './goalProgress';
 import {
   leadPlanDeliveryFile,
-  taskVersion,
   type CooperativeTask,
   type RouteRecord,
   type TaskRecord,
   type CooperativeAction,
 } from './tasks';
-
-export const digest = taskVersion;
-/** Derived from stored task and failure records; the marker is never a separate acceptance state. */
-export const taskSourceRejections = new Set([
-  'math_task_source_outside_scope',
-  'math_task_ambiguous_declaration',
-  'math_task_existing_declaration_removed',
-  'math_task_existing_declaration_changed',
-  'math_task_requires_theorem',
-  'math_task_requires_definition',
-  'math_task_helper_is_original_declaration',
-  'math_task_conditional_header_unsupported',
-  'math_original_declaration_changed',
-  'math_original_context_changed',
-  'math_local_module_import_cycle',
-  'math_trusted_source_changed',
-  'math_source_outside_ownership',
-]);
-export const integrationRejections = new Set([
-  ...taskSourceRejections,
-  'math_task_condition_version_invalid',
-  'math_task_type_invalid',
-  'math_task_delivery_no_longer_checks',
-  'math_task_dependency_invalidated',
-  'math_task_merged_proof_failed',
-  'math_task_integration_conflict',
-  'math_task_integration_missing_context',
-  'math_task_integration_missing_declaration',
-  'math_task_missing_declaration',
-  'math_task_check_identity_changed',
-]);
-export const directDeliveryRejections = new Set([
-  ...taskSourceRejections,
-  'math_task_missing_declaration',
-  'math_task_repeated_failed_input',
-  'math_task_type_invalid',
-  'math_task_check_identity_changed',
-  'math_research_delivery_invalid',
-  'math_research_delivery_unchanged',
-  'math_research_lemma_requests_invalid',
-  'math_delivery_invalid',
-  'math_response_invalid',
-  'math_math-result_missing_or_too_large',
-  'math_math-result_requires_one_block',
-  'math_delivery_artifact_not_regular_file',
-  'math_delivery_artifact_too_large',
-  'math_delivery_artifact_invalid_commit',
-  'math_delivery_artifact_path_invalid',
-  'math_delivery_artifact_claim_invalid',
-  'math_delivery_artifact_required',
-  'math_route_blocker_invalid',
-  'math_proof_search_checkpoint_invalid',
-  'math_proof_search_checkpoint_scope_changed',
-  'math_proof_search_checkpoint_unavailable',
-]);
-export const rejectionCode = (error: Error) => error.message.split(/[\n:]/u, 1)[0];
-/** Source-contract failures need a local correction before a mathematical route decision. */
-export const taskSourceRepairRejections = new Set([
-  'math_task_existing_declaration_removed',
-  'math_task_existing_declaration_changed',
-  'math_original_declaration_changed',
-  'math_original_context_changed',
-]);
-export function isTaskSourceRepairFeedback(feedback: string): boolean {
-  const sourceCode =
-    /^Host rejected the edited source before committing or checking it in Lean\.\nFile: [^\n]+\nError: ([^\n]+)\n/u.exec(
-      feedback,
-    )?.[1];
-  return taskSourceRepairRejections.has(sourceCode ?? feedback.split(/[\n:]/u, 1)[0]);
-}
 
 export type ReviewRecord = {
   commit: string;
@@ -324,13 +252,6 @@ export type CooperationState = {
   /** Context-only bounded index of changes since leadInboxBasis. */
   leadInbox?: import('./leadInbox').LeadInbox;
 };
-export type TaskVersions = ReadonlyMap<string, { task: CooperativeTask; version: string }>;
-export type DispatchBudget = { maxTurns: number; remainingMs: number };
-export const RETRY_DISPATCH = Symbol('retry-dispatch');
-export type DispatchResult = CooperativeAction | typeof RETRY_DISPATCH | undefined;
-
-export const bounded = (text: string, bytes: number) => limitMathOutput(text, bytes, 'head');
-
 /** The current dispatch owns both the JSONL destination and its event envelope. */
 export function leadPlanPublicationTarget(action: CooperativeAction | undefined) {
   if (action?.kind !== 'lead') return;

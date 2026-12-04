@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { mathDigest, canonicalMathJson, readMathText } from '../../src/math/mathRuntimeIo';
 import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
@@ -8,17 +7,10 @@ import { prepareSolverRuntimeEnvironment } from '../../src/solver/environment';
 import { readSolverProblem, git } from '../../src/solver/problem';
 import { readMathAgentSkill } from '../../src/runtime/agentSkills';
 import { researchSkillIdentity } from '../../src/solver/researchSkill';
-import { bindResearchHarness, assertResearchHarnessCurrent } from '../../src/runtime/researchHarness';
-import type { ResearchHarnessIdentity } from '../../src/runtime/researchHarness';
+import { assertResearchHarnessCurrent } from '../../src/runtime/researchHarness';
 import { selectedSub2apiProfile } from '../../src/runtime/sub2api';
 import { proofReceiptsMatch, type ProofCheck } from '../../src/solver/modules/evidence';
 
-export const nativeComparisonRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-export const nativeComparisonSource =
-  'theorem comparison_add_zero (n : Nat) : n + 0 = n := by sorry\n' +
-  'theorem comparison_keep (p : Prop) (h : p) : p := by sorry\n';
-export const nativeComparisonTask =
-  'Prove every original target in the supplied core Lean statement. Preserve all original types and hypotheses.\n';
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const contractSchema = z
   .object({
@@ -59,43 +51,15 @@ const contractSchema = z
     acceptance: z.literal('host-lean-kernel-all-targets'),
   })
   .strict();
-export type NativeSkillJob = {
-  schema: 'theorem-os.native-skill-job.v1';
-  arm: 'native-skill' | 'runtime-skill';
-  root: string;
-  workspace: string;
-  output: string;
-  build: string;
-  buildDigest: string;
-  taskFile: string;
-  taskDigest: string;
-  sourceDigest: string;
-  receiptDigest: string;
-  initialCommit: string;
-  environmentFile: string;
-  environmentFileDigest: string;
-  environmentDigest: string;
-  harness: ResearchHarnessIdentity & { id: 'codex' };
-  providerProfileDigest: string;
-  model: 'deepseek-flash';
-  effort: 'high';
-  skill: { name: 'theoremos-research'; digest: string; loading: 'native' };
-  maxTotalTokens: number;
-  runSeconds: 0;
-  turnSeconds: 0;
-  writers: 1;
-  nativeChildren: false;
-  enforcement: 'provider-observed-upstream-request-limit';
-  acceptance: 'host-lean-kernel-all-targets';
-};
+type NativeSkillJob = z.infer<typeof contractSchema>;
 
-export function nativeSkillLaunch(job: NativeSkillJob, file: string, digest: string) {
+function archivedLaunch(job: NativeSkillJob, file: string, digest: string, executable: string) {
   return {
     cwd: job.root,
     envFile: job.environmentFile,
     codexHome: job.harness.profile,
     args: [
-      process.execPath,
+      executable,
       path.join(job.root, 'scripts/mathematics/runNativeSkillBaseline.ts'),
       '--contract',
       file,
@@ -109,18 +73,12 @@ export function nativeSkillLaunch(job: NativeSkillJob, file: string, digest: str
   };
 }
 
-/** Both executors recheck the exact launch inputs before opening any model session. */
-export function readNativeSkillJob(
-  file: string,
-  digest: string,
-  workspace: string,
-  output: string,
-  phase: 'launch' | 'report' = 'launch',
-) {
+/** Read the job against its original checkout and saved launch file. */
+export function readNativeSkillJob(file: string, digest: string, workspace: string, output: string, unstarted = false) {
   if (mathDigest(fs.readFileSync(file)) !== digest) throw new Error('native_comparison_contract_changed');
-  const job = contractSchema.parse(JSON.parse(readMathText(file))) as NativeSkillJob;
+  const job = contractSchema.parse(JSON.parse(readMathText(file)));
   if (
-    job.root !== nativeComparisonRoot ||
+    job.root !== fs.realpathSync(job.root) ||
     job.workspace !== fs.realpathSync(workspace) ||
     job.output !== path.resolve(output)
   )
@@ -150,8 +108,10 @@ export function readNativeSkillJob(
     planned.launchDigest !== mathDigest(fs.readFileSync(launchFile))
   )
     throw new Error('native_comparison_launch_changed');
+  const launch = JSON.parse(readMathText(launchFile));
   if (
-    canonicalMathJson(JSON.parse(readMathText(launchFile))) !== canonicalMathJson(nativeSkillLaunch(job, file, digest))
+    typeof launch?.args?.[0] !== 'string' ||
+    canonicalMathJson(launch) !== canonicalMathJson(archivedLaunch(job, file, digest, launch.args[0]))
   )
     throw new Error('native_comparison_launch_changed');
   readMathBuildManifest(job.build, job.root, path.join(job.root, 'out/main'));
@@ -166,7 +126,7 @@ export function readNativeSkillJob(
     DEEPSCIENTIST_MATH_ENV_FILE: job.environmentFile,
   });
   if (prepared.environmentDigest !== job.environmentDigest) throw new Error('native_comparison_environment_changed');
-  assertResearchHarnessCurrent(job.harness, process.env, job.model);
+  assertResearchHarnessCurrent(job.harness);
   if (selectedSub2apiProfile(job.harness.profile)?.digest !== job.providerProfileDigest)
     throw new Error('native_comparison_provider_changed');
   const skill = readMathAgentSkill(path.join(job.root, 'skills/theoremos-research/SKILL.md'), job.skill.loading);
@@ -177,78 +137,16 @@ export function readNativeSkillJob(
     problem.receiptDigest !== job.receiptDigest ||
     problem.baseCommit !== job.initialCommit ||
     mathDigest(problem.contract.formalStatement) !== job.sourceDigest ||
-    (phase === 'launch' &&
+    (unstarted &&
       (git(job.workspace, ['rev-parse', 'HEAD']) !== job.initialCommit ||
         git(job.workspace, ['status', '--porcelain', '--untracked-files=no'])))
   )
     throw new Error('native_comparison_problem_changed');
   return {
     job,
-    prepared,
     problem,
     launchDigest: mathDigest(fs.readFileSync(launchFile)),
-    comparisonDigest: mathDigest(fs.readFileSync(comparisonFile)),
   };
-}
-
-export function nativeComparisonHarness(executable: string, profile: string) {
-  const provider = selectedSub2apiProfile(profile);
-  if (!provider) throw new Error('native_comparison_requires_existing_sub2api_profile');
-  return {
-    harness: { ...bindResearchHarness('codex', executable, fs.realpathSync(profile)), id: 'codex' as const },
-    providerProfileDigest: provider.digest,
-  };
-}
-
-export function runtimeSkillArguments(job: NativeSkillJob): string[] {
-  return [
-    path.join(job.root, 'bin/math.ts'),
-    'run',
-    '--workspace',
-    job.workspace,
-    '--task-file',
-    job.taskFile,
-    '--output',
-    job.output,
-    '--build-manifest',
-    job.build,
-    '--model',
-    job.model,
-    '--effort',
-    job.effort,
-    '--harness',
-    'codex',
-    '--harness-executable',
-    job.harness.executable,
-    '--harness-profile',
-    job.harness.profile,
-    '--research-mode',
-    'skill',
-    '--skill-loading',
-    job.skill.loading,
-    '--common-research-skill',
-    job.skill.loading,
-    '--workers',
-    '1',
-    '--coordination',
-    'independent',
-    '--method',
-    'direct',
-    '--scheduler',
-    'plan',
-    '--max-turns',
-    '0',
-    '--max-run-seconds',
-    '0',
-    '--max-turn-seconds',
-    '0',
-    '--max-total-tokens',
-    String(job.maxTotalTokens),
-    '--proof-timeout-seconds',
-    '0',
-    '--evaluator-timeout-seconds',
-    '0',
-  ];
 }
 
 /** Acceptance compares every frozen target and the independently checked final source, not a model message. */

@@ -8,30 +8,12 @@ import { MATH_TOOLS_SHA256_ENV, mathToolsInstruction, type MathTools } from '../
 import { CERTIFICATE_KERNEL_MODULE, isCertificateSlotFile } from '../../math/certificateSlots';
 import { isTheoryModuleFile, THEORY_MODULE_NAMESPACE } from '../../math/theoryModules';
 import { DECLARATION_INDEX_FILE } from '../declarationIndex';
-import { MAX_FAMILY_MEMBERS } from '../taskFamilies';
 import type { SolverRunState } from '../archive';
 import { committedSource, type SolverProblem } from '../problem';
 import type { ProofCheck } from './evidence';
 import { solverProofFeedback, type SolverFailure } from '../feedback';
-import {
-  assignmentDeliveryFile,
-  leadPlanDeliveryFile,
-  isActiveFinalCandidateReview,
-  isFeasibilityReview,
-  isFinalCandidateReview,
-  taskGroup,
-  taskVersion,
-  type CooperativeAction,
-} from '../tasks';
-import type { CooperationState } from '../cooperationShared';
-import { leadPlanPublicationFeedback } from '../cooperationShared';
-import { contextCheckpointRejectionFeedback } from '../contextCheckpoint';
-import { assignmentDeliveryReceipts } from '../deliveryReceipts';
-import { statementReviewSummary, type StatementAction, type StatementReview } from '../statementReview';
-import { buildProofContinuation } from '../progress';
-import { originalGoalTaskFocus, originalGoalFrontierSnapshot } from './search';
-import { createProofRoutePriorityIndex, selectProofRoutePriorityContext } from '../routePriority';
-import { cooperativeWorkContract } from './contracts';
+import { isFeasibilityReview, isFinalCandidateReview, type CooperativeAction } from '../tasks';
+import type { StatementAction, StatementReview } from '../statementReview';
 import {
   knowledgeContextConsumers,
   knowledgeContextSections,
@@ -46,32 +28,15 @@ import type { LibraryAccess } from '../libraryAccess';
 import {
   compileContextSections,
   compileTaskContext,
-  cooperativeResponseSections,
-  deliveryIndexRow,
   frozenSourceContext,
-  landedHelperSection,
-  leadPlanRejectionSection,
-  leadResearchInputSection,
   TaskContextError,
   type CompiledContext,
   type ContextManifest,
   type ContextSection,
-  type TaskContextInput,
 } from '../contextCompiler';
 import type { CustomResearchModule, ResearchModuleSlot } from './policy';
-import { defaultResearchRouteConcurrency, researchTaskRole, type ResearchWorker } from './organization';
-import { leadPlanningEvidence, leadPlanningEvidenceText } from '../planningEvidence';
-import { mathematicalGapContextText } from '../mathematicalGaps';
-import { nextCheckContextText } from '../nextChecks';
-import { goalProgressTaskContext } from '../goalProgress';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../../runtime/agentSkills';
-import {
-  buildCommonResearchContext,
-  buildCommonResearchGuide,
-  cooperativeDeliveryProtocol,
-  cooperativeHelperProtocol,
-  leadPlanToolInstruction,
-} from '../researchGuidance';
+import { buildWorkflowResearchGuide } from '../researchGuidance';
 import {
   executionLimitsSections,
   prepareSkillResearchContext,
@@ -112,14 +77,12 @@ export type ContextAccess = Readonly<{
   maxOptionalContextBytes?: number;
   customModuleRules?: readonly CustomResearchModule[];
   /** Same mathematical skill for every explicitly controlled comparison arm. */
-  commonResearchSkill?: MathAgentSkill;
   researchSkill?: MathAgentSkill;
   /** Pure fixture context; real frozen problems always load their committed source. */
   frozenContexts?: Readonly<Record<string, string>>;
 }>;
 export type ContextBundle = Readonly<{
   assignment?: CooperativeAction;
-  workContract?: ReturnType<typeof cooperativeWorkContract>;
   toolHelp?: ResearchToolHelp;
   instructions: string;
   message: string;
@@ -128,8 +91,6 @@ export type ContextBundle = Readonly<{
   continuationManifest?: ContextManifest;
   /** Recompile before dispatch so an added checkpoint instruction participates in selection and accounting. */
   compileDispatch?: (options: ResearchDispatchOptions, current?: ContextBundle) => CompiledContext;
-  /** Re-anchor exact current inputs after compaction with less optional history. */
-  compileCompactedDispatch?: (options: ResearchDispatchOptions, current?: ContextBundle) => CompiledContext | undefined;
   scope: 'original-problem-and-allowed-library' | 'fixed-statement';
   sources: Readonly<{ problemReceiptDigest: string }>;
   manifest?: ContextManifest;
@@ -192,22 +153,6 @@ function compileCustomDispatch(
       },
     };
   return compiled;
-}
-
-export function compactedResearchDispatch(
-  context: ContextBundle,
-  options: ResearchDispatchOptions,
-): ContextBundle | undefined {
-  let compiled: CompiledContext | undefined;
-  try {
-    compiled = context.compileCompactedDispatch?.(options, context);
-  } catch (error) {
-    // A valid full dispatch can fit when the compacted prompt's required recovery note cannot.
-    if (!(error instanceof TaskContextError) || error.code !== 'math_context_mandatory_overflow') throw error;
-    return undefined;
-  }
-  if (!compiled || Buffer.byteLength(compiled.message) >= Buffer.byteLength(context.message)) return;
-  return withResearchDispatch(context, compiled);
 }
 
 /** Finalize the actual M4 output, including replacements of the built-in prompt. */
@@ -275,8 +220,6 @@ export function buildResearchContext(
   state: Readonly<SolverRunState>,
   access: ContextAccess,
 ): ContextBundle {
-  if ((state.commonResearchSkill || access.commonResearchSkill) && state.researchDelegation?.mode !== 'team')
-    return buildCommonResearchContext(task, state, access, readFrozenContexts(task, access).frozenContexts);
   const skillWorkflow = state.researchMode === 'skill' && state.researchSkillWorkflow === 'full';
   if (skillWorkflow) {
     if (
@@ -385,7 +328,7 @@ export function buildResearchContext(
       'It prepares local dependency artifacts without writing shared package caches. Direct lake build or lake env lean can attempt writes to read-only packages or miss local module artifacts. Remove temporary probe commands before proof delivery. ';
   const instructions = skillWorkflow
     ? (singleSkill?.instructions ??
-        buildCommonResearchGuide(task, access, state.environmentDigest, 'workflow').instructions +
+        buildWorkflowResearchGuide(task, access, state.environmentDigest).instructions +
           '\n' +
           responsibility +
           '\n' +
@@ -600,31 +543,20 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
       inlineManifest: false,
     });
   const continued = singleSkill ? compileSingleContinuation(singleSkill.mandatory) : undefined;
-  const initial = access.assignment && cooperation ? undefined : compileFull();
-  const compiled =
-    access.assignment && cooperation
-      ? buildCooperativeContext(
-          task,
-          cooperation,
-          bundle,
-          access.assignment,
-          compilation,
-          state.workers,
-          skillWorkflow ? access.researchSkill : undefined,
-        )
-      : {
-          ...bundle,
-          ...initial!,
-          ...(continued ? { continuationMessage: continued.message, continuationManifest: continued.manifest } : {}),
-          compileDispatch: (options: ResearchDispatchOptions) =>
-            options.checkpointInstruction || access.executionLimits
-              ? options.continuation && singleSkill
-                ? compileSingleContinuation(singleSkill.mandatory, options.checkpointInstruction)
-                : compileFull(options.checkpointInstruction)
-              : options.continuation && continued
-                ? continued
-                : initial!,
-        };
+  const initial = compileFull();
+  const compiled = {
+    ...bundle,
+    ...initial,
+    ...(continued ? { continuationMessage: continued.message, continuationManifest: continued.manifest } : {}),
+    compileDispatch: (options: ResearchDispatchOptions) =>
+      options.checkpointInstruction || access.executionLimits
+        ? options.continuation && singleSkill
+          ? compileSingleContinuation(singleSkill.mandatory, options.checkpointInstruction)
+          : compileFull(options.checkpointInstruction)
+        : options.continuation && continued
+          ? continued
+          : initial,
+  };
   const result: ContextBundle = {
     ...compiled,
     ...(access.knowledgeSnapshot
@@ -637,8 +569,7 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
         }
       : {}),
   };
-  const recompile = result.compileDispatch,
-    recompileCompacted = result.compileCompactedDispatch;
+  const recompile = result.compileDispatch;
   if (!recompile) return result;
   const builtInPrompt = (current: ContextBundle) =>
     current.instructions === result.instructions &&
@@ -646,12 +577,6 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
     current.continuationMessage === result.continuationMessage;
   return {
     ...result,
-    ...(recompileCompacted
-      ? {
-          compileCompactedDispatch: (options: ResearchDispatchOptions, current = result) =>
-            builtInPrompt(current) ? recompileCompacted(options) : undefined,
-        }
-      : {}),
     compileDispatch: (options, current = result) => {
       if (builtInPrompt(current)) return recompile(options);
       // Spreading a built-in context must not let its captured compiler overwrite a custom M4 prompt.
@@ -792,702 +717,4 @@ function readFrozenContexts(problem: SolverProblem, access: ContextAccess) {
   frozenContextCache.set(key, contexts);
   if (frozenContextCache.size > 16) frozenContextCache.delete(frozenContextCache.keys().next().value!);
   return { frozenContexts: contexts };
-}
-
-// The Lead's one-line-per-task view, so a revision decision does not start by parsing COOPERATION.json.
-// One observed Lead spent 26 of its 80 commands parsing COOPERATION.json with ad hoc scripts.
-const LEAD_TASK_TABLE_ROWS = 60;
-function leadTaskTable(cooperation: CooperationState): string {
-  const nodes = cooperation.tasks.filter(node => !node.capacityExploration);
-  if (!nodes.length) return '';
-  const done = (status: string) => ['integrated', 'completed'].includes(status);
-  const statusById = new Map(nodes.map(node => [node.task.id, node.status]));
-  const open = nodes.filter(node => !done(node.status)),
-    checked = nodes.filter(node => done(node.status));
-  const rows = [...open, ...checked].slice(0, LEAD_TASK_TABLE_ROWS).map(node => {
-    if (isFinalCandidateReview(node.task))
-      return [node.task.id, 'final-review', 'status=' + (node.task.status ?? 'active')].join(' ');
-    const unmet = node.task.dependsOn.filter(id => !done(statusById.get(id) ?? ''));
-    return [
-      node.task.id,
-      node.task.kind,
-      'status=' + (node.task.status ?? 'active'),
-      'executionStatus=' + node.status,
-      'owner=' + (node.assignment?.workerId ?? node.task.ownerId ?? '-'),
-      'attempts=' + node.attempts,
-      'waitsOn=' + (unmet.length ? unmet.join(',') : '-'),
-    ].join(' ');
-  });
-  const omitted = nodes.length - rows.length;
-  return (
-    'Current tasks (id kind status executionStatus owner attempts unmet dependencies; status is plan policy; executionStatus is host scheduling, not proof acceptance):\n' +
-    rows.join('\n') +
-    (omitted ? `\n${omitted} more tasks (unfinished tasks are listed first) are in COOPERATION.json.` : '')
-  );
-}
-
-/** Add role rules; the compiler selects a scoped, versioned mathematical context for dispatch. */
-function buildCooperativeContext(
-  problem: SolverProblem,
-  cooperation: CooperationState,
-  context: ContextBundle,
-  action: CooperativeAction,
-  compilation: Omit<TaskContextInput, 'instructions'>,
-  workers: readonly Pick<ResearchWorker, 'id' | 'role'>[] = [],
-  researchSkill?: MathAgentSkill,
-): ContextBundle {
-  const skillWorkflow = Boolean(researchSkill);
-  const workContract = cooperativeWorkContract(action, cooperation.tasks, cooperation);
-  const capacityExploration =
-    action.kind === 'task'
-      ? cooperation.tasks.find(node => node.task.id === action.task.id)?.capacityExploration
-      : undefined;
-  const organizationRules =
-    action.kind === 'lead' && workers.some(worker => worker.role === 'prover')
-      ? 'Available worker responsibilities: ' +
-        JSON.stringify(workers.map(({ id, role }) => ({ id, role }))) +
-        '. ' +
-        'Provers claim only typed lemma tasks in your plan. Give each useful independent proof obligation a full closed Lean type, owned proofPath, stable theoremName and exact dependencies; use ownerId only when a reservation is needed. ' +
-        'Researchers prioritize mathematical investigation and precise lemma interfaces; the Engineer prioritizes original goals and consumes checked helpers. Researchers and the Engineer can also take eligible research or lemma tasks. ' +
-        'Keep proof work executable as findings arrive, and let Provers wait when no useful independent typed obligation is known. ' +
-        'The host may use spare slots for distinct advisory capacity explorations. These execution overlays appear in COOPERATION.json; omit them from your math-plan because the host preserves their ownership and drafts separately. Never depend on an exploration ID as a proof premise; adopt its exact interface under a new typed task ID using the actual typed inputs. Consume useful findings through the usual plan. ' +
-        `An unspecified route maxConcurrent uses ${defaultResearchRouteConcurrency(workers)} task slots; an explicit limit is respected.\n`
-      : '';
-  const feasibilityRules =
-    !skillWorkflow && action.kind === 'task' && isFeasibilityReview(action.task)
-      ? 'This is an early mathematical feasibility review. Independently challenge the exact dependency interfaces and their proposed original-goal application before their proofs are complete. Identify the hardest missing construction or estimate and whether its difficulty has merely moved into a helper or assumption. Check quantifier order, uniform constants, quantitative strength, boundary cases and applicability of cited results. First test whether the proposed inputs would actually suffice for the consumer; then test the most doubtful input with a counterexample, tractable special case, weaker statement or alternative construction. Choose a discriminating check that can change the route decision, rather than repeating an unchanged search. Keep a complete useful argument, exact remaining gap and reproducible evidence in RESEARCH.md. Use the existing research response with conclusion supporting, refuted or inconclusive; distinguish an invalid route from a false original theorem. Supporting evidence and local Lean probes remain advisory. Leave Lean sources unchanged on delivery.\n'
-      : '';
-  const earlyRouteRules =
-    !skillWorkflow && action.kind === 'lead'
-      ? 'Before expanding an uncertain decomposition, identify its hardest substantive inference and test that the proposed inputs suffice for their actual consumer. For a typed consumer with unproved lemma inputs, arrange an early conditional:true proof using those fixed inputs; for proofRoutes, do this on the route closing lemma while the original target still waits for a checked route. A conditional receipt checks sufficiency only, not the truth or feasibility of its premises. Request a distinct untyped research/sketch task with reviewScope:"feasibility" to challenge a doubtful core input, with dependsOn naming the consumer and core tasks it must inspect. Advisory dependencies are inspection inputs and do not wait for proofs. Keep the consumer independent of the advisory review in its proof dependencies to avoid a cycle. Give the review a specific mathematical question and discriminating check; an ordinary direct proof does not require a review task. A fresh reviewer session and author exclusion support an independent check; if no independent peer is eligible, keep useful proof work executable and state the missing review.\n'
-      : '';
-  const connectionRules =
-    action.kind === 'task' && action.assignment.connectionCheck
-      ? 'This is a host-dispatched consumer connection check. First prove the assigned consumer from the exact typed inputs fixed in assignment.connectionCheck; their sufficiency is the current mathematical question. You may reference those dependency lemma names without proving them or adding stubs, axioms or extra assumptions. The host supplies only those fixed inputs as assumptions in a disposable projection. Full-file diagnostics may still report absent unproved input declarations; preserve that distinction and return the consumer proof for the host conditional check. A conditional success does not prove any input or accept the original target. Independent useful proof work continues while inputs are proved.\n'
-      : '';
-  const familyRules =
-    action.kind === 'lead'
-      ? `A finite case table may be one family lemma task: add family:{"lo":0,"hi":N,"chunk":K,"predicate":"Namespace.P"} to a lemma task, where P : Nat → Prop is a declaration (list a definition task for it in dependsOn). The host sets its type to ∀ i : Nat, lo ≤ i → i < hi → P i, derives member lemma tasks ID_c0, ID_c1, … for consecutive ranges of K indices (at most ${MAX_FAMILY_MEMBERS}), and proves the family itself by a case split over the members. The family is conditional:true by default, so its check binds unproved members as explicit hypotheses and it integrates unconditionally once every member does; consumers depend on the family task. Members inherit the family's other dependsOn, proofPath, group and status; edit the family task, never a member, and do not use ids of the form ID_cN for other tasks. Order the table so each chunk shares one proof method.\n`
-      : '';
-  const familyMemberRules =
-    action.kind === 'task' && action.task.familyMember
-      ? 'This lemma is a family member. Prove only its own index range; the host proves the family from its members, so leave the family theorem and sibling members alone.\n'
-      : '';
-  const initialPlanning = action.kind === 'lead' && cooperation.tasks.length === 0;
-  const initialPlanningRules =
-    initialPlanning && !skillWorkflow
-      ? 'Initial planning shares the proof budget. After one focused inspection of the exact targets and definitions, publish the smallest useful executable task graph before further literature searches or proof exploration. ' +
-        'The first graph must cover every original target exactly once; it does not need a complete proof decomposition. Direct original-goal tasks plus distinct research tasks for specific uncertain inferences are a valid first plan and let peers work in parallel. ' +
-        'Add a helper only when its full closed Lean type and intended consumer are known; never invent a proposition to fill the graph. Keep original goals independent of advisory research in proof dependencies. ' +
-        'Save the current route and exact uncertainties in RESEARCH.md, publish the complete plan with plan-apply --publish, and return. Later Lead decisions use the accepted graph and new peer evidence to add typed steps or revise a route.\n'
-      : '';
-  const leadDeliveryRules =
-    action.kind === 'lead'
-      ? 'Once a complete plan has useful executable work, save the plan, or a revision of the accepted graph, and return promptly so peers can start it. Delegate unresolved library or mathematical searches as research tasks to eligible Researchers or the Engineer. For new, unstarted helpers that need no worker-specific context, omit ownerId so eligible peers can claim them. Keep explicit reservations when needed; removing ownerId never releases a saved assignment. Before adding work, inspect ready tasks reserved by ownerId to a busy worker while an eligible generalist is idle. Explicitly reassign an unstarted, unassigned task through the plan when useful, preserving its mathematical contract. Preserve route gates, group scope, independent reviewer eligibility and running assignments; an idle Engineer can do research while its original goal waits on a genuine route prerequisite. Apply this on every decision, including later replanning. Include every original target and preserve checked task contracts and active independent task definitions; publish the plan or revision once with plan-apply --publish; keep concise mathematical route notes in RESEARCH.md. For intake on return, omit --publish. After a successful publication, a second copy of the graph in RESEARCH.md or the final response is unnecessary. The host owns mathematician plan approval; return after publication without polling or waiting for approval. Add only mathematically useful executable tasks. ' +
-        'A goal/lemma objective may guide the argument, but cannot replace its frozen proof deliverable with a read-only audit or diagnostic report. Create a separate untyped research/sketch task for those checks. ' +
-        "consumerGoalIds is allowed only on untyped research/sketch tasks; connect a typed lemma through its actual consumer's dependsOn or proofRoutes. " +
-        'Plan task.status may be active, paused or stopped; omission means active. Context task interfaces preserve this policy in status and show host scheduling separately in executionStatus. Never copy executionStatus values into a plan task.status; the host determines scheduling and proof acceptance. ' +
-        'Use the generated tool help for command syntax.\n'
-      : '';
-  // A revision states only changed tasks; the host expands it against the accepted graph and validates the result.
-  const planRevisionRules =
-    action.kind === 'lead' && cooperation.tasks.length
-      ? 'Revise the accepted graph instead of retyping it. Read the current task graph in COOPERATION.json or the host-synced accepted graph in the math-plan block in RESEARCH.md. For large notes, use COOPERATION.json and plan-apply --publish. ' +
-        `Use this revision schema in the draft passed to plan-apply: {"baseVersion":${JSON.stringify(action.planVersion ?? '')},"upsert":[{"id":"existing_task","status":"paused"},{"id":"new_helper","kind":"lemma","objective":"...","theoremName":"...","type":"...","dependsOn":[]}],"remove":["obsolete_task"]}. ` +
-        'Include the decisions requested for this dispatch in the same object. An upsert of an existing id replaces only the fields it supplies (null deletes a field; a changed kind replaces the whole task); a new id needs a complete task definition. ' +
-        'Unlisted tasks, groups and proofRoutes stay unchanged; supply groups or proofRoutes only to replace that whole list. ' +
-        'The expanded graph is validated like a complete plan, and the host rewrites the fence with the full accepted graph after acceptance. A revision against an older baseVersion is rejected; rewrite it against the current accepted graph. ' +
-        'Adopt a proposal by upserting its exact typed task. A complete tasks list remains valid when most of the graph changes.\n' +
-        (cooperation.tasks.some(node => node.task.family)
-          ? 'Family member tasks are derived from their family task and are not in the synced graph; revise the family task (its family range, chunk, predicate or status) instead.\n'
-          : '')
-      : '';
-  // Frozen library modules are imported, never edited, so plans and source-bound findings omit them.
-  const leanFiles = problem.ownedFiles.filter(
-    file => file.endsWith('.lean') && !Object.hasOwn(problem.frozenFiles ?? {}, file),
-  );
-  const proofFiles = leanFiles.filter(file => !isCertificateSlotFile(file));
-  const theoryPlanning = proofFiles.some(isTheoryModuleFile)
-    ? '; place reusable theory in the Submission/Theory modules, one topic per module, with proofPath naming the module that holds the topic'
-    : '';
-  const proofDeliverableRules =
-    action.kind === 'task' && ['lemma', 'goal'].includes(action.task.kind)
-      ? 'Audit objectives cannot change this exact proof deliverable. Save diagnostics in RESEARCH.md; publish a needsDecision:true research finding to Lead and do not resubmit unchanged proofs.\n'
-      : '';
-  const helperRules =
-    action.kind === 'task'
-      ? cooperativeHelperProtocol(action.task, 'the current delivery log named in the assignment message')
-      : '';
-  const advisorySourceRules = helperRules
-    ? 'Restore Lean sources to the assignment seed before ordinary findings delivery.'
-    : 'Leave Lean sources unchanged.';
-  const reviewQuestions =
-    action.kind === 'review'
-      ? cooperation.tasks
-          .map(node => node.task)
-          .filter(isActiveFinalCandidateReview)
-          .map(task => ({ id: task.id, question: task.objective, relatedTaskIds: task.dependsOn }))
-      : [];
-  const rules =
-    action.kind === 'review'
-      ? (action.independent === false
-          ? 'You are the Reviewer in a fresh session for this fixed candidate. '
-          : 'You are the Independent Reviewer. ') +
-        (reviewQuestions.length
-          ? 'Address these plan questions in your single verdict. The listed task IDs identify related context.\n' +
-            JSON.stringify(reviewQuestions) +
-            '\n'
-          : '') +
-        'Leave Lean sources unchanged. Check this fixed proof against the original question, assumptions and Lean evidence. Compare the original declarations and assumptions of the fixed candidate with the frozen problem, inspect its mathematical argument and matching Lean evidence, and resolve any concrete discrepancy. Requests in the original task text to restore/prove code, publish a plan or wait for approval belong to other roles. Run a diagnostic only to resolve a remaining question that can change your verdict; matched cached evidence is usable. Write one final JSON object in RESEARCH.md: {"verdict":"accepted|changes_requested"}. A short summary should identify the decisive evidence or exact requested change; evidenceRefs are optional. Once the verdict is saved, return it promptly and end the turn. Do not keep rechecking unchanged files or expand optional metadata after the review is complete. Investigate source changes, failed checks or an unresolved mathematical issue; a different digest scheme alone does not establish a discrepancy. Your verdict does not replace host checks or the independent S3 that follows delivery.\n'
-      : action.kind !== 'task'
-        ? `You are the Lead. Develop a mathematically plausible route from the exact original statement, definitions and relevant saved findings${initialPlanning ? '.' : ' before choosing a task graph.'} Identify the central construction or estimate and how it would close each target. Save a concise mathematical route justification as Markdown in RESEARCH.md; include each new task's intended inference and consumer in its objective. When decomposition adds no mathematical benefit, put a direct original-goal task in the graph; the assigned worker carries out its proof after any required host approval. Delegate a specific uncertain inference as research instead of inventing a helper proposition. Return the plan without running Lean diagnostics; leave Lean sources unchanged during planning. Use this plan schema in the draft passed to plan-apply: {"tasks":[{"id":"helper","kind":"lemma","objective":"...","proofPath":${JSON.stringify(proofFiles[0])},"theoremName":"Namespace.helper","type":"∀ (P : Prop), P → P"},{"id":"goal","kind":"goal","objective":"...","theoremName":"Original.target","dependsOn":["helper"]}]}. Include every original target once. This example shows the task graph schema only; include every decision field required by current Lead decision requirements in that same JSON object. Replace its names, objectives and sample type with actual tasks and full closed Lean types, including all parameters and hypotheses. Never copy placeholder types. If no exact helper proposition is known, use an untyped research/sketch task. Choose proofPath from ${JSON.stringify(proofFiles)}${proofFiles.length < leanFiles.length ? '; workers generate Submission/Certificates modules and import them from these files' : ''}${theoryPlanning}; goals infer it from theoremName, and lemmas may omit it only when one Lean file is owned. Use lemma tasks whenever workers should save proofs; research/sketch tasks without an exact typed target only return advisory findings and restore temporary probes. Typed research tasks are normalized to lemma tasks. dependsOn defaults to []; revision to 0. Keep accepted task definitions stable; record progress in notes rather than rewriting objectives, which invalidates their checked deliveries. Revise a mathematical contract to change a route; changing only prose or revision does not resolve a recorded blocker. conditional:true allows fixed typed lemma premises. statementReview:true with informalStatement requests meaning review. Optional blueprint fields informalProof (the intended argument in at most 2000 characters) and citations (up to 8 short source references such as "Bhargava–Hanke 2005, Thm 2") guide the assigned worker; they never change the task contract or act as premises. A new concept is a lemma task with declaration:"definition" and its Lean type (e.g. "ℕ → ℕ → Prop"); put its intended meaning in objective, and list it in the dependsOn of lemmas whose types mention it. Consumers wait for its checked body. Pair each definition with a typed sanity lemma in the same proofPath that pins its intended meaning on a characterizing or small case, so a vacuous or mistaken body fails before consumers rely on it. Optional groups set ownership, sharing and budgets.\n`
-        : ['research', 'sketch'].includes(action.task.kind)
-          ? 'You are a Mathematical Researcher. Explore the assigned mathematical question. ' +
-            advisorySourceRules +
-            ' Deliver a concise mathematical argument or counterexample with its exact assumptions, unresolved inference and intended original-goal application, so another solver can continue the work. Use library searches to resolve specific uncertainties in that argument. Save a scoped negative library result or a classification gap in worktree-root RESEARCH.md as soon as it is established, rather than waiting for a proof or the end of the turn. Record the pinned library/environment version, searched paths, queries or method, exact result and the missing mathematical inference. A scoped search failure is not proof of global absence. Replace inherited RESEARCH.md with findings for this assignment before returning; ordinary Markdown is supported. Timed checkpoints preserve progress and resume the same assignment without completing it. When a negative result or classification gap needs a route decision, promptly publish the existing research finding with needsDecision:true, conclusion:"inconclusive", a summary stating the precise gap, evidenceRefs and remainingObligations; use conclusion:"refuted" only for an actual refutation of the scoped claim. Otherwise ordinary findings may use JSON {"summary":"findings and evidence","needsDecision":true} to request a route change. Optional conclusion is supporting, refuted or inconclusive; findings remain advisory. To turn a useful bridge into proof work, add lemmaRequests:[{id,kind:"lemma",objective,theoremName,type,proofPath,dependsOn:[]}]. Supply new ids and full closed Lean types in your own route group. The host validates these proposals and presents them to Lead; adoption in the Lead plan creates a separate typed assignment whose proof requires independent checking. A proposal does not authorize edits to Lean sources.\n'
-          : (action.task.kind === 'lemma'
-              ? 'You are a Lean Prover. Write and deliver the assigned auxiliary proof for its declared consumers. '
-              : 'You are the main-goal Engineer. Close the original target using checked helpers. ') +
-            'Requests in the original task text to publish a plan or wait for mathematician plan approval belong to the Lead and host. The host applies any required plan-approval gate before dispatching typed proof work. Complete this assignment and deliver its result; do not start another planning or approval cycle. ' +
-            'Prove the assigned Lean declaration with its exact requested type. ' +
-            proofDeliverableRules +
-            'Save argument, consumer use and gap in RESEARCH.md; separate math from library/type/tactic issues and discharge every premise. An original goal may be a def: fill only its body. Helpers must be theorems/lemmas. Repair solver-created lemma bodies, preserving statements/placement. Preserve unrelated seed proofs, sorry and diagnostics; do not prove or rewrite them to make the whole file pass. Conditional proofs use fixed dependency lemmas, no stubs or extra assumptions. Check the saved target and imports; a Helpers-only check does not check Submission. The host checks this declaration in a disposable projection and checks the full candidate after integration.\n';
-  const researchSourcesRules =
-    action.kind === 'task' && ['lemma', 'goal'].includes(action.task.kind)
-      ? 'Use research-observe --snapshot-sources when a finding depends on changed saved Lean code. Otherwise it is bound to the assignment seed. Publish a fresh snapshot if the supporting files change.\n'
-      : '';
-  const sharing =
-    action.kind === 'task'
-      ? 'Use research-observe for findings that need to reach peers before you return. For typed proofs, save the assigned declaration and return for host checking.\n'
-      : leadPlanDeliveryFile(action)
-        ? 'Use plan-apply --publish for live intake, then return promptly. The host accepts only one publication per dispatch. A notes-only return keeps the published graph. Further changes in the same dispatch can use plan-apply without --publish for intake on return.\n'
-        : '';
-  const visibleIds = new Set(cooperation.tasks.map(node => node.task.id));
-  const proofRoutes = (
-    cooperation.proofRoutes ?? cooperation.tasks.flatMap(node => node.alternativeRoutes ?? [])
-  ).filter(
-    route =>
-      visibleIds.has(route.targetTaskId) &&
-      [route.closingTaskId, ...route.prerequisiteTaskIds].every(id => visibleIds.has(id)),
-  );
-  const routeTasks = cooperation.tasks.map(node => ({
-    ...node,
-    alternativeRoutes: proofRoutes.filter(route => route.targetTaskId === node.task.id),
-  }));
-  const continuation = buildProofContinuation(routeTasks, {
-    groups: cooperation.groups,
-    environmentDigest: compilation.environmentDigest,
-    proofRoutes,
-  });
-  const planningEvidence =
-    action.kind === 'lead'
-      ? leadPlanningEvidence(cooperation, compilation.environmentDigest, { goalPathReview: cooperation.goalPathReview })
-      : undefined;
-  const focus = originalGoalTaskFocus(routeTasks, cooperation.groups, compilation.environmentDigest);
-  const frontierSnapshot = originalGoalFrontierSnapshot(focus);
-  const routeIndex = createProofRoutePriorityIndex(routeTasks, {
-    groups: cooperation.groups,
-    environmentDigest: compilation.environmentDigest,
-    proofRoutes,
-  });
-  const routeContext = selectProofRoutePriorityContext(
-    routeIndex,
-    action.kind === 'task'
-      ? {
-          assignedRouteId: action.assignment.routeId,
-          relatedRouteIds: proofRoutes
-            .filter(
-              route =>
-                route.targetTaskId === action.task.id ||
-                route.closingTaskId === action.task.id ||
-                route.prerequisiteTaskIds.includes(action.task.id),
-            )
-            .map(route => route.id),
-        }
-      : {},
-  );
-  const localFrontier = new Set(
-    routeContext.routes.flatMap(route => route.frontierTaskIds).filter(id => focus.frontier.has(id)),
-  );
-  if (action.kind === 'task' && focus.frontier.has(action.task.id)) localFrontier.add(action.task.id);
-  const boundedFrontier = action.kind === 'task' && proofRoutes.length > 0;
-  const focusRules = skillWorkflow
-    ? ''
-    : action.kind === 'lead' || action.kind === 'task'
-      ? 'Prioritize a ready typed step proving a substantive missing construction or quantitative estimate on the original-goal frontier. First check the key mathematical premise and structural bridge against the exact definitions; a normed space alone does not supply inner-product identities. Choose genuinely weaker, independently Lean-checkable sublemmas with closed types. If a route requires a stronger result than the target, such as an exact construction for an approximation claim, justify its necessity and feasibility before expanding it; otherwise investigate a weaker sufficient construction. For an algorithmic target, separate the mathematical output bound, correctness of the concrete implementation and its running-time bound; bounded output size alone supplies no running-time proof. Record the actual consumer with explicit dependsOn or proofRoutes and show the concrete application, discharged inference and remaining premises. A checked conditional wrapper establishes sufficiency under its explicit conditions; keep its unproved conditions on the frontier. Pairing or renaming the original branches, or assuming the unresolved core result, does not close the original goal. Advisory dependencies identify questions, not proved premises. Preserve checked contracts and independent investigations. Let consumers do short glue; add helpers only for useful reusable results. Split independent core proof, strength/counterexample audit and library adaptation questions.\n'
-      : '';
-  const nextCheckProposal =
-    action.kind === 'task' && !isFinalCandidateReview(action.task)
-      ? 'To request an independent check of an unresolved inference, include mathematicalGap.nextCheck:{action:"feasibility"|"apply-lemma"|"construction-check",objective:"one discriminating check",expectedEvidence:"the observation that would decide it",targetTaskId:"OPTIONAL_VISIBLE_TASK"}. The host binds the check to the original consumer. Its result is advisory.\n'
-      : '';
-  const observationRules =
-    action.kind === 'task'
-      ? 'Use research-observe from .scratch/theoremos-help.md for a substantive finding or unresolved gap. Save the finding object in .scratch/finding.json: {"summary":"exact argument and scope","conclusion":"inconclusive","remainingObligations":["precise unresolved inference"]}. Set needsDecision:true only if Lead must decide. Use --probe to retain a checked Lean probe, and read COOPERATION.json.deliveryReceipts for corrections. Ordinary findings share progress; return with RESEARCH.md to deliver an advisory assignment.\n'
-      : '';
-  const gapRules = ['lead', 'task'].includes(action.kind)
-    ? 'Report gaps in research/progress JSON: mathematicalGap:{consumer:{taskId:"ORIGINAL_GOAL_ID",taskDigest:"EXACT_GOAL_DIGEST"},previousGap:"prior inference",reduced:"established result",remaining:"exact quantifiers, strength, nondegeneracy and uniformity needed",evidenceScope:"checked assumptions and scope",reconsiderWhen:["new inputs or evidence"]}. Put mathematicalGap, blockers and lemmaRequests in the finding file passed to research-observe. lemmaRequests contains typed task objects; use [] when no exact contract is known. Use a visible kind:"goal" original consumer and its exact digest, not the assigned lemma or research task. Submit the complete object on every correction. Optional previousDeliveryId must be a mathematicalGaps[].deliveryId in COOPERATION.json for this goal; ordinary research delivery IDs are not prior gap references. If none exists, omit only previousDeliveryId and keep the required previousGap description. Read full reports in COOPERATION.json mathematicalGaps. Historical reports are advisory; review changed inputs. A weaker bound or renamed route does not establish the stronger gap; conditional checks establish sufficiency only.\n'
-    : '';
-  const focusPacket = {
-    goalTaskIds: continuation.goals
-      .filter(goal => goal.status !== 'integrated' || goal.recordedProof !== 'checked')
-      .map(goal => goal.taskId),
-    frontierTaskIds: boundedFrontier ? [...localFrontier] : [...focus.frontier],
-    ...(proofRoutes.length
-      ? {
-          preferredFrontierTaskIds: boundedFrontier
-            ? [...localFrontier].filter(id => focus.preferred.frontier.has(id))
-            : [...focus.preferred.frontier],
-          routePriority: routeContext,
-          ...(boundedFrontier
-            ? {
-                frontierSet: {
-                  count: frontierSnapshot.count,
-                  digest: frontierSnapshot.digest,
-                  reference: { path: 'COOPERATION.json', field: 'frontierFocus.taskIds' },
-                },
-              }
-            : {}),
-        }
-      : {}),
-    ...(action.kind === 'task'
-      ? {
-          assignedTaskId: action.task.id,
-          relationship: focus.proofPath.has(action.task.id)
-            ? 'proof-path'
-            : focus.targetedResearch.has(action.task.id)
-              ? 'targeted-investigation'
-              : focus.support.has(action.task.id)
-                ? 'frontier-support'
-                : 'independent-exploration',
-          plannedConsumers: workContract.plannedConsumers,
-        }
-      : {}),
-  };
-  const parallelQuestions =
-    cooperation.parallelQuestions ??
-    cooperation.tasks
-      .filter(
-        node =>
-          node.status === 'running' &&
-          node.task.id !== (action.kind === 'task' ? action.task.id : undefined) &&
-          (action.kind !== 'task' || taskGroup(node.task) === taskGroup(action.task) || node.task.sharing !== 'group'),
-      )
-      .map(node => ({
-        taskId: node.task.id,
-        taskDigest: taskVersion(node.task),
-        kind: node.task.kind,
-        objective: node.task.objective,
-        theoremName: node.task.theoremName,
-        workerId: node.assignment?.workerId,
-        routeId: node.assignment?.routeId,
-      }));
-  const roleText =
-    `Your role: ${action.kind === 'review' ? 'reviewer' : action.kind === 'task' ? researchTaskRole(action.task) : 'lead'}` +
-    '\n';
-  const routeRules =
-    'Report local obstructions in research/sketch responses or progress: blockers:[{mechanism:"stable mechanism",scope:"exact inference",evidenceRefs:[]}]. For the same obstruction, optionally reuse blockerId:"EXISTING_BLOCKER_ID" from this task/route to retain history; give distinct obstructions new entries. Omit reopenOn for host defaults. If supplied, dependency-checked may reference only taskIds in this task\'s declared dependency cone, including assigned route inputs. A proposed or otherwise visible helper is not an allowed dependency unless it belongs to that cone. With no declared dependencies or assigned route inputs, omit dependency-checked. Blockers are scoped and advisory. Repeating unchanged local premises, evidence and environment twice parks the task, without refuting the original theorem or imposing a deadline. Preserve useful proofs and explicit reopening conditions.\n';
-  const proposalRules =
-    action.kind === 'lead'
-      ? 'The research-inputs section lists current deliveries with unadopted lemmaRequests, a refuted conclusion or needsDecision:true; they are planning inputs for this decision. ' +
-        'Adopt a useful proposal by adding its exact typed task to the plan (upsert it in a revision): copy id, type, proofPath, theoremName and dependsOn verbatim, including Lean notation; rewriting ᵀ as .transpose changes its frozen contract. ' +
-        'If the proposed type needs repair, delegate a corrected proposal rather than adopting a different interface under its id. Adoption only schedules a new proof obligation; do not mark an unproved proposal as checked. ' +
-        'For a refutation or decision request, revise the affected route, delegate a discriminating check, or keep the route and state the specific mathematical reason in the plan notes. ' +
-        'For every deliveryId shown in research-inputs, include researchDecisions in the same math-plan JSON: {deliveryId:"ID",outcome:"adopt",taskIds:["CHANGED_TASK_ID"],reason:"specific action"}, {deliveryId:"ID",outcome:"source",sourcePaths:["OWNED_FILE.lean"],reason:"specific source change"}, or {deliveryId:"ID",outcome:"decline",reason:"specific mathematical reason"}. ' +
-        'An adoption must name a newly added or substantively changed task; an objective rewrite or revision counter is not enough. A source decision becomes final only after the changed owned Lean file is merged. Treat later findings as inputs to the next Lead turn. ' +
-        'A model refutation never proves the original theorem false or authorizes acceptance. An unadopted proposal is shown again while its source task version is current.\n'
-      : '';
-  const leadRouteRules =
-    action.kind === 'lead'
-      ? 'When the original-goal frontier is stalled, use new findings to split the substantive missing argument into genuinely weaker, independently Lean-checkable exact lemma tasks and a closing consumer. State what each sublemma removes from the original obstruction and verify that its hypotheses do not assume the unresolved core result. Changing notation or assuming the original bound in a wrapper does not reduce that gap. A paper theorem is a route reference; assign every unproved analytic premise explicitly. Preserve existing checked task contracts. If the available inputs give no further concrete step, retain the blockers and explain the specific new input needed to resume. The host will reconsider unchanged mathematical input only once, including across restarts.\n' +
-        'For a parked task, assign a targeted feasibility check or a discriminating experiment, or change a relevant mathematical input. A revision number, reworded objective or unrelated helper does not resolve the recorded obstruction. You may declare alternative proofRoutes:[{id:"route_id",targetTaskId:"original_goal_task_id",prerequisiteTaskIds:["typed_lemma_task_id"],closingTaskId:"typed_closing_lemma_task_id"}]. Replace schema ids with actual task ids. Every route input must be a typed lemma with its full exact closed type; the closing lemma dependsOn must cover all route prerequisites. All prerequisites within one route are required together; routes for one target are alternatives. The target\'s ordinary dependsOn remain additional requirements. A checked closing lemma enables an original-goal attempt. A route is closed only after the original goal passes its strict host check and its Lean proof actually references that closing lemma; advisory findings and a conditional bridge never supply formal acceptance.\n' +
-        "A Saved Lead draft pending integration delivery preserves interrupted source work that could not be safely merged. Inspect its fixed commit with git show COMMIT:PROJECT_RELATIVE_PATH and recover useful declarations through typed tasks against current canonical sources. Preserve other workers' integrated proofs. A saved draft is advisory and must pass the normal host checks before use.\n"
-      : '';
-  const attemptRules =
-    action.kind === 'task'
-      ? 'Before continuing, read task feedback and saved results; identify the unresolved inference, consumer and cheapest new discriminating check. Reuse checked declarations and exact signatures. Do not rescan the same negatively searched library scope under unchanged inputs. Reopen only for a new relevant version, assumption, theorem candidate or mathematical method; record the trigger. A renamed query alone is not a new mathematical direction. Without new evidence or a useful check, report the missing input instead of identical work. Before any checkpoint, recovery decision or context rotation, save in RESEARCH.md: attempted methods, exact results and evidence locations, scoped negative searches, reusable code, precise unresolved next inference and retry trigger. Distinguish checked unconditional facts from conditional sufficiency and unverified drafts. Preserve useful prior evidence.\n'
-      : '';
-  const checkpointRules =
-    action.kind === 'lead'
-      ? 'For idleWorkers with m3-no-ready, dependency-blocked or m5-no-selection, publish a small executable plan revision promptly. Confirm M3 readiness, role/owner and saved-assignment pins; name a concrete running dependency if waiting, or explicitly pause the route. An unchanged accepted plan leaves their continuous idle episode unresolved. Before any checkpoint, recovery decision or context rotation, update worktree-root RESEARCH.md with attempted methods, exact results and evidence locations, scoped negative searches, reusable steps, the precise unresolved next inference and retry trigger. Distinguish checked unconditional facts from conditional sufficiency and unverified drafts; preserve useful prior evidence rather than status-only recaps.\n'
-      : '';
-  const mathematicalInterfaceRules =
-    action.kind === 'review' || skillWorkflow
-      ? ''
-      : 'Before using an input or proposing a helper, read its complete Lean type and match its exact output to the consumer: preserve quantifier order, uniform constants, parameter dependence and membership claims. A vector construction does not supply an operator in a specified algebra; a uniformly bounded sequence need not be one fixed object. Expand notation, coercions and semilinear scalar maps before claiming inconsistent assumptions. ' +
-        'For transport along a map or equivalence, check which structure its actual type preserves before searching for an API: linearity and continuity do not imply norm preservation. Transport of unit spheres or exact infimum/supremum values needs the corresponding preservation proof; operator norm bounds alone do not supply equality. Test a doubtful transport on a concrete instance. Strengthening the map to an isometry does not discharge a consumer quantified over every continuous linear equivalence or every equivalent norm. If a required preservation property is unsupported, record the exact missing premise and its consumer for a Lead route decision instead of repeatedly guessing names or silently weakening the original target. ' +
-        'For a singular integral construction, check integrability of its local model and the measure of its singular set. A function taking an infinite value on a null set does not by itself have an infinite integral. ' +
-        'Compare proposed asymptotics with known upper and lower bounds; transferring a variance requires a sufficient quantitative moment or L² estimate, not just agreement with probability tending to one. Failed guessed-name probes establish only the searched scope. Before reporting refuted, retain discriminating evidence and state the exact scoped claim and assumptions it refutes.\n';
-  const inheritedFindingRules =
-    action.kind === 'review'
-      ? ''
-      : 'Inherited RESEARCH.md claims are historical drafts until their cited evidence is inspected. If current evidence invalidates an inherited claim, replace its active conclusion with an explicit correction citing the old immutable commit or finding digest, the incorrect inference, and the corrected evidence and remaining gap. Preserve useful earlier results. ' +
-        (action.kind === 'lead'
-          ? 'Keep the correction in current plan notes, answer the affected shown research deliveries through researchDecisions, and revise or independently check any route that relied on the withdrawn inference. '
-          : 'Publish the correction through the current research-finding protocol with needsDecision:true so Lead can reconsider the route; use conclusion:"inconclusive" for an unresolved construction. ') +
-        'An intake replacesReceipt corrects a rejected submission, not an earlier valid mathematical finding. Corrections remain advisory and never replace independent proof checks.\n';
-  const canonicalProbeRules =
-    action.kind === 'task' && action.assignment.canonicalProbe
-      ? 'The assignment canonicalProbe records a check of the existing declaration at its sourceCommit in the recorded environment, before a model started. ' +
-        'Compare its full type and additional assumptions with the assigned type before choosing a repair, and recheck the current saved file after editing. ' +
-        'This is a historical source diagnostic, not a model failure or a mathematical refutation; it grants no proof acceptance.\n'
-      : '';
-  const instructions = researchSkill
-    ? context.instructions +
-      '\n' +
-      roleText +
-      cooperativeDeliveryProtocol(action, 'the current delivery log named in the assignment message') +
-      '\n' +
-      `Cooperation reference: ${path.join(path.dirname(researchSkill.path), 'references/cooperation.md')}. ` +
-      'Read shared rules and your role section once per session; consult other sections for current decisions or feedback. ' +
-      'Current assignments, contracts and feedback supply the exact runtime values; examples are placeholders.\n' +
-      (action.kind === 'lead'
-        ? 'Available worker responsibilities: ' +
-          JSON.stringify(workers.map(({ id, role }) => ({ id, role }))) +
-          `. Unspecified route maxConcurrent: ${defaultResearchRouteConcurrency(workers)}. Leave every Lean source unchanged.\n`
-        : '') +
-      connectionRules +
-      familyMemberRules +
-      canonicalProbeRules
-    : context.instructions +
-      '\n' +
-      (action.kind === 'lead' ? leadPlanToolInstruction : '') +
-      initialPlanningRules +
-      rules +
-      helperRules +
-      organizationRules +
-      leadDeliveryRules +
-      planRevisionRules +
-      familyRules +
-      feasibilityRules +
-      earlyRouteRules +
-      connectionRules +
-      familyMemberRules +
-      attemptRules +
-      focusRules +
-      gapRules +
-      nextCheckProposal +
-      observationRules +
-      checkpointRules +
-      mathematicalInterfaceRules +
-      inheritedFindingRules +
-      researchSourcesRules +
-      canonicalProbeRules +
-      (action.kind === 'lead' || (action.kind === 'task' && !isFeasibilityReview(action.task))
-        ? 'For parallel work, assign distinct proof, feasibility/counterexample, library-connection or consumer questions. Inspect in-flight work and reuse saved results; do not duplicate an unchanged question. Keep backup routes testing different inferences. Leave a slot waiting for input when no independent useful work exists. Do not manufacture helpers. Route priority reflects recorded inputs and obstructions, not predicted ease.\n'
-        : '') +
-      (action.kind === 'lead'
-        ? 'Use the proof-continuation snapshot to identify the original goal\'s current mathematical frontier. Prefer consuming relevant checked lemmas before creating more auxiliary work; give each new helper an intended consumer and explicitly assign every substantive missing premise. Keep useful alternative routes visible. A lemma without a recorded consumer may still be useful; investigate its connection rather than deleting it. Planned dependencies, actual Lean proof references and conditional references are reported separately. Do not count auxiliary lemma totals as completion of the original problem. The host independently verifies the full candidate. Use reviewScope:"final-candidate" to send a specific question to the fixed Reviewer after the complete candidate passes the host check. Use a distinct task with reviewScope:"feasibility" for independent mathematical route checks before a complete candidate exists. Inspect validated lemmaRequests in deliveries and adopt useful exact proposals as separate lemma tasks; proposals and their local checks are advisory. Advisory research may start before its planned dependencies are proved; use typed proof tasks when a consumer must wait for checked premises. Set consumerGoalIds on advisory tasks to the original goals their effort serves; these attribution links never add proof premises or dependency waits.\n'
-        : '') +
-      (action.kind === 'task' && ['research', 'sketch'].includes(action.task.kind)
-        ? 'Before restoring a temporary Lean probe, retain its complete reusable code, namespace/context, exact declaration names and proposed consumer in a lean fence in worktree-root RESEARCH.md. A prose claim that Lean passed is not a recoverable proof. To report a successful local check explicitly, use leanChecks:[{status:"passed",path:"RESEARCH.md",declarations:["Qualified.name"]}] in the single JSON response and keep the complete code outside that JSON in a lean fence. The host binds retained artifacts to this problem, assignment and commit; every local check remains advisory until a separate typed host check passes.\n'
-        : '') +
-      routeRules +
-      proposalRules +
-      leadRouteRules +
-      'A delivery summarySource identifies its full finding in the manifest. If omitted for budget, retrieve complete notes via savedSource commit and notesPath; omission does not mean no result was saved.\n' +
-      (action.kind === 'review'
-        ? 'Verify that the fixed candidate preserves original declaration order, definitions and statement context. Leave all source declarations unchanged.\n'
-        : action.kind === 'lead'
-          ? 'Original declarations retain the frozen source order shown below. A goal cannot depend on a later original goal in the same file. Plan a shared helper before its consumers when needed; assigned workers implement it while preserving the original declarations.\n'
-          : 'Original declarations retain the frozen source order shown below. A goal cannot depend on a later original goal in the same file. Extract their shared argument into a newly named lemma before both goals; preserve every other original proof and declaration placement.\n') +
-      'COOPERATION.json contains scoped live peer work, findings, gaps and checked results; leave it and CONTEXT-MANIFEST.json unchanged. The manifest records included/omitted material and reasons. Exact mathematical interfaces and original assumptions are mandatory; retrieve full proof sources/context by immutable commit/path. ' +
-      (action.kind === 'lead'
-        ? 'Follow the publication protocol above: after a successful live publication, keep concise notes and return without repeating the graph; only a further substantive change requires another final plan response. '
-        : 'Replace old responses with one JSON object, plain or in a math/json fence. ') +
-      'The host manages versions, receipts and budgets and independently checks all original targets. Unproved dependencies and reviews remain advisory.\n' +
-      sharing +
-      roleText;
-  const optional: ContextSection[] = [
-    ...(compilation.optional ?? []),
-    { id: 'plan-feedback', kind: 'feedback', text: `Review: ${JSON.stringify(cooperation.review ?? null)}` },
-    {
-      id: 'proof-continuation',
-      kind: 'continuation',
-      text:
-        '\nProof continuation (stored evidence, not replayed; planned use and actual proof use are separate):\n' +
-        JSON.stringify(continuation),
-    },
-    {
-      id: 'statement-reviews',
-      kind: 'statement-review',
-      text:
-        'Statement reviews: ' +
-        JSON.stringify(
-          cooperation.statementReviews?.filter(review => review.status !== 'superseded').map(statementReviewSummary) ??
-            [],
-        ),
-    },
-  ];
-  const taskContinuation =
-    action.kind === 'task' && !isFeasibilityReview(action.task) && !isFinalCandidateReview(action.task);
-  const assignedNode =
-    action.kind === 'task' ? cooperation.tasks.find(node => node.task.id === action.task.id) : undefined;
-  const taskReceipts =
-    action.kind === 'task'
-      ? assignmentDeliveryReceipts(
-          cooperation.deliveryReceipts,
-          action.assignment,
-          compilation.environmentDigest,
-        ).filter(receipt => receipt.status === 'needs-correction')
-      : [];
-  const receiptIndex: ContextSection[] =
-    taskReceipts.length && action.kind === 'task'
-      ? [
-          {
-            id: 'assignment-receipt-index',
-            kind: 'feedback',
-            text:
-              'Pending assignment correction receipts (retrieve all before correcting deliveries):\n' +
-              JSON.stringify({
-                file: 'COOPERATION.json',
-                field: 'deliveryReceipts',
-                count: taskReceipts.length,
-                status: 'needs-correction',
-                retrieval:
-                  'Read every current needs-correction row in the assignment-scoped deliveryReceipts field. ' +
-                  'Fix its issues and rerun research-observe with replacesReceipt set to its id. If a correction is rejected, use the new receipt.',
-              }),
-          },
-        ]
-      : [];
-  const receiptDetails: ContextSection[] = taskReceipts.length
-    ? [
-        {
-          id: 'assignment-receipts',
-          kind: 'feedback',
-          priority: 0,
-          text:
-            'Current assignment delivery receipts (intake feedback, not proof acceptance):\n' +
-            JSON.stringify(taskReceipts),
-        },
-      ]
-    : [];
-  optional.push(...receiptDetails);
-  const taskInbox = taskContinuation
-    ? {
-        file: 'COOPERATION.json',
-        deliveries: (cooperation.deliveries ?? []).slice(-16).map(record => deliveryIndexRow(record)),
-        gaps: (cooperation.mathematicalGaps ?? []).map(gap => ({
-          deliveryId: gap.deliveryId,
-          consumer: gap.consumer,
-          scopeStatus: gap.scopeStatus,
-        })),
-        parallelQuestions: (cooperation.parallelQuestions ?? []).map(question => ({
-          taskId: question.taskId,
-          taskDigest: question.taskDigest,
-        })),
-      }
-    : undefined;
-  // A bounded index of changes since the previous Lead turn; complete records stay in COOPERATION.json.
-  const inbox = action.kind === 'lead' ? cooperation.leadInbox : undefined;
-  const leadInboxText = !inbox
-    ? ''
-    : inbox.planChanged ||
-        inbox.deliveries.length ||
-        inbox.statusChanges.length ||
-        inbox.idleWorkers.length ||
-        inbox.stoppedWorkers?.length
-      ? 'Changes since your previous Lead turn (bounded index; complete records are in COOPERATION.json; advisory, not proof acceptance):\n' +
-        JSON.stringify(inbox) +
-        '\nStart from these ids and look up only the records you need; idleWorkers are live peers waiting for assignable work.' +
-        (inbox.stoppedWorkers?.length
-          ? ' stoppedWorkers will not return in this run; eligible live peers may take their reserved tasks, so plan for the reduced team.'
-          : '')
-      : 'No new deliveries, task status changes or idle peers since your previous Lead turn.';
-  const gapContext = mathematicalGapContextText(cooperation.mathematicalGaps ?? []);
-  const nextCheckContext = nextCheckContextText(
-    cooperation.nextChecks ?? [],
-    action.kind === 'task' ? action.task.id : undefined,
-  );
-  const progressCheckContext =
-    action.kind === 'task' ? goalProgressTaskContext(cooperation.goalProgress, action.task) : '';
-  const continuationText =
-    action.kind === 'lead'
-      ? [
-          initialPlanning
-            ? 'Continue the initial Lead responsibility in this saved thread. No task graph has been accepted; peers are waiting for the first published plan.'
-            : 'Continue the current Lead responsibility in this saved thread. The original problem and unchanged task graph are already in its history.',
-          !initialPlanning
-            ? 'Use the changes below to revise the accepted graph or return it unchanged. Save the current argument and unresolved inference in RESEARCH.md.'
-            : '',
-          'Current cooperative assignment (replaces every previous dispatch nonce and receipt):\n' +
-            JSON.stringify(action),
-          leadPlanDeliveryFile(action)
-            ? 'Use plan-apply --publish from the Lead tool help when the plan is ready for peers.'
-            : '',
-          leadInboxText,
-          leadTaskTable(cooperation),
-          'Current host work contract:\n' + JSON.stringify(workContract),
-          gapContext,
-          nextCheckContext,
-          planningEvidence ? leadPlanningEvidenceText(planningEvidence) : '',
-          compilation.feedback ? 'Current host feedback:\n' + compilation.feedback : '',
-          leadPlanPublicationFeedback(action, cooperation),
-          contextCheckpointRejectionFeedback(cooperation.contextCheckpointRejection, leadPlanDeliveryFile(action)),
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      : taskContinuation
-        ? [
-            'Continue the current task responsibility in this saved thread. Its frozen problem, exact interfaces, and unchanged source rules are already in the thread history.',
-            'Current cooperative assignment:\n' + JSON.stringify(action),
-            'Current delivery log: ' + assignmentDeliveryFile(action.assignment),
-            'Current host work contract:\n' + JSON.stringify(workContract),
-            gapContext,
-            nextCheckContext,
-            progressCheckContext,
-            canonicalProbeRules,
-            compilation.feedback ? 'Current host feedback:\n' + compilation.feedback : '',
-            contextCheckpointRejectionFeedback(
-              cooperation.contextCheckpointRejection,
-              action.kind === 'task' ? assignmentDeliveryFile(action.assignment) : undefined,
-            ),
-            assignedNode?.feedback ? 'Current task feedback:\n' + assignedNode.feedback : '',
-            'Current scoped inbox references (retrieve full records before using them):\n' + JSON.stringify(taskInbox),
-            'Resume the saved argument from RESEARCH.md. Read the relevant new records in COOPERATION.json.',
-          ]
-            .filter(Boolean)
-            .join('\n\n')
-        : undefined;
-  const leadDecision =
-    action.kind === 'lead' && cooperation.leadDecisionInstruction
-      ? {
-          id: 'lead-decision-requirements',
-          kind: 'assignment' as const,
-          text: 'Current Lead decision requirements (this dispatch only):\n' + cooperation.leadDecisionInstruction,
-        }
-      : undefined;
-  const compileFull = (checkpointInstruction?: string, taskSwitch?: boolean, compactedResume?: boolean) =>
-    compileTaskContext({
-      ...compilation,
-      instructions,
-      optional,
-      taskSwitch,
-      compactedResume,
-      mandatory: [
-        ...dispatchPrefix(checkpointInstruction),
-        ...(leadDecision ? [leadDecision] : []),
-        ...(compilation.mandatory ?? []),
-        ...receiptIndex,
-        {
-          id: 'work-contract',
-          kind: 'assignment',
-          text:
-            'Host work contract (one product; completion is not proof acceptance):\n' + JSON.stringify(workContract),
-        },
-        ...(planningEvidence
-          ? [
-              {
-                id: 'planning-evidence',
-                kind: 'continuation' as const,
-                text: leadPlanningEvidenceText(planningEvidence),
-              },
-            ]
-          : []),
-        ...(capacityExploration
-          ? [
-              {
-                id: 'capacity-exploration',
-                kind: 'assignment' as const,
-                text:
-                  'Host capacity exploration (one distinct mathematical question; advisory only):\n' +
-                  JSON.stringify({
-                    ...capacityExploration,
-                    target: cooperation.tasks.find(node => node.task.id === capacityExploration.targetTaskId)?.task,
-                  }) +
-                  "\nWork on the assigned focus and frozen target interface. Inspect current in-flight questions and saved findings to avoid repeating another worker's search. " +
-                  'Produce a specific construction, discriminating check, or exact closed Lean interface with its intended consumer. Save complete useful Lean probes and their check results in RESEARCH.md before restoring owned Lean sources. ' +
-                  'A local probe is advisory; proposed lemmas still require a separate typed assignment and independent host verification. Report the precise remaining gap and return when this question is answered. ' +
-                  'Use the actual typed inputs in lemmaRequests.dependsOn; this exploration ID is advisory provenance and cannot be a proof dependency. ' +
-                  'Typed proof work has priority; scheduling checkpoints preserve this draft for continuation. Follow the installed-tool guidance for Python dependencies.\n',
-              },
-            ]
-          : []),
-        {
-          id: 'assignment-policy',
-          kind: 'assignment',
-          text: roleText + (sharing ? 'Delivery protocol: see session instructions.\n' : ''),
-        },
-        ...((action.kind === 'lead' || (action.kind === 'task' && !isFeasibilityReview(action.task))) &&
-        parallelQuestions.length
-          ? [
-              {
-                id: 'parallel-questions',
-                kind: 'assignment' as const,
-                text:
-                  'Current in-flight questions (scope-visible assignments; advisory, retrieve exact interfaces from COOPERATION.json):\n' +
-                  JSON.stringify(parallelQuestions),
-              },
-            ]
-          : []),
-        ...(focusRules || (skillWorkflow && ['lead', 'task'].includes(action.kind))
-          ? [
-              {
-                id: 'frontier-focus',
-                kind: 'continuation' as const,
-                text: 'Original-goal focus (advisory, not proof acceptance):\n' + JSON.stringify(focusPacket),
-              },
-            ]
-          : []),
-      ],
-    });
-  const full = compileFull();
-  const researchInputs = action.kind === 'lead' ? leadResearchInputSection(compilation) : undefined;
-  const planRejection = leadPlanRejectionSection(compilation);
-  // Goals and diagnostics can change within the same thread; their fresh library candidates are new input.
-  const currentLibraryHint = (section: ContextSection) =>
-    ['installed-library:', 'knowledge:', 'knowledge-application:', 'knowledge-application-hints:'].some(prefix =>
-      section.id.startsWith(prefix),
-    );
-  const continuationOptional = (compilation.optional ?? []).filter(
-    section => section.kind === 'feedback' || currentLibraryHint(section),
-  );
-  const helperIndex = landedHelperSection(cooperation);
-  const compileContinuation = (checkpointInstruction?: string) =>
-    compileContextSections({
-      instructions,
-      mandatory: [
-        ...dispatchPrefix(checkpointInstruction),
-        ...cooperativeResponseSections(cooperation, action),
-        ...(leadDecision ? [leadDecision] : []),
-        { id: 'same-thread-continuation', kind: 'continuation', text: continuationText! },
-        ...(researchInputs ? [researchInputs] : []),
-        ...(planRejection ? [planRejection] : []),
-        ...(helperIndex ? [helperIndex] : []),
-        ...receiptIndex,
-      ],
-      optional: [...receiptDetails, ...continuationOptional].sort((a, b) => (a.priority ?? 20) - (b.priority ?? 20)),
-      omitted: (compilation.optional ?? [])
-        .filter(section => !continuationOptional.includes(section))
-        .map(section => ({ id: section.id, kind: section.kind, reason: 'outside-task-scope' as const })),
-      requiredTaskIds: full.manifest.requiredTaskIds,
-      maxContextBytes: compilation.maxContextBytes,
-      maxOptionalContextBytes: compilation.maxOptionalContextBytes,
-    });
-  const compiledContinuation = continuationText === undefined ? undefined : compileContinuation();
-  return {
-    ...context,
-    assignment: action,
-    workContract,
-    instructions,
-    ...full,
-    continuationMessage: compiledContinuation?.message,
-    continuationManifest: compiledContinuation?.manifest,
-    ...(compiledContinuation
-      ? {
-          compileCompactedDispatch: (options: ResearchDispatchOptions) =>
-            compileFull(options.checkpointInstruction, false, true),
-        }
-      : {}),
-    compileDispatch: options =>
-      options.taskSwitch && taskContinuation
-        ? compileFull(options.checkpointInstruction, true)
-        : options.continuation && compiledContinuation
-          ? options.checkpointInstruction
-            ? compileContinuation(options.checkpointInstruction)
-            : compiledContinuation
-          : options.checkpointInstruction
-            ? compileFull(options.checkpointInstruction)
-            : full,
-  };
 }

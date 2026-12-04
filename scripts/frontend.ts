@@ -14,7 +14,14 @@ if ((!(mode in builds) && mode !== 'run') || (mode === 'run' && !args.length))
   throw new Error('Usage: bun scripts/frontend.ts web|site|preview|run COMMAND [ARG...]');
 
 function execute([command, ...arguments_]: string[]) {
-  const result = spawnSync(command, arguments_, { cwd: root, stdio: 'inherit' });
+  const result = spawnSync(command, arguments_, {
+    cwd: root,
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      THEOREMOS_WEB_ASSETS_BIN: process.env.THEOREMOS_WEB_ASSETS_BIN || path.join(root, 'scripts/workbench-assets.ts'),
+    },
+  });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }

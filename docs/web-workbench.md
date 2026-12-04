@@ -271,7 +271,7 @@ docker compose -f apps/web/compose.yml up -d web
 | `THEOREMOS_WEB_KEY_SECRET` | 空 | 64 位十六进制，加密账号保存的 API Key；空表示不能保存。只放在 `.env` 或密钥管理里，丢失或更换后已保存的 Key 失效 |
 | `THEOREMOS_WEB_CLIENT_IP_HEADER` | 空 | 代理写入的访客地址请求头（如 `cf-connecting-ip`），用于按访客限流 |
 
-如本机依赖已齐备，也可只用 Docker 跑 worker、用 Bun 启动网页服务：
+本机可以用 Bun 启动网页服务，由工作台管理 Docker worker。
 
 ```bash
 bun install --frozen-lockfile

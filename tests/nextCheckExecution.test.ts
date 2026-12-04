@@ -224,11 +224,8 @@ describe('machine-readable scoped next checks', () => {
       { taskId: input.id, taskDigest: taskVersion(input) },
     ]);
     expect(proposed.record.scope.executionContext).toEqual(application().context);
-    expect(proposed.node.task.objective).toContain(
-      "theorem-os proof-search --worktree . --file 'Helpers.lean' --theorem 'Helpers.member'",
-    );
-    expect(proposed.node.task.objective).not.toContain('proof-search --workspace .');
-    expect(proposed.node.task.objective).toContain('"limits":{"maxTransitions":32,"timeoutMs":60000}');
+    expect(proposed.node.task.objective).toContain('replay using the pinned runtime');
+    expect(proposed.node.task.objective).not.toContain('theorem-os proof-search');
     expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
     state.tasks[2] = { ...state.tasks[2]!, task: { ...input, type: 'False' } };
     expect(currentNextCheck(proposed.record, state, identity)).toBe(false);
@@ -248,7 +245,7 @@ describe('machine-readable scoped next checks', () => {
     state.proofSearchRecords[helper.id] = retained;
     const proposed = proposedNextChecks(state, identity, 2)[0]!;
     expect(proposed.record.scope.executionBasisDigest).toBe(retained.basisDigest);
-    expect(proposed.node.task.objective).toContain('"from":"' + '7'.repeat(64) + '"');
+    expect(proposed.node.task.objective).toContain('"node":"' + '7'.repeat(64) + '"');
     expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
     const sameBytes = structuredClone(state);
     const execution = sameBytes.deliveries[0]!.mathematicalGap!.nextCheck!.execution!;

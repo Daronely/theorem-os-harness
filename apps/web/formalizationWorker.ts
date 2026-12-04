@@ -23,7 +23,6 @@ import { elaborateFormalization } from '../../src/solver/formalizationElaboratio
 import { reportedTotalTokens } from '../../src/solver/usageBudget';
 import { startGatewayForwarder } from './explanationWorker';
 import { createFormalizationActivity } from './formalizationActivity';
-import { webHarnessExecutable } from './harness';
 import { prepareWebProviderProfile } from './worker';
 import { webAgentLibraryAccess } from './frozenLibrary';
 import {
@@ -274,7 +273,8 @@ async function main() {
           executable:
             input.provider.execution?.executable ??
             process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE ??
-            webHarnessExecutable(input.provider),
+            input.provider.execution?.executable ??
+            'codex',
           model: input.model,
           effort: input.effort,
           buildManifestRef: buildIndex.buildManifestRef,
@@ -299,7 +299,8 @@ async function main() {
         buildIndex.buildManifestRef,
         input.provider.execution?.executable ??
           process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE ??
-          webHarnessExecutable(input.provider),
+          input.provider.execution?.executable ??
+          'codex',
       ),
       ...(libraryCatalog ? { libraryCatalog } : {}),
     });

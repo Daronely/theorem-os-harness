@@ -52,13 +52,12 @@ export function reportNativeSkillComparison(directory: string) {
         planned.contractDigest,
         planned.workspace,
         planned.output,
-        'report',
       );
       row.frozenInputsValid = true;
       const invocationFile = `${job.output}.comparison.json`;
       if (!fs.existsSync(invocationFile)) {
         if (fs.existsSync(job.output)) throw new Error('native_comparison_invocation_missing');
-        readNativeSkillJob(planned.contract, planned.contractDigest, planned.workspace, planned.output);
+        readNativeSkillJob(planned.contract, planned.contractDigest, planned.workspace, planned.output, true);
         return row;
       }
       const invocation = readMathJson(invocationFile) as Record<string, unknown>;

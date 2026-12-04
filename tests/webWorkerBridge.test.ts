@@ -732,7 +732,21 @@ describe('isolated Web worker bridge', () => {
       observationRef,
     };
     const at = new Date().toISOString();
-    const record = { ...guidance, status: 'delivered', createdAt: at, updatedAt: at };
+    const record = {
+      ...guidance,
+      status: 'delivered',
+      createdAt: at,
+      updatedAt: at,
+      decision: {
+        guidanceId: guidance.id,
+        status: 'accepted',
+        reason: 'The base case was checked.',
+        evidenceRefs: [{ kind: 'task', ...guidance.taskRef }],
+        workerId: 'solver',
+        decidedAt: at,
+        sourceTaskRef: guidance.taskRef,
+      },
+    };
     const guidanceLog = path.join(path.dirname(f.stateFile), 'human-guidance.json');
     fs.writeFileSync(
       guidanceLog,

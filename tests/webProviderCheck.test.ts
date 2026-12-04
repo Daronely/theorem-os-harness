@@ -32,33 +32,12 @@ describe('provider connection check', () => {
       expect((await checkWebProvider(provider, 'synthetic-key', 'gpt-6.1-sol')).status).toBe('unknown');
     }
   });
-  it('uses the selected native provider protocol and leaves an arbitrary CLI to its declared protocol', async () => {
-    const fetcher = vi.fn(async () => Response.json({ data: [{ id: 'fixture-model' }] }));
+  it('rejects a retired provider without sending its key', async () => {
+    const fetcher = vi.fn();
     vi.stubGlobal('fetch', fetcher);
-    for (const baseUrl of [
-      'https://models.example.test/v1',
-      'https://models.example.test/v1/',
-      'https://models.example.test',
-    ]) {
-      const result = await checkWebProvider(
-        { ...provider, harness: 'claude-code', baseUrl },
-        'synthetic-key',
-        'fixture-model',
-      );
-      expect(result.status).toBe('available');
-      expect(result.message).toContain('Messages API');
-      expect(fetcher).toHaveBeenLastCalledWith(
-        'https://models.example.test/v1/models',
-        expect.objectContaining({
-          redirect: 'error',
-          headers: { 'x-api-key': 'synthetic-key', 'anthropic-version': '2023-06-01', Accept: 'application/json' },
-        }),
-      );
-    }
-    fetcher.mockClear();
-    expect((await checkWebProvider({ ...provider, harness: 'cli' }, 'synthetic-key', 'fixture-model')).status).toBe(
-      'unknown',
-    );
+    await expect(
+      checkWebProvider({ ...provider, harness: 'cli' }, 'synthetic-key', 'fixture-model'),
+    ).rejects.toMatchObject({ status: 400 });
     expect(fetcher).not.toHaveBeenCalled();
   });
   it('returns useful status errors without exposing upstream bodies or credentials', async () => {

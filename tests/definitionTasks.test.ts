@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { SolverRunState } from '../src/solver/archive';
-import { buildResearchContext } from '../src/solver/modules/context';
 import { taskCanStart } from '../src/solver/modules/search';
 import type { SolverProblem } from '../src/solver/problem';
 import { parseProofRoutes } from '../src/solver/proofRoutes';
@@ -140,58 +138,5 @@ describe('definition tasks', () => {
         timeoutMs: 1000,
       }),
     ).resolves.toMatchObject({ status: 'skipped', reason: 'not-typed-lemma' });
-  });
-
-  it('tells the assigned worker to save a complete def and the Lead how to plan a concept', () => {
-    const { tasks } = plan(concept, uses, goal);
-    const state = { cooperation: { tasks: records(tasks) } } as unknown as SolverRunState;
-    const access = {
-      root: '/runtime',
-      worktree: '/proof',
-      environment: {},
-      taskText: 'Prove the target',
-      retrievalRoot: '/library',
-      maxOptionalContextBytes: 0,
-      frozenContexts: { 'Submission.lean': 'theorem main : True := by sorry' },
-    };
-    const worker = buildResearchContext(problem, state, {
-      ...access,
-      assignment: {
-        kind: 'task',
-        task: tasks[0],
-        assignment: {
-          taskId: tasks[0].id,
-          taskDigest: taskVersion(tasks[0]),
-          workerId: 'worker',
-          seedCommit: 'fixed-commit',
-        },
-      },
-    });
-    expect(worker.instructions).toContain(
-      'Define the declaration named in the current assignment: save one def of exactly the requested type with a complete body',
-    );
-    expect(worker.instructions).not.toContain('Prove the lemma named');
-    const lemma = buildResearchContext(problem, state, {
-      ...access,
-      assignment: {
-        kind: 'task',
-        task: tasks[1],
-        assignment: {
-          taskId: tasks[1].id,
-          taskDigest: taskVersion(tasks[1]),
-          workerId: 'worker',
-          seedCommit: 'fixed-commit',
-        },
-      },
-    });
-    expect(lemma.instructions).toContain('Prove the lemma named in the current assignment.');
-    const lead = buildResearchContext(problem, state, {
-      ...access,
-      assignment: { kind: 'lead', seedCommit: 'fixed-commit' },
-    });
-    expect(lead.instructions).toContain(
-      'A new concept is a lemma task with declaration:"definition" and its Lean type',
-    );
-    expect(lead.instructions).toContain('Consumers wait for its checked body.');
   });
 });

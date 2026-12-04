@@ -644,7 +644,6 @@ async function openCodexMathSession(
   const useResponsesRelay =
     (providerId === SUB2API_PROVIDER.id || webNativeTeam) && !options.readIsolation && Boolean(options.requestGate);
   const executionPlan = planMathAgentSession(
-    'codex',
     options.nativeAgentControl?.initialInput
       ? { ...options, skills: skills.map(skill => ({ ...skill, loading: 'file' as const })) }
       : options,
