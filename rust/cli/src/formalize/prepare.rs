@@ -255,7 +255,7 @@ pub(super) fn run(f: &Flags, directory: &Path, root: &Path) -> Result<Value> {
     let mut request = author.clone();
     configure_workflow(f, &mut request, &author)?;
     let manifest = io::resolve(Path::new(required(f, "build-manifest")?))?;
-    build::verify_manifest(&manifest, root).map_err(|e| e.to_string())?;
+    build::verify_solver_manifest(&manifest, root).map_err(|e| e.to_string())?;
     let base = json!({"schema":"theorem-os.formalization-request.v3","execution":"model","environment":environment,"environmentDigest":env["dependencyDigest"],"statement":statement,"statementSha256":hash(&statement),"problemId":id,"buildManifestRef":manifest,"buildDigest":hash(io::text(&manifest,8_000_000)?),"contextProtocol":f.get("context-protocol").copied().unwrap_or("kernel-v3"),"outputDelivery":if f.contains_key("statement-only"){"file"}else{"native-schema"}});
     request
         .as_object_mut()
@@ -306,6 +306,7 @@ pub(super) fn run(f: &Flags, directory: &Path, root: &Path) -> Result<Value> {
     for (name, raw) in &files {
         theoremos_library::formal_eval::frozen(&directory.join(name), raw)?
     }
+    super::online::record_engine(directory, &request)?;
     let raw = canonical_json(&request);
     let pending = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
     use std::{io::Write, os::unix::fs::PermissionsExt};

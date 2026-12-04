@@ -1,11 +1,13 @@
-//! The explanation CLI freezes and inspects inputs before its writer and review sessions.
+//! Freeze, explain and audit a compiled Lean proof.
+mod extraction;
 mod resume;
+mod workflow;
 use crate::{
     build,
     report_flags::{Flags, flags, required},
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
 use theoremos_lean::{configuration::canonical_json, image::hash};
 use theoremos_library::{informalization, io, lean_task::current_environment};
 
@@ -39,6 +41,33 @@ const SETTINGS: &[&str] = &[
     "build-manifest",
 ];
 type Result<T> = std::result::Result<T, String>;
+fn arr(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+fn mkdir(path: &Path) -> Result<()> {
+    io::canonical(path)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(|e| e.to_string())
+}
+fn uuid() -> Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")
+        .map_err(|e| e.to_string())?
+        .trim()
+        .to_owned())
+}
+fn read_json(path: &Path, limit: usize) -> Result<Value> {
+    io::canonical(path)?;
+    serde_json::from_str(&io::text(path, limit)?).map_err(|e| e.to_string())
+}
+fn frozen_json(path: &Path, value: &Value) -> Result<()> {
+    theoremos_library::formal_eval::frozen(path, &(canonical_json(value) + "\n"))
+}
 fn table<'a>(f: &Flags<'a>, key: &str, default: &'a str) -> &'a str {
     f.get(key).copied().unwrap_or(default)
 }
@@ -220,7 +249,7 @@ fn prepare(f: &Flags, path: &Path, root: &Path) -> Result<Value> {
         input[key] = json!(number(f, flag, default)?);
     }
     let manifest = io::resolve(Path::new(required(f, "build-manifest")?))?;
-    build::verify_manifest(&manifest, root).map_err(|e| e.to_string())?;
+    build::verify_solver_manifest(&manifest, root).map_err(|e| e.to_string())?;
     input["buildManifestRef"] = json!(manifest);
     let req = informalization::prepare(path, &input)?;
     Ok(
@@ -321,6 +350,18 @@ fn write_report(directory: &Path, root: &Path, output: &Path) -> Result<Value> {
     }
     Ok(report)
 }
+pub(crate) async fn run_frozen(
+    directory: &Path,
+    root: &Path,
+    frozen: &Value,
+    cancel: tokio::sync::watch::Receiver<bool>,
+) -> Result<Value> {
+    if let Some(report) = resume::finish(directory, root)? {
+        return Ok(report);
+    }
+    workflow::execute_with_cancel(directory, root, frozen, cancel).await
+}
+
 pub fn run(args: &[String]) -> Result<u8> {
     let options = [&["phase", "directory", "output"][..], SETTINGS].concat();
     let f = flags(args, &options)?;
@@ -340,7 +381,7 @@ pub fn run(args: &[String]) -> Result<u8> {
             return Err(format!("--{k} is not valid for --phase {phase}"));
         }
     }
-    let root = build::root(None).map_err(|e| e.to_string())?;
+    let root = build::native_root().map_err(|e| e.to_string())?;
     let directory = io::resolve(Path::new(required(&f, "directory")?))?;
     if directory.starts_with(&root) || root.starts_with(&directory) {
         return Err("Keep informalization directories outside the source repository.".into());
@@ -351,7 +392,24 @@ pub fn run(args: &[String]) -> Result<u8> {
         "report" => write_report(&directory, &root, Path::new(required(&f, "output")?))?,
         _ => match resume::finish(&directory, &root)? {
             Some(report) => report,
-            None => return crate::workflow_host::run(&root, "informalize", args),
+            None => {
+                let frozen = informalization::read(&directory)?;
+                let request = &frozen["request"];
+                if !std::iter::once(&request["writer"])
+                    .chain(arr(&request["auditors"]))
+                    .all(crate::role_host::supports)
+                {
+                    if build::is_native_manifest(Path::new(text(&request["buildManifestRef"]))) {
+                        return Err("informalization_native_harness_unsupported".into());
+                    }
+                    return crate::workflow_host::run(&root, "informalize", args);
+                }
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())?
+                    .block_on(workflow::execute(&directory, &root, &frozen))?
+            }
         },
     };
     println!("{}", serde_json::to_string_pretty(&report).unwrap());

@@ -122,7 +122,7 @@ pub(crate) fn profile_descriptor(role: &Value, catalog_error: &'static str) -> R
         files(path, catalog_error)
     }
 }
-fn profile_digest(request: &Value) -> Result<String> {
+pub(super) fn profile_digest(request: &Value) -> Result<String> {
     let descriptor =
         |role: &Value| profile_descriptor(role, "formalization_model_catalog_must_be_absolute");
     let data = if request.get("workflow").is_some() {
@@ -138,7 +138,7 @@ fn profile_digest(request: &Value) -> Result<String> {
     };
     Ok(hash(canonical_json(&data)))
 }
-pub(super) fn environment() -> Result<environment::Env> {
+pub(crate) fn environment() -> Result<environment::Env> {
     let home = std::env::home_dir().unwrap_or_default();
     let homes = [
         std::env::var("HOME").unwrap_or_default(),
@@ -163,13 +163,13 @@ pub(crate) fn environment_digest() -> Result<String> {
         environment::projected(&environment()?),
     ))))
 }
-pub(super) fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
-fn save(dir: &Path, state: &Value) -> Result<()> {
+pub(super) fn save(dir: &Path, state: &Value) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
     file.write_all(canonical_json(state).as_bytes())
         .and_then(|()| file.as_file().sync_all())
@@ -187,7 +187,7 @@ pub(super) fn terminal(dir: &Path, root: &Path) -> Result<(Value, u8)> {
         return Err("formalization_run_requires_model_request".into());
     }
     let manifest = Path::new(request["buildManifestRef"].as_str().unwrap());
-    build::verify_manifest(manifest, root).map_err(|e| e.to_string())?;
+    build::verify_solver_manifest(manifest, root).map_err(|e| e.to_string())?;
     if request["buildDigest"] != hash(io::text(manifest, 8_000_000)?) {
         return Err("formalization_build_changed".into());
     }

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { readSolverRunState } from '../src/solver/archive';
+import { nativeRoleFixture } from '../tests/helpers/nativeRoleFixture';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cli = path.resolve(process.env.THEOREMOS_TEST_CLI ?? path.join(root, 'target/release/theorem-os'));
@@ -271,6 +272,98 @@ args = []
   assert.equal(resumed.receipts?.[0].missingReason, 'resumed-without-receipt');
   assert.equal(resumed.receipts?.[1].providerRequestId, 'resp-resume');
   assert.equal(output('cancel').tokenBudget.usageComplete, false);
+  const accepted = caseDir('accepted');
+  const checkFile = path.join(accepted, 'result.json');
+  const acceptedPeer = nativeRoleFixture(
+    path.join(dir, 'accepted-peer'),
+    `
+def answer(data, params):
+    reply = {'inputDigest':data['inputDigest'], 'sections':[]}
+    final = data['batch']['final']
+    if data['schema'].endswith('-write-input.v1'):
+        reply['overview'] = 'Adding zero leaves a natural number unchanged.' if final else None
+        reply['route'] = [
+            dict(claim='Fix a natural number.', declarations=[data['target']]),
+            dict(claim='Apply the checked addition identity.', declarations=[data['target']]),
+        ] if final else None
+        for unit in data['units']:
+            name, source = unit['declaration'], unit['source']
+            step = {'text':'Use the existing addition lemma.', 'uses':unit['mustCite'],
+                'lean':[source.split(':= by ')[-1].strip()], 'links':[]}
+            reply['sections'].append({'declaration':name, 'title':name, 'statement':'Addition by zero preserves the input.',
+                'proof':[step], 'statementLinks':[{'text':'Addition by zero', 'lean':source.split(' : ')[-1].split(' := ')[0]}], 'summary':'Apply the addition lemma.'})
+    else:
+        reply.update(summary='Compared with the frozen Lean proof.',
+            overview={'verdict':'consistent' if final else 'absent', 'explanation':''},
+            route={'verdict':'consistent' if final else 'absent', 'explanation':''})
+        for section, goals in zip(data['explanation']['sections'], data['stepGoals']):
+            reply['sections'].append({'declaration':section['declaration'],
+                'statement':{'verdict':'faithful','explanation':''}, 'summary':{'verdict':'faithful','explanation':''},
+                'steps':[{'verdict':'justified','explanation':'','goals':'unrecorded' if g is None else 'consistent'} for g in goals['steps']],
+                'omissions':[]})
+    return reply
+`,
+    fixture.replace(
+      "if mode == 'complete':",
+      `if mode == 'accepted':
+            from pathlib import Path
+            entry = Path(params['cwd'], '.scratch/worker-project.json')
+            relative = json.loads(entry.read_text())['projectRelative']
+            submission = Path(params['cwd'], relative, 'Submission.lean')
+            submission.write_text(submission.read_text()
+                .replace('by sorry', 'by exact Nat.add_zero n', 1)
+                .replace('by sorry', 'by exact Nat.zero_add n', 1))
+        elif mode == 'complete':`,
+    ),
+  );
+  await invoke(['example', 'prepare', '--native-only', '--dir', accepted, '--codex', acceptedPeer.executable]);
+  const solveWithExplanations = [
+    'run',
+    '--workers',
+    '1',
+    '--codex',
+    acceptedPeer.executable,
+    '--workspace',
+    path.join(accepted, 'workspace'),
+    '--task-file',
+    path.join(accepted, 'task.md'),
+    '--build-manifest',
+    read(path.join(accepted, 'case.json')).buildManifestRef,
+    '--output',
+    checkFile,
+    '--max-turns',
+    '1',
+    '--explanation-language',
+    'en',
+  ];
+  await invoke(solveWithExplanations, 'accepted');
+  const explained = output('accepted');
+  assert.equal(explained.status, 'evaluated_passed');
+  assert.equal(explained.explanations.status, 'approved', JSON.stringify(explained.explanations));
+  const explanationStates = explained.explanations.targets.map((target: { directory: string; proof: string }) => {
+    assert.ok(fs.existsSync(target.proof));
+    return path.join(target.directory, 'state.json');
+  });
+  const frozenExplanations = explanationStates.map((file: string) => fs.readFileSync(file, 'utf8'));
+  await invoke([...solveWithExplanations, '--resume'], 'accepted');
+  assert.deepEqual(output('accepted'), explained);
+  assert.deepEqual(
+    explanationStates.map((file: string) => fs.readFileSync(file, 'utf8')),
+    frozenExplanations,
+  );
+  const damagedState = explanationStates[0];
+  const damagedTarget = path.dirname(damagedState);
+  const proofFile = path.join(damagedTarget, 'sources/Submission.lean');
+  fs.chmodSync(proofFile, 0o600);
+  fs.appendFileSync(proofFile, '\n-- changed fixture source\n');
+  await invoke([...solveWithExplanations, '--resume'], 'accepted');
+  const preserved = output('accepted');
+  assert.equal(preserved.status, 'evaluated_passed');
+  assert.deepEqual(preserved.evaluator, explained.evaluator);
+  assert.equal(preserved.explanations.status, 'partial');
+  assert.match(preserved.explanations.targets[0].reason, /informalization_source_changed/);
+  assert.equal(preserved.explanations.targets[1].status, 'approved');
+  console.log('Accepted native proof generated and resumed audited explanations without another model turn.');
   console.log(
     'Standalone Sub2API verified pending receipts, request limits, credential isolation, streaming, cancellation and resume.',
   );

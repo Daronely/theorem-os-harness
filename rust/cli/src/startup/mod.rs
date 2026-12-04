@@ -1,9 +1,10 @@
 //! Prepare and resume an independent Lean run with the S1 archive contract.
 mod direct;
+mod explanations;
 mod lean_task;
 mod replay;
 mod request_ledger;
-mod responses_relay;
+pub(crate) mod responses_relay;
 use crate::{
     build,
     edit::{self, Lease},
@@ -89,6 +90,14 @@ fn uuid() -> Result<String> {
     Ok(fs::read_to_string("/proc/sys/kernel/random/uuid")?
         .trim()
         .to_owned())
+}
+
+pub(crate) fn isolated_role_credential(
+    profile: &Path,
+    model: &str,
+    effort: &str,
+) -> Result<std::rc::Rc<theoremos_solver::sub2api_auth::Credential>> {
+    direct::isolated_role_credential(profile, model, effort)
 }
 
 struct Git {
@@ -409,6 +418,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
                 | "proof-timeout-seconds"
                 | "evaluator-timeout-seconds"
                 | "no-explanations"
+                | "explanation-language"
         ) {
             return Err(RESTRICTED.into());
         }
@@ -496,22 +506,22 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         .unwrap_or_else(|| Path::new(home).join(".config/deepscientist-math/math.env"));
     let mut env = environment::resolve(host.clone(), text(&envfile)?, &[home.into()])?;
     env.remove("nativeMathlibImage");
-    let profile = host
+    let profile_path = host
         .get("CODEX_HOME")
         .and_then(Value::as_str)
         .map(PathBuf::from)
         .unwrap_or_else(|| Path::new(home).join(".config/deepscientist/math-sol-codex"));
     let direct_profile = if solving {
-        Some(direct::Profile::read(&profile, &host)?)
+        Some(direct::Profile::read(&profile_path, &host)?)
     } else {
         None
     };
     let endpoint = if replaying {
         None
     } else {
-        Some(config(&env, &profile)?)
+        Some(config(&env, &profile_path)?)
     };
-    if solving && v["no-explanations"] != true {
+    if solving && !native_build && v["no-explanations"] != true {
         return Err(RESTRICTED.into());
     }
     directory(&run_dir)?;
@@ -720,7 +730,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         }
     }
     if finished {
-        let final_result = json_file(&output)?;
+        let mut final_result = json_file(&output)?;
         let passed = final_result["status"] == "evaluated_passed";
         let evaluation = &final_result["evaluator"];
         // Hosted independent external evaluations did not archive a second verification batch.
@@ -759,6 +769,29 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             return Err("math_resume_completed_proof_changed".into());
         }
         lease.held()?;
+        if passed
+            && v["no-explanations"] != true
+            && native_build
+            && direct_profile
+                .as_ref()
+                .is_some_and(direct::Profile::uses_relay)
+        {
+            let accepted = explanations::Accepted {
+                state: &saved,
+                dir: &run_dir,
+                worktree: &runtime,
+                root: &root,
+                output: &output,
+                lease: &lease,
+                options: &v,
+                profile: &profile_path,
+                env: &env,
+                environment: if mathlib { "mathlib" } else { "standard" },
+            };
+            accepted
+                .run(&mut final_result, &mut interrupt, &mut terminate)
+                .await;
+        }
         return Ok(if passed { 0 } else { 2 });
     }
     let mut state = expected.clone();
@@ -1062,7 +1095,28 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
                     options: &v,
                     received_turn_usage: false,
                 };
-                return solve.execute(&mut interrupt, &mut terminate).await;
+                let explain =
+                    native_build && v["no-explanations"] != true && solve.profile.uses_relay();
+                let code = solve.execute(&mut interrupt, &mut terminate).await?;
+                if code == 0 && explain {
+                    let mut final_result = json_file(&output)?;
+                    let accepted = explanations::Accepted {
+                        state: &state,
+                        dir: &run_dir,
+                        worktree: &runtime,
+                        root: &root,
+                        output: &output,
+                        lease: &lease,
+                        options: &v,
+                        profile: &profile_path,
+                        env: &env,
+                        environment: if mathlib { "mathlib" } else { "standard" },
+                    };
+                    accepted
+                        .run(&mut final_result, &mut interrupt, &mut terminate)
+                        .await;
+                }
+                return Ok(code);
             }
             write(
                 &output,
@@ -1118,7 +1172,7 @@ pub fn direct(args: &[String]) -> Option<std::result::Result<u8, String>> {
     let v = theoremos_solver::options(args, "cli").ok()?;
     let native_team = v["agent-team"].is_string() && crate::run::native_manifest(args);
     if v["startup-only"] == true
-        || v["no-explanations"] != true
+        || (!crate::run::native_manifest(args) && v["no-explanations"] != true)
         || (v["workers"] != "1" && !native_team)
     {
         return None;

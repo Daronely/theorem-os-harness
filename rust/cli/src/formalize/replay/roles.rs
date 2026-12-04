@@ -107,7 +107,7 @@ pub(super) fn review(input: &Value, script: &str) -> Result<Value> {
     structured::output::review(input, &output)
 }
 
-pub(super) fn rejection(reviews: &[Value]) -> String {
+pub(in crate::formalize) fn rejection(reviews: &[Value]) -> String {
     let messages = reviews
         .iter()
         .filter(|r| r["review"]["verdict"] != "approved")

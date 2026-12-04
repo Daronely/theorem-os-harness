@@ -1,6 +1,6 @@
 //! Run preset proof rounds in Rust and verify the archived Auto Library build.
 use super::*;
-use std::{path::PathBuf, sync::LazyLock};
+use std::sync::LazyLock;
 static FIXTURE: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!(
         "../../../../resources/auto-library-replay.json"
@@ -94,7 +94,9 @@ pub(super) fn round(directory: &Path, data: &Value) -> Result<Value> {
             source
         })
     };
-    build::set_package_root(Path::new(root))?;
+    if build::native_root().map_err(|e| e.to_string())? != Path::new(root) {
+        build::set_package_root(Path::new(root))?;
+    }
     crate::startup::replay_auto_library(&args, candidate.as_deref()).map(|code| json!(code))
 }
 
@@ -102,26 +104,8 @@ struct Driver<'a> {
     directory: &'a Path,
     root: &'a Path,
     manifest: String,
-    observations: PathBuf,
 }
 impl Driver<'_> {
-    fn build(&self) -> Result<()> {
-        let status = Command::new("node")
-            .arg(self.root.join("out/main/math-solver.js"))
-            .arg("--theoremos-auto-replay")
-            .arg("build")
-            .arg(self.directory)
-            .arg(std::env::current_exe().map_err(|e| e.to_string())?)
-            .arg(&self.observations)
-            .stdout(std::io::stderr())
-            .status()
-            .map_err(|e| format!("Cannot run the Auto library solver bundle with Node.js: {e}"))?;
-        if !status.success() {
-            return fail(&format!("build solver exited with {status}"));
-        }
-        Ok(())
-    }
-
     fn solve_destination(&self) -> Result<()> {
         let directory = self.directory.join("destination");
         let path = |name| directory.join(name).to_string_lossy().into_owned();
@@ -150,13 +134,12 @@ impl Driver<'_> {
         }
         Ok(())
     }
-    fn report(&self) -> Result<Value> {
+    fn report(&self, observations: &Value) -> Result<Value> {
         let build = self.directory.join("build");
-        let observations = load(&self.observations)?;
         let state = load(&build.join("state.json"))?;
         let lease = edit::Lease::acquire(&build, "run.lock").map_err(|e| e.to_string())?;
         let summary = auto::build::terminal(&build, &|file| {
-            build::verify_manifest(file, self.root).map_err(|e| e.to_string())
+            build::verify_solver_manifest(file, self.root).map_err(|e| e.to_string())
         })?
         .ok_or("auto_library_replay_failed: build unfinished")?;
         lease.held().map_err(|e| e.to_string())?;
@@ -294,18 +277,26 @@ pub(super) fn run(root: &Path, directory: &Path) -> Result<u8> {
         .as_str()
         .ok_or("math_build_manifest_invalid")?
         .to_owned();
-    let temp = tempfile::Builder::new()
-        .prefix(".preset-")
-        .tempdir_in(directory)
+    let mut preset = super::workflow::Preset::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
         .map_err(|e| e.to_string())?;
+    let summary = runtime.block_on(super::workflow::run(
+        root,
+        &directory.join("build"),
+        Some(&mut preset),
+    ))?;
     let driver = Driver {
         root,
         directory,
         manifest,
-        observations: temp.path().join("observations.json"),
     };
-    driver.build()?;
-    let report = driver.report()?;
+    if summary["status"] == "stopped" {
+        return fail(summary["error"].as_str().unwrap_or("build stopped"));
+    }
+    let report =
+        driver.report(&json!({"seen":preset.seen,"opened":preset.opened,"summary":summary}))?;
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
     Ok(0)
 }

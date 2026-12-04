@@ -55,21 +55,11 @@ fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
         return Err("formalization_evidence_input_mismatch".into());
     }
     let source = text(&candidate["source"]);
-    let targets = formalization_source::targets(source)?;
+    let targets = check_candidate(r, candidate)?;
     let names = arr(&targets)
         .iter()
         .map(|t| text(&t["name"]))
         .collect::<HashSet<_>>();
-    let mut covered = HashSet::new();
-    for c in arr(&candidate["coverage"]) {
-        if !text(&r["statement"]).contains(text(&c["originalText"])) {
-            return Err("formalization_coverage_invalid".into());
-        }
-        covered.extend(arr(&c["targetNames"]).iter().map(text));
-    }
-    if covered != names {
-        return Err("formalization_coverage_invalid".into());
-    }
     let projection = arr(&e["snapshot"]["targets"])
         .iter()
         .map(|t| json!({"name":t["name"],"declarationHash":t["declarationHash"]}))
@@ -124,6 +114,41 @@ fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
         .into());
     }
     Ok(())
+}
+pub(super) fn check_candidate(r: &Value, candidate: &Value) -> Result<Value> {
+    let source = text(&candidate["source"]);
+    let targets = formalization_source::targets(source)?;
+    let names: HashSet<_> = arr(&targets).iter().map(|t| text(&t["name"])).collect();
+    let mut covered = HashSet::new();
+    for entry in arr(&candidate["coverage"]) {
+        if !text(&r["statement"]).contains(text(&entry["originalText"])) {
+            return Err("formalization_coverage_invalid".into());
+        }
+        covered.extend(arr(&entry["targetNames"]).iter().map(text));
+    }
+    if covered != names {
+        return Err("formalization_coverage_invalid".into());
+    }
+    if r["statementOnly"] == true {
+        let regions =
+            theoremos_lean::declarations::scan(source, theoremos_lean::declarations::Mode::Named);
+        let names = theoremos_lean::declarations::qualified_names(source, &regions);
+        let definition = regions
+            .iter()
+            .zip(names)
+            .find(|(r, n)| r.kind == "definition" && n == "formalizedQuestion");
+        if !source.ends_with(super::QUESTION_PROBE)
+            || arr(&targets).len() != 1
+            || targets[0]["name"] != "formalizedQuestionCheck"
+            || !definition.is_some_and(|(r, _)| {
+                crate::terms::re!(r"^def[ \t]+formalizedQuestion\s*:\s*Prop\s*:=")
+                    .is_match(&source[r.start..])
+            })
+        {
+            return Err("formalization_statement_only_shape".into());
+        }
+    }
+    Ok(targets)
 }
 fn optional_inputs(e: &Value) -> Result<()> {
     let exemplars = e["request"].get("exemplars");
@@ -184,30 +209,6 @@ pub(super) fn check(e: &Value, exports: &Value) -> Result<()> {
             || session["outputDigest"] != digest(&e["generation"]["output"])
         {
             return Err("formalization_evidence_session_mismatch".into());
-        }
-        if r["statementOnly"] == true {
-            let source = text(&e["candidate"]["source"]);
-            let targets = arr(&e["targets"]);
-            let regions = theoremos_lean::declarations::scan(
-                source,
-                theoremos_lean::declarations::Mode::Named,
-            );
-            let names = theoremos_lean::declarations::qualified_names(source, &regions);
-            let definition = regions
-                .iter()
-                .zip(names)
-                .find(|(r, n)| r.kind == "definition" && n == "formalizedQuestion");
-            if !source.ends_with(
-                "\ntheorem formalizedQuestionCheck : _root_.formalizedQuestion := by sorry\n",
-            ) || targets.len() != 1
-                || targets[0]["name"] != "formalizedQuestionCheck"
-                || !definition.is_some_and(|(r, _)| {
-                    crate::terms::re!(r"^def[ \t]+formalizedQuestion\s*:\s*Prop\s*:=")
-                        .is_match(&source[r.start..])
-                })
-            {
-                return Err("formalization_statement_only_shape".into());
-            }
         }
         return Ok(());
     }

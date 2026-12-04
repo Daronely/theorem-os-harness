@@ -21,6 +21,7 @@ import {
 } from '../src/solver/formalizationReviewV2';
 import { stateSchema as authorState } from '../src/solver/formalization';
 import { stateSchema as explanationState } from '../src/solver/informalization';
+import { informalizationOutlineSchema } from '../src/math/informalizationExtraction';
 import { formalizationSemanticReviewSchema } from '../src/math/formalizationReview';
 import {
   bundleSchema as evalBundle,
@@ -390,6 +391,7 @@ const roots = {
   formalizationState: encode(authorState, 'formalEvidence.state'),
   formalizationRequest: encode(formalizationRequestSchema, 'formalEvidence.request'),
   informalEvidence: encode(informalizationEvidenceSchema, 'informalEvidence'),
+  informalOutline: encode(informalizationOutlineSchema, 'informalEvidence.outline'),
   informalizationState: encode(explanationState, 'informalEvidence.state'),
   ...Object.fromEntries(
     [undefined, 'lean-phrase-alignment-v2' as const].flatMap(alignment =>

@@ -137,6 +137,13 @@ assert(
 );
 assert.equal(result.evaluator.verification.commit, state.check.commit);
 assert.notEqual(result.evaluator.verification.verification.sessionId, state.check.verification.sessionId);
+assert.equal(result.explanations?.status, 'approved', JSON.stringify(result.explanations));
+assert.equal(result.explanations.language, 'zh');
+const [explanation] = result.explanations.targets;
+assert.equal(result.explanations.targets.length, 1);
+assert.equal(explanation.target, 'liveTeamSmoke');
+assert.equal(explanation.status, 'approved');
+assert(fs.readFileSync(explanation.proof, 'utf8').trim());
 const evidence = {
   schema: 'theorem-os.native-live-team-test.v1',
   build: manifest,
@@ -147,6 +154,7 @@ const evidence = {
   checkpointSession: state.check.verification.sessionId,
   finalSession: result.evaluator.verification.verification.sessionId,
   reportedRequests: state.requestUsageAccounting?.reportedRequests,
+  explanation: { status: explanation.status, language: result.explanations.language, proof: explanation.proof },
 };
 fs.writeFileSync(path.join(directory, 'evidence.json'), JSON.stringify(evidence, null, 2) + '\n', { mode: 0o600 });
 console.log(JSON.stringify(evidence));

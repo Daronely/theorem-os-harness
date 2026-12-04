@@ -82,7 +82,7 @@ impl Drop for Signals {
 }
 
 pub(super) fn supports(f: &Flags) -> bool {
-    f.get("execution") == Some(&"replay") || model::available(f)
+    f.get("execution") == Some(&"replay") || model::available(f) || model::active(f)
 }
 fn previous(run: &Path) -> Result<Option<Value>> {
     let file = run.join("request.json");
@@ -101,17 +101,15 @@ fn previous(run: &Path) -> Result<Option<Value>> {
 pub(super) fn run(f: &Flags, directory: &Path, root: &Path, run: &Path) -> Result<(Value, u8)> {
     if f.get("execution") == Some(&"model") {
         io::canonical(run)?;
-        let saved = previous(run)?.ok_or("formalization_review_request_changed")?;
+        let saved = previous(run)?;
         if f.contains_key("replay") {
             return Err("--replay is not valid for --execution model".into());
         }
-        if saved["schema"] == "theorem-os.formalization-review-run.v2" {
-            if f.get("protocol").is_some_and(|v| *v != "v2") {
-                return Err("formalization_review_request_changed".into());
-            }
-            return structured::run(f, directory, root, run, Some(&saved));
+        let version = model::version(f, saved.as_ref())?;
+        if version == "v2" {
+            return structured::run(f, directory, root, run, saved.as_ref());
         }
-        return model::terminal(f, directory, root, run);
+        return model::direct(f, directory, root, run);
     }
     for name in [
         "model",

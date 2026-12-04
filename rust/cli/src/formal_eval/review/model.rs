@@ -1,8 +1,11 @@
 //! Finalize recorded model reviews under the original build, profile and writer lease.
 use super::*;
-use crate::build;
+use crate::{build, role_host};
 use std::path::PathBuf;
+use std::{future::Future, time::Duration};
+use theoremos_lean::worker::Cancellation;
 use theoremos_library::{auto, lean_task::current_environment};
+use tokio::time::Instant;
 
 pub(super) fn available(flags: &Flags) -> bool {
     if flags.get("execution") != Some(&"model") {
@@ -46,6 +49,140 @@ pub(super) fn available(flags: &Flags) -> bool {
                     .is_some_and(|id| names.contains(&format!("{id}.json")))
             })
     })
+}
+
+pub(super) fn version<'a>(flags: &Flags<'a>, saved: Option<&Value>) -> Result<&'a str> {
+    let prior = saved.map(|v| {
+        if v["schema"] == "theorem-os.formalization-review-run.v2" {
+            "v2"
+        } else {
+            "v1"
+        }
+    });
+    let version = flags.get("protocol").copied().or(prior).unwrap_or("v2");
+    if !matches!(version, "v1" | "v2") {
+        return Err("--protocol must be v1 or v2".into());
+    }
+    if prior.is_some_and(|v| v != version) {
+        return Err("formalization_review_request_changed".into());
+    }
+    Ok(version)
+}
+
+pub(super) fn active(flags: &Flags) -> bool {
+    if flags.get("execution") != Some(&"model") {
+        return false;
+    }
+    let Some(run) = flags.get("run-directory") else {
+        return false;
+    };
+    let Ok(saved) = previous(Path::new(run)) else {
+        return false;
+    };
+    let Ok(version) = version(flags, saved.as_ref()) else {
+        return false;
+    };
+    if version == "v2"
+        && saved.as_ref().is_some_and(|v| {
+            v["outputDelivery"] != "native-schema"
+                || v["configuration"]["contextProtocol"] != "kernel-v3"
+        })
+    {
+        return false;
+    }
+    let requested = flags
+        .get("environment")
+        .copied()
+        .unwrap_or(if version == "v2" { "auto" } else { "mathlib" });
+    if !matches!(requested, "standard" | "mathlib" | "auto") {
+        return false;
+    }
+    if requested == "auto" && version == "v2" {
+        let prepared = build::native_root().ok().and_then(|root| {
+            flags
+                .get("directory")
+                .and_then(|dir| formal_eval::read(Path::new(dir), &root).ok())
+        });
+        if prepared
+            .is_some_and(|p| p.bundle["provenance"]["sourceToolchain"] == "leanprover/lean4:v4.8.0")
+        {
+            return false;
+        }
+    }
+    configuration(flags, saved.as_ref().unwrap_or(&Value::Null), requested)
+        .is_ok_and(|config| role_host::supports(&config))
+}
+
+pub(super) fn runtime() -> Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+pub(super) async fn cancelled() {
+    while !STOPPED.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub(super) async fn lean_task<T, F>(task: impl FnOnce(Cancellation) -> F) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
+    let (send, receive) = tokio::sync::watch::channel(false);
+    let signal = tokio::spawn(async move {
+        cancelled().await;
+        send.send_replace(true);
+    });
+    let result = task(Cancellation::new(receive)).await;
+    signal.abort();
+    result
+}
+
+pub(super) fn deadline() -> Instant {
+    // Zero is the frozen workflow time limit. Transport RPCs still enforce their own timeout.
+    Instant::now() + Duration::from_secs(365 * 24 * 60 * 60)
+}
+
+pub(super) fn observe_attempt(
+    state: &mut Value,
+    index: usize,
+    method: &str,
+    data: &Value,
+) -> Result<bool> {
+    match method {
+        "turn/acknowledged" => {
+            let id = s(&state["attempts"][index]["id"]);
+            review_state::attach_thread(&state["attempts"], id, s(&data["threadId"]))?;
+            let a = &mut state["attempts"][index];
+            a["threadId"] = data["threadId"].clone();
+            a["turnId"] = data["turnId"].clone();
+            a["status"] = json!("running");
+            if let Some(turn) = a
+                .get_mut("turns")
+                .and_then(Value::as_array_mut)
+                .and_then(|turns| turns.last_mut())
+            {
+                turn["turnId"] = data["turnId"].clone();
+                turn["messageId"] = data["messageId"].clone();
+            }
+            Ok(true)
+        }
+        "thread/tokenUsage/updated" if data["tokenUsage"]["total"].is_object() => {
+            let a = &mut state["attempts"][index];
+            *a = review_state::usage(
+                a,
+                a["turns"]
+                    .as_array()
+                    .and_then(|t| t.last())
+                    .and_then(|t| t["messageId"].as_str()),
+                Some(data["tokenUsage"]["total"].clone()),
+            )?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }
 
 pub(super) fn configuration(flags: &Flags, saved: &Value, env: &str) -> Result<Value> {
@@ -101,7 +238,7 @@ pub(super) fn configuration(flags: &Flags, saved: &Value, env: &str) -> Result<V
 }
 
 pub(super) fn binding(config: &Value, root: &Path) -> Result<(String, bool)> {
-    let manifest = build::verify_manifest(Path::new(s(&config["buildManifestRef"])), root)
+    let manifest = build::verify_solver_manifest(Path::new(s(&config["buildManifestRef"])), root)
         .map_err(|e| e.to_string())?;
     let build: Value = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
     let profile = Path::new(s(&config["profile"]));
@@ -169,7 +306,7 @@ pub(super) fn check_sandbox(
     )
 }
 
-pub(super) fn terminal(
+pub(super) fn direct(
     flags: &Flags,
     directory: &Path,
     root: &Path,
@@ -193,15 +330,22 @@ pub(super) fn terminal(
     if run.starts_with(directory) || directory.starts_with(run) {
         return Err("formalization_review_run_overlaps_bundle".into());
     }
+    let existed = run.try_exists().map_err(|e| e.to_string())?;
+    mkdir(run)?;
     let lease = Lease::acquire(run, "run.lock").map_err(|e| e.to_string())?;
-    let saved = previous(run)?.ok_or("formalization_review_request_changed")?;
-    let config = configuration(flags, &saved, env)?;
+    let _signals = Signals::watch();
+    let saved = previous(run)?;
+    let active = active(flags);
+    let config = configuration(flags, saved.as_ref().unwrap_or(&Value::Null), env)?;
     let (execution_binding, native_output) = binding(&config, root)?;
     let adapter = config["agentHarness"]["id"].as_str().unwrap_or("codex");
     let base = s(&legacy::CONTRACT["instructions"]);
     let instructions = role_instructions(
         base,
-        native_output && saved["outputDelivery"] == "native-schema",
+        native_output
+            && saved
+                .as_ref()
+                .is_none_or(|v| v["outputDelivery"] == "native-schema"),
     );
     let mut cases: Vec<_> = prepared.inputs.keys().cloned().collect();
     cases.sort();
@@ -213,61 +357,154 @@ pub(super) fn terminal(
         adapter,
         &instructions,
     )?;
-    match saved.get("outputDelivery") {
-        Some(v) if v == "file" || v == "native-schema" => request["outputDelivery"] = v.clone(),
-        None => {
+    match saved.as_ref().map(|v| v.get("outputDelivery")) {
+        Some(Some(v)) if v == "file" || v == "native-schema" => {
+            request["outputDelivery"] = v.clone()
+        }
+        Some(None) => {
             request
                 .as_object_mut()
                 .unwrap()
                 .shift_remove("outputDelivery");
         }
+        None => (),
         _ => return Err("formalization_review_request_changed".into()),
     }
     let request_text = canonical_json(&request);
     let request_digest = hash(&request_text);
     let request_file = run.join("request.json");
-    if review_state::read_frozen(&request_file, 32_000_000)? != request_text {
-        return Err("formalization_review_request_changed".into());
+    if saved.is_some() {
+        if review_state::read_frozen(&request_file, 32_000_000)? != request_text {
+            return Err("formalization_review_request_changed".into());
+        }
+    } else {
+        start_request(run, &request_file, &request_text, existed, active)?;
     }
     let state_file = run.join("state.json");
-    let mut state =
-        review_state::recover(1, &read(&state_file, 64_000_000)?, &request_digest, &cases)?;
-    let completed = legacy::recover(
+    let prior = if state_file.try_exists().map_err(|e| e.to_string())? {
+        read(&state_file, 64_000_000)?
+    } else {
+        json!({"schema":"theorem-os.formalization-review-state.v1","requestDigest":request_digest,
+            "status":"running","attempts":[],"receipts":{}})
+    };
+    let mut state = review_state::recover(1, &prior, &request_digest, &cases)?;
+    mkdir(&run.join("roles"))?;
+    mkdir(&run.join("receipts"))?;
+    let environment = current_environment(env).ok_or("lean_task_environment_unavailable")?;
+    let mut completed = legacy::recover(
         run,
         &prepared,
         &mut state,
         &request_digest,
         &instructions,
-        current_environment(env),
+        Some(environment),
     )?;
-    if completed.len() != cases.len() {
+    if completed.len() != cases.len() && !active {
         return Err("formalization_review_receipt_missing".into());
     }
-    lease.held().map_err(|e| e.to_string())?;
-    if review_state::read_frozen(&request_file, 32_000_000)? != request_text
-        || binding(&config, root)?.0 != execution_binding
-        || formal_eval::read(directory, root)?.digest != prepared.digest
-    {
-        return Err("formalization_review_request_changed".into());
-    }
-    state["status"] = "complete".into();
-    durable(&state_file, &state)?;
+    let current = || {
+        lease.held().map_err(|e| e.to_string())?;
+        if review_state::read_frozen(&request_file, 32_000_000)? != request_text
+            || binding(&config, root)?.0 != execution_binding
+            || formal_eval::read(directory, root)?.digest != prepared.digest
+        {
+            return Err("formalization_review_request_changed".into());
+        }
+        Ok(())
+    };
     let decisions_file = run.join("decisions.json");
-    durable(
-        &decisions_file,
-        &legacy::decisions(&prepared, &cases, &completed, config["model"].as_str()),
-    )?;
+    let save = |state: &Value, completed: &HashMap<String, Value>| {
+        lease.held().map_err(|e| e.to_string())?;
+        durable(&state_file, state)?;
+        durable(
+            &decisions_file,
+            &legacy::decisions(&prepared, &cases, completed, config["model"].as_str()),
+        )
+    };
+    let delivery = native_output && request["outputDelivery"] == "native-schema";
+    if completed.len() < cases.len() {
+        state["status"] = json!("running");
+        save(&state, &completed)?;
+        for id in &cases {
+            if STOPPED.load(Ordering::Relaxed) {
+                break;
+            }
+            if completed.contains_key(id) {
+                continue;
+            }
+            current()?;
+            let input = &prepared.inputs[id];
+            let output = legacy::execute_model(
+                legacy::ModelCase {
+                    run,
+                    request_digest: &request_digest,
+                    input,
+                    config: &config,
+                    environment,
+                    instructions: &instructions,
+                    native_output: delivery,
+                },
+                &mut state,
+                &|state| save(state, &completed),
+                &current,
+            )?;
+            if let Some(output) = output {
+                completed.insert(id.clone(), output);
+            }
+            save(&state, &completed)?;
+        }
+    }
+    current()?;
+    let (status, code) = if completed.len() == cases.len() {
+        ("complete", 0)
+    } else if STOPPED.load(Ordering::Relaxed) {
+        ("stopped", 130)
+    } else {
+        ("partial", 2)
+    };
+    state["status"] = json!(status);
+    save(&state, &completed)?;
     let attempts = state["attempts"].as_array().unwrap();
     Ok((
         json!({
-            "schema":"theorem-os.formalization-review-run-result.v1", "status":"complete",
+            "schema":"theorem-os.formalization-review-run-result.v1", "status":status,
             "directory":run, "bundleDigest":prepared.digest, "requestDigest":request_digest, "execution":"model", "adapter":adapter,
             "modelInvoked":attempts.iter().any(|a| !s(&a["turnId"]).is_empty()),
             "interpretation":"direct-semantic-review-against-supplied-labels", "totalCases":cases.len(),
-            "completedCases":completed.len(), "failedOrPendingCases":0,
-            "unknownCases":completed.values().filter(|v| v["verdict"]=="unknown").count(),
+            "completedCases":completed.len(), "failedOrPendingCases":cases.len() - completed.len(),
+            "unknownCases":cases.iter().filter(|id| completed.get(*id).is_none_or(|v| v["verdict"]=="unknown")).count(),
             "attempts":attempts.len(), "decisionsFile":decisions_file, "compilationObserved":false, "timeoutMs":0,
         }),
-        0,
+        code,
     ))
+}
+
+pub(super) fn start_request(
+    run: &Path,
+    file: &Path,
+    request: &str,
+    existed: bool,
+    allowed: bool,
+) -> Result<()> {
+    if !allowed {
+        return Err("formalization_review_request_changed".into());
+    }
+    if existed
+        && fs::read_dir(run)
+            .map_err(|e| e.to_string())?
+            .any(|r| r.is_err() || r.unwrap().file_name() != "run.lock")
+    {
+        return Err("formalization_review_run_not_empty".into());
+    }
+    formal_eval::frozen(file, request)
+}
+
+pub(super) fn freeze_output(path: &Path, raw: &str, native: bool) -> Result<()> {
+    if native {
+        formal_eval::frozen(path, raw)
+    } else {
+        use std::os::unix::fs::PermissionsExt;
+        io::canonical(path)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())
+    }
 }

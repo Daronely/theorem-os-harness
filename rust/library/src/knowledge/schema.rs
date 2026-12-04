@@ -6,6 +6,16 @@ use theoremos_lean::declarations::whitespace;
 
 static SCHEMA: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("schema.json")).unwrap());
+pub(crate) fn object_field(root: &str, key: &str, value: &Value) -> Option<Value> {
+    let node = &SCHEMA["nodes"][SCHEMA["roots"][root].as_u64()? as usize];
+    parse(&SCHEMA["nodes"][node[1][key].as_u64()? as usize], value)
+}
+pub(crate) fn formalization_plan(value: &Value) -> Option<Value> {
+    let generation = &SCHEMA["nodes"][SCHEMA["roots"]["directEvidence"].as_u64()? as usize];
+    let generation = &SCHEMA["nodes"][generation[1]["generation"].as_u64()? as usize];
+    let input = &SCHEMA["nodes"][generation[1]["input"].as_u64()? as usize];
+    parse(&SCHEMA["nodes"][input[1]["plan"].as_u64()? as usize], value)
+}
 static PATTERNS: LazyLock<HashMap<String, Regex>> = LazyLock::new(|| {
     let mut patterns = HashMap::new();
     for node in SCHEMA["nodes"]

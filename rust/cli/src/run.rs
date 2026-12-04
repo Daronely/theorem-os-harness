@@ -19,9 +19,9 @@ For import Mathlib, point DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS at a complete, 
 package tree. The run binds a read-only image of it. Reuse that image with --proof-environment-cache-dir.
 For explicit Mathlib imports that need Lake build artifacts, use --compiled-mathlib with the same
 trusted package tree. Include the flag again when resuming.
-A build made with --native-only omits automatic explanations. With the full solver bundle, pass
---no-explanations to select the independent Rust path. The solver can resume its thread between turns
-and verifies completed candidates with Lean.
+The native solver verifies completed candidates with Lean. A Rust-only build with the default
+Sub2API profile also generates explanations after acceptance. Use --explanation-language zh|en
+to select the language or --no-explanations to skip this step.
 theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--plan-approval] [--resume]
 Run a live Codex team with a manifest from build --native-only. Use --codex FILE
 to select a TheoremOS AgentControl backend. The Lead integrates member findings
@@ -41,15 +41,6 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     }
     if args.first().is_none_or(|arg| arg != "check-statement") {
         let native = native_manifest(args);
-        let native_args;
-        let args = if native && !args.iter().any(|arg| arg == "--no-explanations") {
-            native_args = std::iter::once("--no-explanations".into())
-                .chain(args.iter().cloned())
-                .collect::<Vec<_>>();
-            native_args.as_slice()
-        } else {
-            args
-        };
         return match crate::startup::direct(args) {
             Some(result) => result,
             None if native => Err(

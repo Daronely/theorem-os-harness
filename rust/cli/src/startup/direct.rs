@@ -23,6 +23,50 @@ pub(super) struct Profile {
     base: String,
     credential: Option<Rc<Credential>>,
 }
+pub(super) fn isolated_role_credential(
+    profile: &Path,
+    model: &str,
+    effort: &str,
+) -> Result<Rc<Credential>> {
+    if !profile.is_absolute()
+        || model != responses_relay::MODEL
+        || !matches!(effort, "low" | "high" | "max")
+    {
+        return Err("formalization_relay_profile_unsupported".into());
+    }
+    let config = theoremos_library::io::text(&profile.join("config.toml"), 128 * 1024)?;
+    let document: toml::Table = toml::from_str(&config)?;
+    let entry = document
+        .get("model_providers")
+        .and_then(|v| v.get("sub2api"))
+        .and_then(toml::Value::as_table)
+        .ok_or("formalization_relay_profile_unsupported")?;
+    if document.get("model_provider").and_then(toml::Value::as_str) != Some("sub2api")
+        || document.get("model").and_then(toml::Value::as_str) != Some(model)
+        || entry.get("wire_api").and_then(toml::Value::as_str) != Some("responses")
+        || entry.get("base_url").and_then(toml::Value::as_str) != Some(responses_relay::UPSTREAM)
+        || entry
+            .get("requires_openai_auth")
+            .and_then(toml::Value::as_bool)
+            == Some(true)
+        || [
+            "experimental_bearer_token",
+            "http_headers",
+            "env_http_headers",
+            "query_params",
+        ]
+        .iter()
+        .any(|key| entry.contains_key(*key))
+    {
+        return Err("formalization_relay_profile_unsupported".into());
+    }
+    let host = std::env::vars()
+        .map(|(name, value)| (name, Value::from(value)))
+        .collect();
+    let source = Profile::credential_source(profile, entry, &host)?;
+    Ok(Rc::new(Credential::new(source)))
+}
+
 impl Profile {
     pub(super) fn read(dir: &Path, host: &Env) -> Result<Self> {
         let file = dir.join("config.toml");
@@ -977,7 +1021,7 @@ impl LeanFeedback {
         let blocking = &record["blockingError"];
         let attempt = blocking["attempt"].as_str()?;
         let file = blocking["file"].as_str()?;
-        if !record["exitCode"].as_i64().is_some_and(|code| code != 0)
+        if record["exitCode"].as_i64().is_none_or(|code| code == 0)
             || self.last_attempt.as_deref() == Some(attempt)
             || !record["sourceFiles"]
                 .as_array()?

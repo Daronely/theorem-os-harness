@@ -6,9 +6,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { autoBuildAdmission, autoBuildOperation } from '../src/solver/autoLibraryControl';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
-import { autoLibraryModuleSummary, autoLibraryPlannerInput } from '../src/math/autoLibraryPlanner';
+import {
+  autoLibraryModuleSummary,
+  autoLibraryPlanJsonSchema,
+  autoLibraryPlannerInput,
+} from '../src/math/autoLibraryPlanner';
 import { autoLibraryTheorems, reserveAutoLibraryName, takenAutoLibraryNames } from '../src/math/autoLibrary';
 import { MATH_BUILD_INPUTS } from '../src/math/mathBuildManifest';
+import { nativeRoleFixture } from '../tests/helpers/nativeRoleFixture';
 
 const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const host = process.env.THEOREMOS_TEST_CLI ?? path.join(checkout, 'target/release/theorem-os');
@@ -65,12 +70,11 @@ try {
   checkPlanner({ ...metadata, modules }, legacy);
   checkPlanner({ ...metadata, library }, legacy);
   checkPlanner({ ...metadata, modules: [{ ...modules[0], source: '/-!' + 'x'.repeat(599) + '📐.-/' }] }, null);
-  // Replay builds its own bundles. Keep them outside the working checkout.
+  // Exercise the packaged command in an isolated source root with no compiled TypeScript bundles.
   for (const name of new Set([...MATH_BUILD_INPUTS, 'src', 'scripts', 'bin', 'resources', 'skills'])) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.cpSync(path.join(checkout, name), path.join(root, name), { recursive: true });
   }
-  fs.symlinkSync(path.join(checkout, 'node_modules'), path.join(root, 'node_modules'));
   const run = (phase: string, directory: string, offline = false, env: NodeJS.ProcessEnv = {}) =>
     spawnSync(
       host,
@@ -83,21 +87,32 @@ try {
       },
     );
   const blockedTools = path.join(temp, 'blocked-tools');
-  const bunInvocation = path.join(temp, 'bun-invoked');
+  const toolInvocation = path.join(temp, 'legacy-runtime-invoked');
   fs.mkdirSync(blockedTools);
-  fs.writeFileSync(path.join(blockedTools, 'bun'), '#!/bin/sh\ntouch "$THEOREMOS_TEST_BUN_INVOCATION"\nexit 81\n', {
-    mode: 0o700,
-  });
+  for (const tool of ['bun', 'node']) {
+    fs.writeFileSync(
+      path.join(blockedTools, tool),
+      '#!/bin/sh\ntouch "$THEOREMOS_TEST_RUNTIME_INVOCATION"\nexit 81\n',
+      {
+        mode: 0o700,
+      },
+    );
+  }
   const replay = run('replay', fixture, false, {
     PATH: blockedTools + path.delimiter + process.env.PATH,
-    THEOREMOS_TEST_BUN_INVOCATION: bunInvocation,
+    THEOREMOS_TEST_RUNTIME_INVOCATION: toolInvocation,
   });
   assert.equal(replay.status, 0, replay.stderr || replay.stdout);
-  assert.equal(fs.existsSync(bunInvocation), false);
+  assert.equal(fs.existsSync(toolInvocation), false);
   const completed = JSON.parse(replay.stdout);
   assert.equal(completed.modelInvoked, false);
   assert.equal(completed.destination.status, 'evaluated_passed');
   assert.deepEqual(completed.outcomes, ['rejected,statement_failed,no_progress,published', 'none']);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(checkout, 'rust/cli/src/auto_library/plan.schema.json'), 'utf8')),
+    autoLibraryPlanJsonSchema(),
+  );
+
   const buildState = JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8'));
   for (const number of [3, 4]) {
     const saved = buildState.modules[0].rounds.find((item: { round: number }) => item.round === number);
@@ -205,8 +220,75 @@ try {
     const input = { ...budget, ...delta };
     assert.deepEqual(autoBuildAdmission(input, build, host), autoBuildAdmission(input, build));
   }
+  if (process.argv.includes('--online')) {
+    const peer = nativeRoleFixture(
+      path.join(temp, 'peer'),
+      `
+def answer(data, params):
+    assert params['outputSchema']['required']
+    assert data['module'] == 0 and data['round'] == 1
+    output = dict(inputDigest=data['inputDigest'], decision='none',
+        reason='The frozen challenge needs no reusable dependency.', name=None,
+        summary=None, sources=None, lean=None, target=None, application=None,
+        remaining=None, consumerApplication=None)
+    pathlib.Path('draft.json').write_text(json.dumps(output))
+    pathlib.Path('draft.json').rename('OUTPUT.json')
+    return output
+`,
+    );
+    const online = path.join(temp, 'online');
+    const challenge = path.join(temp, 'challenge.lean');
+    const projection = path.join(temp, 'empty.math.env');
+    fs.writeFileSync(challenge, 'theorem direct : True := by sorry\n');
+    fs.writeFileSync(projection, '');
+    const invoke = (phase: string, args: string[] = []) =>
+      spawnSync(
+        host,
+        ['__package', path.join(root, 'bin/math.ts'), 'auto-library', '--phase', phase, '--directory', online, ...args],
+        {
+          cwd: root,
+          encoding: 'utf8',
+          timeout: 120_000,
+          env: {
+            ...process.env,
+            THEOREMOS_LIBRARY_HOST_CONFIG: undefined,
+            PATH: [blockedTools, path.join(os.homedir(), '.elan/bin'), '/usr/bin', '/bin'].join(path.delimiter),
+            THEOREMOS_TEST_RUNTIME_INVOCATION: toolInvocation,
+            DEEPSCIENTIST_MATH_ENV_FILE: projection,
+            SUB2API_WESTLAKE_API_KEY: 'local-test-no-network',
+          },
+        },
+      );
+    const prepared = invoke('prepare', [
+      '--challenge-id',
+      'fixture/direct',
+      '--challenge-file',
+      challenge,
+      '--environment',
+      'standard',
+      '--pool',
+      path.join(temp, 'online-pool'),
+      '--build-manifest',
+      request.buildManifestRef,
+      '--codex',
+      peer.executable,
+      '--profile',
+      peer.profile,
+    ]);
+    assert.equal(prepared.status, 0, prepared.stderr);
+    const first = invoke('run');
+    assert.equal(first.status, 0, first.stderr || first.stdout);
+    const summary = JSON.parse(first.stdout);
+    assert.equal(summary.status, 'none');
+    assert.equal(summary.plannerTokens, 4);
+    assert.equal(summary.modelTurns, 1);
+    const resumed = invoke('run');
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.deepEqual(JSON.parse(resumed.stdout), summary);
+    assert.equal(fs.existsSync(toolInvocation), false);
+  }
   console.log(
-    'Rust replay published a module and checked a second proof with real Lean, without invoking Bun. Native resume revalidated the pool.',
+    'Rust replay published a module and checked a second proof with real Lean, without invoking Bun or Node.js. Native resume revalidated the pool.',
   );
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

@@ -41,7 +41,7 @@ struct Archive<'a> {
     outlined: bool,
 }
 impl Archive<'_> {
-    fn audit_input(&self, batch: &Value, writer: &Value) -> Result<Value> {
+    fn batch_input(&self, batch: &Value) -> Result<Value> {
         let units = arr(&batch["declarations"])
             .iter()
             .map(|n| self.units.get(text(n)).copied().ok_or(INVALID))
@@ -124,19 +124,25 @@ impl Archive<'_> {
                 "outlinePolicy",
             ],
         );
-        body["schema"] = json!("theorem-os.informalization-audit-input.v1");
         body["target"] = self.outline["target"].clone();
         body["units"] = json!(members);
         body["batch"] = fields(batch, &["index", "count", "final"]);
         body["dependencies"] = json!(dependencies);
         body["library"] = json!(library);
         body["files"] = json!(files);
-        body["explanation"] = fields(writer, &["sections", "overview"]);
         if self.outlined {
             body["declarations"] = arr(&self.outline["units"])
                 .iter()
                 .map(|u| u["name"].clone())
                 .collect();
+        }
+        Ok(body)
+    }
+    fn audit_input(&self, batch: &Value, writer: &Value) -> Result<Value> {
+        let mut body = self.batch_input(batch)?;
+        body["schema"] = json!("theorem-os.informalization-audit-input.v1");
+        body["explanation"] = fields(writer, &["sections", "overview"]);
+        if self.outlined {
             body["explanation"]["route"] = writer["route"].clone();
         }
         if self.aligned {
@@ -151,6 +157,90 @@ impl Archive<'_> {
         body["inputDigest"] = json!(digest(&body));
         Ok(body)
     }
+}
+fn role_archive<'a>(request: &'a Value, outline: &'a Value, accepted: &[Value]) -> Archive<'a> {
+    Archive {
+        evidence: request,
+        outline,
+        units: arr(&outline["units"])
+            .iter()
+            .map(|u| (text(&u["name"]), u))
+            .collect(),
+        accepted: accepted
+            .iter()
+            .map(|s| (text(&s["declaration"]).to_owned(), s.clone()))
+            .collect(),
+        aligned: request.get("alignment").is_some(),
+        outlined: request.get("outlinePolicy").is_some(),
+    }
+}
+pub fn writer_input(
+    request: &Value,
+    outline: &Value,
+    batch: &Value,
+    accepted: &[Value],
+    checkpoint: &Value,
+) -> Result<Value> {
+    let mut body = role_archive(request, outline, accepted).batch_input(batch)?;
+    body["schema"] = "theorem-os.informalization-write-input.v1".into();
+    body["round"] = checkpoint["rounds"].clone();
+    body["problemStatement"] = request["statement"].clone();
+    body["feedback"] = checkpoint["feedback"].clone();
+    body["previousOutput"] = checkpoint["previous"].clone();
+    body["inputDigest"] = digest(&body).into();
+    Ok(body)
+}
+pub fn audit_input(
+    request: &Value,
+    outline: &Value,
+    batch: &Value,
+    accepted: &[Value],
+    writer: &Value,
+) -> Result<Value> {
+    role_archive(request, outline, accepted).audit_input(batch, writer)
+}
+pub fn parse_role_output(role: &str, request: &Value, output: &Value) -> Option<Value> {
+    let aligned = if request.get("alignment").is_some() {
+        "Aligned"
+    } else {
+        ""
+    };
+    let outlined = if request.get("outlinePolicy").is_some() {
+        "Outlined"
+    } else {
+        ""
+    };
+    let kind = if role == "write" { "Writer" } else { "Audit" };
+    parse_root(&format!("informal{kind}{aligned}{outlined}"), output)
+}
+pub fn writer_submission_rejections(input: &Value, writer: &Value) -> Vec<String> {
+    if writer["inputDigest"] != input["inputDigest"] {
+        return vec!["inputDigest must equal INPUT.inputDigest".into()];
+    }
+    let declarations = arr(&input["units"])
+        .iter()
+        .map(|u| text(&u["declaration"]))
+        .collect::<Vec<_>>();
+    if !arr(&writer["sections"])
+        .iter()
+        .map(|s| text(&s["declaration"]))
+        .eq(declarations.iter().copied())
+    {
+        return vec![format!(
+            "Explain exactly these declarations, in order: {}",
+            declarations.join(", ")
+        )];
+    }
+    if !valid_writer(
+        input,
+        writer,
+        &input["inputDigest"],
+        input.get("alignment").is_some(),
+        input.get("outlinePolicy").is_some(),
+    ) {
+        return vec!["Check all Lean quotations and phrase links against the frozen declarations. Include the required Lean dependency citations and provide the overview and route only in the final batch.".into()];
+    }
+    roles::formula_rejections(input, writer)
 }
 fn valid_writer(
     input: &Value,

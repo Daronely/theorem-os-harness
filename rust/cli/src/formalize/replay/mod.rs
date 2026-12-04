@@ -1,7 +1,6 @@
 //! Replay the bundled offline authoring tutorial using its original role protocol and actual Lean checks.
-mod compiler;
-mod roles;
-use super::{Result, project, resume};
+pub(super) mod roles;
+use super::{Result, compiler, project, resume};
 use crate::{build, edit::Lease};
 use serde_json::{Value, json};
 use std::{
@@ -29,7 +28,7 @@ static PRESET: LazyLock<Value> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-static CONTRACTS: LazyLock<Value> =
+pub(super) static CONTRACTS: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("role-contracts.json")).unwrap());
 fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
@@ -37,13 +36,13 @@ fn text(v: &Value) -> &str {
 fn digest(v: &Value) -> String {
     hash(canonical_json(v))
 }
-fn mkdir(path: &Path) -> Result<()> {
+pub(super) fn mkdir(path: &Path) -> Result<()> {
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path)
         .map_err(|e| e.to_string())
 }
-fn durable(file: &Path, value: &Value) -> Result<()> {
+pub(super) fn durable(file: &Path, value: &Value) -> Result<()> {
     let parent = file.parent().ok_or("math_path_invalid")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(canonical_json(value).as_bytes())
@@ -54,7 +53,7 @@ fn durable(file: &Path, value: &Value) -> Result<()> {
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())
 }
-fn frozen_json(file: &Path, v: &Value) -> Result<()> {
+pub(super) fn frozen_json(file: &Path, v: &Value) -> Result<()> {
     frozen(file, &(canonical_json(v) + "\n"))
 }
 fn overlay(data: &mut Value, extra: &Value) {
@@ -141,8 +140,9 @@ impl Job<'_> {
         let compiled = compiler::compile(
             &round_dir.join("elaboration"),
             text(&candidate["source"]),
+            &self.request,
             &self.env,
-            self.deadline,
+            Some(self.deadline.min(Instant::now() + Duration::from_secs(120))),
             self.cancel.clone(),
         )
         .await?;

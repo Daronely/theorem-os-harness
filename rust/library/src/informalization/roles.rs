@@ -153,3 +153,184 @@ pub fn audit_rejections(input: &Value, output: &Value) -> Vec<String> {
     }
     problems
 }
+
+fn formulas(mut prose: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    while !prose.is_empty() {
+        if let Some(rest) = prose.strip_prefix(r"\$") {
+            prose = rest;
+            continue;
+        }
+        if prose.starts_with('`') {
+            let n = prose.bytes().take_while(|&b| b == b'`').count();
+            let (fence, rest) = prose.split_at(n);
+            prose = rest.find(fence).map_or(rest, |close| &rest[(close + n)..]);
+            continue;
+        }
+        if let Some(rest) = prose.strip_prefix("**")
+            && let Some(close) = rest.find("**").filter(|&close| close > 0)
+        {
+            out.extend(formulas(&rest[..close]));
+            prose = &rest[close + 2..];
+            continue;
+        }
+        if let Some((body, end)) = [("$$", "$$"), (r"\[", r"\]"), (r"\(", r"\)"), ("$", "$")]
+            .into_iter()
+            .find_map(|(start, end)| Some((prose.strip_prefix(start)?, end)))
+        {
+            let mut escaped = false;
+            if let Some((close, _)) = body
+                .char_indices()
+                .find(|&(at, ch)| {
+                    if std::mem::take(&mut escaped) {
+                        return false;
+                    }
+                    escaped = ch == '\\';
+                    body[at..].starts_with(end)
+                })
+                .filter(|(close, _)| *close > 0)
+            {
+                out.push(&body[..close]);
+                prose = &body[close + end.len()..];
+                continue;
+            }
+        }
+        prose = &prose[prose.chars().next().unwrap().len_utf8()..];
+    }
+    out
+}
+pub(super) fn formula_rejections(input: &Value, output: &Value) -> Vec<String> {
+    use std::collections::HashSet;
+    fn names(name: &str) -> impl Iterator<Item = &str> {
+        [name, name.rsplit('.').next().unwrap_or(name)]
+            .into_iter()
+            .filter(|name| name.contains(['.', '_']))
+    }
+    let units = list(&input["units"]);
+    let known: Vec<HashSet<_>> = units
+        .iter()
+        .map(|unit| {
+            std::iter::once(&unit["declaration"])
+                .chain(
+                    [
+                        "statementDependencies",
+                        "proofDependencies",
+                        "citableLibrary",
+                    ]
+                    .into_iter()
+                    .flat_map(|key| list(&unit[key])),
+                )
+                .flat_map(|v| names(s(v)))
+                .collect()
+        })
+        .collect();
+    let all = known.iter().flatten().copied().collect::<HashSet<_>>();
+    let mut problems = Vec::new();
+    let mut check = |where_: &str, text: &Value, known: &HashSet<_>| {
+        let pattern = crate::terms::re!(r"[\p{L}_][\p{L}\p{N}_'.]*");
+        for formula in formulas(s(text)) {
+            let mut seen = HashSet::new();
+            let found = pattern
+                .find_iter(formula)
+                .map(|m| m.as_str().trim_end_matches('.'))
+                .filter(|name| known.contains(name) && seen.insert(*name))
+                .collect::<Vec<_>>();
+            if !found.is_empty() {
+                problems.push(format!(
+                    "{where_}: write the Lean name {} as `code`, outside the formula: {}",
+                    found.join(", "),
+                    formula.chars().take(200).collect::<String>()
+                ));
+            }
+        }
+    };
+    for (index, section) in list(&output["sections"]).iter().enumerate() {
+        let declaration = s(&section["declaration"]);
+        for key in ["title", "statement", "summary"] {
+            check(
+                &format!("{declaration} {key}"),
+                &section[key],
+                &known[index],
+            );
+        }
+        for (step, item) in list(&section["proof"]).iter().enumerate() {
+            let names = known[index]
+                .iter()
+                .copied()
+                .chain(list(&item["uses"]).iter().flat_map(|n| names(s(n))))
+                .collect();
+            check(
+                &format!("{declaration} step {}", step + 1),
+                &item["text"],
+                &names,
+            );
+        }
+    }
+    check("overview", &output["overview"], &all);
+    for (index, step) in list(&output["route"]).iter().enumerate() {
+        let names = all
+            .iter()
+            .copied()
+            .chain(list(&step["declarations"]).iter().flat_map(|n| names(s(n))))
+            .collect();
+        check(&format!("route step {}", index + 1), &step["claim"], &names);
+    }
+    problems
+}
+
+pub fn audit_feedback(audits: &[Value]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for audit in audits {
+        let id = s(&audit["auditorId"]);
+        let output = &audit["output"];
+        let mut append = |label: &str, verdict: &str, explanation: &Value| {
+            lines.push(format!("{id}, {label} {verdict}: {}", s(explanation)));
+        };
+        for section in list(&output["sections"]) {
+            let declaration = s(&section["declaration"]);
+            if section["statement"]["verdict"] != "faithful" {
+                append(
+                    &format!("{declaration}, statement"),
+                    s(&section["statement"]["verdict"]),
+                    &section["statement"]["explanation"],
+                );
+            }
+            if section["summary"]["verdict"] == "mismatch" {
+                append(
+                    &format!("{declaration}, summary"),
+                    "mismatch",
+                    &section["summary"]["explanation"],
+                );
+            }
+            for (index, step) in list(&section["steps"]).iter().enumerate() {
+                let verdict = s(&step["verdict"]);
+                if verdict != "justified" || step["goals"] == "inconsistent" {
+                    let finding = match (verdict, step["goals"] == "inconsistent") {
+                        ("justified", true) => "goals inconsistent".into(),
+                        (v, true) => format!("{v}, goals inconsistent"),
+                        (v, false) => v.to_owned(),
+                    };
+                    append(
+                        &format!("{declaration}, step {}", index + 1),
+                        &finding,
+                        &step["explanation"],
+                    );
+                }
+            }
+            for omission in list(&section["omissions"]) {
+                let lean = s(&omission["lean"]).chars().take(400).collect::<String>();
+                append(
+                    &format!("{declaration}, unexplained Lean"),
+                    &json!(lean).to_string(),
+                    &omission["explanation"],
+                );
+            }
+        }
+        for key in ["overview", "route"] {
+            if output[key]["verdict"] == "inconsistent" {
+                append(key, "inconsistent", &output[key]["explanation"]);
+            }
+        }
+    }
+    lines
+}

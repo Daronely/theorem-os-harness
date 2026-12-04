@@ -94,3 +94,110 @@ pub fn input(raw: &str) -> Result<Value, String> {
     body["inputDigest"] = hash(&canonical_json(&body)).into();
     Ok(body)
 }
+
+pub fn theorems(source: &str) -> Vec<String> {
+    let regions = declarations::scan(source, Mode::Named);
+    declarations::qualified_names(source, &regions)
+        .into_iter()
+        .zip(&regions)
+        .filter_map(|(n, r)| (r.kind == "theorem").then_some(n))
+        .collect()
+}
+
+pub fn validate(
+    value: &Value,
+    input: &Value,
+    target_names: &Value,
+) -> (Option<Value>, Vec<String>) {
+    let fields = [
+        "name",
+        "summary",
+        "sources",
+        "lean",
+        "target",
+        "application",
+        "remaining",
+    ];
+    let invalid = || {
+        (
+            None,
+            vec!["OUTPUT.json does not match OUTPUT.schema.json".into()],
+        )
+    };
+    if fields.iter().any(|key| value.get(key).is_none()) {
+        return invalid();
+    }
+    // State keeps the same plan schema with defaults for historical rounds.
+    let Some(state) = crate::knowledge::schema::parse_root(
+        "autoState",
+        &json!({
+            "schema":"theorem-os.auto-library-state.v1", "requestDigest":hash(""),
+            "status":"running", "sessions":[], "elapsedMs":0,
+            "modules":[{"index":0,"status":"open","openedAtMs":0,"rounds":[
+                {"round":1,"phase":"plan","pool":[],"taken":[],"plan":value}
+            ]}]
+        }),
+    ) else {
+        return invalid();
+    };
+    let plan = state["modules"][0]["rounds"][0]["plan"].clone();
+    let lean = super::s(&plan["lean"]);
+    let name = super::s(&plan["name"]);
+    let qualified = theorems(lean);
+    let source = super::s(&input["challenge"]["source"]);
+    let regions = declarations::scan(source, Mode::Named);
+    let target = &plan["target"];
+    let problem = if plan["inputDigest"] != input["inputDigest"] {
+        Some("inputDigest must be copied from INPUT.json".into())
+    } else if plan["decision"] == "none" {
+        fields.iter().any(|&key| !plan[key].is_null()).then(||
+            "decision none requires name, summary, sources, lean, target, application and remaining to be null".into())
+    } else if fields.iter().any(|&key| plan[key].is_null()) {
+        Some("decision module requires name, summary, sources, lean, target, application and remaining".into())
+    } else if !declarations::qualified_names(source, &regions)
+        .iter()
+        .zip(&regions)
+        .any(|(n, r)| {
+            target == n
+                && (r.kind == "theorem"
+                    || crate::knowledge::archive::arr(target_names).contains(target))
+        })
+    {
+        Some(
+            "target must name a theorem or explicit definition target in INPUT.challenge.source"
+                .into(),
+        )
+    } else if !qualified
+        .iter()
+        .any(|n| super::s(&plan["application"]).contains(n))
+    {
+        Some("application must name a theorem stated in the proposed module".into())
+    } else if let Some(consumer) = plan.get("consumerApplication").filter(|v| !v.is_null())
+        && (!qualified
+            .iter()
+            .any(|n| consumer["declaration"] == n.as_str())
+            || consumer["application"]["context"]["file"] != "Submission.lean"
+            || consumer["application"]["context"]["declaration"] != *target)
+    {
+        Some("consumerApplication must name a stated module theorem and the selected original target context".into())
+    } else if crate::knowledge::archive::arr(&input["takenNames"])
+        .iter()
+        .any(|taken| super::s(taken).eq_ignore_ascii_case(name))
+    {
+        Some(format!("name {name} is taken; choose another"))
+    } else {
+        None
+    };
+    let problems = if let Some(problem) = problem {
+        vec![problem]
+    } else if plan["decision"] != "none" {
+        let modules = crate::knowledge::archive::arr(&input["library"])
+            .iter()
+            .map(|m| super::s(&m["module"]).to_owned())
+            .collect();
+        crate::host_release::auto_source::inspect(name, lean, &modules, true)
+    } else {
+        vec![]
+    };
+    (Some(plan), problems)
+}

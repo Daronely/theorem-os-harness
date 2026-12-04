@@ -1,5 +1,6 @@
 //! Decide the next durable module/round transition and reconstruct its pinned library.
 use super::{Result, inspect::validate_request, pack, read_pool, s};
+pub use crate::author::pack::{SCHEMA as PACK_SCHEMA, import_name, imports};
 use crate::{catalog::hash, knowledge::archive::arr};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -250,4 +251,101 @@ pub fn terminal(
         }
     }
     Ok(Some(super::inspect::summarize(directory, &state)))
+}
+
+/// Load and validate the frozen inputs using the same rules on entry and resume.
+pub fn request(directory: &Path, verify: &impl Fn(&Path) -> Result<Vec<u8>>) -> Result<Value> {
+    let request = validate_request(directory)?.value;
+    let bytes = verify(Path::new(s(&request["buildManifestRef"])))?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    if bytes.len() > 8_000_000
+        || request["buildDigest"] != hash(text.trim_start_matches('\u{feff}'))
+    {
+        return Err("auto_library_build_changed".into());
+    }
+    super::harness::current(&request)?;
+    super::check_sealed_role(&request["planner"])?;
+    Ok(request)
+}
+
+pub fn state(directory: &Path) -> Result<Option<Value>> {
+    let file = directory.join("state.json");
+    file.try_exists()
+        .map_err(|e| e.to_string())?
+        .then(|| super::inspect::saved(&file, "autoState", 64 << 20))
+        .transpose()
+}
+
+pub fn summary(directory: &Path, state: &Value) -> Value {
+    super::inspect::summarize(directory, state)
+}
+
+/// Use the same task mapping and authorization registry as the regular Lean task bootstrap.
+pub fn bootstrap(
+    directory: &Path,
+    workspace: &Path,
+    task: &Value,
+    pinned: &Value,
+) -> Result<Value> {
+    use crate::{host_release, lean_task};
+    let saved = validate_request(directory)?;
+    let mut task = task.clone();
+    if let Some(config) = saved.config {
+        let request = &saved.value;
+        let binding = &request["libraryBinding"];
+        let env = lean_task::current_environment(s(&request["environment"]))
+            .ok_or("lean_task_environment_unavailable")?;
+        let files = lean_task::bytes_for(env)?;
+        let target = host_release::Target {
+            toolchain: s(&env["toolchain"]),
+            lake_manifest: s(&files["lake-manifest.json"]).as_bytes(),
+            runtime_digest: s(&env["dependencyDigest"]),
+        };
+        let entry = json!({
+            "schema":"theorem-os.auto-library-authorization.v1",
+            "taskId":lean_task::task_id(s(&task["source"])),
+            "workspace":workspace,
+            "parent":{"taskId":binding["taskId"]},
+            "parentBinding":binding,
+            "pack":task["libraryPack"],
+            "provenanceSha256":hash(&canonical_library_json(pinned))
+        });
+        host_release::authorize_task(&config, workspace, target, &canonical_library_json(&entry))?;
+        task.as_object_mut()
+            .ok_or("lean_task_input_invalid")?
+            .remove("libraryPack");
+    }
+    lean_task::bootstrap(workspace, &task, &std::env::vars().collect(), None)
+}
+
+pub fn checked_record(directory: &Path, raw: &str) -> Result<Value> {
+    let record = super::parse_record(raw)?;
+    let saved = validate_request(directory)?;
+    if let Some(config) = saved.config {
+        if record["provenance"]["binding"] != saved.value["libraryBinding"] {
+            return Err("auto_library_record_provenance_changed".into());
+        }
+        let text = canonical_library_json(&record);
+        crate::host_release::registry::evidence(
+            &config,
+            directory,
+            "records",
+            &hash(&text),
+            &text,
+            true,
+        )?;
+    }
+    Ok(record)
+}
+
+pub fn merge_pack(base: Value, own: Value) -> Result<Value> {
+    use crate::{author::pack::Pack, packing};
+    let parse = |value| serde_json::from_value::<Pack>(value).map_err(|e| e.to_string());
+    let base = if base.is_null() {
+        None
+    } else {
+        Some(parse(base)?)
+    };
+    let pack = packing::merge(base.into_iter().chain([parse(own)?]))?;
+    Ok(json!(pack))
 }

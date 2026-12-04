@@ -1,5 +1,7 @@
-//! Read and authenticate a formalization without starting a solver or a model session.
+//! Prepare, author and authenticate frozen formalization requests.
+pub(crate) mod compiler;
 mod inputs;
+mod online;
 mod prepare;
 mod replay;
 pub(crate) mod resume;
@@ -215,9 +217,11 @@ pub fn supports(args: &[String]) -> bool {
     if let Ok(f) = flags(args, &opts)
         && f.get("phase") == Some(&"run")
     {
-        return f
-            .get("directory")
-            .is_some_and(|p| resume::available(Path::new(p)));
+        return f.get("directory").is_some_and(|p| {
+            let path = Path::new(p);
+            resume::available(path)
+                || formalization::request::read(path).is_ok_and(|r| online::owns(path, &r))
+        });
     }
     args.windows(2).any(|w| {
         w[0] == "--phase" && matches!(w[1].as_str(), "prepare" | "inspect" | "report" | "replay")
@@ -254,7 +258,7 @@ pub fn run(args: &[String]) -> Result<u8> {
         return Err("Use the package CLI entry for this formalization phase.".into());
     }
     let directory = io::resolve(Path::new(required(&f, "directory")?))?;
-    let root = build::root(None).map_err(|e| e.to_string())?;
+    let root = build::native_root().map_err(|e| e.to_string())?;
     if directory.starts_with(&root) || root.starts_with(&directory) {
         return Err("Keep formalization directories outside the source repository.".into());
     }
@@ -276,10 +280,11 @@ pub fn run(args: &[String]) -> Result<u8> {
             Path::new(required(&f, "build-manifest")?),
         )?
     } else if phase == "run" {
-        if !resume::available(&directory) {
-            return Err("Use the package CLI entry for an active formalization session.".into());
+        if resume::available(&directory) {
+            resume::terminal(&directory, &root)?
+        } else {
+            online::execute(&directory, &root)?
         }
-        resume::terminal(&directory, &root)?
     } else if phase == "report" {
         (
             report(&directory, Path::new(required(&f, "output")?), &root)?,

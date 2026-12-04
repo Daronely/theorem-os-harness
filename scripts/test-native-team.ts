@@ -205,6 +205,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     manifest,
     '--codex',
     peer,
+    '--no-explanations',
     '--max-turns',
     approval ? '3' : '2',
     '--max-run-seconds',

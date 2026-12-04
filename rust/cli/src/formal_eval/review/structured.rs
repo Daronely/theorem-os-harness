@@ -60,6 +60,7 @@ struct Run<'a> {
     lease: &'a Lease,
     replay: Option<&'a Path>,
     native_output: bool,
+    active_model: bool,
     cases: Vec<String>,
     request: Value,
     request_text: String,
@@ -96,7 +97,7 @@ impl Run<'_> {
     }
     fn save(&self) -> Result<()> {
         // Terminal model recovery publishes only after validating every receipt and rechecking the build.
-        if self.replay.is_none() && self.state["status"] != "complete" {
+        if self.replay.is_none() && !self.active_model && self.state["status"] != "complete" {
             return Ok(());
         }
         self.lease.held().map_err(|e| e.to_string())?;
@@ -127,7 +128,7 @@ impl Run<'_> {
         Ok(())
     }
     fn visit(&mut self, id: &str) -> Result<()> {
-        if self.replay.is_some() {
+        if self.replay.is_some() || self.active_model {
             self.current()?;
         }
         let file = self.dir.join("observations").join(format!("{id}.json"));
@@ -135,15 +136,55 @@ impl Run<'_> {
             if self.recovering.contains(id) {
                 return Err(MISSING.into());
             }
-            let observed = self
-                .presets
-                .get(id)
-                .ok_or("formalization_review_replay_observation_missing")?;
-            formal_eval::frozen(&file, &canonical_json(observed))?;
+            let observed = if self.active_model {
+                self.observe(&self.p.inputs[id])?
+            } else {
+                self.presets
+                    .get(id)
+                    .cloned()
+                    .ok_or("formalization_review_replay_observation_missing")?
+            };
+            formal_eval::frozen(&file, &canonical_json(&observed))?;
         }
         let raw = review_state::read_frozen(&file, 8_000_000)?;
         theoremos_library::formalization::with_archive_json(&raw, |observed| {
             self.recover_case(id, observed, hash(&raw))
+        })
+    }
+    fn observe(&self, input: &Value) -> Result<Value> {
+        let header = s(&input["header"]);
+        let newline = if !header.is_empty() && !header.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let source = format!("{header}{newline}{}", s(&input["candidate"]));
+        let env = &self.request["environment"];
+        let request = json!({"schema":"theorem-os.formalization-request.v3",
+            "environment":env["environment"],
+            "contextProtocol":self.request["configuration"]["contextProtocol"]});
+        let result = if env["compatibility"] == "matched" {
+            let dir = self.dir.join("elaboration").join(uuid()?);
+            let env = crate::formalize::resume::environment()?;
+            model::runtime()?.block_on(model::lean_task(|cancel| {
+                crate::formalize::compiler::compile(&dir, &source, &request, &env, None, cancel)
+            }))
+        } else {
+            Err(format!(
+                "Source and active environment are {}",
+                s(&env["compatibility"])
+            ))
+        };
+        self.check_stop()?;
+        Ok(match result {
+            Ok(compiled) => json!({"schema":"theorem-os.formalization-review-observation.v2",
+                "caseId":input["caseId"],"inputDigest":digest(input),"environment":env,
+                "sourceSha256":compiled["sourceSha256"],"status":"elaborated",
+                "snapshot":compiled["snapshot"],"snapshotDigest":compiled["snapshotDigest"],"diagnostics":""}),
+            Err(error) => json!({"schema":"theorem-os.formalization-review-observation.v2",
+                "caseId":input["caseId"],"inputDigest":digest(input),"environment":env,
+                "sourceSha256":hash(&source),"status":"unavailable","snapshot":null,"snapshotDigest":null,
+                "diagnostics":error.chars().take(8_000).collect::<String>()}),
         })
     }
     fn recover_case(
@@ -265,6 +306,7 @@ pub(super) fn run(
     let requested = f.get("environment").copied().unwrap_or("auto");
     let environment = environment(&p, requested)?;
     let production = f.get("execution") == Some(&"model");
+    let active_model = production && model::active(f);
     if !matches!(requested, "auto" | "mathlib" | "standard" | "mathlib-4.8") {
         return Err("--environment is not supported by --protocol v2".into());
     }
@@ -273,7 +315,10 @@ pub(super) fn run(
         .transpose()?;
     let mut roles = HashMap::new();
     let mut observations = HashMap::new();
-    let context = saved.and_then(|v| v["configuration"].get("contextProtocol"));
+    let default_context = json!("kernel-v3");
+    let context = saved
+        .and_then(|v| v["configuration"].get("contextProtocol"))
+        .or_else(|| (production && saved.is_none()).then_some(&default_context));
     let protocol = context.and_then(Value::as_str);
     if context.is_some() && !matches!(protocol, Some("kernel-v1" | "kernel-v2" | "kernel-v3")) {
         return Err("formalization_review_request_changed".into());
@@ -314,13 +359,12 @@ pub(super) fn run(
             false,
         )
     } else {
-        let saved = saved.ok_or("formalization_review_request_changed")?;
-        let config = model::configuration(f, saved, requested)?;
+        let config = model::configuration(f, saved.unwrap_or(&Value::Null), requested)?;
         let (binding, native_output) = model::binding(&config, root)?;
         (
             config,
             binding,
-            native_output && saved["outputDelivery"] == "native-schema",
+            native_output && saved.is_none_or(|v| v["outputDelivery"] == "native-schema"),
         )
     };
     config["protocol"] = "v2".into();
@@ -337,7 +381,10 @@ pub(super) fn run(
         .map(|id| json!({"caseId":id,"inputDigest":digest(&p.inputs[id])}))
         .collect::<Vec<_>>();
     let instructions = &CONTRACT["instructions"][protocol.unwrap_or("legacy")];
-    let policy = saved.and_then(|v| v["configuration"].get("fidelityPolicy"));
+    let default_policy = json!("task-preserving-v2");
+    let policy = saved
+        .and_then(|v| v["configuration"].get("fidelityPolicy"))
+        .or_else(|| (production && saved.is_none()).then_some(&default_policy));
     if policy.is_some_and(|p| {
         !matches!(
             p.as_str(),
@@ -381,14 +428,13 @@ pub(super) fn run(
             return Err("formalization_review_request_changed".into());
         }
     } else {
-        if existed
-            && fs::read_dir(dir)
-                .map_err(|e| e.to_string())?
-                .any(|r| r.is_err() || r.unwrap().file_name() != "run.lock")
-        {
-            return Err("formalization_review_run_not_empty".into());
-        }
-        formal_eval::frozen(&file, &request_text)?;
+        model::start_request(
+            dir,
+            &file,
+            &request_text,
+            existed,
+            !production || active_model,
+        )?;
     }
     let state_file = dir.join("state.json");
     let prior = if state_file.try_exists().map_err(|e| e.to_string())? {
@@ -435,7 +481,7 @@ pub(super) fn run(
     {
         return Err(MISSING.into());
     }
-    if production && recovering.len() != cases.len() {
+    if production && !active_model && recovering.len() != cases.len() {
         return Err(MISSING.into());
     }
     let mut visits = cases.clone();
@@ -446,6 +492,7 @@ pub(super) fn run(
         root,
         replay: replay.as_deref(),
         native_output,
+        active_model,
         lease: &lease,
         p: &p,
         cases,

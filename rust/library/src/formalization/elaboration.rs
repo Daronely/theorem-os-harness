@@ -33,6 +33,7 @@ fn archive(
     project: &Path,
     diagnostics: &Value,
     latest: &Value,
+    archive_dir: &str,
 ) -> Result<(Vec<Value>, Vec<Value>)> {
     let references = diagnostics["diagnosticArtifacts"]
         .as_array()
@@ -77,7 +78,7 @@ fn archive(
         if bytes_seen > 8_000_000 {
             return Err(INCOMPLETE.into());
         }
-        let relative = format!("compilation-artifacts/{digest}.json");
+        let relative = format!("{archive_dir}/{digest}.json");
         let output = io::resolve(&directory.join(&relative))?;
         fs::DirBuilder::new()
             .recursive(true)
@@ -117,7 +118,13 @@ pub fn capture(
     {
         return Err(INVALID.into());
     }
-    let (artifacts, records) = archive(&directory, &project, diagnostics, &latest)?;
+    let (artifacts, records) = archive(
+        &directory,
+        &project,
+        diagnostics,
+        &latest,
+        "compilation-artifacts",
+    )?;
     let changed = "formalization_compilation_source_changed";
     let env = current_environment(environment).ok_or(changed)?;
     let read = |name: &str| io::text(&io::resolve(&project.join(name))?, isize::MAX as usize);
@@ -236,5 +243,66 @@ pub fn finish(
             "sourceSha256":source_digest,"environmentDigest":diagnostics["environmentDigest"],"diagnostics":evidence}});
             Ok(canonical_json(&compiled))
         },
+    )
+}
+
+/// Bind a single-file inspector to the exact source, pinned lake configuration, and worker receipt.
+pub fn observe_query(
+    directory: &Path,
+    file: &str,
+    source: &str,
+    environment: &str,
+    identity: (&str, &str),
+    diagnostics: &Value,
+) -> Result<Value> {
+    let (environment_digest, tool) = identity;
+    let project = directory.join("project");
+    let read = |name: &str, limit| io::text(&project.join(name), limit);
+    let latest_text = read(".lake/lean-diagnostics-latest.json", 4_000_000)?;
+    let latest = json(&latest_text)?;
+    let bytes = read(file, isize::MAX as usize)?;
+    let expected = crate::lean_task::current_environment(environment).ok_or(INVALID)?;
+    let mut configuration = Vec::new();
+    let mut digests = Vec::new();
+    for name in theoremos_lean::configuration::FILES {
+        let digest = match fs::symlink_metadata(project.join(name)) {
+            Ok(_) => Some(hash(&read(name, 4_000_000)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.to_string()),
+        };
+        if *name != ".lake/package-overrides.json" && json!(digest) != expected["files"][name] {
+            return Err(INVALID.into());
+        }
+        digests.push(digest.clone().unwrap_or_default());
+        configuration.push(json!({"file":name,"digest":digest}));
+    }
+    let query_digest = hash(&bytes);
+    let source_digest = hash(&json!([digests, [[file, &query_digest]]]).to_string());
+    if bytes != source
+        || !successful(&latest, "theoremos.lean-diagnostics-latest.v1", diagnostics)
+        || latest["toolIdentity"] != tool
+        || (diagnostics.get("toolIdentity").is_some() && diagnostics["toolIdentity"] != tool)
+        || latest["environmentDigest"] != environment_digest
+        || latest["sourceDigest"] != source_digest
+        || latest["configuration"] != json!(configuration)
+        || latest["sourceFiles"] != json!([{"file":file,"digest":query_digest}])
+        || latest["requestedFiles"] != json!([file])
+        || latest["diagnosticArtifacts"] != diagnostics["diagnosticArtifacts"]
+        || latest["diagnosticArtifacts"]
+            .as_array()
+            .is_none_or(|refs| refs.len() != 1)
+    {
+        return Err(INVALID.into());
+    }
+    author::frozen(&directory.join("diagnostics-latest.json"), &latest_text)?;
+    archive(
+        directory,
+        &project,
+        diagnostics,
+        &latest,
+        "diagnostic-artifacts",
+    )?;
+    Ok(
+        json!({"environmentDigest":environment_digest,"toolIdentity":tool,"sourceDigest":source_digest}),
     )
 }

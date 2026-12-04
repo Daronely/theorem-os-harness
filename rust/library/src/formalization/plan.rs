@@ -90,8 +90,8 @@ pub(super) fn integrity(plan: &Value) -> bool {
     }
     true
 }
-pub(super) fn check(e: &Value, plan: &Value) -> Result<()> {
-    let statement: Vec<_> = text(&e["request"]["statement"]).encode_utf16().collect();
+fn spans<'a>(statement: &str, plan: &'a Value) -> Result<HashMap<&'a str, &'a str>> {
+    let statement: Vec<_> = statement.encode_utf16().collect();
     let mut spans = HashMap::new();
     for span in arr(&plan["spans"]) {
         let range =
@@ -104,12 +104,20 @@ pub(super) fn check(e: &Value, plan: &Value) -> Result<()> {
         }
         spans.insert(text(&span["id"]), text(&span["text"]));
     }
+    Ok(spans)
+}
+pub(super) fn ready<'a>(statement: &str, plan: &'a Value) -> Result<HashMap<&'a str, &'a str>> {
+    let spans = spans(statement, plan)?;
     if plan["taskKind"] != "prove" {
         return Err("formalization_plan_task_kind_unsupported".into());
     }
     if !arr(&plan["unresolved"]).is_empty() {
         return Err("formalization_plan_unresolved".into());
     }
+    Ok(spans)
+}
+pub(super) fn check(e: &Value, plan: &Value) -> Result<()> {
+    let spans = ready(text(&e["request"]["statement"]), plan)?;
     let target_names: HashSet<_> = arr(&e["targets"])
         .iter()
         .map(|t| text(&t["name"]))

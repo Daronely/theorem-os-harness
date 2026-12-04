@@ -1,6 +1,6 @@
 use serde_json::json;
 use std::{collections::HashMap, fs, os::unix::fs::PermissionsExt, time::Duration};
-use theoremos_solver::codex_session::Session;
+use theoremos_solver::codex_session::{Session, TurnAction};
 use tokio::time::Instant;
 #[tokio::test]
 async fn independent_native_session_binds_before_dispatch_and_drains_early_evidence() {
@@ -51,7 +51,7 @@ for line in sys.stdin:
                 deadline,
                 |method, params| {
                     observed.push((method.to_string(), params.clone()));
-                    Ok(false)
+                    Ok(TurnAction::Continue)
                 }
             )
             .await
@@ -63,7 +63,8 @@ for line in sys.stdin:
         [
             "turn/acknowledged",
             "thread/tokenUsage/updated",
-            "item/completed"
+            "item/completed",
+            "turn/completed"
         ]
     );
     assert_eq!(observed[1].1["tokenUsage"]["total"]["totalTokens"], 17);

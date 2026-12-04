@@ -5,7 +5,7 @@ pub(super) static CONTRACT: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("legacy.json")).unwrap());
 const CHANGED: &str = "formalization_review_receipt_changed";
 
-fn schema(input: &Value) -> Value {
+pub(super) fn schema(input: &Value) -> Value {
     let mut schema = CONTRACT["outputSchema"].clone();
     schema["properties"]["caseId"] = json!({"const":input["caseId"]});
     schema["properties"]["inputDigest"] = json!({"const":digest(input)});
@@ -59,14 +59,14 @@ pub(super) fn presets(v: &Value, prepared: &Prepared) -> Result<HashMap<String, 
     }
     Ok(outputs)
 }
-fn workspace_files(input: &Value, instructions: &str) -> [(&'static str, String); 3] {
+pub(super) fn workspace_files(input: &Value, instructions: &str) -> [(&'static str, String); 3] {
     [
         ("INPUT.json", canonical_json(input) + "\n"),
         ("ROLE.md", instructions.to_owned()),
         ("OUTPUT.schema.json", canonical_json(&schema(input)) + "\n"),
     ]
 }
-fn workspace_check(dir: &Path, input: &Value, instructions: &str) -> Result<()> {
+pub(super) fn workspace_check(dir: &Path, input: &Value, instructions: &str) -> Result<()> {
     for (file, expected) in workspace_files(input, instructions) {
         if review_state::read_frozen(&dir.join(file), 1_000_000)? != expected {
             return Err("formalization_review_protocol_changed".into());
@@ -223,4 +223,125 @@ pub(super) fn execute(
     state["receipts"][case] = json!(hash(&raw));
     completed.insert(case.to_owned(), output);
     save(state, completed)
+}
+
+pub(super) struct ModelCase<'a> {
+    pub run: &'a Path,
+    pub request_digest: &'a str,
+    pub input: &'a Value,
+    pub config: &'a Value,
+    pub environment: &'a Value,
+    pub instructions: &'a str,
+    pub native_output: bool,
+}
+
+pub(super) fn execute_model(
+    case: ModelCase<'_>,
+    state: &mut Value,
+    save: &impl Fn(&Value) -> Result<()>,
+    current: &impl Fn() -> Result<()>,
+) -> Result<Option<Value>> {
+    let id = uuid()?;
+    let case_id = s(&case.input["caseId"]);
+    let relative = format!("roles/{id}");
+    let dir = case.run.join(&relative);
+    let [(_, input_text), (_, instructions), (_, schema_text)] =
+        workspace_files(case.input, case.instructions);
+    formal_eval::role_workspace::prepare(&dir, &input_text, &instructions, &schema_text)?;
+    let index = state["attempts"].as_array().unwrap().len();
+    state["attempts"].as_array_mut().unwrap().push(json!({
+        "id":id,"caseId":case_id,"workspace":relative,"status":"opening","usage":{},"usageIncomplete":false
+    }));
+    save(state)?;
+    let schema = schema(case.input);
+    let prompt = model::role_instructions(
+        "Read INPUT.json, ROLE.md and OUTPUT.schema.json. Review this statement and submit OUTPUT.json using the exact contract.",
+        case.native_output,
+    );
+    let role = crate::role_host::RoleInput {
+        role: case.config,
+        workspace: &dir,
+        environment: s(&case.config["environment"]),
+        instructions: case.instructions,
+        prompt: &prompt,
+        output_schema: case.native_output.then_some(&schema),
+        deadline: model::deadline(),
+    };
+    let result = model::runtime()?.block_on(async {
+        tokio::select! {
+            biased;
+            _ = model::cancelled() => Err("This operation was aborted".to_owned()),
+            result = crate::role_host::run(role, |method, data| {
+                if model::observe_attempt(state, index, method, data)? { save(state)?; }
+                Ok(())
+            }) => result,
+        }
+    });
+    current()?;
+    workspace_check(&dir, case.input, case.instructions)?;
+    let outcome: Result<Option<String>> = (|| {
+        let result = result?;
+        let attempt = &mut state["attempts"][index];
+        attempt["sessionStatus"] = json!(result.status);
+        attempt["isolationReceipt"] = result.isolation;
+        model::check_sandbox(
+            attempt,
+            case.environment,
+            input_text,
+            instructions,
+            schema_text,
+        )?;
+        if !matches!(s(&attempt["sessionStatus"]), "completed" | "submitted")
+            || attempt["turnId"] != result.turn_id
+            || attempt["threadId"] != result.thread_id
+        {
+            return Err("formalization_review_session_incomplete".into());
+        }
+        if result.usage.is_none() {
+            *attempt = review_state::usage(attempt, None, None)?;
+        }
+        Ok(result.response)
+    })();
+    let output_file = dir.join("OUTPUT.json");
+    let candidate = outcome.and_then(|response| {
+        let raw = if case.native_output {
+            response
+                .filter(|s| s.len() <= 1_000_000)
+                .ok_or("math_workflow_final_response_missing")?
+        } else {
+            io::canonical(&output_file)?;
+            io::text(&output_file, 1_000_000)?
+        };
+        let output = review_state::legacy_output(case.input, &decode(&raw)?)?;
+        Ok((raw, output))
+    });
+    let (raw, output) = match candidate {
+        Ok(result) => result,
+        Err(error) => {
+            state["attempts"][index]["status"] = json!(if STOPPED.load(Ordering::Relaxed) {
+                "interrupted"
+            } else {
+                "failed"
+            });
+            state["attempts"][index]["error"] = json!(error);
+            save(state)?;
+            if error.starts_with("formalization_review_thread_reused")
+                || error.starts_with("formalization_review_isolation_invalid")
+            {
+                return Err(error);
+            }
+            return Ok(None);
+        }
+    };
+    model::freeze_output(&output_file, &raw, case.native_output)?;
+    state["attempts"][index]["status"] = json!("completed");
+    let receipt = json!({"schema":"theorem-os.formalization-review-receipt.v1","requestDigest":case.request_digest,"caseId":case_id,
+        "inputDigest":digest(case.input),"attempt":state["attempts"][index],"outputDigest":digest(&output),"outputFileSha256":hash(&raw)});
+    let receipt = canonical_json(&review_state::receipt(1, &receipt)?);
+    formal_eval::frozen(
+        &case.run.join("receipts").join(format!("{case_id}.json")),
+        &receipt,
+    )?;
+    state["receipts"][case_id] = json!(hash(&receipt));
+    Ok(Some(output))
 }

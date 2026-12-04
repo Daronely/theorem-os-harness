@@ -451,6 +451,22 @@ pub async fn current_with_env(
             .iter()
             .all(|row| row["proofHash"] == proof_hash))
 }
+/// Materialize the accepted proof and its frozen imports directly from Git.
+pub async fn accepted_sources(
+    problem: &Value,
+    worktree: &Path,
+    check: &Value,
+) -> Result<tempfile::TempDir> {
+    if !bound(problem, check) {
+        return Err("math_integrated_proof_mismatch".into());
+    }
+    let commit = string(check, "commit")?;
+    let snapshot = frozen(&Git { root: worktree }, problem, commit).await?;
+    if check["sourceDigest"] != snapshot.digest {
+        return Err("math_resume_completed_proof_changed".into());
+    }
+    Ok(snapshot.project)
+}
 async fn integrate(
     command: Option<&str>,
     problem: &Value,

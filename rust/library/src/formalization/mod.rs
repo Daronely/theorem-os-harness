@@ -10,7 +10,7 @@ mod plan;
 pub mod reference;
 pub mod report;
 pub mod request;
-mod retrieval;
+pub mod retrieval;
 mod reviewed;
 pub mod role;
 pub mod run;
@@ -22,6 +22,39 @@ pub use semantic::review_input;
 use serde_json::Value;
 use std::path::Path;
 type Result<T> = std::result::Result<T, String>;
+
+pub const QUESTION_PROBE: &str =
+    "\ntheorem formalizedQuestionCheck : _root_.formalizedQuestion := by sorry\n";
+
+pub fn candidate(value: &Value) -> Result<Value> {
+    crate::knowledge::schema::object_field("directEvidence", "candidate", value)
+        .ok_or_else(|| "formalization_candidate_invalid".into())
+}
+
+pub fn admit(request: &Value, candidate: &Value) -> Result<Value> {
+    let mut candidate = self::candidate(candidate)?;
+    candidate["source"] =
+        theoremos_lean::formalization_source::erase(text(&candidate["source"]))?.into();
+    reviewed::check_candidate(request, &candidate)?;
+    Ok(candidate)
+}
+
+pub fn parse_plan(value: &Value) -> Result<Value> {
+    crate::knowledge::schema::formalization_plan(value)
+        .ok_or_else(|| "formalization_plan_invalid".into())
+}
+
+pub fn check_plan(request: &Value, value: &Value) -> Result<()> {
+    plan::ready(text(&request["statement"]), value).map(|_| ())
+}
+
+pub fn check_plan_candidate(request: &Value, candidate: &Value, value: &Value) -> Result<()> {
+    let targets = reviewed::check_candidate(request, candidate)?;
+    plan::check(
+        &serde_json::json!({"request":request,"candidate":candidate,"targets":targets}),
+        value,
+    )
+}
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()

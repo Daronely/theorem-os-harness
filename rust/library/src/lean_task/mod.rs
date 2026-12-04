@@ -387,6 +387,13 @@ pub fn problem(workspace: &Path, receipt_file: &Path, env: &Env) -> Result<Value
     })
 }
 
+pub(crate) fn task_id(source: &str) -> String {
+    contract(source, "")["problemId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 fn contract(source: &str, task: &str) -> Value {
     let statement_hash = |kind: &str, statement: &str| {
         digest(

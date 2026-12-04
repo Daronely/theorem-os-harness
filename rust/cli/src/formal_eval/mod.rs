@@ -96,7 +96,7 @@ pub fn run(args: &[String]) -> Result<u8> {
             return Err(format!("--{k} is not valid for --phase {phase}"));
         }
     }
-    let root = build::root(None).map_err(|e| e.to_string())?;
+    let root = build::native_root().map_err(|e| e.to_string())?;
     let directory = io::absolute(Path::new(required(&f, "directory")?))?;
     let run = if phase == "review" {
         Some(io::absolute(Path::new(required(&f, "run-directory")?))?)

@@ -18,6 +18,7 @@ mod list_lean_eval;
 mod recover;
 mod report_flags;
 mod research_owner;
+mod role_host;
 mod role_launcher;
 mod run;
 mod seed;
@@ -131,6 +132,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "help" | "-h" | "--help" if legacy.is_some() => print!("{PACKAGE_HELP}"),
         "help" | "-h" | "--help" => println!("{HELP}"),
         "__role-launch" if legacy.is_none() => return role_launcher::run(args),
+        "__role-canary" if legacy.is_none() => return role_host::canary(args),
         "__sealed-environment" if legacy.is_none() => {
             return Ok(theoremos_lean::image::native_custodian(args));
         }
@@ -204,6 +206,13 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         }
         "freeze-retrieval" => println!("{}", theorem_os::retrieval::freeze(args)?),
         "__auto-library" if legacy.is_none() => auto_library::operation(args)?,
+        "auto-library"
+            if legacy.is_some()
+                && theoremos_library::auto::cli::needs_session_host(args)
+                && !auto_library::supports(args) =>
+        {
+            return legacy_command();
+        }
         "auto-library" if theoremos_library::auto::cli::needs_session_host(args) => {
             return auto_library::run(args);
         }
@@ -212,8 +221,8 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         }
         "auto-library" => theoremos_library::auto::cli::run(
             args,
-            &build::root(None).map_err(|e| e.to_string())?,
-            &|file, root| build::verify_manifest(file, root).map_err(|e| e.to_string()),
+            &build::native_root().map_err(|e| e.to_string())?,
+            &|file, root| build::verify_solver_manifest(file, root).map_err(|e| e.to_string()),
         )?,
         "library-pack" => theoremos_library::packing::run(args)?,
         "library-catalog" => theorem_os::library_catalog::run(args)?,

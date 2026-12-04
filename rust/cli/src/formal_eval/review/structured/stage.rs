@@ -1,6 +1,27 @@
-//! Create or reopen a frozen role workspace. Each offline role gets its own thread and turn.
+//! Create or reopen a frozen role workspace. Each role runs in an independent thread.
 use super::*;
+use crate::role_host::{RoleInput, RoleSession};
 use theoremos_library::formal_eval::structured::output;
+
+struct RoleWorkspace<'a> {
+    directory: &'a Path,
+    input: &'a str,
+    instructions: &'a str,
+    schema: &'a Value,
+    schema_text: &'a str,
+}
+
+impl RoleWorkspace<'_> {
+    fn check(&self) -> Result<()> {
+        formal_eval::role_workspace::check(
+            self.directory,
+            self.input,
+            self.instructions,
+            self.schema_text,
+            8_000_000,
+        )
+    }
+}
 
 impl Run<'_> {
     pub(super) fn stage(
@@ -82,30 +103,24 @@ impl Run<'_> {
         let workspace = self.dir.join(&relative);
         let input_text = canonical_json(payload) + "\n";
         let schema_text = canonical_json(&schema) + "\n";
-        let check_workspace = || {
-            formal_eval::role_workspace::check(
-                &workspace,
-                &input_text,
-                &instructions,
-                &schema_text,
-                8_000_000,
-            )
+        let workspace = RoleWorkspace {
+            directory: &workspace,
+            input: &input_text,
+            instructions: &instructions,
+            schema: &schema,
+            schema_text: &schema_text,
         };
-        formal_eval::role_workspace::prepare(&workspace, &input_text, &instructions, &schema_text)?;
+        formal_eval::role_workspace::prepare(
+            workspace.directory,
+            &input_text,
+            &instructions,
+            &schema_text,
+        )?;
         let attempts = self.state["attempts"].as_array_mut().unwrap();
         let index = attempts.len();
         attempts.push(json!({"id":attempt_id,"caseId":id,"role":role,"workspace":relative,"inputDigest":input_digest,"status":"opening","usage":{},"usageIncomplete":false,"turns":[],"outputFeedback":[]}));
         self.save()?;
         let result = (|| {
-            let thread = format!("preset-{attempt_id}");
-            review_state::attach_thread(&self.state["attempts"], &attempt_id, &thread)?;
-            self.state["attempts"][index]["threadId"] = json!(thread);
-            self.check_stop()?;
-            self.state["attempts"][index]["status"] = json!("running");
-            self.save()?;
-            self.current()?;
-            check_workspace()?;
-            let turn_id = format!("preset-turn-{attempt_id}");
             let message = if self.request["configuration"]
                 .get("fidelityPolicy")
                 .is_some()
@@ -114,29 +129,40 @@ impl Run<'_> {
             } else {
                 "Read INPUT.json, ROLE.md and OUTPUT.schema.json. Submit the exact role output atomically."
             };
-            self.state["attempts"][index]["turns"] = json!([{"messageId":uuid()?,"messageSha256":hash(message),"usage":{},"usageIncomplete":false}]);
-            self.save()?;
-            self.state["attempts"][index]["turnId"] = json!(turn_id);
-            self.state["attempts"][index]["turns"][0]["turnId"] = json!(turn_id);
-            self.save()?;
-            let output_file = workspace.join("OUTPUT.json");
-            if let Some(output) = self.roles.get(&(id.to_owned(), role.to_owned())) {
-                formal_eval::frozen(&output_file, &(canonical_json(output) + "\n"))?;
-            }
-            self.state["attempts"][index]["sessionStatus"] = json!("completed");
-            self.state["attempts"][index]["turns"][0]["sessionStatus"] = json!("completed");
-            self.save()?;
+            let output_file = workspace.directory.join("OUTPUT.json");
+            let (bytes, value) = if self.active_model {
+                let (bytes, value) = self.model_turns(index, &workspace, message, &validate)?;
+                formal_eval::frozen(&output_file, &bytes)?;
+                (bytes, value)
+            } else {
+                let thread = format!("preset-{attempt_id}");
+                review_state::attach_thread(&self.state["attempts"], &attempt_id, &thread)?;
+                let attempt = &mut self.state["attempts"][index];
+                attempt["threadId"] = json!(thread);
+                attempt["status"] = json!("running");
+                attempt["turnId"] = json!(format!("preset-turn-{attempt_id}"));
+                attempt["turns"] = json!([{
+                    "messageId":uuid()?,"messageSha256":hash(message),"turnId":attempt["turnId"],
+                    "usage":{},"usageIncomplete":false,"sessionStatus":"completed"
+                }]);
+                if let Some(output) = self.roles.get(&(id.to_owned(), role.to_owned())) {
+                    formal_eval::frozen(&output_file, &(canonical_json(output) + "\n"))?;
+                }
+                attempt["sessionStatus"] = json!("completed");
+                self.save()?;
+                if !output_file.try_exists().map_err(|e| e.to_string())? {
+                    return Err(format!(
+                        "ENOENT: no such file or directory, open '{}'",
+                        output_file.display()
+                    ));
+                }
+                let bytes = review_state::read_frozen(&output_file, 2_000_000)?;
+                let value = validate(&decode(&bytes)?)?;
+                (bytes, value)
+            };
             self.check_stop()?;
             self.current()?;
-            check_workspace()?;
-            if !output_file.try_exists().map_err(|e| e.to_string())? {
-                return Err(format!(
-                    "ENOENT: no such file or directory, open '{}'",
-                    output_file.display()
-                ));
-            }
-            let bytes = review_state::read_frozen(&output_file, 2_000_000)?;
-            let value = validate(&decode(&bytes)?)?;
+            workspace.check()?;
             let attempt = &mut self.state["attempts"][index];
             review_state::completed_attempt(self.dir, attempt)?;
             attempt["status"] = json!("completed");
@@ -155,6 +181,124 @@ impl Run<'_> {
             self.state["attempts"][index]["error"] = json!(error);
             self.save()?;
         }
+        result
+    }
+
+    fn model_turns(
+        &mut self,
+        index: usize,
+        workspace: &RoleWorkspace<'_>,
+        message: &str,
+        validate: &impl Fn(&Value) -> Result<Value>,
+    ) -> Result<(String, Value)> {
+        let config = self.request["configuration"].clone();
+        let name = s(&self.request["environment"]["environment"]).to_owned();
+        let environment = current_environment(&name).ok_or("lean_task_environment_unavailable")?;
+        let execution = RoleInput {
+            role: &config,
+            workspace: workspace.directory,
+            environment: &name,
+            instructions: workspace.instructions,
+            prompt: message,
+            output_schema: Some(workspace.schema),
+            deadline: model::deadline(),
+        };
+        let deadline = execution.deadline;
+        let result = model::runtime()?.block_on(async {
+            let mut session = tokio::select! {
+                biased;
+                _ = model::cancelled() => return Err("This operation was aborted".into()),
+                result = RoleSession::open(execution) => result?,
+            };
+            let turns = async {
+                let attempt = &self.state["attempts"][index];
+                review_state::attach_thread(
+                    &self.state["attempts"],
+                    s(&attempt["id"]),
+                    session.thread_id(),
+                )?;
+                let mut message = model::role_instructions(message, true);
+                loop {
+                    self.check_stop()?;
+                    self.current()?;
+                    workspace.check()?;
+                    let attempt = &mut self.state["attempts"][index];
+                    let turns = attempt["turns"].as_array_mut().unwrap();
+                    let turn_index = turns.len();
+                    turns.push(json!({"messageId":uuid()?,"messageSha256":hash(&message),
+                        "usage":{},"usageIncomplete":false}));
+                    attempt.as_object_mut().unwrap().shift_remove("sessionStatus");
+                    self.save()?;
+                    let turn = tokio::select! {
+                        biased;
+                        _ = model::cancelled() => return Err("This operation was aborted".into()),
+                        result = session.turn(&message, Some(workspace.schema), deadline, |method, data| {
+                            if model::observe_attempt(&mut self.state, index, method, data)? {
+                                self.save()?;
+                            }
+                            Ok(())
+                        }) => result?,
+                    };
+                    let attempt = &mut self.state["attempts"][index];
+                    if attempt["threadId"] != turn.thread_id
+                        || attempt["turns"][turn_index]["turnId"] != turn.turn_id
+                        || !matches!(turn.status.as_str(), "completed" | "submitted")
+                    {
+                        return Err("formalization_review_session_incomplete".into());
+                    }
+                    attempt["isolationReceipt"] = turn.isolation;
+                    attempt["sessionStatus"] = json!(turn.status);
+                    attempt["turns"][turn_index]["sessionStatus"] = json!(turn.status);
+                    if turn.usage.is_none() {
+                        *attempt = review_state::usage(
+                            attempt,
+                            attempt["turns"][turn_index]["messageId"].as_str(),
+                            None,
+                        )?;
+                    }
+                    model::check_sandbox(
+                        attempt,
+                        environment,
+                        workspace.input.to_owned(),
+                        workspace.instructions.to_owned(),
+                        workspace.schema_text.to_owned(),
+                    )?;
+                    self.save()?;
+                    self.check_stop()?;
+                    self.current()?;
+                    workspace.check()?;
+                    let raw = turn.response.filter(|raw| raw.len() <= 2_000_000);
+                    let output = raw
+                        .as_deref()
+                        .ok_or("The completed final JSON response is missing or too large.".to_owned())
+                        .and_then(decode)
+                        .and_then(|value| validate(&value));
+                    let error = match output {
+                        Ok(value) => return Ok((raw.unwrap(), value)),
+                        Err(error) => error,
+                    }.chars().take(16_000).collect::<String>();
+                    message = model::role_instructions(
+                        &format!("The host rejected the previous role output. Correct this error and submit the complete role output again.\n\n{error}"),
+                        true,
+                    );
+                    let attempt = &mut self.state["attempts"][index];
+                    let feedback = formal_eval::role_workspace::feedback(
+                        self.dir,
+                        attempt,
+                        &json!({"turnId":turn.turn_id,"trigger":"completed-turn-validation",
+                            "error":error,"message":message,"outputText":raw}),
+                    )?;
+                    attempt["outputFeedback"].as_array_mut().unwrap().push(feedback);
+                    self.save()?;
+                }
+            }
+            .await;
+            session.stop()?;
+            turns
+        });
+        self.check_stop()?;
+        self.current()?;
+        workspace.check()?;
         result
     }
 }

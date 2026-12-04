@@ -24,7 +24,7 @@ use theoremos_solver::{
     response_usage::Observer, responses_admission, sub2api_auth::Credential, sub2api_http::Exchange,
 };
 use tokio::{
-    net::TcpListener,
+    net::{TcpListener, TcpStream, UnixListener, UnixStream},
     sync::{mpsc, oneshot},
 };
 
@@ -39,8 +39,18 @@ type Body = UnsyncBoxBody<Bytes, io::Error>;
 type Payload = std::result::Result<Frame<Bytes>, io::Error>;
 type RelayResult<T> = std::result::Result<T, (u16, &'static str)>;
 
-pub(super) struct Relay {
-    listener: TcpListener,
+enum Listener {
+    Tcp(TcpListener),
+    Unix(UnixListener),
+}
+enum Stream {
+    Tcp(TcpStream),
+    Unix(UnixStream),
+}
+
+pub(crate) struct Relay {
+    listener: Listener,
+    output_schema: Option<String>,
     host: String,
     token: String,
     bearer: String,
@@ -55,7 +65,8 @@ impl Relay {
         let host = listener.local_addr()?.to_string();
         let token = uuid()?.replace('-', "") + &uuid()?.replace('-', "");
         Ok(Self {
-            listener,
+            listener: Listener::Tcp(listener),
+            output_schema: None,
             host,
             bearer: format!("Bearer {token}"),
             token,
@@ -73,57 +84,109 @@ impl Relay {
         &self.token
     }
 
-    pub async fn serve(&self, ledger: &Ledger<'_>) -> Result<String> {
+    pub(crate) fn bind_role(
+        socket: &std::path::Path,
+        credential: Rc<Credential>,
+        model: &str,
+        effort: &str,
+        schema: Option<&Value>,
+    ) -> Result<Self> {
+        let token = uuid()?.replace('-', "") + &uuid()?.replace('-', "");
+        Ok(Self {
+            listener: Listener::Unix(UnixListener::bind(socket)?),
+            output_schema: schema.map(Value::to_string),
+            host: "formalization-relay.local".into(),
+            bearer: format!("Bearer {token}"),
+            token,
+            credential,
+            model: model.into(),
+            effort: effort.into(),
+        })
+    }
+
+    async fn accept(&self) -> io::Result<Stream> {
+        match &self.listener {
+            Listener::Tcp(listener) => listener.accept().await.map(|(s, _)| Stream::Tcp(s)),
+            Listener::Unix(listener) => listener.accept().await.map(|(s, _)| Stream::Unix(s)),
+        }
+    }
+
+    pub(super) async fn serve(&self, ledger: &Ledger<'_>) -> Result<String> {
+        self.serve_connections(Some(ledger)).await
+    }
+
+    pub(crate) async fn serve_role(&self) -> Result<String> {
+        self.serve_connections(None).await
+    }
+
+    async fn serve_connections(&self, ledger: Option<&Ledger<'_>>) -> Result<String> {
         let mut connections = FuturesUnordered::new();
         loop {
             tokio::select! {
-                accepted = self.listener.accept(), if connections.len() < MAX_CONNECTIONS => {
-                    let (stream, _) = accepted?;
+                accepted = self.accept(), if connections.len() < MAX_CONNECTIONS => {
+                    let stream = accepted?;
                     connections.push(async move {
-                        // Hyper owns the HTTP body. The pump keeps the borrowed attempt and
-                        // is dropped synchronously when the connection or the turn ends.
-                        let (send_pump, receive_pump) = oneshot::channel::<(Output<'_, '_>, mpsc::Sender<Payload>)>();
-                        let send_pump = RefCell::new(Some(send_pump));
-                        let connection = http1::Builder::new()
-                            .timer(TokioTimer::new())
-                            .max_headers(64)
-                            .header_read_timeout(Duration::from_secs(10))
-                            .keep_alive(false)
-                            .serve_connection(TokioIo::new(stream), service_fn(|request| async {
-                                let reply = match self.handle(request, ledger).await {
-                                    Ok((content_type, output)) => {
-                                        let (send, mut receive) = mpsc::channel(1);
-                                        if let Some(sender) = send_pump.borrow_mut().take() {
-                                            let _ = sender.send((output, send));
-                                        }
-                                        let frames = stream::poll_fn(move |cx| receive.poll_recv(cx));
-                                        response(200, &content_type, StreamBody::new(frames).boxed_unsync())
-                                    }
-                                    Err(failure) => error(failure),
-                                };
-                                Ok::<_, Infallible>(reply)
-                            }));
-                        let pump = async {
-                            if let Ok((output, send)) = receive_pump.await {
-                                output.pump(send).await;
-                            }
-                        };
-                        tokio::pin!(connection);
-                        tokio::select! {
-                            _ = &mut connection => {}
-                            _ = pump => { let _ = connection.await; }
+                        match stream {
+                            Stream::Tcp(stream) => self.connection(stream, ledger).await,
+                            Stream::Unix(stream) => self.connection(stream, ledger).await,
                         }
                     });
                 }
-                _ = connections.next(), if !connections.is_empty() => { ledger.check()?; }
+                _ = connections.next(), if !connections.is_empty() => {
+                    if let Some(ledger) = ledger {
+                        ledger.check()?;
+                    }
+                }
             }
+        }
+    }
+
+    async fn connection<T>(&self, stream: T, ledger: Option<&Ledger<'_>>)
+    where
+        T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        // The pump is dropped synchronously when the connection or the turn ends.
+        let (send_pump, receive_pump) =
+            oneshot::channel::<(Output<'_, '_>, mpsc::Sender<Payload>)>();
+        let send_pump = RefCell::new(Some(send_pump));
+        let connection = http1::Builder::new()
+            .timer(TokioTimer::new())
+            .max_headers(64)
+            .header_read_timeout(Duration::from_secs(10))
+            .keep_alive(false)
+            .serve_connection(
+                TokioIo::new(stream),
+                service_fn(|request| async {
+                    let reply = match self.handle(request, ledger).await {
+                        Ok((content_type, output)) => {
+                            let (send, mut receive) = mpsc::channel(1);
+                            if let Some(sender) = send_pump.borrow_mut().take() {
+                                let _ = sender.send((output, send));
+                            }
+                            let frames = stream::poll_fn(move |cx| receive.poll_recv(cx));
+                            response(200, &content_type, StreamBody::new(frames).boxed_unsync())
+                        }
+                        Err(failure) => error(failure),
+                    };
+                    Ok::<_, Infallible>(reply)
+                }),
+            );
+        let pump = async {
+            if let Ok((output, send)) = receive_pump.await {
+                output.pump(send).await;
+            }
+        };
+        tokio::pin!(connection);
+        tokio::select! {
+            _ = &mut connection => {}
+            _ = pump => { let _ = connection.await; }
         }
     }
 
     async fn handle<'a, 'state>(
         &self,
         request: Request<Incoming>,
-        ledger: &'a Ledger<'state>,
+        ledger: Option<&'a Ledger<'state>>,
     ) -> RelayResult<(String, Output<'a, 'state>)> {
         let headers = request.headers();
         for key in [
@@ -172,7 +235,13 @@ impl Relay {
             .await
             .map_err(|_| (408, "relay_request_timeout"))??;
         let body = String::from_utf8(bytes).map_err(|_| (400, "invalid_request_json"))?;
-        responses_admission::admit(&body, &self.model, &self.effort, None).map_err(|e| (400, e))?;
+        responses_admission::admit(
+            &body,
+            &self.model,
+            &self.effort,
+            self.output_schema.as_deref(),
+        )
+        .map_err(|e| (400, e))?;
         let fields: HashMap<String, &RawValue> =
             serde_json::from_str(&body).map_err(|_| (400, "invalid_request_json"))?;
         let streaming = fields.get("stream").is_some_and(|v| v.get() == "true");
@@ -180,25 +249,34 @@ impl Relay {
             .get("client_metadata")
             .and_then(|v| serde_json::from_str::<HashMap<String, String>>(v.get()).ok())
             .and_then(|mut v| v.remove("thread_id"))
-            .filter(|id| ledger.state.borrow()["threadId"] == id.as_str());
+            .filter(|id| ledger.is_some_and(|l| l.state.borrow()["threadId"] == id.as_str()));
         let key = self.credential.load().await.map_err(|e| (502, e))?;
-        let attempt = ledger.begin(thread.as_deref()).map_err(|e| (403, e))?;
+        let attempt = ledger
+            .map(|l| l.begin(thread.as_deref()))
+            .transpose()
+            .map_err(|e| (403, e))?;
         let exchange = Exchange::default();
         let upstream =
             tokio::time::timeout(IDLE, exchange.start(8080, key.clone(), streaming, body)).await;
         let (status, content_type) = match upstream {
             Ok(Ok(response)) => response,
             Ok(Err(_)) => {
-                attempt.finish(request_ledger::failure("upstream-transport-error"));
+                if let Some(attempt) = attempt {
+                    attempt.finish(request_ledger::failure("upstream-transport-error"));
+                }
                 return Err((502, "upstream_transport_failed"));
             }
             Err(_) => {
-                attempt.finish(request_ledger::failure("upstream-transport-error"));
+                if let Some(attempt) = attempt {
+                    attempt.finish(request_ledger::failure("upstream-transport-error"));
+                }
                 return Err((504, "upstream_response_idle_timeout"));
             }
         };
         if !(200..300).contains(&status) {
-            attempt.finish(request_ledger::failure("upstream-http-error"));
+            if let Some(attempt) = attempt {
+                attempt.finish(request_ledger::failure("upstream-http-error"));
+            }
             let status = if (400..600).contains(&status) {
                 status
             } else {
@@ -209,14 +287,16 @@ impl Relay {
         let content_type = media_type(&content_type);
         let streaming_response = content_type == "text/event-stream";
         if !streaming_response && (streaming || content_type != "application/json") {
-            attempt.finish(request_ledger::failure("upstream-transport-error"));
+            if let Some(attempt) = attempt {
+                attempt.finish(request_ledger::failure("upstream-transport-error"));
+            }
             return Err((502, "unsupported_upstream_response"));
         }
         let output = Output {
             exchange,
             observer: Observer::new(streaming_response),
             streaming: streaming_response,
-            attempt: Some(attempt),
+            attempt,
             redactor: Redactor {
                 secret: key,
                 tail: Vec::new(),
@@ -276,7 +356,9 @@ impl Output<'_, '_> {
         if let Some(id) = receipt["providerRequestId"].as_str() {
             receipt["providerRequestId"] = id.replace(&self.redactor.secret, "[redacted]").into();
         }
-        self.attempt.take().unwrap().finish(receipt);
+        if let Some(attempt) = self.attempt.take() {
+            attempt.finish(receipt);
+        }
         self.exchange.cancel();
     }
 }

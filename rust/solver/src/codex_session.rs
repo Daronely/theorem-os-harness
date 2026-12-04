@@ -147,8 +147,22 @@ pub struct Session {
 }
 impl Session {
     pub fn launch(executable: &str, environment: &HashMap<String, String>) -> Result<Self> {
+        Self::launch_inner(executable, environment, None)
+    }
+    pub fn launch_isolated(
+        executable: &str,
+        environment: &HashMap<String, String>,
+        launch: Launch<'_>,
+    ) -> Result<Self> {
+        Self::launch_inner(executable, environment, Some(launch))
+    }
+    fn launch_inner(
+        executable: &str,
+        environment: &HashMap<String, String>,
+        launch: Option<Launch<'_>>,
+    ) -> Result<Self> {
         Ok(Self {
-            wire: Wire::launch(executable, environment, None)?,
+            wire: Wire::launch(executable, environment, launch)?,
             pending: VecDeque::new(),
             pending_bytes: 0,
             next_id: 0,
@@ -182,7 +196,7 @@ impl Session {
                 }
             })?;
             if frame.get("method").is_some() {
-                if matches!(method, "turn/start" | "turn/interrupt")
+                if matches!(method, "turn/start" | "turn/interrupt" | "turn/steer")
                     && matches!(
                         frame["method"].as_str(),
                         Some(
@@ -297,6 +311,7 @@ impl Session {
                 let final_outputs = p["turn"]["items"]
                     .as_array()
                     .is_some_and(|items| items.iter().any(meaningful));
+                observe(method, p)?;
                 break match status {
                     "interrupted" if interrupted => "submitted",
                     "completed" if !wrote && !final_outputs => "failed",

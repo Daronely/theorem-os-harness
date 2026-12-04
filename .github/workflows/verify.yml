@@ -72,6 +72,7 @@ jobs:
       - run: bun scripts/generate-native-knowledge-collectors.ts --check
       - run: bun scripts/generate-native-formalization-queries.ts --check
       - run: bun scripts/generate-native-evaluation-review-contracts.ts --check
+      - run: bun scripts/generate-native-informalization-protocol.ts --check
       - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" THEOREMOS_TEST_REVIEW_CLI="$PWD/target/release/theorem-os" bunx vitest run --maxWorkers=3 tests/formalizationReview.test.ts tests/formalizationReviewCli.test.ts tests/formalizationReviewV2.test.ts tests/formalizationReviewV2Runner.test.ts
       - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/directFormalizationEvidence.test.ts tests/formalizationCompiledCandidate.test.ts tests/formalizationWorkflow.test.ts tests/formalizationRetrievalWorkflow.test.ts tests/formalizationLibrarySymbolsWorkflow.test.ts tests/formalizationFidelityWorkflow.test.ts
       - run: cargo +1.95.0 test --locked -p theoremos-solver --test direct_context -- --ignored
@@ -256,7 +257,10 @@ jobs:
           THEOREMOS_TEST_REFERENCE_LEAN=1 THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalizationLean.test.ts
           bun scripts/test-native-check-lean.ts
           bun scripts/generate-native-tutorial-contract.ts --check
-          bun scripts/test-native-auto-library.ts
+          bun scripts/test-native-auto-library.ts --online
+          bun scripts/test-native-informalize.ts --online
+          bun scripts/test-native-formalize.ts
+          bun scripts/test-native-formalization-review.ts
           THEOREMOS_TEST_RECOVERY_LEAN=1 THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/recovery.test.ts
           sudo apt-get install --yes --no-install-recommends squashfuse squashfs-tools fuse3
           cargo +1.95.0 test --locked -p theorem-os --test sealed_image -- --ignored

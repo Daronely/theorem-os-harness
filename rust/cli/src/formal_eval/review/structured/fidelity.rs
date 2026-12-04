@@ -70,6 +70,11 @@ impl Run<'_> {
         }
         mkdir(&dir)?;
         let attempt = dir.join(format!("attempt-{}", uuid()?));
+        let environment = if self.active_model {
+            crate::formalize::resume::environment()?
+        } else {
+            Default::default()
+        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -82,14 +87,8 @@ impl Run<'_> {
                 }
                 let _ = tx.send(true);
             });
-            // Offline review uses the same private runtime environment defaults as the preset host.
-            let result = reference::compare(
-                &attempt,
-                &request,
-                Default::default(),
-                Cancellation::new(rx),
-            )
-            .await;
+            let result =
+                reference::compare(&attempt, &request, environment, Cancellation::new(rx)).await;
             signal.abort();
             result
         })?;

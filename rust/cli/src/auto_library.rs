@@ -1,8 +1,9 @@
-//! Run native Auto build transitions and hand active sessions to the package's Bun host.
+//! Run and replay automatic library builds.
 mod replay;
+mod workflow;
 use crate::{build, edit};
 use serde_json::{Value, json};
-use std::{os::unix::process::CommandExt, path::Path, process::Command};
+use std::path::Path;
 use theoremos_library::auto;
 
 fn pool_operation(op: &str, directory: &Path, input: &Value) -> Result<Value, String> {
@@ -55,6 +56,7 @@ fn prepare_replay(directory: &Path, input: &Value) -> Result<Value, String> {
         }
     })?;
     let manifest = build::build(&[
+        "--native-only".into(),
         "--root".into(),
         root.to_str().ok_or("math_path_invalid")?.into(),
         "--state-root".into(),
@@ -69,7 +71,7 @@ fn prepare_replay(directory: &Path, input: &Value) -> Result<Value, String> {
         .as_str()
         .ok_or("math_build_manifest_invalid")?;
     auto::replay::prepare_build(&root, &directory, Path::new(file), input, &|file, root| {
-        build::verify_manifest(file, root).map_err(|e| e.to_string())
+        build::verify_solver_manifest(file, root).map_err(|e| e.to_string())
     })?;
     Ok(json!(file))
 }
@@ -101,45 +103,60 @@ pub fn operation(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn supports_runtime(request: &Value) -> bool {
+    let environment = request["environment"].as_str();
+    let manifest = request["buildManifestRef"].as_str().map(Path::new);
+    let prover = &request["prover"];
+    crate::role_host::supports(&request["planner"])
+        && prover["workers"] == 1
+        && prover["coordination"] == "independent"
+        && prover
+            .get("agentHarness")
+            .is_none_or(|harness| harness["id"] == "codex")
+        && (environment == Some("standard")
+            || environment == Some("mathlib") && manifest.is_some_and(build::is_native_manifest))
+}
+
+/// Keep unsupported historical role and proof configurations on their existing packaged host.
+pub fn supports(args: &[String]) -> bool {
+    let Ok(root) = build::native_root() else {
+        return true;
+    };
+    let Ok(Some(directory)) = auto::cli::session_directory(args, &root) else {
+        return true;
+    };
+    if auto::build::state(&directory).is_ok_and(|state| {
+        state.is_some_and(|state| {
+            matches!(
+                state["status"].as_str(),
+                Some("built" | "none" | "exhausted")
+            )
+        })
+    }) {
+        return true;
+    }
+    let Ok(bytes) = edit::read(&directory.join("request.json"), 8 << 20) else {
+        return true;
+    };
+    serde_json::from_slice::<Value>(&bytes).is_ok_and(|request| supports_runtime(&request))
+}
+
 pub fn run(args: &[String]) -> Result<u8, String> {
-    let root = build::root(None).map_err(|e| e.to_string())?;
+    let root = build::native_root().map_err(|e| e.to_string())?;
     if let Some(directory) = auto::cli::replay_directory(args, &root)? {
         return replay::run(&root, &directory);
     }
-    if let Some(directory) = auto::cli::session_directory(args, &root)?
-        && directory
-            .join("state.json")
-            .try_exists()
-            .map_err(|e| e.to_string())?
-    {
-        let lock = edit::Lease::acquire(&directory, "run.lock").map_err(|e| e.to_string())?;
-        if let Some(summary) = auto::build::terminal(&directory, &|file| {
-            build::verify_manifest(file, &root).map_err(|e| e.to_string())
-        })? {
-            lock.held().map_err(|e| e.to_string())?;
-            println!("{}", serde_json::to_string_pretty(&summary).unwrap());
-            return Ok(if summary["status"] == "exhausted" {
-                2
-            } else {
-                0
-            });
-        }
-    }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("bun");
-    if std::env::var_os("CODEX_HOME").is_none_or(|p| p.is_empty())
-        && let Some(home) = std::env::home_dir()
-    {
-        cmd.env(
-            "CODEX_HOME",
-            home.join(".config/deepscientist/math-sol-codex"),
-        );
-    }
-    let error = cmd
-        .arg(root.join("scripts/mathematics/autoLibrary.ts"))
-        .arg("__native")
-        .arg(exe)
-        .args(args)
-        .exec();
-    Err(format!("Cannot start Auto library session host: {error}"))
+    let directory =
+        auto::cli::session_directory(args, &root)?.ok_or("auto_library_directory_required")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let summary = runtime.block_on(workflow::run(&root, &directory, None))?;
+    println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+    Ok(match summary["status"].as_str() {
+        Some("exhausted") => 2,
+        Some("stopped") => 1,
+        _ => 0,
+    })
 }

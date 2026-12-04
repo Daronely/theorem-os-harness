@@ -88,18 +88,10 @@ fn queries(
     }
     result
 }
-fn symbols(config: &Value, query: &[Value], result: &Value) -> Result<()> {
-    let env = compilation::active_mathlib();
-    if result["environment"] != "mathlib"
-        || result["environmentDigest"] != env["dependencyDigest"]
-        || result["toolchain"] != env["toolchain"]
-        || result["mathlibRevision"] != env["mathlibRevision"]
-    {
-        return Err("lean_library_symbols_environment_changed".into());
-    }
-    let names = query.iter().map(|q| text(&q["name"])).collect::<Vec<_>>();
-    let encoded = names
+pub fn symbol_program(query: &[Value]) -> String {
+    let encoded = query
         .iter()
+        .map(|q| text(&q["name"]))
         .map(|s| {
             let chars = s
                 .chars()
@@ -111,16 +103,31 @@ fn symbols(config: &Value, query: &[Value], result: &Value) -> Result<()> {
         .collect::<Vec<_>>()
         .join(", ");
     let program = &compilation::QUERIES["symbolQuery"];
-    let source = format!(
+    format!(
         "{}  let requested : List String := [{encoded}]{}",
         text(&program[0]),
         text(&program[1])
-    );
-    if result["querySha256"] != hash(&source) {
+    )
+}
+
+fn symbols(config: &Value, query: &[Value], result: &Value) -> Result<()> {
+    let env = compilation::active_mathlib();
+    if result["environment"] != "mathlib"
+        || result["environmentDigest"] != env["dependencyDigest"]
+        || result["toolchain"] != env["toolchain"]
+        || result["mathlibRevision"] != env["mathlibRevision"]
+    {
+        return Err("lean_library_symbols_environment_changed".into());
+    }
+    if result["querySha256"] != hash(&symbol_program(query)) {
         return Err("lean_library_symbols_query_changed".into());
     }
     let found = arr(&result["symbols"]);
-    if !found.iter().map(|s| text(&s["name"])).eq(names) {
+    if !found
+        .iter()
+        .map(|s| text(&s["name"]))
+        .eq(query.iter().map(|q| text(&q["name"])))
+    {
         return Err("lean_library_symbols_names_changed".into());
     }
     if result["symbolsSha256"] != hash(&canonical_json(&result["symbols"])) {
@@ -213,37 +220,73 @@ pub(super) fn check(e: &Value) -> Result<()> {
     };
     let result = input.get("retrieval").ok_or(INVALID)?;
     let plan = input.get("plan").ok_or(INVALID)?;
+    check_packet(config, plan, result)
+}
+
+pub fn symbol_queries(plan: &Value) -> Vec<Value> {
+    queries(&candidates(plan), None, false)
+}
+
+fn selected_names(queries: &[Value], symbols: &Value) -> (HashSet<String>, Vec<Value>) {
+    let mut selected = HashSet::new();
+    let mut omitted = Vec::new();
+    for (q, s) in queries.iter().zip(arr(&symbols["symbols"])) {
+        if s["exists"] == true || arr(&q["origins"]).iter().any(|o| o["kind"] == "definition") {
+            selected.insert(text(&q["name"]).into());
+        } else {
+            let mut q = q.clone();
+            q["reason"] = "not-in-environment".into();
+            omitted.push(q);
+        }
+    }
+    (selected, omitted)
+}
+
+pub fn lexical_queries(
+    plan: &Value,
+    resolution: Option<(&[Value], &Value)>,
+) -> (Vec<Value>, Vec<Value>) {
+    let selection = resolution.map(|(query, packet)| selected_names(query, packet));
+    let queries = queries(
+        &candidates(plan),
+        selection.as_ref().map(|(names, _)| names),
+        true,
+    );
+    (
+        queries,
+        selection.map(|(_, omitted)| omitted).unwrap_or_default(),
+    )
+}
+
+pub fn check_packet(config: &Value, plan: &Value, result: &Value) -> Result<()> {
     let version = text(&config["schema"]).rsplit('.').next().ok_or(INVALID)?;
-    if result["schema"] != format!("theorem-os.formalization-retrieval.{version}") {
+    let algorithm = match version {
+        "v1" => "installed-plan-lexical-blend-v1",
+        "v2" => "installed-plan-lexical-symbols-v1",
+        "v3" => "installed-plan-resolved-objects-v1",
+        _ => return Err(INVALID.into()),
+    };
+    if result["schema"] != format!("theorem-os.formalization-retrieval.{version}")
+        || result["algorithm"] != algorithm
+    {
         return Err(INVALID.into());
     }
-    let names = candidates(plan);
-    let mut included = None;
-    if version != "v1" {
-        let queries = queries(&names, None, false);
-        if result["librarySymbolQueries"] != json!(queries) {
+    let exact_queries = if version == "v1" {
+        Vec::new()
+    } else {
+        let expected = symbol_queries(plan);
+        if result["librarySymbolQueries"] != json!(expected) {
             return Err(INVALID.into());
         }
-        let library = &result["librarySymbols"];
-        symbols(config, &queries, library)?;
-        if version == "v3" {
-            let mut selected = HashSet::new();
-            let mut omitted = Vec::new();
-            for (mut q, s) in queries.into_iter().zip(arr(&library["symbols"])) {
-                if s["exists"] == true
-                    || arr(&q["origins"]).iter().any(|o| o["kind"] == "definition")
-                {
-                    selected.insert(text(&q["name"]).into());
-                } else {
-                    q["reason"] = "not-in-environment".into();
-                    omitted.push(q);
-                }
-            }
-            if result["omittedObjectQueries"] != json!(omitted) {
-                return Err(INVALID.into());
-            }
-            included = Some(selected);
-        }
+        symbols(config, &expected, &result["librarySymbols"])?;
+        expected
+    };
+    let (expected, omitted) = lexical_queries(
+        plan,
+        (version == "v3").then_some((exact_queries.as_slice(), &result["librarySymbols"])),
+    );
+    if version == "v3" && result["omittedObjectQueries"] != json!(omitted) {
+        return Err(INVALID.into());
     }
     let observed = arr(&result["queries"])
         .iter()
@@ -253,7 +296,7 @@ pub(super) fn check(e: &Value) -> Result<()> {
         || result["corpusSha256"] != config["corpusSha256"]
         || result["environmentDigest"] != config["environmentDigest"]
         || result["planDigest"] != hash(&canonical_json(plan))
-        || observed != queries(&names, included.as_ref(), true)
+        || observed != expected
     {
         return Err(INVALID.into());
     }

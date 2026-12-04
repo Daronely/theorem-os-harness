@@ -45,6 +45,10 @@ pub fn read_run_state(directory: &Path) -> Result<Option<Value>> {
         .map(Some)
         .ok_or_else(|| "informalization_state_invalid".into())
 }
+pub fn validate_outline(outline: &Value) -> Result<Value> {
+    parse_root("informalOutline", outline)
+        .ok_or_else(|| "informalization_extraction_report_invalid".into())
+}
 fn utf8(path: &Path) -> Result<String> {
     String::from_utf8(io::bytes(path, LIMIT)?)
         .map_err(|_| "The encoded data was not valid for encoding utf-8".into())
