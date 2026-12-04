@@ -1,6 +1,6 @@
 # 产品宣传网站与证明档案
 
-线上地址：<https://theoremos.top/>（英文 `/en/`）。网站在本仓库（私有）构建，产物与公开成果发布到公开仓库 [HuggingMath/TheoremOS](https://github.com/HuggingMath/TheoremOS)，再把同一份产物上传到 Cloudflare Workers 提供服务。公开仓库的 GitHub Pages 地址 <https://huggingmath.github.io/TheoremOS/> 保留，由仓库里的 `CNAME` 跳转到正式域名。公开仓库不包含运行时源码。
+线上地址：<https://theoremos.top/>（英文 `/en/`）。官网与工作台前端源文件在 [HuggingMath/TheoremOS](https://github.com/HuggingMath/TheoremOS) 的 `frontend/` 下维护。后端仓库保留档案源数据，按 `frontend-revision` 的指定版本构建预览。公开仓库的 GitHub Pages 地址 <https://huggingmath.github.io/TheoremOS/> 保留，由仓库里的 `CNAME` 跳转到正式域名。公开仓库根目录维护现有线上页面。
 
 静态网站包含三个入口：
 
@@ -122,24 +122,24 @@ bun run test:site
 
 ## 发布到公开仓库
 
-公开仓库只放构建产物和公开成果：
+预览导出只包含生成的网站文件和公开成果：
 
 - `out/site/` 的全部内容（含 `.nojekyll`）；
 - `accepted/`、`submitted/`；
 - `in-progress/` 中被档案引用的源码，即 `data/catalog.json` 里 `sources[].path` 列出的 `.lean` 文件；`state.json`、`history.fast-export.gz`、任务说明等运行状态不发布；
 - 公开仓库自己的 `README.md`。
 
-不要发布 `src/`、`apps/`、`scripts/`、内部设计文档、镜像或 `in-progress/` 的其余文件。档案中的源码链接指向公开仓库的 `main` 分支，路径与本仓库一致。
+导出只包含构建产物及上面列出的公开文件。档案中的源码链接指向公开仓库的 `main` 分支，路径与本仓库一致。
 
 发布步骤：
 
 ```bash
 bun run build:site
 bun run test:site
-bun run export:site /home/lzh/theorem-os-site
+bun run export:site /path/to/new-site-preview
 ```
 
-`export:site` 要求目标是 origin 为 `HuggingMath/TheoremOS` 且没有未提交改动的克隆。它清空除 `.git` 以外的内容，按上面的清单复制，再扫描本机路径、私有仓库链接、API Key 与内网地址；发现问题即停止并提示恢复方法。脚本不提交，检查 `git status` 后再手动提交推送。推送后把同一份目录上传到 Worker `theorem-os` 的静态资源（Cloudflare 的 assets upload session → upload → 更新脚本三步，API token 只需 Workers Scripts Write，用完撤回），并确认 `https://theoremos.top/` 已更新。公开仓库的 Pages 保持 **Deploy from a branch → main → / (root)**，用于旧地址跳转。
+`export:site` 把构建产物和允许公开的证明文件复制到新建的预览目录，并扫描本机路径、凭据和运行状态。发布时在产品仓审核需要更新的页面，保留根目录中的官网页面和 `frontend/` 源文件。
 
 ## 视觉素材
 

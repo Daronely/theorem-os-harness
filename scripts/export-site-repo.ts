@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
-// Copy the built site and the public proof archive into a checkout of HuggingMath/TheoremOS.
-// Only the allowed paths are copied, and the result is scanned for private data. Nothing is committed.
+// Prepare a standalone archive publication directory for review.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -8,21 +7,16 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = process.argv[2] && path.resolve(process.argv[2]);
-if (!target) throw new Error('Usage: bun scripts/export-site-repo.ts <TheoremOS checkout>');
+if (!target) throw new Error('Usage: bun run export:site -- <new output directory>');
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 
-const origin = git(target, 'remote', 'get-url', 'origin');
-if (!/github\.com[/:]HuggingMath\/TheoremOS(\.git)?$/.test(origin))
-  throw new Error(`Refusing to export: ${target} has origin ${origin}`);
-if (git(target, 'status', '--porcelain')) throw new Error(`Refusing to export: ${target} has uncommitted changes`);
+if (fs.existsSync(target)) throw new Error('Choose a new directory for the site export.');
 const site = path.join(root, 'out/site');
 if (!fs.existsSync(path.join(site, 'index.html')) || !fs.existsSync(path.join(site, 'en/index.html')))
   throw new Error('Run bun run build:site first');
 
-for (const entry of fs.readdirSync(target))
-  if (entry !== '.git') fs.rmSync(path.join(target, entry), { recursive: true, force: true });
+fs.mkdirSync(target);
 fs.cpSync(site, target, { recursive: true });
-fs.cpSync(path.join(root, 'docs/site-repo'), target, { recursive: true });
 const copy = (file: string) => {
   fs.mkdirSync(path.dirname(path.join(target, file)), { recursive: true });
   fs.copyFileSync(path.join(root, file), path.join(target, file));
@@ -72,10 +66,9 @@ const leaks = published
   });
 if (forbiddenFiles.length || leaks.length) {
   throw new Error(
-    `Export stopped; the checkout now contains files that must not be published. Restore it with git checkout -- . && git clean -fd\n${[...forbiddenFiles, ...leaks].join('\n')}`,
+    `Export to ${target} contains files that must not be published.\n${[...forbiddenFiles, ...leaks].join('\n')}`,
   );
 }
 console.log(
   `Exported ${published.length} files to ${target} (${snapshots.length} snapshot sources). Leak scan passed.`,
 );
-console.log(git(target, 'status', '--short') || 'No changes.');

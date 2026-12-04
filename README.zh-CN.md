@@ -6,7 +6,7 @@ Rust 首版面向 Linux 命令行，支持单人求解、在线组队、Lean 独
 
 TheoremOS 是[西湖大学 WestlakeNLP 实验室](https://westlakenlp.com/)开发的 Lean 4 数学研究工作台。你可以输入一道数学题，核对形式化后的题意，再交给单个 Agent 或研究团队写证明。每次运行保留源码、尝试记录和 Lean 诊断；宿主重新检查完整原题后，才把证明记为通过。
 
-[打开工作台](https://app.theoremos.top/) · [浏览证明档案](https://theoremos.top/archive.html) · [文档导航](docs/README.md) · [贡献指南](CONTRIBUTING.zh-CN.md) · [在 GitHub 收藏](https://github.com/HuggingMath/theorem-os)
+[打开工作台](https://app.theoremos.top/) · [浏览证明档案](https://theoremos.top/archive.html) · [文档导航](docs/README.md) · [贡献指南](CONTRIBUTING.zh-CN.md) · [在 GitHub 收藏](https://github.com/HuggingMath/theorem-os-harness)
 
 <a id="demo-video"></a>
 

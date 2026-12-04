@@ -1,5 +1,7 @@
 # 网页研究工作台
 
+工作台前端位于 [TheoremOS 产品仓](https://github.com/HuggingMath/TheoremOS/tree/main/frontend)。在本仓库运行 `bun install --frozen-lockfile` 和 `bun run build:web`，可按 `frontend-revision` 构建静态资源。开发时设置 `THEOREMOS_FRONTEND_DIR`，可使用本机的产品仓检出。构建本地 Web 镜像前先生成 `out/web`。
+
 `apps/web` 提供独立网页和 HTTP API，通过 Docker 启动一次性的求解 worker，复用现有 `runSolver()`、原题固定机制和最终 Lean 验收。CLI 不依赖此服务。
 
 网页新任务统一使用 **TheoremOS 数学环境**：Lean 4.36.0、Mathlib `fc4f59e577feb1a4956671bc04ac18aaaf8cd842` 和 `theorem-os/core` 固定发布库（53 个模块）。自然语言、Lean、模板和普通草稿都使用这个环境；证明、形式化和预检查 API 省略 `environment` 时也选择它，内部标识仍为 `mathlib`。
@@ -361,7 +363,7 @@ Lean 标准库模板保留自然数加法和命题逻辑示例。网页默认 Ma
 
 ```bash
 bun install --frozen-lockfile
-bun run test -- tests/webServer.test.ts tests/webJobs.test.ts tests/webArtifact.test.ts tests/webPresentation.test.ts tests/webReport.test.ts tests/webClient.test.ts tests/webDraft.test.ts tests/webDraftRecovery.test.ts tests/webSourceDiff.test.ts tests/webProviderFixture.test.ts tests/webProviderContainer.test.ts tests/webRunner.test.ts tests/leanTask.test.ts
+bun run frontend -- bun run test -- tests/webServer.test.ts tests/webJobs.test.ts tests/webArtifact.test.ts tests/webPresentation.test.ts tests/webReport.test.ts tests/webClient.test.ts tests/webDraft.test.ts tests/webDraftRecovery.test.ts tests/webSourceDiff.test.ts tests/webProviderFixture.test.ts tests/webProviderContainer.test.ts tests/webRunner.test.ts tests/leanTask.test.ts
 bun run test -- tests/webRunStream.test.ts
 bun run typecheck
 bun run typecheck:web
@@ -369,7 +371,7 @@ bun run build:web
 bun run build
 bun run test:web-task-source
 bun run test:web-knowledge-context
-bun scripts/e2e/test-web-round8-approval.ts
+bun run frontend -- bun scripts/e2e/test-web-round8-approval.ts
 bun run test:web-guidance-recovery
 bun run test:web-research-progress
 bun run test:web-mathematical-changes
@@ -411,9 +413,9 @@ bun run test:web-modules
 bun run test:web-performance
 bun run test:web-motion
 bun run test:web-solve-process
-bun scripts/e2e/test-web-native-team.ts
+bun run frontend -- bun scripts/e2e/test-web-native-team.ts
 bun run test:web-plan-approval
-bun scripts/e2e/test-web-runtime.ts
+bun run frontend -- bun scripts/e2e/test-web-runtime.ts
 ```
 
 `test:web-ui` 使用 Playwright Chromium 与真实本地 HTTP 服务，通过可控 worker fixture 检查进度计时、日志轮转、刷新、取消、配置复用、源码切换、复制下载、本地文件导入、展开编辑、历史筛选，以及 320–1440 像素布局。`test:web-recovery` 检查离线、401 / CSRF 403、请求超时、POST 响应丢失、过时响应和页面恢复。`test:web-results` 检查可读报告、候选与最终验收的区别、诊断转义、JSON 导出，以及删除确认、失败和响应丢失。`test-web-native-team.ts` 检查旧草稿迁移、导入预览及未确认提交的恢复。`test:web-source-diff` 检查逐行差异、上下文与更改导航、换行、原文复制下载和大输入边界。这些浏览器验证均不调用 Docker、Lean 或模型，报告和截图写入 `out/web-ui-smoke/`。首次使用需安装 Playwright Chromium：`bunx playwright install chromium`。
@@ -485,7 +487,7 @@ bun scripts/e2e/test-web-runtime.ts
 
 最后一项派生带明确 fixture 标记的测试镜像，用模拟 Codex app-server 生成候选，执行真实 Lean 检查。共 7 个场景：标准库正确 / 错误候选、运行中取消、创建时取消，以及 Mathlib 正确 / 错误候选和运行中取消；Mathlib 取消场景还核对设备权限、匿名卷和删除结果。不会调用模型或使用真实 Key。可用 `--case mathlib-valid` 单独排查；Mathlib 冷准备可能持续数分钟。报告写入 `out/web-runtime-smoke/report.json`，测试镜像默认自动删除。
 
-新版工作台用 `bun scripts/e2e/test-web-native-team.ts` 检查原生团队提交、请求重试、知识设置和旧草稿导入。历史 `test:web-cooperative-runtime` 用 Docker 和 Lean 检查旧任务图的派工、指导和修改。复现这份测试或重新生成原始示例档案时，使用迁移前的提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546`。
+新版工作台用 `bun run frontend -- bun scripts/e2e/test-web-native-team.ts` 检查原生团队提交、请求重试、知识设置和旧草稿导入。历史 `test:web-cooperative-runtime` 用 Docker 和 Lean 检查旧任务图的派工、指导和修改。复现这份测试或重新生成原始示例档案时，使用迁移前的提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546`。
 
 已验证标准库和 Mathlib 的正确 / 错误证明、取消及容器清理；浏览器到 HTTP、Docker 和真实 Mathlib/Lean 的完整流程也通过验收，并检查了下载和 320–1440 像素布局。实际运行结果写入各次测试报告。不同服务商的 Responses API 兼容性与付费模型行为需要使用者通过自己的账户验证。
 
@@ -552,45 +554,45 @@ Web 容器是 Docker supervisor，挂载 Docker socket，有权限创建和删�
 | [apps/web/jobs.ts](../apps/web/jobs.ts) | 队列、并发、归属检查、取消、脱敏与观测/命令协调 |
 | [apps/web/completionMail.ts](../apps/web/completionMail.ts) | 运行结束邮件的内容与发送条件 |
 | [apps/web/runner.ts](../apps/web/runner.ts) | Docker 生命周期、预算、私有 stdin 协议；提交前检查的一次性编译容器 |
-| [apps/web/precheck.ts](../apps/web/precheck.ts)、[apps/web/client/sourceCheck.tsx](../apps/web/client/sourceCheck.tsx) | 提交前检查：结构检查、Lean 诊断解析、并发/缓存/限流；编辑器内的状态与定位 |
+| [apps/web/precheck.ts](../apps/web/precheck.ts)、[apps/web/client/sourceCheck.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/sourceCheck.tsx) | 提交前检查：结构检查、Lean 诊断解析、并发/缓存/限流；编辑器内的状态与定位 |
 | [apps/web/verificationKit.ts](../apps/web/verificationKit.ts)、[apps/web/report.ts](../apps/web/report.ts) | 证明结构与本地复核包（ZIP 写入）；报告摘要与“卡在哪里”的前沿子目标 |
-| [apps/web/client/ui/CollaborationNow.tsx](../apps/web/client/ui/CollaborationNow.tsx) | 协作页简洁层的“现在在做什么” |
-| [apps/web/client/ui/DetailPanel.tsx](../apps/web/client/ui/DetailPanel.tsx)、[apps/web/client/ui/DraftPreview.tsx](../apps/web/client/ui/DraftPreview.tsx)、[apps/web/client/ui/Controls.tsx](../apps/web/client/ui/Controls.tsx) | 运行详情的源码/差异/报告页、草稿工作区与连接状态、历史行和图标按钮；界面一律由 Preact 渲染，客户端不写 innerHTML |
-| [apps/web/client/keyMemory.ts](../apps/web/client/keyMemory.ts) | 标签页内记住 API Key（按服务商与地址） |
+| [apps/web/client/ui/CollaborationNow.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/ui/CollaborationNow.tsx) | 协作页简洁层的“现在在做什么” |
+| [apps/web/client/ui/DetailPanel.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/ui/DetailPanel.tsx)、[apps/web/client/ui/DraftPreview.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/ui/DraftPreview.tsx)、[apps/web/client/ui/Controls.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/ui/Controls.tsx) | 运行详情的源码/差异/报告页、草稿工作区与连接状态、历史行和图标按钮；界面一律由 Preact 渲染，客户端不写 innerHTML |
+| [apps/web/client/keyMemory.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/keyMemory.ts) | 标签页内记住 API Key（按服务商与地址） |
 | [apps/web/keyVault.ts](../apps/web/keyVault.ts) | 账号保存的 API Key：AES-256-GCM 密文，绑定账号、服务商与地址 |
 | [apps/web/staticFiles.ts](../apps/web/staticFiles.ts) | 静态文件压缩、ETag 与重新验证 |
-| [apps/web/client/theme.ts](../apps/web/client/theme.ts)、[apps/web/client/themePreference.ts](../apps/web/client/themePreference.ts) | 首帧前应用浅色/深色主题，读写外观选择 |
+| [apps/web/client/theme.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/theme.ts)、[apps/web/client/themePreference.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/themePreference.ts) | 首帧前应用浅色/深色主题，读写外观选择 |
 | [apps/web/worker.ts](../apps/web/worker.ts) | 单次 BYOK profile、真实求解与验收 |
 | [apps/web/workerBridge.ts](../apps/web/workerBridge.ts)、[apps/web/worker-command.ts](../apps/web/worker-command.ts) | 容器观测采集、结构化人工命令与销毁前知识导出 |
 | [apps/web/storage.ts](../apps/web/storage.ts)、[apps/web/knowledgeService.ts](../apps/web/knowledgeService.ts) | 持久运行索引、归档、不可变知识版本与检索 |
 | [apps/web/moduleRegistry.ts](../apps/web/moduleRegistry.ts) | 实际模块注册表、冻结身份与服务端方案 |
-| [apps/web/client/collaborationView.tsx](../apps/web/client/collaborationView.tsx)、[apps/web/client/taskPlanEditor.tsx](../apps/web/client/taskPlanEditor.tsx) | 数学任务图、Agent/证据检查器、指导与版本化计划编辑 |
-| [apps/web/client/collaborationNavigation.tsx](../apps/web/client/collaborationNavigation.tsx)、[apps/web/client/guidanceComposer.tsx](../apps/web/client/guidanceComposer.tsx) | 分区跳转、指导往返、草稿与投递状态 |
-| [apps/web/client/researchProgressView.tsx](../apps/web/client/researchProgressView.tsx) | 证明前沿、数学阻塞、Agent 交付与精确历史合同入口 |
-| [apps/web/client/mathematicalChangesView.tsx](../apps/web/client/mathematicalChangesView.tsx) | 保留窗口内的数学变化、前后版本对照、指导引用与原始记录导出 |
-| [apps/web/client/knowledgeView.tsx](../apps/web/client/knowledgeView.tsx)、[apps/web/client/serverModulePlans.tsx](../apps/web/client/serverModulePlans.tsx) | 知识复核和服务端方案交互 |
+| [apps/web/client/collaborationView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/collaborationView.tsx)、[apps/web/client/taskPlanEditor.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/taskPlanEditor.tsx) | 数学任务图、Agent/证据检查器、指导与版本化计划编辑 |
+| [apps/web/client/collaborationNavigation.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/collaborationNavigation.tsx)、[apps/web/client/guidanceComposer.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/guidanceComposer.tsx) | 分区跳转、指导往返、草稿与投递状态 |
+| [apps/web/client/researchProgressView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/researchProgressView.tsx) | 证明前沿、数学阻塞、Agent 交付与精确历史合同入口 |
+| [apps/web/client/mathematicalChangesView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/mathematicalChangesView.tsx) | 保留窗口内的数学变化、前后版本对照、指导引用与原始记录导出 |
+| [apps/web/client/knowledgeView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/knowledgeView.tsx)、[apps/web/client/serverModulePlans.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/serverModulePlans.tsx) | 知识复核和服务端方案交互 |
 | [src/solver/humanGuidance.ts](../src/solver/humanGuidance.ts) | 独立于数学 checkpoint 的指导队列及实际 host 投递回执 |
-| [apps/web/client/](../apps/web/client/) | 浏览器工作台 |
+| [apps/web/client/](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/) | 浏览器工作台 |
 | [apps/web/presentation.ts](../apps/web/presentation.ts) | 运行阶段、用时与结果展示 |
 | [apps/web/moduleTelemetry.ts](../apps/web/moduleTelemetry.ts) | 安全模块事件与不受日志轮转影响的运行摘要 |
-| [apps/web/client/moduleView.tsx](../apps/web/client/moduleView.tsx) | M1–M5 研究循环、模块详情和 S3 验收视图 |
-| [apps/web/client/modulePlanEditor.ts](../apps/web/client/modulePlanEditor.ts) | 自定义策略编辑、启停、排序、折叠与字段校验 |
-| [apps/web/client/modulePlanLibrary.ts](../apps/web/client/modulePlanLibrary.ts) | 浏览器本地模块方案库、互斥写入与版本冲突检查 |
-| [apps/web/client/modulePlanLibraryView.ts](../apps/web/client/modulePlanLibraryView.ts) | 方案保存、载入、删除及撤销交互 |
+| [apps/web/client/moduleView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/moduleView.tsx) | M1–M5 研究循环、模块详情和 S3 验收视图 |
+| [apps/web/client/modulePlanEditor.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/modulePlanEditor.ts) | 自定义策略编辑、启停、排序、折叠与字段校验 |
+| [apps/web/client/modulePlanLibrary.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/modulePlanLibrary.ts) | 浏览器本地模块方案库、互斥写入与版本冲突检查 |
+| [apps/web/client/modulePlanLibraryView.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/modulePlanLibraryView.ts) | 方案保存、载入、删除及撤销交互 |
 | [src/solver/modules/policy.ts](../src/solver/modules/policy.ts) | 浏览器与运行时共享的模块方案类型及校验 |
 | [src/solver/modules/custom.ts](../src/solver/modules/custom.ts) | 内置策略选择、自定义上下文组合及应用事件 |
 | [apps/web/report.ts](../apps/web/report.ts) | 已知报告字段的验收摘要、诊断与统计 |
-| [apps/web/client/sourceDiff.ts](../apps/web/client/sourceDiff.ts) | 有预算限制的逐行差异和折叠上下文 |
-| [apps/web/client/editorReview.ts](../apps/web/client/editorReview.ts) | 应用编辑前的源码对比，保留编辑与对比阅读状态 |
-| [apps/web/client/sourceReader.tsx](../apps/web/client/sourceReader.tsx) | 源码着色、文本查找与定位，保留源码文本节点 |
+| [apps/web/client/sourceDiff.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/sourceDiff.ts) | 有预算限制的逐行差异和折叠上下文 |
+| [apps/web/client/editorReview.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/editorReview.ts) | 应用编辑前的源码对比，保留编辑与对比阅读状态 |
+| [apps/web/client/sourceReader.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/sourceReader.tsx) | 源码着色、文本查找与定位，保留源码文本节点 |
 | [apps/web/sample.ts](../apps/web/sample.ts)、[scripts/build-web-sample.ts](../scripts/build-web-sample.ts) | 只读示例运行的读取接口与生成 |
-| [apps/web/client/glossary.ts](../apps/web/client/glossary.ts)、[apps/web/client/termHints.ts](../apps/web/client/termHints.ts) | 术语白话解释、`?` 说明与术语表 |
-| [apps/web/client/guide.html](../apps/web/client/guide.html)、[apps/web/client/guide.ts](../apps/web/client/guide.ts) | 使用说明页（静态，语言切换与官网链接） |
+| [apps/web/client/glossary.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/glossary.ts)、[apps/web/client/termHints.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/termHints.ts) | 术语白话解释、`?` 说明与术语表 |
+| [apps/web/client/guide.html](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/guide.html)、[apps/web/client/guide.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/guide.ts) | 使用说明页（静态，语言切换与官网链接） |
 | [apps/web/explanations.ts](../apps/web/explanations.ts)、[apps/web/explanation.ts](../apps/web/explanation.ts)、[apps/web/explanationWorker.ts](../apps/web/explanationWorker.ts) | 证明讲解的队列、证据校验与页面文档、容器内的生成入口 |
-| [apps/web/client/explain.html](../apps/web/client/explain.html)、[apps/web/client/explain.ts](../apps/web/client/explain.ts)、[apps/web/client/explainView.tsx](../apps/web/client/explainView.tsx)、[apps/web/client/explainText.ts](../apps/web/client/explainText.ts) | 证明讲解页：Lean 与自然语言左右对照、互相定位、同步滚动、TeX 读取 |
-| [apps/web/client/ui/AdminPanel.tsx](../apps/web/client/ui/AdminPanel.tsx)、[apps/web/funnel.ts](../apps/web/funnel.ts) | 管理窗口（漏斗、白名单、账号）与漏斗统计 |
-| [apps/web/i18n.ts](../apps/web/i18n.ts)、[apps/web/i18n/](../apps/web/i18n/)、[scripts/web-i18n.ts](../scripts/web-i18n.ts) | 界面语言选择与切换、英文词典、词典覆盖扫描 |
-| [apps/web/client/activityReader.tsx](../apps/web/client/activityReader.tsx) | 活动筛选、跟随、阅读位置与本地导出 |
+| [apps/web/client/explain.html](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/explain.html)、[apps/web/client/explain.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/explain.ts)、[apps/web/client/explainView.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/explainView.tsx)、[apps/web/client/explainText.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/explainText.ts) | 证明讲解页：Lean 与自然语言左右对照、互相定位、同步滚动、TeX 读取 |
+| [apps/web/client/ui/AdminPanel.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/ui/AdminPanel.tsx)、[apps/web/funnel.ts](../apps/web/funnel.ts) | 管理窗口（漏斗、白名单、账号）与漏斗统计 |
+| [apps/web/i18n.ts](../apps/web/i18n.ts)、[apps/web/i18n/](../apps/web/i18n/)、[scripts/web-i18n.ts](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/scripts/web-i18n.ts) | 界面语言选择与切换、英文词典、词典覆盖扫描 |
+| [apps/web/client/activityReader.tsx](https://github.com/HuggingMath/TheoremOS/blob/main/frontend/apps/web/client/activityReader.tsx) | 活动筛选、跟随、阅读位置与本地导出 |
 | [src/math/leanTask.ts](../src/math/leanTask.ts) | 将输入源码固定为独立 Lean 题目 |
 
 工作台遵循仓库的专有许可证（见 LICENSE）；打包的第三方库适用各自许可。GSAP 的版权与许可链接随官网和工作台保存在 `assets/licenses/gsap-NOTICE.txt`。

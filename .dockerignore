@@ -1,6 +1,9 @@
 .git
 node_modules
-out
+out/*
+!out/web
+!out/web-report
+.frontend-source
 runtime
 .state
 coverage

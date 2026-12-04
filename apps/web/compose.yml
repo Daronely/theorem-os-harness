@@ -3,6 +3,7 @@ name: theorem-os
 services:
   web:
     image: theorem-os-web:local
+    # Run bun run build:web before building this image locally.
     build:
       context: ../..
       dockerfile: apps/web/Dockerfile

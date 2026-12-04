@@ -21,8 +21,8 @@ bun install --frozen-lockfile
 | CLI 与证明运行 | [CLI 入口](bin/math.ts)、[求解器](src/solver/)。从 [run.ts](src/solver/run.ts) 看运行生命周期，从 [evaluation.ts](src/solver/evaluation.ts) 看最终验收。 |
 | 数学服务与模型连接 | [src/math/](src/math/) 负责形式化、检索和检查；[src/runtime/](src/runtime/) 连接模型。 |
 | 网页工作台 | [apps/web/](apps/web/) 包含可选服务及其客户端。CLI 和数学服务必须能独立运行。 |
-| 官网 | 源码在 [docs/web/](docs/web/)，构建产物在 `out/site/`，截图工具在 [scripts/capture/](scripts/capture/)。 |
-| 测试 | [tests/](tests/) 是 Vitest 测试；[scripts/e2e/](scripts/e2e/) 是浏览器测试及共用模块。 |
+| 官网 | 源码和构建说明在[产品仓](https://github.com/HuggingMath/TheoremOS/tree/main/frontend)。 |
+| 测试 | 后端测试在 `tests/`，浏览器测试在[产品仓](https://github.com/HuggingMath/TheoremOS/tree/main/frontend/scripts/e2e)。 |
 | 研究与证明工具 | [skills/](skills/) 存放固定的研究指令，[resources/](resources/) 存放证明环境和数学库输入，[research/](research/) 存放研究协议和决策。[examples/](examples/) 里有运行实例与基准适配。 |
 
 ## 怎样验证改动
@@ -42,7 +42,7 @@ bun run check
 | CLI 或求解运行时边界 | 运行受影响的测试，并执行 `bun run build` 构建独立 CLI。 |
 | 依赖真实 Lean 的求解可靠性 | `bun run test:solver-reliability`。Lean 版本和 Linux 隔离环境要求见 [CI](.github/workflows/verify.yml) 中的 **verify-solver** 作业。 |
 | 网页工作台行为 | 用 `bun run build:web` 构建，再跑对应的 Playwright 场景，例如 `bun run test:web-login`。缺少浏览器时运行 `bunx playwright install chromium`。 |
-| 官网 | 用 `bun run build:site` 构建。预览和截图见[官网开发说明](docs/website.md)。 |
+| 官网 | 源码和构建说明在[产品仓](https://github.com/HuggingMath/TheoremOS/tree/main/frontend)。 |
 
 CI 会选跑 Vitest 测试，构建项目，并检查原生 Lean 和浏览器场景。扩展浏览器测试在手动触发或上游工作流要求全量检查时运行。新增浏览器测试放在 [scripts/e2e/](scripts/e2e/)，复用其中的公共模块，并在 [package.json](package.json) 中添加对应的测试命令。
 
@@ -50,8 +50,8 @@ CI 会选跑 Vitest 测试，构建项目，并检查原生 Lean 和浏览器场
 
 - 保留公开归档的路径和文件内容：`accepted/`、`submitted/`、`in-progress/`、`results/`、`theoremos-review/`。已有证明、研究笔记和运行记录是历史证据；历史文档中的路径和版本号也应保留原貌。
 - 格式化跳过 `tests/fixtures/`、`docs/assets/` 和 `examples/knowledge-reuse/` 中的证据。[忽略清单](.prettierignore) 也排除了生成的源码和按字节比对的 CSS。
-- 冻结的库检索数据由 [generate-web-library-search.ts](scripts/generate-web-library-search.ts) 生成。[app.css](apps/web/client/app.css) 中的字体声明由 [webFonts.test.ts](tests/webFonts.test.ts) 比对。修改空白工作台标题时，同步更新 [subset-workbench-heading.py](scripts/subset-workbench-heading.py) 的字表，用 FontTools 和 Brotli 重新生成字体，然后构建工作台并在页面上确认标题。自动库宿主回放见[宿主配置说明](docs/LIBRARY-HOST-CONFIG.md)。
-- 保留 [web-scenario.ts](scripts/web-scenario.ts) 和 [web-ui-controls.ts](scripts/web-ui-controls.ts) 两个兼容入口；归档中的[复现脚本](theoremos-review/web-main/reproduce.ts) 仍从这些路径导入。
+工作台样式和浏览器回归测试在产品仓维护。
+
 
 做维护时，先在隔离环境复现，再修正通用机制。未经明确授权，不得直接指导正在求解的研究者、改证明与责任分配、改进度或替题目提交。不要将凭据放进提交。
 

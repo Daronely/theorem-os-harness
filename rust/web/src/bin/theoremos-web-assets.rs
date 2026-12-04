@@ -266,29 +266,40 @@ fn finish(output: &Path, repo: &Path) -> io::Result<()> {
         version_page(output, page, &mut versions, &brands)?;
     }
     let digest = hash_tree(output)?;
-    let commit = git(repo, &["rev-parse", "HEAD"])
-        .filter(|s| valid_commit(s))
-        .or_else(|| {
-            env::var("THEOREMOS_SOURCE_COMMIT")
-                .ok()
-                .filter(|s| valid_commit(s))
-        });
-    let modified = git(
-        repo,
-        &[
-            "status",
-            "--porcelain",
-            "--untracked-files=normal",
-            "--",
-            "apps/web",
-            "scripts/build-web.ts",
-            "rust/web",
-        ],
-    )
-    .is_some_and(|s| !s.is_empty());
+    let frontend = env::var("THEOREMOS_SOURCE_COMMIT")
+        .ok()
+        .filter(|s| valid_commit(s));
+    let harness = env::var("THEOREMOS_HARNESS_COMMIT")
+        .ok()
+        .filter(|s| valid_commit(s));
+    let commit = harness.clone().or_else(|| {
+        git(repo, &["rev-parse", "HEAD"])
+            .filter(|s| valid_commit(s))
+            .or_else(|| frontend.clone())
+    });
+    let modified = if harness.is_some() {
+        env::var("THEOREMOS_FRONTEND_MODIFIED").as_deref() == Ok("1")
+    } else {
+        git(
+            repo,
+            &[
+                "status",
+                "--porcelain",
+                "--untracked-files=normal",
+                "--",
+                "apps/web",
+                "scripts/build-web.ts",
+                "rust/web",
+            ],
+        )
+        .is_some_and(|s| !s.is_empty())
+    };
     let mut info = json!({"schema":"theorem-os.web-build.v1","builtAt":Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true),"digest":digest});
     if let Some(commit) = commit {
         info["commit"] = commit.into();
+    }
+    if let Some(frontend) = frontend.filter(|_| harness.is_some()) {
+        info["frontendCommit"] = frontend.into();
     }
     if modified {
         info["modified"] = true.into();

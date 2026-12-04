@@ -6,4 +6,7 @@ coverage/
 .state/
 *.runtime/
 .taste-skill/
+
+.frontend-source/
+.theoremos-frontend-*/
 /target/

@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 TheoremOS is a Lean 4 research workbench from [WestlakeNLP, Westlake University](https://westlakenlp.com/). Start with a mathematical statement, review its formalization, then let a single agent or a team work on the proof. Each run preserves the source, attempts and Lean diagnostics. The host checks the complete original goal before it records a proof as accepted.
 
-[Open the workbench](https://app.theoremos.top/) · [Browse proof records](https://theoremos.top/en/archive.html) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Star on GitHub](https://github.com/HuggingMath/theorem-os)
+[Open the workbench](https://app.theoremos.top/) · [Browse proof records](https://theoremos.top/en/archive.html) · [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Star on GitHub](https://github.com/HuggingMath/theorem-os-harness)
 
 <a id="overview-film"></a>
 

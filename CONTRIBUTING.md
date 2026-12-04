@@ -21,8 +21,8 @@ Native proof checks need Lean. On Linux x86_64 or aarch64, [install-elan.sh](scr
 | CLI and proof runs | [CLI entry](bin/math.ts), [solver](src/solver/). Start with [run.ts](src/solver/run.ts) for the run lifecycle and [evaluation.ts](src/solver/evaluation.ts) for final acceptance. |
 | Mathematics and model sessions | [Mathematics services](src/math/) own formalization, retrieval and verification; [runtime](src/runtime/) owns model connections. |
 | Web workbench | [apps/web/](apps/web/) contains the optional service and its client. The CLI and mathematics services must work without it. |
-| Public website | [docs/web/](docs/web/) contains the site source; the build writes to `out/site/`. Screenshot tools live in [scripts/capture/](scripts/capture/). |
-| Tests | [tests/](tests/) contains Vitest suites; [scripts/e2e/](scripts/e2e/) contains browser scenarios and shared helpers. |
+| Public website | Source and build instructions are in the [product repository](https://github.com/HuggingMath/TheoremOS/tree/main/frontend). |
+| Tests | Backend tests live in `tests/`. The browser tests are in the [product repository](https://github.com/HuggingMath/TheoremOS/tree/main/frontend/scripts/e2e). |
 | Research and proof tools | [skills/](skills/) contains pinned research instructions, [resources/](resources/) contains proof environments and library inputs, and [research/](research/) holds protocols and decisions. See [examples/](examples/) for worked runs and adapters. |
 
 ## Check a change
@@ -42,7 +42,7 @@ This checks local Markdown file links in the main guides, checks formatting, typ
 | CLI or solver runtime boundaries | Run the affected tests and `bun run build` (headless CLI bundle). |
 | Solver reliability with native Lean | `bun run test:solver-reliability`. See the **verify-solver** job in [CI](.github/workflows/verify.yml) for the Lean versions and Linux sandbox prerequisites. |
 | Workbench behavior | `bun run build:web`, then the relevant Playwright scenario, for example `bun run test:web-login`. Install the test browser with `bunx playwright install chromium` if needed. |
-| Public website | `bun run build:site`. See the [website guide](docs/website.md) for previews and screenshot capture. |
+| Public website | Source and build instructions are in the [product repository](https://github.com/HuggingMath/TheoremOS/tree/main/frontend). |
 
 CI runs selected Vitest suites, builds, native checks and browser scenarios. Extended browser suites run on manual dispatch or when a calling workflow requests the full set. When adding a browser scenario, put it in [scripts/e2e/](scripts/e2e/), reuse the scenario helpers and add a corresponding test script to [package.json](package.json).
 
@@ -50,8 +50,8 @@ CI runs selected Vitest suites, builds, native checks and browser scenarios. Ext
 
 - Keep published archive paths and bytes stable: `accepted/`, `submitted/`, `in-progress/`, `results/` and `theoremos-review/`. Keep existing proofs, notes, run records, and the paths and versions quoted in historical documents intact.
 - Keep `tests/fixtures/`, `docs/assets/` and the evidence in `examples/knowledge-reuse/` out of formatting passes. The [format exclusions](.prettierignore) also protect generated sources and byte-compared CSS.
-- Regenerate the frozen library search data with [generate-web-library-search.ts](scripts/generate-web-library-search.ts). Preserve the font declarations in [app.css](apps/web/client/app.css); [webFonts.test.ts](tests/webFonts.test.ts) compares them. For a change to the empty workbench heading, update the character set in [subset-workbench-heading.py](scripts/subset-workbench-heading.py), run it with FontTools and Brotli installed, rebuild the workbench and check the rendered heading. The [library host guide](docs/LIBRARY-HOST-CONFIG.md) covers automated replay.
-- Keep the wrappers [web-scenario.ts](scripts/web-scenario.ts) and [web-ui-controls.ts](scripts/web-ui-controls.ts): the archived [reproduction script](theoremos-review/web-main/reproduce.ts) imports those paths.
+The frontend styles and browser regression tests are maintained in the product repository.
+
 
 For maintenance, reproduce issues in isolation and fix the shared mechanism. Leave active proofs, researcher assignments, run progress and submissions to the solver unless explicitly authorized. Keep credentials out of commits.
 

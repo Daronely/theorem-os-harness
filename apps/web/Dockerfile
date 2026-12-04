@@ -45,7 +45,6 @@ COPY skills ./skills
 COPY resources ./resources
 COPY apps ./apps
 COPY rust/web/community-limits.json rust/web/trajectory.json ./rust/web/
-COPY docs/assets ./docs/assets
 COPY LICENSE NOTICE CITATION.cff ./
 COPY LICENSES ./LICENSES
 COPY third_party ./third_party
@@ -145,12 +144,9 @@ ENV THEOREMOS_WEB_DOCKER_HOST=/usr/local/libexec/theoremos-web-docker \
     THEOREMOS_WEB_STATIC_ADDON=/usr/local/libexec/theoremos-web.node \
     THEOREMOS_WEB_ASSETS_BIN=/usr/local/libexec/theoremos-web-assets
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY docs/web ./docs/web
-COPY docs/archive.html docs/site.css docs/process.css docs/replay.css ./docs/
-COPY docs/en/archive.html ./docs/en/archive.html
-COPY research/openai-math ./research/openai-math
+COPY out/web ./out/web
+COPY out/web-report ./out/web-report
 ARG THEOREMOS_SOURCE_COMMIT=unknown
-RUN bun scripts/build-web.ts
 LABEL org.opencontainers.image.revision=$THEOREMOS_SOURCE_COMMIT
 ENV THEOREMOS_WEB_HOST=0.0.0.0 THEOREMOS_WEB_PORT=8787 THEOREMOS_SOURCE_COMMIT=$THEOREMOS_SOURCE_COMMIT
 EXPOSE 8787
