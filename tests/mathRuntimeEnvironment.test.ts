@@ -121,9 +121,7 @@ describe('resolved mathematics environment', () => {
   it.skipIf(process.platform !== 'linux').each(['.env', '.json'])(
     'runs system Python instead of a user-local wrapper from a %s environment',
     extension => {
-      const temporaryRoot = process.env.TMPDIR || '/data/lzh/default-storage/tmp';
-      fs.mkdirSync(temporaryRoot, { recursive: true });
-      const root = fs.mkdtempSync(path.join(temporaryRoot, 'math-env-python-'));
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'math-env-python-'));
       roots.push(root);
       const userBin = path.join(root, '.local/bin'),
         marker = path.join(root, 'wrapper-started');
@@ -164,9 +162,7 @@ describe('resolved mathematics environment', () => {
   it.skipIf(process.platform !== 'linux')(
     'keeps explicit virtualenv Python ahead of system and user-local commands',
     () => {
-      const temporaryRoot = process.env.TMPDIR || '/data/lzh/default-storage/tmp';
-      fs.mkdirSync(temporaryRoot, { recursive: true });
-      const root = fs.mkdtempSync(path.join(temporaryRoot, 'math-env-venv-'));
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'math-env-venv-'));
       roots.push(root);
       const venvBin = path.join(root, 'venv/bin'),
         userBin = path.join(root, '.local/bin');
@@ -190,9 +186,7 @@ describe('resolved mathematics environment', () => {
   );
 
   it.skipIf(process.platform !== 'linux')('does not move a later user bin ahead of an explicit virtualenv', () => {
-    const temporaryRoot = process.env.TMPDIR || '/data/lzh/default-storage/tmp';
-    fs.mkdirSync(temporaryRoot, { recursive: true });
-    const root = fs.mkdtempSync(path.join(temporaryRoot, 'math-env-later-venv-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'math-env-later-venv-'));
     roots.push(root);
     const venvBin = path.join(root, 'venv/bin'),
       userBin = path.join(root, '.local/bin');
