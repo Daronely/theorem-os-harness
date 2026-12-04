@@ -67,7 +67,7 @@ export async function replayHostAutoLibrary(directory: string, host?: { configPa
         effort: 'none',
         executable: 'preset',
         workers: 1,
-        coordination: 'cooperative',
+        coordination: 'independent',
         maxRunSeconds: 300,
         maxTurns: 3,
         maxTurnSeconds: 120,

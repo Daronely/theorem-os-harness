@@ -25,12 +25,7 @@ import { readLibraryPack, summarizeLibraryPack } from '../../src/math/libraryPac
 import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
 import { mathDigest, readMathText, writeMathJsonDurable } from '../../src/math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths';
-import {
-  inspectAutoLibraryBuild,
-  prepareAutoLibraryBuild,
-  readAutoLibraryRequest,
-  runAutoLibraryBuild,
-} from '../../src/solver/autoLibrary';
+import { inspectAutoLibraryBuild, prepareAutoLibraryBuild, runAutoLibraryBuild } from '../../src/solver/autoLibrary';
 import { captureAutoLibraryDemand, readAutoLibraryDemand } from '../../src/solver/autoLibraryDemand';
 import { readSolverRunState } from '../../src/solver/archive';
 
@@ -90,10 +85,9 @@ const readFile = (value: string, limit: number) => {
 
 function prepare(flags: ReadonlyMap<string, string>, directory: string) {
   const workers = integerFlag(flags, 'workers', 1);
-  if (workers !== 1 || flags.get('coordination') === 'cooperative')
-    throw new Error(
-      'New automatic library builds use one prover. Prepare legacy multi-worker builds from their pinned historical revision.',
-    );
+  const coordination = flags.get('coordination') ?? 'independent';
+  if (coordination !== 'cooperative' && coordination !== 'independent')
+    throw new Error('--coordination must be cooperative or independent');
   const buildManifestRef = path.resolve(required(flags, 'build-manifest'));
   readMathBuildManifest(buildManifestRef, root, path.join(root, 'out/main'));
   const codex = flags.get('codex') ?? process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE ?? 'codex';
@@ -122,9 +116,6 @@ function prepare(flags: ReadonlyMap<string, string>, directory: string) {
     undefined,
     'prover-',
   );
-  const coordination = flags.get('coordination') ?? 'independent';
-  if (coordination !== 'cooperative' && coordination !== 'independent')
-    throw new Error('--coordination must be cooperative or independent');
   const request = prepareAutoLibraryBuild(directory, root, {
     challengeId: required(flags, 'challenge-id'),
     challengeSource: readFile(required(flags, 'challenge-file'), LEAN_TASK_SOURCE_MAX_BYTES),
@@ -327,7 +318,6 @@ export async function autoLibrary(argv: string[], nativeHost?: string): Promise<
     throw new Error('Use the migration/rust branch and the original build to replay a Rust library run.');
   } else {
     const directory = externalPath(required(flags, 'directory'));
-    readAutoLibraryRequest(directory);
     const controller = new AbortController(),
       interrupt = () => controller.abort();
     process.once('SIGINT', interrupt);

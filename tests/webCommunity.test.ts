@@ -94,57 +94,6 @@ describe('community service', () => {
   const publish = (community: WebCommunity, statement = 'True') =>
     community.createTask(admin, { title: 'A warm-up', environment: 'standard', statement, basePoints: 5 });
 
-  it.skipIf(!process.env.THEOREMOS_WEB_STATIC_ADDON)(
-    'matches all persisted community views including private rejected proofs and expired claims',
-    async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-views-'));
-      const { community } = setup(new WebStorage(root));
-      const guests = [undefined, alice, bob, admin];
-      const current = (path: string, actor?: typeof alice) =>
-        community.readPersistedRoute('/api/community/' + path, actor);
-      try {
-        const token = community.issueToken(alice).token;
-        await publish(community);
-        await publish(community);
-        community.claim(bob, 'T2');
-        const rejected = community.submit(bob, { taskId: 'T1', source: bad(), model: 'Équipe', harness: 'codex' })
-          .submission.id;
-        await community.settled();
-        const accepted = community.submit(alice, { taskId: 'T1', source: good(), model: 'été', harness: 'codex' })
-          .submission.id;
-        await community.settled();
-        for (const path of ['overview', 'tasks/T1', 'tasks/T2']) {
-          const body = path === 'overview' ? community.overview() : community.task(path.slice(6));
-          expect(current(path)).toEqual({ status: 200, body });
-          expect(JSON.stringify(current(path))).not.toContain(token);
-        }
-        for (const actor of guests) {
-          expect(current('submissions/' + accepted, actor)).toEqual({
-            status: 200,
-            body: community.submission(actor, accepted),
-          });
-          expect(current('submissions/' + rejected, actor)).toEqual(
-            actor?.key === bob.key
-              ? { status: 200, body: community.submission(bob, rejected) }
-              : { status: 404, body: { error: '提交不存在。' } },
-          );
-          expect(current('me', actor)).toEqual(
-            actor ? { status: 200, body: community.me(actor) } : { status: 401, body: { error: '请先登录。' } },
-          );
-        }
-        clock += 8 * 86_400_000;
-        expect(current('overview')).toEqual({ status: 200, body: community.overview() });
-        expect(current('me', bob)).toEqual({ status: 200, body: community.me(bob) });
-        community.withdrawTask(admin, 'T2');
-        expect(current('tasks/T2')).toEqual({ status: 404, body: { error: '社区题目不存在。' } });
-        expect(current('tasks/T0')).toEqual({ status: 400, body: { error: '题目编号无效。' } });
-      } finally {
-        await community.close();
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-
   it('only lets admins publish, and compiles the module first', async () => {
     const { community, calls } = setup();
     await expect(
@@ -159,146 +108,41 @@ describe('community service', () => {
     expect((await publish(community)).task.id).toBe('T2');
   });
 
-  it.skipIf(!process.env.THEOREMOS_WEB_STATIC_ADDON)(
-    'restores the winning receipt after an interrupted award without checking again',
-    async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-receipt-'));
-      try {
-        const store = new WebStorage(root);
-        const first = setup(store).community;
-        await publish(first);
-        const accepted = first.submit(alice, { taskId: 'T1', source: good() }).submission.id;
+  it('applies pending and rolling hourly limits to recovered records before inspecting source', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-limits-'));
+    try {
+      const store = new WebStorage(root),
+        first = setup(store).community;
+      await publish(first);
+      for (let i = 0; i < 20; i++) {
+        first.submit(alice, { taskId: 'T1', source: bad() });
         await first.settled();
-        const original = first.submission(alice, accepted).submission;
-        const file = ['community', 'submissions', accepted + '.json'];
-        const interrupted = store.getRecord<Record<string, unknown>>(file)!;
-        delete interrupted.checkedAt;
-        store.saveRecord(file, { ...interrupted, status: 'checking' });
-        await first.close();
-        const checker = fakeRunner();
-        const restored = new WebCommunity(store, checker.runner);
-        await restored.settled();
-        expect(restored.submission(alice, accepted).submission).toEqual(original);
-        expect(checker.calls).toHaveLength(0);
-        expect(restored.overview().people[0]?.points).toEqual(original.points);
-        await restored.close();
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
       }
-    },
-  );
-  it.skipIf(!process.env.THEOREMOS_WEB_STATIC_ADDON)(
-    'recovers an interrupted admission before checking it and counts it once',
-    async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-admission-'));
-      try {
-        const store = new WebStorage(root),
-          first = setup(store).community;
-        await publish(first);
-        const activity = path.join(root, 'community', 'activity');
-        fs.renameSync(activity, activity + '.saved');
-        fs.writeFileSync(activity, 'block the activity write after both indexes and the counter');
-        expect(() => first.submit(alice, { taskId: 'T1', source: good() })).toThrow();
-        const journal = path.join(root, 'community', 'admission.json');
-        const saved = fs.readFileSync(journal);
-        const [id] = first.me(alice).submissions.map(s => s.id);
-        expect(first.task('T1').task.submissions).toBe(1);
-        await first.close();
-        fs.unlinkSync(activity);
-        fs.renameSync(activity + '.saved', activity);
-        const checker = fakeRunner(),
-          restored = new WebCommunity(store, checker.runner);
-        await restored.settled();
-        expect(restored.submission(alice, id!).submission.status).toBe('accepted');
-        expect(checker.calls).toHaveLength(1);
-        expect(fs.existsSync(journal)).toBe(false);
-        await restored.close();
-        // Losing only the journal unlink on a crash must not undo the completed check or repeat its event.
-        fs.writeFileSync(journal, saved);
-        const reopened = new WebCommunity(store, checker.runner);
-        await reopened.settled();
-        expect(checker.calls).toHaveLength(1);
-        expect(reopened.task('T1').task).toMatchObject({ status: 'solved', submissions: 1 });
-        expect(reopened.me(alice).submissions).toHaveLength(1);
-        expect(reopened.overview().activity.filter(e => e.kind === 'submitted')).toHaveLength(1);
-        await reopened.close();
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-  it.skipIf(!process.env.THEOREMOS_WEB_STATIC_ADDON)(
-    'publishes one compiled module per number, recovers its event after interruption',
-    async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-publish-'));
-      try {
-        const store = new WebStorage(root),
-          first = setup(store).community;
-        const results = await Promise.allSettled([publish(first), publish(first)]);
-        expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
-        expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { status: 409 } });
-        const activity = path.join(root, 'community', 'activity');
-        fs.renameSync(activity, activity + '.saved');
-        fs.writeFileSync(activity, 'interrupt publication after the frozen task is written');
-        await expect(publish(first)).rejects.toThrow();
-        await first.close();
-        fs.unlinkSync(activity);
-        fs.renameSync(activity + '.saved', activity);
-        const checker = fakeRunner(),
-          restored = new WebCommunity(store, checker.runner);
-        expect(
-          restored
-            .overview()
-            .activity.filter(e => e.kind === 'published')
-            .map(e => e.taskId)
-            .sort(),
-        ).toEqual(['T1', 'T2']);
-        expect(checker.calls).toHaveLength(0);
-        expect((await publish(restored)).task.id).toBe('T3');
-        await restored.close();
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
-  it.skipIf(!process.env.THEOREMOS_WEB_STATIC_ADDON)(
-    'applies pending and rolling hourly limits to recovered records before inspecting source',
-    async () => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-community-limits-'));
-      try {
-        const store = new WebStorage(root),
-          first = setup(store).community;
-        await publish(first);
-        for (let i = 0; i < 20; i++) {
-          first.submit(alice, { taskId: 'T1', source: bad() });
-          await first.settled();
-        }
-        expect(() => first.submit(alice, { taskId: 'T1', source: '' })).toThrow(/每小时/u);
-        await first.close();
-        let finish!: () => void;
-        const gate = new Promise<void>(resolve => {
-          finish = resolve;
-        });
-        const later = new WebCommunity(
-          store,
-          async () => {
-            await gate;
-            return { output: '', exitCode: 1, timedOut: false };
-          },
-          { now: () => clock + 3_600_000 },
-        );
-        later.submit(alice, { taskId: 'T1', source: good() });
-        later.submit(alice, { taskId: 'T1', source: good() });
-        expect(() => later.submit(alice, { taskId: 'T1', source: '' })).toThrow(/等待校验/u);
-        expect(later.task('T1').task.submissions).toBe(22);
-        finish();
-        await later.settled();
-        await later.close();
-      } finally {
-        fs.rmSync(root, { recursive: true, force: true });
-      }
-    },
-  );
+      expect(() => first.submit(alice, { taskId: 'T1', source: '' })).toThrow(/每小时/u);
+      await first.close();
+      let finish!: () => void;
+      const gate = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      const later = new WebCommunity(
+        store,
+        async () => {
+          await gate;
+          return { output: '', exitCode: 1, timedOut: false };
+        },
+        { now: () => clock + 3_600_000 },
+      );
+      later.submit(alice, { taskId: 'T1', source: good() });
+      later.submit(alice, { taskId: 'T1', source: good() });
+      expect(() => later.submit(alice, { taskId: 'T1', source: '' })).toThrow(/等待校验/u);
+      expect(later.task('T1').task.submissions).toBe(22);
+      finish();
+      await later.settled();
+      await later.close();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('awards the first accepted proof the points locked at submit time, and marks later ones late', async () => {
     const { community, calls } = setup();
     await publish(community);

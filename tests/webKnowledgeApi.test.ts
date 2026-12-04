@@ -275,11 +275,12 @@ describe('knowledge and module configuration through the real HTTP service witho
       bob = await session();
     const registry = await get(alice, '/api/module-registry');
     expect(registry.scope).toBe('next-run');
-    expect(registry.entries.filter((entry: { slot: string }) => entry.slot === 'M3')).toHaveLength(3);
+    expect(registry.entries.filter((entry: { slot: string }) => entry.slot === 'M3')).toHaveLength(1);
     const plan = { scheduler: 'critical-path', context: 'essential', custom: [] };
     const response = await request(alice, '/api/module-plans', { name: 'HTTP scheme', plan });
     expect(response.status).toBe(200);
     const saved = (await response.json()).plan;
+    expect(saved.plan.scheduler).toBe('plan');
     expect((await get(bob, '/api/module-plans')).plans).toEqual([]);
     const run = service.jobs.create(
       alice.owner,
@@ -308,9 +309,9 @@ describe('knowledge and module configuration through the real HTTP service witho
     await service.close();
     service = createWebService(config, new ApiFixtureRunner());
     await listen();
-    expect((await get(alice, '/api/module-plans')).plans[0].plan.scheduler).toBe('continuation');
+    expect((await get(alice, '/api/module-plans')).plans[0].plan.scheduler).toBe('plan');
     const historical = (await get(alice, `/api/runs/${run.id}`)).run;
-    expect(historical.modulePlan.scheduler).toBe('critical-path');
+    expect(historical.modulePlan.scheduler).toBe('plan');
     expect(historical.moduleConfiguration.methodDigest).toBe(run.moduleConfiguration.methodDigest);
     const deletion = await request(
       alice,

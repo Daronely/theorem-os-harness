@@ -89,3 +89,8 @@ export const researchModulePlanSchema = researchModulePlanDraftSchema.superRefin
 export function defaultResearchModulePlan(): ResearchModulePlan {
   return { scheduler: 'plan', context: 'full', custom: [] };
 }
+
+/** Old presets remain readable. All new runs use the one implemented scheduler. */
+export function currentResearchModulePlan(plan: ResearchModulePlan): ResearchModulePlan {
+  return plan.scheduler === 'plan' ? plan : { ...plan, scheduler: 'plan' };
+}

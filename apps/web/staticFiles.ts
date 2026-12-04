@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type http from 'node:http';
 import zlib from 'node:zlib';
-import { nativeWeb } from './nativeWeb';
 
 /**
  * Built workbench files, read once per change and kept in memory with their compressed forms. Text is sent as Brotli or
@@ -109,22 +108,6 @@ export function sendStatic(
 }
 
 export function createStaticResponder(root: string) {
-  const native = nativeWeb();
-  if (native) {
-    const files = new native.WorkbenchStatic();
-    return (request: http.IncomingMessage, response: http.ServerResponse, relative: string) => {
-      const reply = files.serve(
-        root,
-        relative,
-        request.headers['accept-encoding'] ?? '',
-        String(request.headers['if-none-match'] ?? ''),
-        request.method === 'HEAD',
-      );
-      if (reply.error) return reply.error;
-      response.writeHead(reply.status, reply.headers);
-      response.end(reply.body);
-    };
-  }
   return (request: http.IncomingMessage, response: http.ServerResponse, relative: string) => {
     const file = path.resolve(root, relative);
     if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.lstatSync(file).isFile())

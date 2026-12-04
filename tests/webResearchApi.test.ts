@@ -1734,6 +1734,34 @@ describe('collaborative research through the actual HTTP service', () => {
     );
   });
 
+  it('matches an explicit current scheduler to a frozen Agent published with a legacy scheduler', async () => {
+    const alice = await client('Alice');
+    const release = await publish(
+      alice,
+      await createAsset(alice, 'agent', 'LegacyAgent', {
+        environment: 'standard',
+        modulePlan: { scheduler: 'critical-path', context: 'essential', custom: [] },
+      }),
+    );
+    const submitted = {
+      ...input(),
+      workers: 1,
+      coordination: 'independent',
+      modulePlan: { scheduler: 'plan', context: 'essential', custom: [] },
+      researchSelection: { agent: { assetId: release.assetId, version: release.version } },
+    };
+    const differentContext = await request(alice, '/api/runs', {
+      ...submitted,
+      modulePlan: { ...submitted.modulePlan, context: 'full' },
+    });
+    expect(differentContext.status).toBe(409);
+    const response = await request(alice, '/api/runs', submitted);
+    expect(response.status).toBe(201);
+    const { run } = await response.json();
+    expect(run.modulePlan).toEqual(submitted.modulePlan);
+    expect(run.researchConfiguration.agent.content.modulePlan.scheduler).toBe('critical-path');
+  });
+
   it('freezes shared Skill, Agent and mathematics into the third user worker input and retains it after updates or withdrawal', async () => {
     const alice = await client('Alice'),
       bob = await client('Bob'),
@@ -1759,7 +1787,9 @@ describe('collaborative research through the actual HTTP service', () => {
     const selection = { agent: { assetId: agentAsset.id, version: agentRelease.version, digest: agentRelease.digest } };
     const created = await newRun(carol, { requestId: 'third-person-run', researchSelection: selection });
     const worker = runner.calls.find(call => call.id === created.id)!;
-    expect(worker.input.modulePlan?.scheduler).toBe('critical-path');
+    expect(worker.input.modulePlan?.scheduler).toBe('plan');
+    expect(worker.researchConfiguration?.modulePlan.scheduler).toBe('plan');
+    expect(worker.researchConfiguration?.agent?.content.modulePlan.scheduler).toBe('critical-path');
     expect(worker.input.modulePlan?.custom.some(rule => rule.instructions.includes('FIRST_SKILL_INSTRUCTION'))).toBe(
       true,
     );

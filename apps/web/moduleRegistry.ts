@@ -6,6 +6,7 @@ import {
   solverIdentityMethodDigest,
 } from '../../src/solver/modules/moduleIdentity';
 import {
+  currentResearchModulePlan,
   defaultResearchModulePlan,
   researchModulePlanSchema,
   type ResearchModulePlan,
@@ -58,16 +59,16 @@ export function registeredWebModules() {
       outputs: ['bound-check-receipt'],
       fixed: true,
     },
-    ...(['plan', 'critical-path', 'continuation'] as const).map(scheduler => ({
-      id: `M3:${scheduler}`,
-      slot: 'M3' as const,
-      name: { plan: '计划顺序', 'critical-path': '关键路径', continuation: '延续证明前沿' }[scheduler],
-      version: configuredResearchModuleIdentity({ scheduler, context: 'full', custom: [] }).identity.versions.M3!,
+    {
+      id: 'M3:plan',
+      slot: 'M3',
+      name: '计划顺序',
+      version: directSolverModuleIdentity.versions.M3!,
       inputs: ['task-graph', 'proof-frontier', 'budgets'],
       outputs: ['ready-task-ranking'],
-      fixed: false,
-      configuration: { scheduler },
-    })),
+      fixed: true,
+      configuration: { scheduler: 'plan' },
+    },
     ...(['full', 'essential'] as const).map(context => ({
       id: `M4:${context}`,
       slot: 'M4' as const,
@@ -116,7 +117,7 @@ export function freezeModuleConfiguration(
   const ids = new Set([
     'M1:direct',
     'M2:lean-kernel',
-    `M3:${selected.scheduler}`,
+    'M3:plan',
     `M4:${selected.context}`,
     'M5:cooperation',
     'S3:independent-final',
@@ -134,7 +135,7 @@ export function freezeModuleConfiguration(
         .entries.filter(entry => ids.has(entry.id))
         .map(entry => ({
           slot: entry.slot,
-          id: entry.id,
+          id: entry.slot === 'M3' ? `M3:${selected.scheduler}` : entry.id,
           version: configuration.versions[entry.slot] ?? entry.version,
         })),
     },
@@ -181,7 +182,7 @@ export class WebModuleRegistry {
     const name = input.name.trim();
     if (plans.some(plan => plan.id !== previous?.id && plan.name.toLowerCase() === name.toLowerCase()))
       throw new WebStorageError(409, '已有同名方案，请更换名称。');
-    const plan = input.plan as ResearchModulePlan;
+    const plan = currentResearchModulePlan(input.plan as ResearchModulePlan);
     const now = new Date(Math.max(Date.now(), previous ? Date.parse(previous.updatedAt) + 1 : 0)).toISOString();
     const saved: WebSavedModulePlan = {
       id: previous?.id ?? crypto.randomUUID(),

@@ -13,6 +13,8 @@ import { localExample } from './helpers/solver';
 import { bindResearchHarness } from '../src/runtime/researchHarness';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
 import * as connectivity from '../src/runtime/codexConnectivity';
+import * as buildManifest from '../src/math/mathBuildManifest';
+import { mathDigest } from '../src/math/mathRuntimeIo';
 
 vi.mock('../src/math/mathBuildManifest', async original => ({
   ...(await original<typeof import('../src/math/mathBuildManifest')>()),
@@ -108,6 +110,89 @@ describe('opt-in skill research CLI and pinned identity', () => {
     writeSolverRunState(output + '.runtime/state.json', { ...saved, savedEditChecks: true });
     expect(await runSolver([...flags, '--resume'], root, undefined, undefined, 'cli')).toBe(0);
     expect(state()).toMatchObject({ runId: saved.runId, compactSoloResearch: true, savedEditChecks: true, turns: 0 });
+  });
+
+  it('freezes an explicit solo --codex selection and can still resume an unbound historical run', async () => {
+    const profile = path.join(example.directory, 'offline-profile');
+    fs.mkdirSync(profile);
+    vi.stubEnv('CODEX_HOME', profile);
+    const solo = [...args, '--workers', '1'];
+    const explicit = [...solo, `--codex=${process.execPath}`];
+    expect(await runSolver(explicit, root, modules, undefined, 'cli')).toBe(0);
+    const saved = state();
+    expect(saved.agentHarness).toMatchObject({ profile, executable: fs.realpathSync(process.execPath) });
+    vi.stubEnv('DEEPSCIENTIST_MATH_CODEX_EXECUTABLE', '/missing-codex');
+    expect(await runSolver([...solo, '--resume'], root, modules, undefined, 'cli')).toBe(0);
+    expect(state().agentHarness).toEqual(saved.agentHarness);
+
+    delete saved.agentHarness;
+    writeSolverRunState(output + '.runtime/state.json', saved);
+    expect(await runSolver([...explicit, '--resume'], root, modules, undefined, 'cli')).toBe(0);
+    expect(state().agentHarness).toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('rejects a newly supplied continuation seed on resume without changing the saved run', async () => {
+    const solo = [...args, '--workers', '1'];
+    expect(await runSolver(solo, root, modules, undefined, 'cli')).toBe(0);
+    const stateFile = output + '.runtime/state.json';
+    writeSolverRunState(stateFile, { ...state(), phase: 'finished', turns: 1 });
+    const original = fs.readFileSync(stateFile);
+    const previousResult = fs.readFileSync(output);
+    expect(
+      await runSolver(
+        [...solo, '--resume', '--continuation-source-run', path.join(example.directory, 'old.json')],
+        root,
+        modules,
+        undefined,
+        'cli',
+      ),
+    ).toBe(1);
+    rejected('math_resume_continuation_changed');
+    expect(fs.readFileSync(stateFile)).toEqual(original);
+    expect(fs.readFileSync(output)).toEqual(previousResult);
+
+    // Older versions saved the unsupported seed request before failing the resume.
+    const staleSource = path.join(example.directory, 'old.json.runtime/state.json');
+    writeSolverRunState(stateFile, { ...state(), pendingContinuationSource: staleSource });
+    expect(
+      await runSolver([...solo, '--resume', '--continuation-source-run', staleSource], root, modules, undefined, 'cli'),
+    ).toBe(1);
+    expect(state().pendingContinuationSource).toBe(staleSource);
+    expect(await runSolver([...solo, '--resume'], root, modules, undefined, 'cli')).toBe(0);
+    expect(state().pendingContinuationSource).toBeUndefined();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('resumes a native team seed from the same path both before and after the seed completes', async () => {
+    vi.spyOn(buildManifest, 'readMathBuildManifestDigest').mockImplementation(file =>
+      mathDigest(fs.readFileSync(file)),
+    );
+    const profile = path.join(example.directory, 'offline-profile');
+    fs.mkdirSync(profile);
+    vi.stubEnv('CODEX_HOME', profile);
+    const sourceOutput = path.join(example.directory, 'old.json');
+    const sourceStateFile = `${sourceOutput}.runtime/state.json`;
+    const seed = [...args, '--continuation-source-run', sourceOutput];
+    // The first attempt cannot capture a source until its state file exists.
+    expect(await runSolver(seed, root, modules, undefined, 'cli')).toBe(1);
+    expect(state()).toMatchObject({ phase: 'prepared', pendingContinuationSource: sourceStateFile, turns: 0 });
+
+    const source = args.map(arg => (arg === output ? sourceOutput : arg));
+    expect(await runSolver(source, root, modules, undefined, 'cli')).toBe(0);
+    const resume = [...args, '--resume', '--continuation-source-run'];
+    expect(await runSolver([...resume, sourceStateFile], root, modules, undefined, 'cli')).toBe(0);
+    const seeded = state();
+    expect(seeded).toMatchObject({
+      agentTeam: { transport: 'native-agent-control' },
+      continuationDigest: expect.any(String),
+      phase: 'prepared',
+      turns: 0,
+    });
+    expect(seeded.pendingContinuationSource).toBeUndefined();
+    expect(await runSolver([...resume, sourceOutput], root, modules, undefined, 'cli')).toBe(0);
+    expect(state().continuationDigest).toBe(seeded.continuationDigest);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('accepts a missing historical method digest on resume only with default module objects', async () => {
@@ -400,6 +485,26 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(Boolean(saved.planApproval)).toBe(required);
     expect(await runSolver([...args, '--resume'], root, modules, undefined, 'cli')).toBe(0);
     expect(state().runId).toBe(saved.runId);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('rejects --workers 1 when new or saved public research delegates to a team', async () => {
+    for (const team of [
+      ['--agent-team', '4'],
+      ['--skill-delegation', 'team'],
+    ])
+      await expect(runSolver([...args, '--workers', '1', ...team], root, modules, undefined, 'cli')).rejects.toThrow(
+        '--workers 1 requires a solo run',
+      );
+    const stateFile = output + '.runtime/state.json';
+    expect(fs.existsSync(stateFile)).toBe(false);
+
+    expect(await runSolver(args, root, modules, undefined, 'cli')).toBe(0);
+    const original = fs.readFileSync(stateFile);
+    await expect(runSolver([...args, '--resume', '--workers', '1'], root, modules, undefined, 'cli')).rejects.toThrow(
+      '--workers 1 requires a solo run',
+    );
+    expect(fs.readFileSync(stateFile)).toEqual(original);
     expect(open).not.toHaveBeenCalled();
   });
 

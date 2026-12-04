@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mathDigest, readMathJson, readMathText, writeMathJsonDurable } from '../../src/math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths';
-import { readSolverRunState, type SolverRunState, type SolverWorkerState } from '../../src/solver/archive';
+import { assertAgentTeamProcessesStopped } from '../../src/solver/agentTeam';
+import { readSolverRunState, type SolverRunState } from '../../src/solver/archive';
 import {
   MAX_CONTINUATION_ATTACHMENT_BYTES,
   MAX_CONTINUATION_ATTACHMENTS,
@@ -108,22 +109,45 @@ function writeResearchContinuation(directory: string, seed: Seed, materials: Att
   return file;
 }
 
-function readAdvisoryFile(file: string, maxBytes: number) {
+function readAdvisoryFile(file: string, maxBytes: number, optional = false) {
   assertMathCanonicalPath(file);
   try {
     return readMathText(file, maxBytes);
   } catch (error) {
-    if (error instanceof Error && error.message === 'math_runtime_file_too_large') return;
+    if (
+      error instanceof Error &&
+      (error.message === 'math_runtime_file_too_large' ||
+        (optional && (error as NodeJS.ErrnoException).code === 'ENOENT'))
+    )
+      return;
     throw error;
   }
 }
 
-function collectResearch(state: SolverRunState, directory: string, remember: (item: Material) => void) {
-  const trees = [...new Set([state.worktree, ...(state.workers ?? []).map(worker => worker.worktree)])];
+function roundParticipants(state: SolverRunState) {
+  const nativeTeam = state.agentTeam?.transport === 'native-agent-control' ? state.agentTeam : undefined;
+  const workers = nativeTeam?.workers ?? state.workers ?? [];
+  return {
+    native: Boolean(nativeTeam),
+    trees: [...new Set([state.worktree, ...workers.map(worker => worker.worktree)])],
+    usageRecords: nativeTeam || !workers.length ? [state, ...workers] : workers,
+  };
+}
+
+function collectResearch(
+  state: SolverRunState,
+  directory: string,
+  participants: ReturnType<typeof roundParticipants>,
+  remember: (item: Material) => void,
+) {
+  if (participants.native) assertAgentTeamProcessesStopped(state);
   const files = state.problem.ownedFiles.filter(file => !state.problem.frozenFiles?.[file]);
-  for (const [index, tree] of trees.entries()) {
+  for (const [index, tree] of participants.trees.entries()) {
     if (!isMathPathWithin(directory, tree)) throw new Error('math_library_request_worktree_outside_run');
     assertMathCanonicalPath(tree);
+    const member = participants.native && tree !== state.worktree;
+    // A native spawn can be recorded before the host creates its worktree.
+    if (member && !fs.existsSync(tree)) continue;
     const commit = git(tree, ['rev-parse', 'HEAD']);
     const provenance: Material['provenance'] = {
       source: `Library continuation, worker ${index}; saved draft, not proof evidence`,
@@ -135,14 +159,11 @@ function collectResearch(state: SolverRunState, directory: string, remember: (it
     for (const file of files) {
       const full = path.join(tree, state.problem.projectRelative, file);
       const header = `-- Saved file: ${file}\n`;
-      const text = readAdvisoryFile(full, MAX_CONTINUATION_ATTACHMENT_BYTES - Buffer.byteLength(header));
+      const text = readAdvisoryFile(full, MAX_CONTINUATION_ATTACHMENT_BYTES - Buffer.byteLength(header), member);
       if (text !== undefined) remember({ kind: 'proof-source', text: header + text, provenance });
     }
-    const notesFile = path.join(tree, 'RESEARCH.md');
-    if (fs.existsSync(notesFile)) {
-      const notes = readAdvisoryFile(notesFile, MAX_CONTINUATION_ATTACHMENT_BYTES);
-      if (notes) remember({ kind: 'research-notes', text: notes, provenance });
-    }
+    const notes = readAdvisoryFile(path.join(tree, 'RESEARCH.md'), MAX_CONTINUATION_ATTACHMENT_BYTES, true);
+    if (notes) remember({ kind: 'research-notes', text: notes, provenance });
   }
 }
 
@@ -193,7 +214,7 @@ export async function runWebLibraryResearch(options: {
   let turns = 0,
     solveWallMs = 0,
     solveExecutionMs = 0;
-  const records: (SolverRunState | SolverWorkerState)[] = [];
+  const records: ReturnType<typeof roundParticipants>['usageRecords'][number][] = [];
   const rounds: {
     round: number;
     runId?: string;
@@ -234,7 +255,8 @@ export async function runWebLibraryResearch(options: {
     turns += usedTurns;
     solveWallMs += usedMs;
     solveExecutionMs += executedMs;
-    if (state) records.push(...(state.workers?.length ? state.workers : [state]));
+    const participants = state && roundParticipants(state);
+    if (participants) records.push(...participants.usageRecords);
     rounds.push({
       round: current.round,
       runId: state?.runId,
@@ -264,13 +286,13 @@ export async function runWebLibraryResearch(options: {
       return { seed: current.seed, output: current.output, raw: report };
     };
     if (raw.status !== 'library_requested') return finish();
-    if (!options.libraryCatalog || !state || !state.solveStartedAt || !state.solveFinishedAt)
+    if (!options.libraryCatalog || !state || !participants || !state.solveStartedAt || !state.solveFinishedAt)
       throw new Error('math_library_request_run_incomplete');
     const value = raw.libraryRequest as { request?: unknown; worktree?: unknown } | undefined;
     if (
       !value ||
       typeof value.worktree !== 'string' ||
-      ![state.worktree, ...(state.workers ?? []).map(worker => worker.worktree)].includes(value.worktree) ||
+      !participants.trees.includes(value.worktree) ||
       !isMathPathWithin(options.directory, value.worktree)
     )
       throw new Error('math_library_request_worker_changed');
@@ -316,7 +338,7 @@ export async function runWebLibraryResearch(options: {
           ? 'math_run_stopped'
           : tokenBudget.reason;
     if (reason) return finish({ ...raw, status: 'limit_reached', run_outcome: 'limit_reached', reason });
-    collectResearch(state, options.directory, remember);
+    collectResearch(state, options.directory, participants, remember);
     const round = current.round + 1,
       directory = path.join(options.directory, 'rounds', String(round));
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });

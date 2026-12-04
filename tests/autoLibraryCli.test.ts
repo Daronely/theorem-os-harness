@@ -93,6 +93,16 @@ afterEach(() => {
 });
 
 describe('auto-library CLI entry points', () => {
+  it.each([
+    ['workers', 'one', '--workers must be an integer'],
+    ['coordination', 'parallel', '--coordination must be cooperative or independent'],
+  ])('reports a malformed --%s option before preparing a request', async (flag, value, message) => {
+    await expect(
+      autoLibrary(['--phase', 'prepare', '--directory', path.join(directory, 'build'), `--${flag}`, value]),
+    ).rejects.toThrow(message);
+    expect(host.prepare).not.toHaveBeenCalled();
+  });
+
   it('selects a separate Codex prover while retaining the existing planner', async () => {
     const challenge = path.join(directory, 'Challenge.lean'),
       profile = path.join(directory, 'native-profile'),

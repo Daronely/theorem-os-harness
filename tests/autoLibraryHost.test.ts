@@ -610,6 +610,37 @@ describe('host-authorized Auto composition', () => {
 });
 
 describe('Auto request and recovery', () => {
+  it.each([{ workers: 2 }, { coordination: 'cooperative' as const }])(
+    'keeps a historical %j request inspectable and rejects it before opening a planner',
+    async legacy => {
+      vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', undefined);
+      const { build, root, input, request } = prepare();
+      const replacement = path.join(directory, 'replacement');
+      const prover = { ...request.prover, ...legacy };
+      expect(() => prepareAutoLibraryBuild(replacement, root, { ...input, prover })).toThrow(
+        'require one independent prover',
+      );
+      expect(fs.existsSync(replacement)).toBe(false);
+
+      const historical = { ...request, prover };
+      const file = path.join(build, 'request.json');
+      fs.chmodSync(file, 0o600);
+      fs.writeFileSync(file, canonicalMathJson(historical));
+      fs.chmodSync(file, 0o400);
+      expect(readAutoLibraryRequest(build).request).toEqual(historical);
+      expect(inspectAutoLibraryBuild(build)).toEqual({ directory: build, status: 'prepared' });
+
+      const openSession = vi.fn();
+      const solve = vi.fn();
+      await expect(runAutoLibraryBuild(build, root, { openSession, solve })).rejects.toThrow(
+        'pinned historical revision',
+      );
+      expect(openSession).not.toHaveBeenCalled();
+      expect(solve).not.toHaveBeenCalled();
+      expect(fs.readdirSync(build)).toEqual(['request.json']);
+    },
+  );
+
   it('freezes the effective base and authenticates request bytes independently', () => {
     const { build, request } = prepare();
     expect(readAutoLibraryRequest(build).request).toEqual(request);
@@ -641,6 +672,8 @@ describe('Auto request and recovery', () => {
     const { build, root } = prepare({ model: 'fixture', executable, agentHarness });
     const openSession = planPortable;
     const solve = vi.fn(async (args: string[]) => {
+      expect(args[args.indexOf('--workers') + 1]).toBe('1');
+      expect(args[args.indexOf('--coordination') + 1]).toBe('independent');
       expect(args).toContain('--harness');
       expect(args[args.indexOf('--harness') + 1]).toBe('codex');
       expect(args[args.indexOf('--harness-profile') + 1]).toBe(profile);

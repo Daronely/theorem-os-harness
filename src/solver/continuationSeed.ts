@@ -11,6 +11,7 @@ export type ContinuationSeedOptions = {
   run: string;
   root: string;
   buildManifest: string;
+  buildScope?: 'runtime' | 'source';
   signal: AbortSignal;
   timeoutMs?: number;
   onProgress?: (event: string, details: Record<string, unknown>) => void;

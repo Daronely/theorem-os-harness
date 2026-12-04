@@ -6,7 +6,8 @@ import { bootstrapLeanTask } from '../src/math/leanTask';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { readContinuationInput } from '../src/solver/continuationInput';
 import { readSolverProblem } from '../src/solver/problem';
-import { writeWebContinuation } from '../apps/web/worker';
+import { classifyWebError } from '../apps/web/failure';
+import { runWebProofSolver, writeWebContinuation } from '../apps/web/worker';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -14,6 +15,22 @@ afterEach(() => {
 });
 
 describe('continuing a web run from a recorded version', () => {
+  it('passes a solver rejection to the Web error classifier when no result was written', async () => {
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-web-rejected-')));
+    roots.push(directory);
+    const output = path.join(directory, 'result.json');
+    const build = path.join(directory, 'unfrozen-build.json');
+    const workspace = path.join(directory, 'workspace');
+    fs.mkdirSync(workspace);
+    fs.writeFileSync(build, '{}', { mode: 0o600 });
+    await expect(
+      runWebProofSolver(['--workspace', workspace, '--output', output, '--build-manifest', build], directory).catch(
+        classifyWebError,
+      ),
+    ).resolves.toEqual({ kind: 'environment', reason: 'math_build_manifest_not_frozen' });
+    expect(fs.existsSync(output)).toBe(false);
+  });
+
   it('writes a continuation input the solver accepts for the same task and problem, and only for them', () => {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-web-continuation-')));
     roots.push(directory);

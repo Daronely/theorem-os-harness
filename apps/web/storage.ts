@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeWeb } from './nativeWeb';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { canonicalMathJson, mathDigest, syncMathDirectory, writeMathFrozen } from '../../src/math/mathRuntimeIo';
@@ -308,13 +307,6 @@ export class WebStorage {
 
   saveRun(owner: string, run: WebRun, creation?: WebCreation): void {
     const directory = this.runPath(owner, run.id);
-    const native = this.root && nativeWeb();
-    if (native && this.root) {
-      const { observation, ...summary } = run;
-      if (observation) this.saveObservation(owner, observation);
-      native.persistRun(this.root, owner, summary, observation?.sequence, creation);
-      return;
-    }
     this.saveRecord([...this.ownerPath(owner), 'owner.json'], { owner }, true);
     if (run.observation) this.saveObservation(owner, run.observation);
     for (const event of run.events) this.saveRecord([...directory, 'events', `${event.sequence}.json`], event, true);

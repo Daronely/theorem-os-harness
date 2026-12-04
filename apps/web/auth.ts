@@ -145,7 +145,6 @@ export class WebAuth {
     private readonly storage: WebStorage,
     private readonly mailer: WebMailer = smtpMailer(config),
     private readonly answer: () => string = () => String(crypto.randomInt(0, 100_000)).padStart(5, '0'),
-    private readonly writer?: (message: object) => WebAccount,
   ) {}
 
   /** Sliding-window counter; returns false once `max` events already fall inside `windowMs`. */
@@ -215,17 +214,13 @@ export class WebAuth {
     const version = this.checkTerms(body, account);
     return this.recordTerms(account, version);
   }
-  invalidateLoginCode(login: string) {
+  private invalidateLoginCode(login: string) {
     this.codes.delete(login);
     for (const delivery of this.sending) if (delivery.email === login) this.sending.delete(delivery);
   }
   /** Suspension keeps records for restoration, blocks both login methods and invalidates admission on the next request. */
   setSuspended(value: unknown, suspended: boolean): WebAccount {
     const login = normalizeLogin(value);
-    if (this.writer) {
-      if (suspended) this.invalidateLoginCode(login);
-      return this.writer({ op: 'account', action: 'suspend', login, data: { suspended } });
-    }
     const account = this.getAccount(login);
     if (!account) throw new WebAuthError(404, '账号不存在。');
     if (this.isAdmin(login) && suspended) throw new WebAuthError(400, '管理员账号不能暂停。');
@@ -275,7 +270,6 @@ export class WebAuth {
       this.fileLines().filter(line => line.replace(/#.*/u, '').trim().toLowerCase() !== email),
     );
     this.invalidateLoginCode(email);
-    this.writer?.({ op: 'invalidateCode', login: email });
   }
   allowlistWritable(): boolean {
     return Boolean(this.config.allowlistFile);
@@ -339,7 +333,7 @@ export class WebAuth {
     return { email, expiresInSeconds: codeTtlMs / 1000, resendAfterSeconds: resendAfterMs / 1000 };
   }
 
-  sendLoginCode(email: string, code: string) {
+  private sendLoginCode(email: string, code: string) {
     return this.mailer({
       to: email,
       subject: `TheoremOS 登录验证码 ${code}`,
@@ -527,15 +521,6 @@ export class WebAuth {
   /** Stamps a milestone the first time it happens; later runs leave the first time unchanged. */
   markMilestone(accountId: string, milestone: WebMilestone, at = new Date().toISOString()) {
     const account = this.listAccounts().find(item => item.id === accountId);
-    if (account && this.writer) {
-      this.writer({
-        op: 'account',
-        action: 'milestone',
-        login: accountLogin(account),
-        data: { id: accountId, field: milestone, at },
-      });
-      return;
-    }
     if (account && !account[milestone])
       this.storage.saveRecord(this.accountPath(accountLogin(account)), { ...account, [milestone]: at });
   }
@@ -557,11 +542,6 @@ export class WebAuth {
     await this.mailer({ to, ...message });
   }
   deleteAccount(login: string) {
-    if (this.writer) {
-      this.writer({ op: 'account', action: 'delete', login, data: {} });
-      this.codes.delete(login);
-      return;
-    }
     // Keep the account retryable if credential deletion fails; a recreated account must never inherit its password.
     this.storage.deleteRecord(this.passwordPath(login));
     this.storage.deleteRecord(this.accountPath(login));

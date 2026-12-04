@@ -510,12 +510,19 @@ describe('durable web evidence and registered research configuration without mod
       registry = new WebModuleRegistry(store);
     const plan = { scheduler: 'critical-path' as const, context: 'essential' as const, custom: [] };
     const saved = registry.savePlan('alice', { name: 'Focused proof', plan });
-    const configuration = freezeModuleConfiguration(saved.plan, 'cooperative', 2);
-    const oldRun = { ...run(), modulePlan: structuredClone(saved.plan), moduleConfiguration: configuration };
+    expect(saved.plan).toEqual({ ...plan, scheduler: 'plan' });
+    const configuration = freezeModuleConfiguration(plan, 'cooperative', 2);
+    const oldRun = { ...run(), modulePlan: plan, moduleConfiguration: configuration };
     store.saveRun('alice', oldRun);
     expect(configuration.id).toContain('/web-byok-v1');
     expect(configuration.versions.M1).toContain('/web-byok-v1');
-    expect(registry.registry().entries.filter(entry => entry.slot === 'M3')).toHaveLength(3);
+    expect(
+      registry
+        .registry()
+        .entries.filter(entry => entry.slot === 'M3')
+        .map(entry => entry.id),
+    ).toEqual(['M3:plan']);
+    expect(configuration.selection.implementations.find(entry => entry.slot === 'M3')?.id).toBe('M3:critical-path');
     expect(
       registry
         .registry()
@@ -531,7 +538,7 @@ describe('durable web evidence and registered research configuration without mod
     expect(updated.configuration.methodDigest).not.toBe(configuration.methodDigest);
     const restartStore = new WebStorage(root),
       restarted = new WebModuleRegistry(restartStore);
-    expect(restarted.getPlan('alice', saved.id)?.plan.scheduler).toBe('continuation');
+    expect(restarted.getPlan('alice', saved.id)?.plan.scheduler).toBe('plan');
     expect(restarted.getPlan('bob', saved.id)).toBeUndefined();
     expect(restartStore.getRun('alice', oldRun.id)?.modulePlan?.scheduler).toBe('critical-path');
     expect(restartStore.getRun('alice', oldRun.id)?.moduleConfiguration).toEqual(configuration);

@@ -1,4 +1,3 @@
-import { nativeWeb } from './nativeWeb';
 import { publicWebProvider, webHarnessResearchError } from './harness';
 import {
   nativeTeamCapacitySchema,
@@ -45,12 +44,16 @@ import {
   type WebSession,
   workbenchReturn,
 } from './shared';
-import { researchModulePlanSchema, type ResearchModulePlan } from '../../src/solver/modules/policy';
+import {
+  currentResearchModulePlan,
+  researchModulePlanSchema,
+  type ResearchModulePlan,
+} from '../../src/solver/modules/policy';
 import { WebStorage, WebStorageError } from './storage';
 import { WebKnowledgeService, type WebKnowledgeDetailOptions } from './knowledgeService';
 import { WebModuleRegistry } from './moduleRegistry';
 import { webPlanApprovalSchema } from './collaborationValidation';
-import { normalizeEmail, WebAuth, WebAuthError, type WebAccount, type WebMailer, type WebMilestone } from './auth';
+import { WebAuth, WebAuthError, type WebMailer, type WebMilestone } from './auth';
 import { WebSessionAdmission, WebAdmissionError } from './admission';
 import { WebOperations } from './operations';
 import { checkWebProvider, WebProviderCheckError } from './providerCheck';
@@ -506,40 +509,11 @@ export function createWebService(
   const knowledge = new WebKnowledgeService(storage);
   const registry = new WebModuleRegistry(storage);
   const sessions = new Map<string, Session>(storage.listSessions().map(session => [session.id, session]));
-  const writerSocket = process.env.THEOREMOS_WEB_SESSION_SOCKET;
-  const Writer = writerSocket && nativeWeb()?.WebSessionWriter;
-  const identityWriter = Writer ? new Writer(writerSocket!) : undefined;
-  const identity = <T>(message: object): T => {
-    const result = JSON.parse(identityWriter!.update(JSON.stringify(message)));
-    if (result?.failed === true) throw new Error('Session storage operation failed');
-    return result;
+  const persistSession = (session: Session) => storage.saveSession(session);
+  const touchSession = (session: Session) => {
+    session.touchedAt = Date.now();
   };
-  const persistSession = (session: Session) => {
-    if (!identityWriter) {
-      storage.saveSession(session);
-      return;
-    }
-    if (!identity({ op: 'save', session })) throw new HttpError(401, '会话已过期，请刷新页面。');
-  };
-  const touchSession = (s: Session) => {
-    s.touchedAt = Date.now();
-    if (identityWriter && !identity({ op: 'touch', session: s })) throw new HttpError(401, '会话已过期，请刷新页面。');
-  };
-  const auth = config.auth
-    ? new WebAuth(
-        config.auth,
-        storage,
-        options.mailer,
-        options.captchaAnswer,
-        identityWriter
-          ? message => {
-              const reply = identity<WebAccount & { status?: number; error?: string }>(message);
-              if (reply?.status && reply.error) throw new WebAuthError(reply.status, reply.error);
-              return reply;
-            }
-          : undefined,
-      )
-    : undefined;
+  const auth = config.auth ? new WebAuth(config.auth, storage, options.mailer, options.captchaAnswer) : undefined;
   const quota = auth && config.quota ? new WebQuota(storage, config.quota) : undefined;
   const providersFor = (session: Session) => webProvidersForAccount(config, session.account?.id);
   // With login enabled, records belong to the account; otherwise to the anonymous browser session.
@@ -556,10 +530,7 @@ export function createWebService(
     return ids.length ? ids : undefined;
   };
   // Each account reads and replaces only its own saved keys.
-  const vault =
-    auth && config.keySecret
-      ? new WebKeyVault(config.keySecret, storage, identityWriter ? identity : undefined)
-      : undefined;
+  const vault = auth && config.keySecret ? new WebKeyVault(config.keySecret, storage) : undefined;
   const savedKeysFor = (session: Session) =>
     vault && session.account ? vault.list(session.account.id, providersFor(session)) : [];
   // What an empty key field stands for: the account's saved key, then the server's key for admins.
@@ -792,47 +763,7 @@ export function createWebService(
     },
   );
   const prechecker = runner.check ? new WebPrechecker(runner.check.bind(runner)) : undefined;
-  const checkerSocket = process.env.THEOREMOS_WEB_CHECKER_SOCKET;
-  const community = new WebCommunity(storage, runner.check?.bind(runner), { externalWorker: Boolean(checkerSocket) });
-  // Only the Rust listener can reach this Unix socket. It carries Lean source review and isolated proof checks,
-  // never an account, permission, or public request forwarded for publication.
-  const checkerServer = checkerSocket
-    ? http
-        .createServer(async (req, res) => {
-          try {
-            const raw = await readJson(req);
-            if (req.method === 'POST' && req.url === '/task') {
-              const spec = z
-                .object({
-                  id: z.string().regex(/^T[1-9][0-9]{0,5}$/u),
-                  environment: z.enum(['standard', 'mathlib']),
-                  prelude: z.string(),
-                  statement: z.string(),
-                })
-                .strict()
-                .parse(raw);
-              json(res, 200, await community.reviewTask(spec.id, spec.environment, spec.prelude, spec.statement));
-            } else if (req.method === 'POST' && req.url === '/submission') {
-              const spec = z
-                .object({ module: z.string(), environment: z.enum(['standard', 'mathlib']), source: z.string() })
-                .strict()
-                .parse(raw);
-              community.reviewSubmission({ module: spec.module, environment: spec.environment }, spec.source);
-              json(res, 200, { ok: true });
-            } else if (req.method === 'POST' && req.url === '/check') {
-              const { id } = z
-                .object({ id: z.string().regex(/^s[0-9a-z]{8,40}$/u) })
-                .strict()
-                .parse(raw);
-              json(res, 200, await community.checkPersisted(id));
-            } else json(res, 404, { error: '接口不存在。' });
-          } catch (e) {
-            if (e instanceof WebStorageError || e instanceof HttpError) json(res, e.status, { error: e.message });
-            else json(res, 503, { error: '证明校验服务暂不可用。' });
-          }
-        })
-        .listen(checkerSocket)
-    : undefined;
+  const community = new WebCommunity(storage, runner.check?.bind(runner));
   const communityActor = (session?: Session): CommunityActor | undefined => {
     const owner = session && ownerOf(session);
     return owner
@@ -861,82 +792,6 @@ export function createWebService(
     },
     (owner, call, signal) => explainer.ask(owner, call, signal),
   );
-  if (identityWriter)
-    identity({
-      op: 'start',
-      settings: {
-        ...(sample && { sample }),
-        ttl: config.sessionTtlMs,
-        locale: Intl.Collator().resolvedOptions().locale,
-        ...(config.auth
-          ? {
-              auth: {
-                admins: config.auth.admins || [],
-                smtpUrl: config.auth.smtpUrl,
-                from: config.auth.from,
-                allowlist: config.auth.allowlist,
-                allowlistFile: config.auth.allowlistFile,
-                signup: config.auth.signup || 'allowlist',
-              },
-            }
-          : {}),
-        context: {
-          base: {
-            providers: config.providers.map(publicWebProvider),
-            environments: getWebEnvironments(),
-            templates: webTemplates,
-            defaults: webDefaults,
-            limits: webLimits,
-            ...(sample ? { sample: { id: sample.run.id, title: sample.run.title } } : {}),
-            ...(prechecker ? { precheck: true } : {}),
-            ...(auth?.termsVersion ? { termsVersion: auth.termsVersion } : {}),
-            ...(auth?.signup() === 'open' ? { signup: 'open' } : {}),
-          },
-          accountUrls: config.accountProviderUrls,
-          adminKeyIds: Object.keys(config.adminKeys || {}),
-          quota: config.quota,
-          dataRoot: config.dataRoot,
-          workerImage: config.workerImage,
-          runVersionId: jobs.sessionVersionId(),
-          vault: Boolean(vault),
-        },
-      },
-      sessions: [...sessions.values()],
-    });
-  if (identityWriter)
-    jobs.publishSessionLists(
-      (owner, runs, version) => identity({ op: 'runs', owner, runs, version }),
-      (owner, id, actions) => identity({ op: 'runActions', owner, id, actions }),
-    );
-  if (identityWriter) {
-    // The schedulers own their live slots. Send only counts and waiting timestamps after each transition.
-    const publish = () =>
-      identity({
-        op: 'operations',
-        queues: {
-          research: jobs.queueState(),
-          formalization: formalizations.queueState(),
-          explanation: explanations.queueState(),
-          precheck: prechecker?.queueState() ?? { running: 0, waiting: [] },
-          conversation: explainer.queueState(),
-          paper: papers.queueState(),
-        },
-        failures: operations.failures(),
-      });
-    let pending = false;
-    const changed = () => {
-      if (pending) return;
-      pending = true;
-      queueMicrotask(() => {
-        pending = false;
-        publish();
-      });
-    };
-    for (const source of [jobs, formalizations, explanations, prechecker, explainer, papers])
-      if (source) source.onQueueChange = changed;
-    operations.onMailFailure = changed;
-    publish();
-  }
   const rates = new Map<string, { count: number; expiresAt: number }>();
   const runStreams = new Map<string, Set<() => void>>();
   const origin = new URL(config.publicUrl);
@@ -961,15 +816,13 @@ export function createWebService(
     response.setHeader('Set-Cookie', auth ? [value, cookieValue(bootstrapCookie, '', 0)] : value);
   };
   const startSession = (account?: Session['account'], verifiedByEmail = false) => {
-    const session: Session = identityWriter
-      ? identity<Session>({ op: 'create', account, verified: verifiedByEmail })
-      : {
-          id: crypto.randomBytes(32).toString('hex'),
-          csrf: crypto.randomBytes(32).toString('hex'),
-          touchedAt: Date.now(),
-          ...(account ? { account } : {}),
-          ...(verifiedByEmail ? { passwordResetUntil: Date.now() + 10 * 60_000 } : {}),
-        };
+    const session: Session = {
+      id: crypto.randomBytes(32).toString('hex'),
+      csrf: crypto.randomBytes(32).toString('hex'),
+      touchedAt: Date.now(),
+      ...(account ? { account } : {}),
+      ...(verifiedByEmail ? { passwordResetUntil: Date.now() + 10 * 60_000 } : {}),
+    };
     sessions.set(session.id, session);
     return session;
   };
@@ -978,13 +831,6 @@ export function createWebService(
     // Revocation must take effect even when deleting persisted records fails.
     sessions.delete(id);
     let failure: unknown;
-    if (identityWriter) {
-      try {
-        identity({ op: 'remove', id });
-      } catch (e) {
-        failure = e;
-      }
-    }
     for (const stop of runStreams.get(id) ?? []) stop();
     if (!auth) {
       conversations.forget(id);
@@ -1005,7 +851,7 @@ export function createWebService(
       trajectories.forgetOwner(id);
     }
     try {
-      if (!identityWriter) storage.deleteSession(id);
+      storage.deleteSession(id);
     } catch (error) {
       failure ??= error;
     }
@@ -1013,7 +859,7 @@ export function createWebService(
   };
   const endSessions = (matches: (session: Session) => boolean) => {
     let failure: unknown;
-    for (const session of identityWriter ? identity<Session[]>({ op: 'list' }) : sessions.values())
+    for (const session of sessions.values())
       if (matches(session)) {
         const id = session.id;
         try {
@@ -1029,14 +875,11 @@ export function createWebService(
     quota?.prune();
     let failure: unknown;
     try {
-      if (identityWriter) {
-        for (const id of identity<string[]>({ op: 'expired', now: Date.now() })) endSession(id);
-      } else
-        endSessions(session => {
-          // Login-page sessions without an account only need to outlive one sign-in attempt.
-          const ttl = auth && !session.account ? Math.min(config.sessionTtlMs, 60 * 60_000) : config.sessionTtlMs;
-          return Date.now() - session.touchedAt > ttl;
-        });
+      endSessions(session => {
+        // Login-page sessions without an account only need to outlive one sign-in attempt.
+        const ttl = auth && !session.account ? Math.min(config.sessionTtlMs, 60 * 60_000) : config.sessionTtlMs;
+        return Date.now() - session.touchedAt > ttl;
+      });
     } catch (error) {
       failure = error;
     }
@@ -1049,11 +892,6 @@ export function createWebService(
   const maintenance = setInterval(() => {
     try {
       prune();
-      if (identityWriter && sessions.size) {
-        // Drop backend object references for sessions logged out directly at the Rust listener.
-        const active = new Set(identity<string[]>({ op: 'ids' }));
-        for (const id of sessions.keys()) if (!active.has(id)) sessions.delete(id);
-      }
     } catch {
       console.error('[web_cleanup_failed] background cleanup failed');
     }
@@ -1063,22 +901,7 @@ export function createWebService(
     const cookies = header?.split(';').map(value => value.trim()) ?? [];
     const read = (name: string) => {
       const value = cookies.find(value => value.startsWith(`${name}=`))?.slice(name.length + 1);
-      if (!value) return;
-      const prior = sessions.get(value);
-      if (!identityWriter) return prior;
-      const live = identity<Session | null>({ op: 'get', id: value });
-      if (!live) {
-        sessions.delete(value);
-        return;
-      }
-      // Other requests can revoke a session while an upload is in flight.
-      if (prior) {
-        if (live.passwordResetUntil === undefined) delete prior.passwordResetUntil;
-        Object.assign(prior, live);
-        return prior;
-      }
-      sessions.set(value, live);
-      return live;
+      return value ? sessions.get(value) : undefined;
     };
     let session = read(sessionCookie);
     if (!auth) return session;
@@ -1155,9 +978,9 @@ export function createWebService(
     if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
     const harnessError = webHarnessResearchError(provider, creationInput);
     if (harnessError) throw new HttpError(400, harnessError);
-    const researchModeError = webResearchModeError(creationInput);
-    if (researchModeError) throw new HttpError(400, researchModeError);
     const teamEligible = submitted.researchMode !== 'legacy' && !submitted.modulePlan;
+    const researchModeError = webResearchModeError(creationInput, teamEligible);
+    if (researchModeError) throw new HttpError(400, researchModeError);
     if (submitted.planApproval && !teamEligible) throw new HttpError(400, '先审计划需要 Codex 原生团队。');
     // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
     const apiKey = typed || heldKey(session, provider);
@@ -1168,7 +991,10 @@ export function createWebService(
       return { status: 200, body: { run: raced, ...submissionKeys() } };
     }
     if (!readiness.ready) throw new HttpError(503, '运行环境尚未就绪，请先构建 worker 镜像。');
-    if ((submitted.nativeTeamCapacity || submitted.planApproval) && !readiness.nativeTeam)
+    if (
+      (submitted.nativeTeamCapacity || submitted.planApproval || submitted.nativeTeamPreferredProfiles?.length) &&
+      !readiness.nativeTeam
+    )
       throw new HttpError(503, '当前运行镜像未安装原生团队后端。');
     // Preserve explicit module experiments and expert assets submitted for the classic solo runner.
     const customSolo =
@@ -1187,6 +1013,7 @@ export function createWebService(
       if (origin.run.source !== input.source || origin.run.environment !== input.environment)
         throw new HttpError(409, '运行的原题或环境与陈述版本不一致。');
     }
+    const modulePlan = input.modulePlan as ResearchModulePlan | undefined;
     const frozenResearch = !input.researchSelection
       ? undefined
       : input.nativeTeamCapacity
@@ -1199,13 +1026,14 @@ export function createWebService(
             owner,
             input.researchSelection as ResearchConfigurationSelection,
             input.environment,
-            input.researchSelection.agent ? undefined : (input.modulePlan as ResearchModulePlan | undefined),
+            input.researchSelection.agent ? undefined : modulePlan,
           );
     if (
       frozenResearch &&
       input.researchSelection?.agent &&
-      input.modulePlan &&
-      JSON.stringify(input.modulePlan) !== JSON.stringify(frozenResearch.modulePlan)
+      modulePlan &&
+      canonicalMathJson(currentResearchModulePlan(modulePlan)) !==
+        canonicalMathJson(currentResearchModulePlan(frozenResearch.modulePlan))
     )
       throw new HttpError(409, '所选 Agent 的方案与当前自定义方案不同，请清除自定义方案后重新提交。');
     if (frozenResearch) {
@@ -1315,77 +1143,6 @@ export function createWebService(
     for (const item of formalizations.list(owner)) formalizations.cancel(owner, item.id);
     for (const item of conversations.list(owner)) conversations.stop(owner, item.id);
   };
-  const jobSocket = process.env.THEOREMOS_WEB_JOBS_SOCKET;
-  const jobServer = jobSocket
-    ? http
-        .createServer(async (request, response) => {
-          try {
-            const input = objectBody(await readJson(request, 192 * 1024));
-            if (request.method === 'POST' && request.url === '/mail/code') {
-              if (!auth || typeof input.code !== 'string' || !/^\d{6}$/u.test(input.code))
-                throw new HttpError(400, '验证码格式无效。');
-              await auth.sendLoginCode(normalizeEmail(input.email), input.code);
-              json(response, 200, { delivered: true });
-              return;
-            }
-            if (request.method === 'POST' && request.url === '/suspend') {
-              const { login, accountId } = input;
-              const account = typeof login === 'string' ? auth?.getAccount(login) : undefined;
-              if (!auth || !account || account.id !== accountId || !account.suspendedAt)
-                throw new HttpError(409, '账号状态已变更，请重新读取。');
-              auth.invalidateLoginCode(accountLogin(account));
-              cancelAccountWork(account.id);
-              for (const cached of sessions.values()) {
-                if (cached.account?.id !== account.id) continue;
-                sessions.delete(cached.id);
-                for (const stop of runStreams.get(cached.id) ?? []) stop();
-              }
-              json(response, 200, { stopped: true });
-              return;
-            }
-            if (request.method !== 'POST' || !['/create', '/cancel'].includes(request.url || ''))
-              throw new HttpError(404, '页面或运行不存在。');
-            const sessionId = input.session;
-            if (typeof sessionId !== 'string' || !/^[a-f0-9]{64}$/u.test(sessionId))
-              throw new HttpError(401, '会话已过期，请刷新页面。');
-            const cookie = sessionCookie + '=' + sessionId;
-            const session = fromCookies(cookie);
-            const owner = session && ownerOf(session);
-            if (!session || session.id !== sessionId || !owner) throw new HttpError(401, '会话已过期，请刷新页面。');
-            const admitWork = () => {
-              if (fromCookies(cookie) !== session) throw new HttpError(401, '会话已过期，请刷新页面。');
-              checkWork(session);
-            };
-            if (auth && session.account && auth.needsTerms(accountLogin(session.account)))
-              throw new HttpError(428, '使用条款已更新，请先确认后继续。');
-            if (request.url === '/cancel') {
-              const id = input.id;
-              if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/u.test(id))
-                throw new HttpError(404, '页面或运行不存在。');
-              const run = jobs.cancel(owner, id);
-              if (!run) throw new HttpError(404, '运行不存在或不属于当前会话。');
-              json(response, 200, { run });
-            } else {
-              admitWork();
-              const result = await createRun(
-                session,
-                owner,
-                input.body,
-                typeof input.requestId === 'string' ? input.requestId : undefined,
-                admitWork,
-              );
-              json(response, result.status, result.body);
-            }
-          } catch (e) {
-            const known = e instanceof WebStorageError || e instanceof HttpError || e instanceof WebAuthError;
-            json(response, known ? e.status : 500, {
-              error: known ? e.message : '服务暂时不可用。',
-              ...(e instanceof HttpError && e.code ? { code: e.code } : {}),
-            });
-          }
-        })
-        .listen(jobSocket)
-    : undefined;
   const server = http.createServer(async (request, response) => {
     const encoding = acceptedEncoding(request.headers['accept-encoding']);
     if (encoding) jsonEncodings.set(response, encoding);
@@ -1434,22 +1191,16 @@ export function createWebService(
         // Behind a tunnel every request comes from the proxy, so the configured proxy header names the visitor.
         const forwarded = config.clientIpHeader ? request.headers[config.clientIpHeader] : undefined;
         const ip =
-          (typeof forwarded === 'string' && forwarded.trim().slice(0, 64)) ||
-          (process.env.THEOREMOS_WEB_BACKEND_SOCKET ? String(request.headers['x-theoremos-socket-peer'] || '') : '') ||
-          request.socket.remoteAddress ||
-          '';
-        // The production listener counts native reads and forwarded routes in the same window.
-        if (!process.env.THEOREMOS_WEB_BACKEND_SOCKET) {
-          let rate = rates.get(ip);
-          if (!rate) {
-            if (rates.size >= 2_000) throw new HttpError(429, '请求较多，请稍后重试。');
-            rates.set(ip, (rate = { count: 0, expiresAt: Date.now() + 60_000 }));
-          }
-          if (++rate.count > 600) {
-            response.setHeader('Retry-After', Math.max(1, Math.ceil((rate.expiresAt - Date.now()) / 1000)));
-            response.setHeader('X-Theoremos-Rate-Limit-Scope', 'api');
-            throw new HttpError(429, '请求过于频繁，请稍后重试。');
-          }
+          (typeof forwarded === 'string' && forwarded.trim().slice(0, 64)) || request.socket.remoteAddress || '';
+        let rate = rates.get(ip);
+        if (!rate) {
+          if (rates.size >= 2_000) throw new HttpError(429, '请求较多，请稍后重试。');
+          rates.set(ip, (rate = { count: 0, expiresAt: Date.now() + 60_000 }));
+        }
+        if (++rate.count > 600) {
+          response.setHeader('Retry-After', Math.max(1, Math.ceil((rate.expiresAt - Date.now()) / 1000)));
+          response.setHeader('X-Theoremos-Rate-Limit-Scope', 'api');
+          throw new HttpError(429, '请求过于频繁，请稍后重试。');
         }
         // Share links are public read-only snapshots: no session, no cookie, nothing beyond the stored whitelist.
         const shared = /^\/api\/share\/([^/]+)$/u.exec(url.pathname);
@@ -1672,7 +1423,6 @@ export function createWebService(
               requireSession,
             );
             session.passwordResetUntil = undefined;
-            if (identityWriter) identity({ op: 'consumeReset', id: session.id });
             let failure: unknown;
             try {
               persistSession(session);
@@ -1761,13 +1511,7 @@ export function createWebService(
               maintenance: operations.maintenance,
               ready,
               ...(disk ? { disk } : {}),
-              failures: (() => {
-                const hosted = operations.failures();
-                if (!identityWriter) return hosted;
-                const native = identity<{ smtp: number; lastSmtpFailureAt?: string }>({ op: 'mailFailures' });
-                const last = [hosted.lastSmtpFailureAt, native.lastSmtpFailureAt].filter(Boolean).sort().at(-1);
-                return { smtp: hosted.smtp + native.smtp, ...(last ? { lastSmtpFailureAt: last } : {}) };
-              })(),
+              failures: operations.failures(),
               queues: {
                 research: jobs.counts(),
                 formalization: formalizations.counts(),
@@ -2867,8 +2611,6 @@ export function createWebService(
       formalizations.close(),
       conversations.close(),
       communityClosed,
-      jobServer && new Promise<void>(resolve => jobServer.close(() => resolve())),
-      checkerServer && new Promise<void>(resolve => checkerServer.close(() => resolve())),
       new Promise<void>(resolve => server.close(() => resolve())),
     ]);
     for (const result of closed) if (result.status === 'rejected') throw result.reason;
@@ -2895,9 +2637,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   });
   const service = createWebService(config);
   const listening = () => console.log(`TheoremOS workbench: ${config.publicUrl}`);
-  if (process.env.THEOREMOS_WEB_BACKEND_SOCKET)
-    service.server.listen(process.env.THEOREMOS_WEB_BACKEND_SOCKET, listening);
-  else service.server.listen(config.port, config.host, listening);
+  service.server.listen(config.port, config.host, listening);
   let stopping = false;
   const stop = () => {
     if (!stopping) {

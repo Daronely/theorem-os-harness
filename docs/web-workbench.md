@@ -357,7 +357,7 @@ Lean 标准库模板保留自然数加法和命题逻辑示例。网页默认 Ma
 
 ## 无模型费用的验证
 
-旧调度和模块编辑的浏览器检查使用迁移前的 TheoremOS 提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546`。其中包括 `test:web-collaboration`、`test:web-plan-structure`、`test:web-collaboration-layers`、`test:web-preparation`、`test:web-module-plan`、`test:web-server-plans` 和 `test:web-drafts`。
+要复现旧调度和模块编辑的浏览器检查，请在迁移前的 TheoremOS 提交 `ef08987d6f686856c6fe9ecf86676ebbaa632546` 中运行。该版本保留 `test:web-collaboration`、`test:web-plan-structure`、`test:web-collaboration-layers`、`test:web-preparation`、`test:web-module-plan`、`test:web-server-plans` 和 `test:web-drafts`。
 
 基础 worker 构建完成后，可执行：
 

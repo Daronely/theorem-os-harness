@@ -50,10 +50,12 @@ class HttpTestRunner implements WebRunner {
   calls: Call[] = [];
   ready = true;
   nativeTeam = false;
+  nativeTeamPreferences = false;
   async readiness() {
     return {
       ready: this.ready,
       nativeTeam: this.nativeTeam,
+      nativeTeamPreferences: this.nativeTeamPreferences,
       message: this.ready ? 'Test worker ready' : 'Test worker unavailable',
     };
   }
@@ -340,6 +342,34 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
       await tick();
     }
   });
+  it('keeps profile preferences when a new run uses the default team capacity', async () => {
+    const client = await session();
+    const body = { ...input(), coordination: 'independent', nativeTeamPreferredProfiles: ['engineer'] };
+    const unavailable = await request('/api/runs', client, { body });
+    expect(unavailable.status).toBe(503);
+    expect((await unavailable.json()).error).toContain('未安装原生团队后端');
+    runner.nativeTeam = true;
+    const unsupported = await request('/api/runs', client, { body });
+    expect(unsupported.status).toBe(503);
+    expect((await unsupported.json()).error).toContain('不支持角色偏好');
+    runner.nativeTeamPreferences = true;
+    const solo = await request('/api/runs', client, { body: { ...body, researchMode: 'legacy' } });
+    expect(solo.status).toBe(400);
+    const submitted = { ...body, requestId: 'profile-default-team' };
+    const response = await request('/api/runs', client, { body: submitted });
+    expect(response.status).toBe(201);
+    const { run } = await response.json();
+    expect(run).toMatchObject({ nativeTeamCapacity: 4, nativeTeamPreferredProfiles: ['engineer'] });
+    expect(runner.calls.at(-1)?.value.input).toMatchObject({
+      nativeTeamCapacity: 4,
+      nativeTeamPreferredProfiles: ['engineer'],
+    });
+    runner.ready = false;
+    const replay = await request('/api/runs', client, { body: submitted });
+    expect(replay.status).toBe(200);
+    expect((await replay.json()).run.id).toBe(run.id);
+    expect(runner.calls).toHaveLength(1);
+  });
   it('selects only an operator-configured native harness and omits private launch configuration from HTTP records', async () => {
     const provider = {
       id: 'codex-test',
@@ -556,10 +586,11 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     const created = await request('/api/runs', alice, { body: { ...input(), modulePlan } });
     expect(created.status).toBe(201);
     const run = (await created.json()).run;
-    expect(run.modulePlan).toEqual(modulePlan);
+    expect(run.modulePlan).toEqual({ ...modulePlan, scheduler: 'plan' });
+    expect(run.moduleConfiguration.selection.scheduler).toBe('plan');
     expect(run.nativeTeamCapacity).toBeUndefined();
     await tick();
-    expect(runner.calls[0].value.input.modulePlan).toEqual(modulePlan);
+    expect(runner.calls[0].value.input.modulePlan).toEqual(run.modulePlan);
     modulePlan.custom[0].instructions = 'A later client-side edit';
     const current = await request(`/api/runs/${run.id}`, alice);
     expect((await current.json()).run.modulePlan).toEqual(run.modulePlan);

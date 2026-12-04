@@ -238,7 +238,6 @@ export class WebFormalizations {
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  onQueueChange?: () => void;
   queueState() {
     const waiting = [
       ...[...this.jobs.values()]
@@ -544,7 +543,6 @@ export class WebFormalizations {
       this.release(job);
       throw error;
     }
-    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
     return this.view(formalization);
   }
@@ -688,7 +686,6 @@ export class WebFormalizations {
     this.storage.saveRecord([...recordPath(record.owner, record.formalization.id), 'record.json'], record);
   }
   private release(job: Job) {
-    this.onQueueChange?.();
     if (this.current(job)) this.jobs.delete(this.key(job.record.owner, job.record.formalization.id));
     job.input.apiKey = '';
   }
@@ -760,7 +757,6 @@ export class WebFormalizations {
       maxTotalTokens,
       maxRunSeconds: 0,
     };
-    this.onQueueChange?.();
     this.auditJobs.set(this.key(job.record.owner, value.id), {
       record: job.record,
       input,
@@ -774,7 +770,6 @@ export class WebFormalizations {
     return this.auditJobs.get(this.key(job.record.owner, job.record.formalization.id)) === job;
   }
   private releaseAudit(job: AuditJob) {
-    this.onQueueChange?.();
     if (this.currentAudit(job)) this.auditJobs.delete(this.key(job.record.owner, job.record.formalization.id));
     job.input.apiKey = '';
   }
@@ -811,10 +806,8 @@ export class WebFormalizations {
       job.record.formalization.updatedAt = now;
       this.save(job.record);
       this.auditsRunning++;
-      this.onQueueChange?.();
       void this.executeAudit(job).finally(() => {
         this.auditsRunning--;
-        this.onQueueChange?.();
         this.pumpAudits();
       });
     }
@@ -880,14 +873,12 @@ export class WebFormalizations {
       const job = [...this.jobs.values()].find(item => item.record.formalization.status === 'queued');
       if (!job) break;
       this.running++;
-      this.onQueueChange?.();
       Object.assign(job.record.formalization, {
         status: 'running',
         progress: { phase: 'preparing', updatedAt: new Date().toISOString() },
       });
       void this.execute(job).finally(() => {
         this.running--;
-        this.onQueueChange?.();
         this.pump();
       });
     }

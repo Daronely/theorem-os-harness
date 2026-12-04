@@ -206,10 +206,14 @@ describe('CLI module-plan boundary', () => {
     expect(fs.readdirSync(directory)).toEqual(['module-plan.json']);
   });
 
-  it('rejects a conflicting scheduler before reading a module plan', async () => {
-    await expect(runSolver(['--module-plan', '/unused.json', '--scheduler', 'critical-path'], root)).rejects.toThrow(
-      '--module-plan requires',
-    );
+  it.each(['critical-path', 'continuation'])('rejects the retired %s scheduler for new runs', async scheduler => {
+    await expect(runSolver(['--scheduler', scheduler], root)).rejects.toThrow('math_scheduler_retired');
+
+    const directory = temporary(),
+      file = path.join(directory, 'module-plan.json');
+    fs.writeFileSync(file, JSON.stringify({ ...example().variants[0].plan, scheduler }));
+    await expect(runSolver(['--module-plan', file], root)).rejects.toThrow('math_scheduler_retired');
+    expect(fs.readdirSync(directory)).toEqual(['module-plan.json']);
   });
 
   it('rejects the removed lemma method', async () => {

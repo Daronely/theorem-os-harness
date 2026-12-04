@@ -296,5 +296,20 @@ function verifyMathBuildManifest(
     }
   }
   assertMathBuildAgentTools(manifest);
+  if (manifest.schema === 'deepscientist.math.build-manifest.v4') {
+    // Native v4 builds package identical addons beside the solver and the agent tools.
+    const name = 'theoremos-process.node';
+    const addon = manifest.agentTools.find(
+      entry => entry.path === path.join(bundleRoot, MATH_AGENT_TOOLS_DIRECTORY, name),
+    );
+    const solverAddon = path.join(bundleRoot, name);
+    if (
+      addon &&
+      (!fs.existsSync(solverAddon) ||
+        (fs.lstatSync(solverAddon).mode & 0o222) !== 0 ||
+        !sameBuildBytes(addon, mathBuildFile(solverAddon)))
+    )
+      throw new Error('math_build_artifact_changed');
+  }
   return { manifest, bytes };
 }

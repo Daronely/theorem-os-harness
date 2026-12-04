@@ -162,7 +162,6 @@ export class WebPrechecker {
     private readonly limits = { concurrency: 2, queue: 6, perMinute: 20, cache: 200 },
   ) {}
 
-  onQueueChange?: () => void;
   queueState() {
     return { running: this.running, waiting: this.waiting.map(item => item.createdAt) };
   }
@@ -226,16 +225,13 @@ export class WebPrechecker {
           };
           const leave = () => {
             this.waiting.splice(this.waiting.indexOf(turn), 1);
-            this.onQueueChange?.();
             reject(controller.signal.reason);
           };
           this.waiting.push(turn);
-          this.onQueueChange?.();
           controller.signal.addEventListener('abort', leave, { once: true });
         });
       } else {
         this.running++;
-        this.onQueueChange?.();
       }
       try {
         controller.signal.throwIfAborted();
@@ -259,7 +255,6 @@ export class WebPrechecker {
         const next = this.waiting.shift();
         if (next) next.start();
         else this.running--;
-        this.onQueueChange?.();
       }
     } finally {
       signal.removeEventListener('abort', stop);

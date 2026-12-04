@@ -12,7 +12,7 @@ const owner = openResearchOwner(args[0]);
 if (owner) args.shift();
 const operation =
   !owner && args[0] === '--theoremos-continuation-seed'
-    ? continuationSeedCommand(args.slice(1), root)
+    ? continuationSeedCommand(args.slice(1), root, 'runtime')
     : !owner && args[0] === '--theoremos-auto-replay'
       ? replayEffect(args.slice(1), root)
       : runSolver(args, root, undefined, undefined, 'cli', owner);

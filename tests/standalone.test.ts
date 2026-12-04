@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { writeMathJsonDurable } from '../src/math/mathRuntimeIo';
+import { mathDigest, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import {
   assertMathBuildAgentTools,
   mathBuildFile,
@@ -15,6 +15,11 @@ import {
   MATH_RUNTIME_BUNDLES,
 } from '../src/math/mathBuildManifest';
 import { researchLeanHealthCheck } from '../src/solver/researchToolGuide';
+import { readMathAgentSkill } from '../src/runtime/agentSkills';
+import { writeSolverRunState } from '../src/solver/archive';
+import { git } from '../src/solver/problem';
+import { prepareResearchSkill, researchSkillIdentity } from '../src/solver/researchSkill';
+import { localExample, solverState } from './helpers/solver';
 
 const roots: string[] = [];
 const temp = () => {
@@ -147,7 +152,7 @@ describe('standalone build identity', () => {
     fs.chmodSync(f.file, 0o400);
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_manifest_invalid');
   });
-  function buildCheckout() {
+  function buildCheckout(addon?: string) {
     const directory = temp();
     const root = path.join(directory, 'source');
     const state = path.join(directory, 'state');
@@ -156,7 +161,7 @@ describe('standalone build identity', () => {
       fs.cpSync(path.resolve(name), path.join(root, name), { recursive: true });
     fs.symlinkSync(fs.realpathSync('node_modules'), path.join(root, 'node_modules'), 'dir');
     const rebuild = () =>
-      spawnSync('bun', ['scripts/build.ts', '--state-root', state], {
+      spawnSync('bun', ['scripts/build.ts', '--state-root', state, ...(addon ? ['--native-process', addon] : [])], {
         cwd: root,
         encoding: 'utf8',
         timeout: 15_000,
@@ -171,6 +176,56 @@ describe('standalone build identity', () => {
     expect(bundleCount).toBe(1);
     return { root, state, rebuild, buildManifestRef, bundleRoot };
   }
+
+  it.runIf(process.platform === 'linux')('checks the solver copy of the packaged native addon', () => {
+    const addon = path.join(temp(), 'native-fixture.node');
+    fs.writeFileSync(addon, 'native payload fixture');
+    const { root, buildManifestRef, bundleRoot } = buildCheckout(addon);
+    const solverAddon = path.join(bundleRoot, 'theoremos-process.node');
+    const verify = () => readMathBuildManifest(buildManifestRef, root, bundleRoot, 'runtime');
+    expect(verify().bundleRoot).toBe(bundleRoot);
+
+    fs.unlinkSync(solverAddon);
+    expect(verify).toThrow('math_build_artifact_changed');
+    fs.writeFileSync(solverAddon, 'differing native bytes', { mode: 0o444 });
+    expect(verify).toThrow('math_build_artifact_changed');
+  });
+
+  it('seeds a continuation through the frozen solver despite unrelated source changes', () => {
+    const { root, buildManifestRef } = buildCheckout();
+    const { directory, workspace, problem } = localExample('standalone-seed-');
+    roots.push(directory);
+    const taskDigest = mathDigest('Frozen task');
+    const buildDigest = mathDigest(fs.readFileSync(buildManifestRef));
+    const [archived, prepared] = ['archived', 'prepared'].map(runId => {
+      const runtime = path.join(directory, `${runId}.runtime`);
+      fs.mkdirSync(runtime, { mode: 0o700 });
+      const worktree = path.join(runtime, 'worktree');
+      git(workspace, ['worktree', 'add', '--quiet', '--detach', worktree, problem.baseCommit]);
+      const state = solverState(problem, worktree, { runId, phase: 'prepared', taskDigest, buildDigest });
+      if (runId === 'prepared') {
+        state.researchMode = 'skill';
+        state.coordination = 'independent';
+        state.researchSkill = researchSkillIdentity(
+          readMathAgentSkill(path.join(root, 'skills/theoremos-research/SKILL.md')),
+        );
+        prepareResearchSkill(root, worktree, state.researchSkill, problem);
+      }
+      const file = path.join(runtime, 'state.json');
+      writeSolverRunState(file, state);
+      return file;
+    });
+    fs.writeFileSync(path.join(root, 'scripts', 'standalone-report.ts'), '// An unrelated report');
+    const args = ['--source-run', archived!, '--run', prepared!, '--build-manifest', buildManifestRef];
+    const invoke = (...entry: string[]) =>
+      spawnSync('bun', [...entry, ...args], { cwd: root, encoding: 'utf8', timeout: 10_000 });
+    const source = invoke('scripts/mathematics/seedContinuation.ts');
+    expect(source.status).toBe(1);
+    expect(source.stderr).toContain('math_build_source_changed');
+    const bundled = invoke('bin/math.ts', 'continuation-seed');
+    expect(bundled.status, bundled.stderr).toBe(0);
+    expect(JSON.parse(bundled.stdout.trim().split('\n').at(-1)!)).toMatchObject({ stage: 'complete' });
+  });
 
   it('keeps the prior bundle and manifest usable after a failed rebuild', () => {
     const { root, state, rebuild, buildManifestRef, bundleRoot } = buildCheckout();

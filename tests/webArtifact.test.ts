@@ -17,19 +17,16 @@ describe('live web Lean candidates without model calls', () => {
     roots.push(root);
     return root;
   };
-  const file = (index = 0, result = output) =>
-    path.join(result + '.runtime', index ? `worktree-${index + 1}` : 'worktree', 'generated/problem/Submission.lean');
-  const write = (text: string | Buffer, index = 0, result = output) => {
-    const target = file(index, result);
+  const file = (result = output) => path.join(`${result}.runtime`, 'worktree', 'generated/problem/Submission.lean');
+  const write = (text: string | Buffer, target = file()) => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text);
     return target;
   };
-  const sampler = (workers = 1, apiKey = 'sk-local-test-only', result = output) =>
+  const sampler = (result = output, apiKey = 'sk-local-test-only') =>
     createWebArtifactSampler({
       directory,
       output: result,
-      workers,
       source,
       apiKey,
       onArtifact: artifact => artifacts.push(artifact),
@@ -45,7 +42,7 @@ describe('live web Lean candidates without model calls', () => {
   });
 
   it('publishes changed source once and always identifies it as an unaccepted candidate', () => {
-    const sample = sampler();
+    const { sample } = sampler();
     sample();
     write(source);
     sample();
@@ -66,30 +63,12 @@ describe('live web Lean candidates without model calls', () => {
     expect(artifacts.every(artifact => artifact.status === 'candidate')).toBe(true);
   });
 
-  it('keeps the most recently changed fixed worker source and deduplicates identical content across workers', () => {
-    const sample = sampler(3);
-    [0, 1, 2].forEach(index => write(source, index));
-    sample();
-    const lead = write(candidate, 0),
-      engineer = write(candidate + '-- Engineer\n', 2);
-    fs.utimesSync(lead, 1_700_000_000, 1_700_000_001);
-    fs.utimesSync(engineer, 1_700_000_000, 1_700_000_002);
-    sample();
-    expect(artifacts.at(-1)).toMatchObject({ workerId: 'engineer', source: candidate + '-- Engineer\n' });
-    write(candidate + '-- Researcher\n', 1);
-    sample();
-    expect(artifacts.at(-1)?.workerId).toBe('researcher-1');
-    write(candidate + '-- Researcher\n', 0);
-    sample();
-    expect(artifacts).toHaveLength(2);
-  });
-
-  it('never searches arbitrary directories or unconfigured worker slots', () => {
-    write(candidate, 1);
+  it('never samples another worktree or arbitrary directory', () => {
+    write(candidate, path.join(`${output}.runtime`, 'worktree-2', 'generated/problem/Submission.lean'));
     const arbitrary = path.join(directory, 'unexpected/generated/problem');
     fs.mkdirSync(arbitrary, { recursive: true });
     fs.writeFileSync(path.join(arbitrary, 'Submission.lean'), candidate);
-    sampler()();
+    sampler().sample();
     expect(artifacts).toEqual([]);
   });
 
@@ -108,30 +87,30 @@ describe('live web Lean candidates without model calls', () => {
       const moved = path.join(directory, 'moved');
       fs.renameSync(target, moved);
       fs.symlinkSync(moved, target, kind === 'file' ? 'file' : 'dir');
-      sampler()();
+      sampler().sample();
       expect(artifacts).toEqual([]);
     },
   );
 
   it('rejects escaping paths, external symlinks and hardlinks', () => {
     const external = path.join(temporary(), 'result.json');
-    const externalFile = write(candidate, 0, external);
-    sampler(1, 'sk-local-test-only', external)();
+    const externalFile = write(candidate, file(external));
+    sampler(external).sample();
     expect(artifacts).toEqual([]);
     fs.mkdirSync(path.dirname(file()), { recursive: true });
     fs.symlinkSync(externalFile, file());
-    sampler()();
+    sampler().sample();
     expect(artifacts).toEqual([]);
     fs.unlinkSync(file());
     fs.linkSync(externalFile, file());
-    sampler()();
+    sampler().sample();
     expect(artifacts).toEqual([]);
   });
 
   it('rejects a directory replaced by a symlink between inspection and opening the file', () => {
     write(candidate);
     const external = path.join(temporary(), 'result.json');
-    write('-- private outside the run\n', 0, external);
+    write('-- private outside the run\n', file(external));
     const localTree = path.join(output + '.runtime', 'worktree');
     const externalTree = path.join(external + '.runtime', 'worktree');
     const open = fs.openSync;
@@ -142,14 +121,14 @@ describe('live web Lean candidates without model calls', () => {
       }
       return open(target, flags, mode);
     });
-    sampler()();
+    sampler().sample();
     expect(artifacts).toEqual([]);
   });
 
   it.each(['empty', 'invalid utf8', 'oversized ascii', 'oversized utf8', 'directory'] as const)(
     'ignores %s files and preserves the latest usable candidate',
     kind => {
-      const sample = sampler();
+      const { sample } = sampler();
       write(candidate);
       sample();
       if (kind === 'directory') {
@@ -174,31 +153,30 @@ describe('live web Lean candidates without model calls', () => {
   it('redacts the key before publishing source and enforces the byte limit after redaction', () => {
     const key = 'sk-quote-"-slash-\\-secret';
     write(`-- ${key}\n${candidate}`);
-    sampler(1, key)();
+    sampler(output, key).sample();
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0].source).toBe(`-- [REDACTED]\n${candidate}`);
     expect(JSON.stringify(artifacts)).not.toContain(JSON.stringify(key).slice(1, -1));
     artifacts = [];
     write('12345678'.repeat(webArtifactMaxBytes / 8));
-    sampler(1, '12345678')();
+    sampler(output, '12345678').sample();
     expect(artifacts).toEqual([]);
   });
 
   it.each(['incomplete', 'limit_reached', 'runtime_error'])(
-    "retains a parallel worker's last safe source when %s has no winner",
+    'retains the current round’s last safe source when %s has no passing check',
     status => {
-      const key = 'sk-parallel-candidate-only';
-      write(source);
-      write(`-- ${key}\n${candidate}`, 1);
-      sampler(2, key)();
-      expect(artifacts.at(-1)?.workerId).toBe('engineer');
+      const key = 'sk-candidate-only';
+      const round = sampler(output, key);
+      write(`-- ${key}\n${candidate}`);
+      round.sample();
+      fs.unlinkSync(file());
       const proof = readWebResultProof({
         directory,
         workspace: path.join(directory, 'workspace'),
         status,
-        winningWorker: undefined,
-        state: { worktree: path.join(output + '.runtime', 'worktree') },
-        artifact: artifacts.at(-1),
+        state: { worktree: path.join(`${output}.runtime`, 'worktree') },
+        artifact: round.latest,
       });
       expect(proof).toBe(`-- [REDACTED]\n${candidate}`);
       expect(proof).not.toContain('sorry');
@@ -206,33 +184,35 @@ describe('live web Lean candidates without model calls', () => {
     },
   );
 
-  it('uses the selected worker proof over an unrelated live candidate', () => {
-    write('-- Lead\n' + source);
-    write(candidate, 1);
-    const state = {
-      worktree: path.join(output + '.runtime', 'worktree'),
-      workers: [{ id: 'engineer', worktree: path.join(output + '.runtime', 'worktree-2') }],
-    };
+  it('returns the source of a library round that stopped before producing a candidate', () => {
+    const first = sampler();
+    write(candidate);
+    first.sample();
+    expect(first.latest?.source).toBe(candidate);
+
+    const nextOutput = path.join(directory, 'rounds/1/result.json');
+    const next = sampler(nextOutput);
+    write(source, file(nextOutput));
+    next.sample();
+    expect(artifacts.map(artifact => artifact.source)).toEqual([candidate]);
     expect(
       readWebResultProof({
         directory,
         workspace: path.join(directory, 'workspace'),
-        status: 'runtime_error',
-        winningWorker: 'engineer',
-        state,
-        artifact: { source, workerId: 'solver', capturedAt: new Date().toISOString(), status: 'candidate' },
+        status: 'limit_reached',
+        state: { worktree: path.join(`${nextOutput}.runtime`, 'worktree') },
+        artifact: next.latest,
       }),
-    ).toBe(candidate);
+    ).toBe(source);
   });
 
-  it("keeps a single worker's selected proof even without a winningWorker field", () => {
+  it('uses the worktree source when the candidate passed its check', () => {
     write(candidate);
     expect(
       readWebResultProof({
         directory,
         workspace: path.join(directory, 'workspace'),
         status: 'limit_reached',
-        winningWorker: undefined,
         state: { worktree: path.join(output + '.runtime', 'worktree'), check: { passed: true } },
         artifact: { source, workerId: 'solver', capturedAt: new Date().toISOString(), status: 'candidate' },
       }),
@@ -249,9 +229,8 @@ describe('live web Lean candidates without model calls', () => {
         directory,
         workspace,
         status: 'evaluated_passed',
-        winningWorker: undefined,
         state: { worktree: path.join(output + '.runtime', 'worktree') },
-        artifact: { source, workerId: 'engineer', capturedAt: new Date().toISOString(), status: 'candidate' },
+        artifact: { source, workerId: 'solver', capturedAt: new Date().toISOString(), status: 'candidate' },
       }),
     ).toBe(candidate + '-- Integrated\n');
   });
@@ -263,7 +242,6 @@ describe('live web Lean candidates without model calls', () => {
         directory,
         workspace: path.join(directory, 'workspace'),
         status: 'incomplete',
-        winningWorker: undefined,
         state: { worktree: path.join(output + '.runtime', 'worktree') },
       }),
     ).toBe(candidate);

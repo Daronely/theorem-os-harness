@@ -202,7 +202,7 @@ bun run math inspect --run "$MATH_RUN_ROOT/result.json" \
 
 报告还会分别记录数学义务闭合、原题前沿变化、替代路线与局部障碍重开。局部阻塞、必需上下文与省略清单、`proofRoutes` 的 AND／OR 规则见[协作路线、上下文与数学进展](cooperative-proof-routes.md)。
 
-启用原生团队路线审批时，用 `inspect --format plan` 读取待审路线和版本，再用 `edit --run RESULT --approve-plan VERSION` 提交批准。旧宿主计划与证明导入记录仍可通过 `inspect --format json` 查看。复现旧任务图编辑（`plan-apply`）、证明导入（`import-proof`）和固定探路实验（`--portfolio-exploration`）时，使用对应历史版本。要把旧研究带入新运行，可以通过 `--continuation-source-run` 附入保存的源码和笔记，由新运行重新检查可用的 Lean 声明。
+启用原生团队路线审批时，用 `inspect --format plan` 读取待审路线和版本，再用 `edit --run RESULT --approve-plan VERSION` 提交批准。旧宿主计划与证明导入记录仍可通过 `inspect --format json` 查看。使用对应历史版本验证和编辑旧任务图（`plan-validate`、`plan-apply`）、导入证明（`import-proof`）或复现固定探路实验（`--portfolio-exploration`）。要把旧研究带入新运行，可以通过 `--continuation-source-run` 附入保存的源码和笔记，由新运行重新检查可用的 Lean 声明。
 
 ### 6. 同时求解多道题
 
@@ -374,7 +374,6 @@ bun run math bootstrap-lean-eval --help
 | `build` | 构建求解器与检查 / 检索工具，生成构建清单 |
 | `doctor` | 检查工具、登录、沙箱和指定项目环境，支持 JSON 报告 |
 | `example` | 准备、回放或求解不依赖 Mathlib 的小型 Lean 题目 |
-| `component` | 生成 M3 排序组件模板，检查基本任务约束 |
 | `bootstrap-imo` | 从固定公开提交准备 IMO2026 题目 |
 | `bootstrap-lean-eval` | 准备 Lean-Eval 题目与评测绑定；`--library-pack PACK` 安装冻结库模块 |
 | `first-proof` | 固定第三批 10 题，审核形式化后离线准备，汇总原始目标 S3 证据；见 [First Proof 接入](../examples/first-proof/README.md) |
@@ -453,7 +452,7 @@ bun run math check-lean \
 
 [index.ts](../src/solver/modules/index.ts) 记录模块契约和版本。宿主继续执行源码边界检查、总预算限制和独立验收。S2 跨任务学习尚未实现。
 
-历史 `--scheduler critical-path` 和 `--scheduler continuation` 用于比较两种固定任务选择策略。各实验记录保留模型、预算、模块版本和用量缺口。复现步骤见[三组对照实验](../examples/imo2026/COMPARISON.md)。
+新运行使用默认调度。Web 收到旧方案中的 `critical-path` 或 `continuation` 时，会按默认调度创建运行，保留原方案的上下文和自定义规则。历史实验记录仍保留原调度、模块版本和用量，可用固定版本[复现](../examples/imo2026/COMPARISON.md)。
 
 Codex stdio 协议适配在 [codexSession.ts](../src/runtime/codexSession.ts)。
 

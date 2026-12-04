@@ -1,5 +1,9 @@
 import { canonicalMathJson, mathDigest } from '../../src/math/mathRuntimeIo';
-import { defaultResearchModulePlan } from '../../src/solver/modules/policy';
+import {
+  currentResearchModulePlan,
+  defaultResearchModulePlan,
+  type ResearchModulePlan,
+} from '../../src/solver/modules/policy';
 import type { ProblemDraftValue } from './problemDraftTypes';
 import type { WebFormalization } from './formalizationTypes';
 import type { WebRun } from './shared';
@@ -84,7 +88,9 @@ export function matchesProblemRun(value: ProblemDraftValue, run: WebRun): boolea
   if (refs.some(ref => !selected.some(item => sameRef(item, ref)))) return false;
   const expectedPlan = draft.modulePlan ?? config?.agent?.content.modulePlan ?? defaultResearchModulePlan();
   const actualPlan = run.modulePlan ?? defaultResearchModulePlan();
-  if (equal(expectedPlan, actualPlan)) return true;
+  const matchesPlan = (plan: ResearchModulePlan) =>
+    equal(expectedPlan, plan) || (plan.scheduler === 'plan' && equal(currentResearchModulePlan(expectedPlan), plan));
+  if (matchesPlan(actualPlan)) return true;
   const skillIds = new Set(
     config?.skills.flatMap(item =>
       item.content.slots.map(
@@ -92,5 +98,5 @@ export function matchesProblemRun(value: ProblemDraftValue, run: WebRun): boolea
       ),
     ),
   );
-  return equal(expectedPlan, { ...actualPlan, custom: actualPlan.custom.filter(item => !skillIds.has(item.id)) });
+  return matchesPlan({ ...actualPlan, custom: actualPlan.custom.filter(item => !skillIds.has(item.id)) });
 }

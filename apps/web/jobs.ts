@@ -1,5 +1,4 @@
 import { queueCounts } from './queueCounts';
-import { nativeWeb } from './nativeWeb';
 import { webProviderExecutionDigest, webHarnessResearchError } from './harness';
 import crypto from 'node:crypto';
 import type { WebConfig } from './config';
@@ -21,7 +20,8 @@ import { personalExpertCardsDigest } from '../../src/solver/personalExperts';
 import { isProgressEvent, parseWebFailure, webAgentActionLimits, webLimits, webRunEventLimit } from './shared';
 import { recordWebModuleEvent, sanitizeWebEventDetails } from './moduleTelemetry';
 import type { WebCommand, WebCommandResult, WebLibraryRestart, WebObservation } from './collaboration';
-import { canonicalMathJson } from '../../src/math/mathRuntimeIo';
+import { canonicalMathJson, mathDigest } from '../../src/math/mathRuntimeIo';
+import { currentResearchModulePlan } from '../../src/solver/modules/policy';
 import { WebStorage, type WebCreation } from './storage';
 import { WebKnowledgeService } from './knowledgeService';
 import { freezeModuleConfiguration } from './moduleRegistry';
@@ -120,7 +120,6 @@ export class WebJobs {
     }
   }
 
-  onQueueChange?: () => void;
   queueState() {
     const waiting = [...this.jobs.values()].filter(job => job.run.status === 'queued').map(job => job.run.createdAt);
     return { running: this.running, waiting };
@@ -137,17 +136,6 @@ export class WebJobs {
   get(owner: string, id: string): WebRun | undefined {
     const job = this.jobs.get(id);
     return job?.owner === owner ? job.run : undefined;
-  }
-  private sessionLists?: (owner: string, runs: WebRun[], version: string) => void;
-  private actionTallies?: (owner: string, runId: string, actions: NonNullable<WebRun['actions']>) => void;
-  sessionVersionId() {
-    return this.versionId;
-  }
-  publishSessionLists(callback: NonNullable<WebJobs['sessionLists']>, tallies?: NonNullable<WebJobs['actionTallies']>) {
-    this.actionTallies = tallies;
-    this.sessionLists = callback;
-    for (const owner of new Set([...this.jobs.values()].map(job => job.owner)))
-      callback(owner, this.list(owner), this.version(owner));
   }
   version(owner: string): string {
     const identity = `${this.versionId}/${owner}/${this.revisions.get(owner) ?? 0}`;
@@ -169,8 +157,6 @@ export class WebJobs {
       baseUrl: provider.baseUrl,
       ...(provider.harness || provider.execution ? { executionDigest: webProviderExecutionDigest(provider) } : {}),
     };
-    const native = nativeWeb();
-    if (native) return native.runCreationIdentity(visible, providerIdentity, requestId);
     return {
       schema: 'theorem-os.web-creation.v1',
       requestId,
@@ -232,28 +218,14 @@ export class WebJobs {
     if (modeError) throw new WebStorageError(400, modeError);
     const previous = this.replay(owner, creationInput, provider, requestId);
     if (previous) return previous;
-    const native = nativeWeb();
-    if (native) {
-      const error = native.queueAdmission(
-        this.closing,
-        [...this.jobs.values()].map(j => j.run.status),
-        this.list(owner).length,
-        this.config.queueLimit,
-        webLimits.maxRuns,
-      );
-      if (error) throw new Error(error);
-    } else {
-      if (this.closing) throw new Error('服务正在停止，请稍后重试。');
-      const count = (status: string) => [...this.jobs.values()].filter(job => job.run.status === status).length;
-      const active = count('running'),
-        waiting = count('queued');
-      if (active + waiting >= this.config.queueLimit)
-        throw new Error(
-          `运行队列已满：${active} 个任务正在运行，${waiting} 个在排队。草稿已保留，请等几分钟后再提交。`,
-        );
-      if (this.list(owner).length >= webLimits.maxRuns)
-        throw new Error(`已达到 ${webLimits.maxRuns} 条运行记录的上限。请先下载需要的档案，删除已结束的记录后重试。`);
-    }
+    if (this.closing) throw new Error('服务正在停止，请稍后重试。');
+    const count = (status: string) => [...this.jobs.values()].filter(job => job.run.status === status).length;
+    const active = count('running'),
+      waiting = count('queued');
+    if (active + waiting >= this.config.queueLimit)
+      throw new Error(`运行队列已满：${active} 个任务正在运行，${waiting} 个在排队。草稿已保留，请等几分钟后再提交。`);
+    if (this.list(owner).length >= webLimits.maxRuns)
+      throw new Error(`已达到 ${webLimits.maxRuns} 条运行记录的上限。请先下载需要的档案，删除已结束的记录后重试。`);
     const now = new Date().toISOString();
     const knowledgeDigest =
       input.knowledgeDigest === undefined
@@ -269,8 +241,14 @@ export class WebJobs {
       autoExplain: input.autoExplain ?? true,
       explanationLanguage: input.explanationLanguage ?? 'zh',
     };
-    if (researchConfiguration && !input.nativeTeamCapacity)
-      pinnedInput.modulePlan = structuredClone(researchConfiguration.modulePlan);
+    if (researchConfiguration && !input.nativeTeamCapacity) {
+      const modulePlan = currentResearchModulePlan(researchConfiguration.modulePlan);
+      if (modulePlan !== researchConfiguration.modulePlan) {
+        const { digest: _oldDigest, ...configuration } = { ...researchConfiguration, modulePlan };
+        researchConfiguration = { ...configuration, digest: mathDigest(canonicalMathJson(configuration)) };
+      }
+      pinnedInput.modulePlan = structuredClone(modulePlan);
+    } else if (pinnedInput.modulePlan) pinnedInput.modulePlan = currentResearchModulePlan(pinnedInput.modulePlan);
     if (input.researchMode === 'skill') pinnedInput.skillLoading ??= 'native';
     if (knowledgeDigest) pinnedInput.knowledgeDigest = knowledgeDigest;
     else delete pinnedInput.knowledgeDigest;
@@ -282,20 +260,18 @@ export class WebJobs {
       ...(formalization ? { formalization: formalization.provenance } : {}),
       environment,
     };
-    const run: WebRun = native
-      ? native.initialRun(fields, now)
-      : {
-          ...fields,
-          id: crypto.randomUUID(),
-          title: (formalization?.provenance.original.trim() || fields.task).split('\n')[0].slice(0, 60) || 'Lean 研究',
-          status: 'queued',
-          phase: 'queued',
-          createdAt: now,
-          updatedAt: now,
-          timings: {},
-          events: [],
-          modules: {},
-        };
+    const run: WebRun = {
+      ...fields,
+      id: crypto.randomUUID(),
+      title: (formalization?.provenance.original.trim() || fields.task).split('\n')[0].slice(0, 60) || 'Lean 研究',
+      status: 'queued',
+      phase: 'queued',
+      createdAt: now,
+      updatedAt: now,
+      timings: {},
+      events: [],
+      modules: {},
+    };
     if (input.continueFrom && continuation)
       run.continueFrom = clean(
         {
@@ -317,7 +293,7 @@ export class WebJobs {
     const creation = requestId
       ? this.creation(normalizeWebTeamPreferences(creationInput), provider, requestId)
       : undefined;
-    if (!native) this.event(run, 'queued', '任务已进入队列');
+    this.event(run, 'queued', '任务已进入队列');
     // Persist the identity and initial run atomically before a worker can be queued.
     this.storage.saveRun(owner, run, creation);
     if (creation) this.creations.set(JSON.stringify([owner, requestId]), { ...creation, runId: run.id });
@@ -390,24 +366,14 @@ export class WebJobs {
   cancel(owner: string, id: string): WebRun | undefined {
     const job = this.jobs.get(id);
     if (!job || job.owner !== owner) return undefined;
-    const native = nativeWeb();
+    if (terminal(job.run) || job.run.result?.status === 'evaluated_passed') return job.run;
     const queued = job.run.status === 'queued';
-    const now = new Date().toISOString();
-    const cancelled = native?.cancelRun(job.run, now, webRunEventLimit);
-    if (native ? !cancelled : terminal(job.run) || job.run.result?.status === 'evaluated_passed') return job.run;
     try {
-      if (cancelled) {
-        Object.assign(job.run, cancelled);
-        delete job.run.queue;
-        if (!job.run.modules) recordWebModuleEvent(job.run, job.run.events.at(-1)!);
-        this.persist(job.run);
-      } else {
-        job.run.status = 'cancelled';
-        job.run.phase = 'cancelled';
-        job.run.finishedAt = now;
-        delete job.run.queue;
-        this.event(job.run, 'cancelled', '运行已取消');
-      }
+      job.run.status = 'cancelled';
+      job.run.phase = 'cancelled';
+      job.run.finishedAt = new Date().toISOString();
+      delete job.run.queue;
+      this.event(job.run, 'cancelled', '运行已取消');
     } finally {
       job.controller.abort();
       job.input.apiKey = '';
@@ -508,12 +474,11 @@ export class WebJobs {
   }
   private changed(owner: string) {
     this.revisions.set(owner, (this.revisions.get(owner) ?? 0) + 1);
-    if ((!this.listeners.has(owner) && !this.sessionLists) || this.pendingNotifications.has(owner)) return;
+    if (!this.listeners.has(owner) || this.pendingNotifications.has(owner)) return;
     this.pendingNotifications.add(owner);
     queueMicrotask(() => {
       this.pendingNotifications.delete(owner);
       const version = this.version(owner);
-      this.sessionLists?.(owner, this.list(owner), version);
       for (const listener of this.listeners.get(owner) ?? []) listener(version);
     });
   }
@@ -767,19 +732,10 @@ export class WebJobs {
   }
   private pump() {
     if (this.closing) return;
-    const native = nativeWeb();
-    if (native) {
-      const waiting = [...this.jobs.values()].filter(j => j.run.status === 'queued').map(j => j.run.id);
-      for (const id of native.planWebQueue(waiting, this.running, this.config.concurrency, true).start) {
-        const job = this.jobs.get(id);
-        if (job?.run.status === 'queued') this.startWorker(job);
-      }
-    } else {
-      while (!this.closing && this.running < this.config.concurrency) {
-        const job = [...this.jobs.values()].find(j => j.run.status === 'queued');
-        if (!job) break;
-        this.startWorker(job);
-      }
+    while (!this.closing && this.running < this.config.concurrency) {
+      const job = [...this.jobs.values()].find(job => job.run.status === 'queued');
+      if (!job) break;
+      this.startWorker(job);
     }
     this.reindex();
   }
@@ -790,22 +746,14 @@ export class WebJobs {
     delete job.run.queue;
     void this.execute(job).finally(() => {
       this.running--;
-      this.onQueueChange?.();
       this.pump();
     });
   }
   /** Queue positions are global and first-in first-out; only counts are shown, never other owners' runs. */
   private reindex() {
-    this.onQueueChange?.();
     const queued = [...this.jobs.values()].filter(job => job.run.status === 'queued');
-    const positions = nativeWeb()?.planWebQueue(
-      queued.map(j => j.run.id),
-      this.running,
-      this.config.concurrency,
-      false,
-    ).waiting;
     queued.forEach((job, index) => {
-      const queue = positions?.[index]?.queue ?? {
+      const queue = {
         position: index + 1,
         ahead: index,
         running: this.running,
@@ -855,6 +803,7 @@ export class WebJobs {
       try {
         const message = clean(raw, key);
         if (message.type === 'progress') {
+          if (message.event === 'library_continuation_started') delete job.run.artifact;
           job.run.phase = message.event;
           this.event(job.run, message.event, message.message, message.details);
           // The solver asks once per run, when its first plan is accepted; the owner may be away from the page.
@@ -877,7 +826,6 @@ export class WebJobs {
             });
             tally.count = sequence;
           }
-          this.actionTallies?.(job.owner, job.run.id, tally);
           this.actionsChanged(job.run);
         } else if (message.type === 'artifact') {
           if (job.run.result) return;

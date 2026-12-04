@@ -75,7 +75,6 @@ export class WebExplanations {
         }
   }
 
-  onQueueChange?: () => void;
   queueState() {
     const waiting = [...this.jobs.values()]
       .filter(job => job.explanation.status === 'queued')
@@ -174,7 +173,6 @@ export class WebExplanations {
         }
       }
     }
-    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
   }
   private capacity(owner: string) {
@@ -257,7 +255,6 @@ export class WebExplanations {
       this.release(job);
       throw error;
     }
-    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
     return this.view(job);
   }
@@ -317,7 +314,6 @@ export class WebExplanations {
     return this.jobs.get(this.id(job.owner, job.run.id, job.key)) === job;
   }
   private release(job: Job) {
-    this.onQueueChange?.();
     if (this.current(job)) this.jobs.delete(this.id(job.owner, job.run.id, job.key));
     job.input.apiKey = '';
     delete job.input.checkpoint;
@@ -354,7 +350,6 @@ export class WebExplanations {
       );
       if (!job) break;
       this.running++;
-      this.onQueueChange?.();
       const now = new Date().toISOString();
       Object.assign(job.explanation, {
         status: 'running',
@@ -363,7 +358,6 @@ export class WebExplanations {
       });
       void this.execute(job).finally(() => {
         this.running--;
-        this.onQueueChange?.();
         this.pump();
       });
     }

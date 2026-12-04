@@ -10,6 +10,7 @@ import type { WebRunInput, WorkerInput } from '../apps/web/shared';
 import { formalizationDigest, readFormalizationArtifact } from '../src/math/formalization';
 import { LIBRARY_PACK_SCHEMA, type LibraryPack } from '../src/math/libraryPacks';
 import { mathDigest, readMathJson, readMathText, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
+import type { AgentTeamWorker } from '../src/solver/agentTeamState';
 import { writeSolverRunState } from '../src/solver/archive';
 import {
   MAX_CONTINUATION_ATTACHMENT_BYTES,
@@ -605,6 +606,77 @@ describe('Web library research supervision without provider calls', () => {
     expect(result.raw).toMatchObject({
       status: 'incomplete',
       tokenBudget: { status: 'unlimited', usageComplete: false },
+    });
+  });
+
+  it('charges native members against the shared allowance and carries their saved research into the next library round', async () => {
+    const f = fixture({ ...webAgentTeamPreset(), maxTotalTokens: 100 });
+    const memberTree = path.join(f.directory, 'member');
+    const draft = source + '\n-- Research saved by the team member only.\n';
+    const notes = 'Investigate using the requested declaration for the original goal.';
+    const run = vi.fn(async (round: WebLibraryRound) => {
+      const saved = finishRound(f, round, [round.round === 0 ? 'Research.desired' : 'Research.final_hint'], {
+        tokens: 10,
+      });
+      const { state, stateFile, problem } = saved;
+      const member: AgentTeamWorker = {
+        id: 'member',
+        role: 'researcher',
+        worktree: memberTree,
+        phase: 'finished',
+        status: 'stopped',
+        turns: 1,
+        usage: { totalTokens: 40 },
+        usageAccounting: { startedTurns: 1, reportedTurns: 1, pending: false, incomplete: false },
+        seedCommit: problem.baseCommit,
+        tasks: [],
+        cursor: 0,
+      };
+      state.researchDelegation = { mode: 'team', maxAgents: 3 };
+      state.agentTeam = {
+        schema: 'theorem-os.agent-team.v1',
+        transport: 'native-agent-control',
+        workers: [
+          member,
+          {
+            ...member,
+            id: 'unprepared',
+            worktree: path.join(f.directory, 'unprepared'),
+            phase: 'prepared',
+            status: 'preparing',
+            turns: 0,
+            usage: undefined,
+            usageAccounting: undefined,
+          },
+        ],
+        events: [],
+        deliveries: [],
+        adoptions: [],
+        operations: [],
+      };
+      writeSolverRunState(stateFile, state);
+      if (round.round === 0) {
+        git(state.worktree, ['worktree', 'add', '--quiet', '--detach', memberTree, problem.baseCommit]);
+        fs.writeFileSync(path.join(memberTree, problem.projectRelative, 'Submission.lean'), draft);
+        fs.writeFileSync(path.join(memberTree, 'RESEARCH.md'), notes);
+      } else {
+        const continued = readContinuationInput(round.continuationFile!, {
+          taskDigest: mathDigest(readMathText(round.seed.taskFile)),
+          problemReceiptDigest: problem.receiptDigest,
+        });
+        const contents = [...continued.contents.values()];
+        expect(contents).toContain(notes);
+        expect(contents).toContainEqual(expect.stringContaining(draft));
+        expect(readMathText(path.join(problem.workspace, problem.projectRelative, 'Submission.lean'))).toBe(source);
+      }
+    });
+    const result = await runWebLibraryResearch({ ...f, run });
+    expect(run.mock.calls.map(([round]) => round.limits.maxTotalTokens)).toEqual([100, 50]);
+    expect(result.raw).toMatchObject({
+      status: 'limit_reached',
+      reason: 'math_total_token_limit',
+      usage: { totalTokens: 100 },
+      tokenBudget: { status: 'exhausted', reportedTotalTokens: 100, usageComplete: true },
     });
   });
 

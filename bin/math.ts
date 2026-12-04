@@ -13,7 +13,6 @@ export const agentToolCommands = {
   knowledge: 'scripts/mathematics/theoremKnowledge.ts',
   hub: 'scripts/mathematics/huggingMath.ts',
   checkpoint: 'scripts/mathematics/checkpoint.ts',
-  'plan-validate': 'scripts/mathematics/planValidate.ts',
   'check-finite': 'scripts/mathematics/checkFinite.ts',
   'kernel-certificate': 'scripts/mathematics/kernelCertificate.ts',
   library: 'scripts/mathematics/library.ts',

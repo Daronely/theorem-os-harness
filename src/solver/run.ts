@@ -114,10 +114,15 @@ export async function runSolver(
   root: string,
   customModules?: RuntimeSolverModules,
   hostSignal?: AbortSignal,
-  launch: 'internal' | 'cli' | { expectedBuild: { digest: string; mismatch: string }; leanOnly: boolean } = 'internal',
+  launch:
+    | 'internal'
+    | 'cli'
+    | { expectedBuild: { digest: string; mismatch: string }; leanOnly: boolean }
+    | { onRejected: (reason: string) => void } = 'internal',
   owner?: { drive: ResearchDriver; lockDescriptor: number; conclude: typeof concludeRun },
 ): Promise<number> {
-  const autoLibrary = typeof launch === 'object' ? launch : undefined;
+  const autoLibrary = typeof launch === 'object' && 'expectedBuild' in launch ? launch : undefined;
+  const onRejected = typeof launch === 'object' && 'onRejected' in launch ? launch.onRejected : undefined;
   const entryPoint = typeof launch === 'string' ? launch : 'internal';
   const values = parseRunOptions(args, entryPoint);
   if (values.help) {
@@ -169,6 +174,11 @@ export async function runSolver(
     );
     return 0;
   }
+  const requireCurrentScheduler = (scheduler: string) => {
+    if (!values.resume && (scheduler === 'critical-path' || scheduler === 'continuation'))
+      throw new Error('math_scheduler_retired: omit --scheduler or use plan for new runs.');
+  };
+  requireCurrentScheduler(values.scheduler!);
   const specified = (key: string) => args.some(arg => arg === '--' + key || arg.startsWith('--' + key + '='));
   const publicRun = entryPoint !== 'internal';
   let savedConfiguration: SolverRunState | undefined;
@@ -187,15 +197,15 @@ export async function runSolver(
   const options = resolveRunStrategy(strategyValues, savedConfiguration, specified('model'), Boolean(customModules));
   values.model = options.model;
   const { coordination, researchMode, skillLoading, delegationMode, maxAgents } = options;
+  if (publicRun && values.workers === '1' && delegationMode === 'team')
+    throw new Error('--workers 1 requires a solo run. Use --agent-team N for a new team or omit --workers on resume.');
   const skillMode = researchMode === 'skill';
   const configured = configuredRuntimeModules(values.method!, values.scheduler!);
-  const modules = values['module-plan']
-    ? configurableRuntimeModules(
-        researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan,
-        coordination,
-        1,
-      )
-    : (customModules ?? configured);
+  const modulePlan =
+    values['module-plan'] &&
+    (researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan);
+  if (modulePlan) requireCurrentScheduler(modulePlan.scheduler);
+  const modules = modulePlan ? configurableRuntimeModules(modulePlan, coordination, 1) : (customModules ?? configured);
   const required = (key: keyof typeof values): string => {
     const value = values[key];
     if (typeof value !== 'string' || !value.trim()) throw new Error(`--${key} is required`);
@@ -233,8 +243,9 @@ export async function runSolver(
   let ownedState: SolverRunState | undefined;
   let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
   let continuationSeeding = false;
-  let continuationSourceRun =
+  const requestedContinuationSource =
     values['continuation-source-run'] && continuationSourceStateFile(values['continuation-source-run']);
+  let continuationSourceRun = requestedContinuationSource;
   let ownsRun = false;
   let publishedExit: number | undefined;
   const emit = (event: string, details = {}) =>
@@ -252,6 +263,11 @@ export async function runSolver(
           : {}),
       }),
     );
+  const reportRejection = (error: unknown) => {
+    const reason = error instanceof Error ? error.message : 'math_runtime_error';
+    emit('rejected', { reason, ...(error instanceof MathGitError ? { git: error.diagnostic } : {}) });
+    onRejected?.(reason);
+  };
   const disposeProofEnvironment = async () => {
     const environment = proofEnvironment;
     proofEnvironment = undefined;
@@ -309,7 +325,7 @@ export async function runSolver(
         : undefined;
       let continuation: ContinuationSnapshot | undefined;
       const worktree = path.join(directory, 'worktree');
-      const profileArgument = values['harness-profile'] ?? savedConfiguration?.agentHarness?.profile;
+      const profileArgument = values['harness-profile'] ?? resumedState?.agentHarness?.profile;
       const profile = profileArgument
         ? fs.realpathSync(profileArgument)
         : process.env.CODEX_HOME || path.join(os.homedir(), '.config/deepscientist/math-sol-codex');
@@ -326,14 +342,15 @@ export async function runSolver(
       const executable =
         values['harness-executable'] ??
         values.codex ??
-        savedConfiguration?.agentHarness?.executable ??
+        resumedState?.agentHarness?.executable ??
         (nativeTeamRun
           ? process.env.THEOREMOS_CODEX_BACKEND_EXECUTABLE || path.join(root, 'out/codex-backend/codex')
           : process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE || 'codex');
       const pinHarness =
+        (publicRun && !values.resume && specified('codex')) ||
         specified('harness-executable') ||
         specified('harness-profile') ||
-        Boolean(savedConfiguration?.agentHarness) ||
+        Boolean(resumedState?.agentHarness) ||
         nativeTeamRun;
       const agentHarness = pinHarness ? bindResearchHarness('codex', executable, profile) : undefined;
       const assertHarnessCurrent = agentHarness ? () => assertResearchHarnessCurrent(agentHarness) : undefined;
@@ -484,13 +501,15 @@ export async function runSolver(
         state = resumedState!;
         if (values['no-original-tactics'] && state.originalTacticsEnabled)
           throw new Error('math_resume_original_tactics_changed');
-        if (
-          continuationSourceRun &&
-          state.pendingContinuationSource &&
-          continuationSourceRun !== continuationSourceStateFile(state.pendingContinuationSource)
-        )
-          throw new Error('math_resume_continuation_changed');
-        continuationSourceRun ??= state.pendingContinuationSource;
+        const canContinueSeed =
+          state.phase === 'prepared' &&
+          state.turns === 0 &&
+          state.solveStartedAt === undefined &&
+          state.solveFinishedAt === undefined;
+        continuationSourceRun =
+          canContinueSeed && state.pendingContinuationSource
+            ? continuationSourceStateFile(state.pendingContinuationSource)
+            : undefined;
         assertAgentTeamProcessesStopped(state);
         const frozen = frozenRunConfiguration(state, {
           agentHarness,
@@ -518,6 +537,12 @@ export async function runSolver(
           if (continuationInput && continuationInput.digest !== state.continuationDigest)
             throw new Error('math_resume_continuation_changed');
         } else if (continuationInput) throw new Error('math_resume_continuation_changed');
+        // A repeated flag may identify an interrupted seed or a seed that already finished in startup-only mode.
+        const frozenContinuationSource =
+          continuationSourceRun ??
+          continuation?.manifest.attachments.find(item => item.id === 'seed-canonical')?.provenance.source;
+        if (requestedContinuationSource && requestedContinuationSource !== frozenContinuationSource)
+          throw new Error('math_resume_continuation_changed');
         // Use the current authoritative receipt instead of trusting nested archived source policy.
         state.problem = problem;
         leadSkill = prepareSkill(state.worktree);
@@ -539,11 +564,18 @@ export async function runSolver(
               !solverProofIsCurrent(state.problem, workspace, state.check)
             )
               throw new Error('math_resume_completed_proof_changed');
-            if (result.status === 'evaluated_passed') await explainAccepted(state, result, state.worktree);
+            if (result.status === 'evaluated_passed' && !values['startup-only'])
+              await explainAccepted(state, result, state.worktree);
             return result.status === 'evaluated_passed' ? 0 : 2;
           }
         }
         if (codexWestlake && nativeTeamRun) throw new Error(westlakeTeamError);
+        // Older runtimes could record a new seed request on a run that was already underway.
+        if (state.pendingContinuationSource && !continuationSourceRun) {
+          delete state.pendingContinuationSource;
+          lease.assertOwned();
+          writeSolverRunState(stateFile, state);
+        }
       } else {
         if (fs.existsSync(stateFile) || fs.existsSync(output)) throw new Error('math_run_exists_use_resume');
         if (git(workspace, ['status', '--porcelain', '--untracked-files=no']))
@@ -882,14 +914,13 @@ export async function runSolver(
         return prepareAccess(accessId, workerWorktree, workerProject, workerCorpusFile, prepareSkill(workerWorktree));
       };
       if (continuationSourceRun) {
-        state.pendingContinuationSource = continuationSourceRun;
-        save();
         continuationSeeding = true;
         await seedSingleSolverContinuation({
           sourceRun: continuationSourceRun,
           run: stateFile,
           root,
           buildManifest: buildFile,
+          buildScope: 'runtime',
           signal,
           lease,
           preparedEnvironment: env,
@@ -1042,10 +1073,7 @@ export async function runSolver(
         /* The original failure controls the checkpoint. */
       }
       if (!ownsRun) {
-        emit('rejected', {
-          reason: error instanceof Error ? error.message : 'math_runtime_error',
-          ...(error instanceof MathGitError ? { git: error.diagnostic } : {}),
-        });
+        reportRejection(error);
         return 1;
       }
       lease.assertOwned();
@@ -1120,7 +1148,7 @@ export async function runSolver(
   } catch (error) {
     // The lease has ended. A cancelled operation can already have published its final checkpoint.
     if (publishedExit !== undefined) return publishedExit;
-    emit('rejected', { reason: error instanceof Error ? error.message : 'math_runtime_error' });
+    reportRejection(error);
     return controller.signal.aborted ? 4 : 1;
   } finally {
     executionClock?.stop();
