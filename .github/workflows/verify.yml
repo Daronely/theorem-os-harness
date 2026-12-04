@@ -167,6 +167,9 @@ jobs:
           jq -e '.status == "evaluated_passed" and .source == "preset-replay" and .modelInvoked == false and .official == false' "$replay/summary.json"
       - name: Verify solver timeout, recovery, projection and acceptance without models
         run: bun run test:solver-reliability
+      - name: Install Lean 4.33.0 for historical source recovery fixtures
+        if: matrix.lean == '4.36.0'
+        run: elan toolchain install leanprover/lean4:v4.33.0
       - name: Verify recovery, proof checking and Codex team handoffs without models
         if: matrix.lean == '4.36.0'
         run: |
