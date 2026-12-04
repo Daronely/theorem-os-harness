@@ -2,6 +2,7 @@ import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFil
 import { usesNativeWorkflowOutput } from './workflowOutput';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { z } from 'zod';
 import {
@@ -147,6 +148,39 @@ export function formalizationAuditReadingView(inputText: string): string | undef
   return shareFormalizationContext(view) ?? view;
 }
 
+const handoffRolePath = '/workspace/AUDIT-REVIEW.json';
+
+function auditTurnMessage(inputText: string, schemaText: string, inlineView: string | undefined, cliHandoff: boolean) {
+  const submission = cliHandoff
+    ? 'Write only the final review JSON to ' + handoffRolePath + ' matching OUTPUT.schema.json.'
+    : 'Return only the final review JSON matching the native output schema.';
+  const message = inlineView
+    ? 'Perform the independent audit using the complete original, source and actual types in the reading view below and the developer protocol. Resolve shared references as observations; query only specific unresolved expanded meanings in INPUT.json. Once all six checks are settled, ' +
+      submission[0].toLowerCase() +
+      submission.slice(1) +
+      '\nBEGIN AUDIT READING VIEW\n' +
+      inlineView +
+      '\nEND AUDIT READING VIEW\nBEGIN OUTPUT.schema.json\n' +
+      schemaText +
+      '\nEND OUTPUT.schema.json'
+    : Buffer.byteLength(inputText) + Buffer.byteLength(schemaText) <= 128 * 1024
+      ? 'Perform the independent audit using the complete frozen input and schema below. Follow the developer protocol; do not reread these files. ' +
+        submission +
+        '\nBEGIN INPUT.json\n' +
+        inputText +
+        '\nEND INPUT.json\nBEGIN OUTPUT.schema.json\n' +
+        schemaText +
+        '\nEND OUTPUT.schema.json'
+      : 'Perform the independent audit using INPUT.json and OUTPUT.schema.json. The complete protocol is in the developer instructions; ROLE.md is its frozen copy. ' +
+        submission;
+  return cliHandoff
+    ? message +
+        '\nSubmit through ' +
+        handoffRolePath +
+        '. Do not write OUTPUT.json. The final stdout response is not the audit handoff.'
+    : message;
+}
+
 /** One independent audit; it never writes a candidate or blocks/changes compiler evidence. */
 export async function runFormalizationAudit(
   directory: string,
@@ -178,6 +212,25 @@ export async function runFormalizationAudit(
     bindings = formalizationAuditBindings(evidence);
   const resultFile = path.join(directory, 'result.json'),
     stateFile = path.join(directory, 'state.json');
+  const nativeAudit =
+    nativeProcess &&
+    new nativeProcess.FormalizationAudit(
+      evidence.request.statement,
+      evidence.candidate.source,
+      evidence.snapshot.targets.map(target => target.context.type),
+      evidence.sessions.map(session => session.threadId),
+    );
+  if (nativeAudit && fs.existsSync(resultFile)) {
+    const saved = nativeAudit.recover(directory, {
+      configurationDigest,
+      buildDigest,
+      model: config.model,
+      effort: config.effort,
+    });
+    const result = formalizationAuditResultSchema.parse(saved);
+    assertFormalizationAuditResult(evidence, result);
+    return result;
+  }
   if (fs.existsSync(resultFile)) {
     const result = formalizationAuditResultSchema.parse(JSON.parse(readMathText(resultFile, 4_000_000)));
     assertFormalizationAuditResult(evidence, result);
@@ -212,7 +265,6 @@ export async function runFormalizationAudit(
     config.agentHarness?.id === 'cli' ||
     ((config.agentHarness?.id ?? 'codex') === 'codex' && !usesNativeWorkflowOutput(config, 'model', 'native-schema'));
   const handoffFile = path.join(workspace, 'AUDIT-REVIEW.json');
-  const handoffRolePath = '/workspace/AUDIT-REVIEW.json';
   const submissionInstructions = cliHandoff
     ? formalizationAuditInstructions
         .split('\n')
@@ -232,7 +284,8 @@ export async function runFormalizationAudit(
     : formalizationAuditInstructions;
   const instructions = submissionInstructions + (inlineView ? '\n' + FORMALIZATION_AUDIT_READING_PROTOCOL : '');
   const frozen = { 'INPUT.json': inputText, 'ROLE.md': instructions, 'OUTPUT.schema.json': schemaText };
-  for (const [file, text] of Object.entries(frozen)) writeMathFrozen(path.join(workspace, file), text);
+  if (nativeAudit) nativeAudit.freeze(workspace, inputText, instructions, schemaText);
+  else for (const [file, text] of Object.entries(frozen)) writeMathFrozen(path.join(workspace, file), text);
   const outputFile = path.join(workspace, 'OUTPUT.json');
   const record: SessionRecord = {
     status: 'opening',
@@ -311,7 +364,8 @@ export async function runFormalizationAudit(
               completedOutput: {
                 file: handoffFile,
                 validate: (value: unknown) => {
-                  assertFormalizationAuditReview(evidence, value);
+                  if (nativeAudit) nativeAudit.review(value);
+                  else assertFormalizationAuditReview(evidence, value);
                 },
               },
             }
@@ -347,7 +401,8 @@ export async function runFormalizationAudit(
     );
     controller.signal.throwIfAborted();
     record.threadId = session.threadId;
-    if (evidence.sessions.some(author => author.threadId === record.threadId))
+    if (nativeAudit) nativeAudit.bindThread(record.threadId);
+    else if (evidence.sessions.some(author => author.threadId === record.threadId))
       throw new Error('formalization_audit_generation_thread_reused');
     state.isolationReceipt = session.isolationReceipt;
     if (!options.openSession || evidence.execution === 'model' || session.isolationReceipt)
@@ -365,34 +420,9 @@ export async function runFormalizationAudit(
     record.usageAccounting.pending = true;
     record.status = 'running';
     save();
-    const submission = cliHandoff
-      ? 'Write only the final review JSON to ' + handoffRolePath + ' matching OUTPUT.schema.json.'
-      : 'Return only the final review JSON matching the native output schema.';
-    const message = inlineView
-      ? 'Perform the independent audit using the complete original, source and actual types in the reading view below and the developer protocol. Resolve shared references as observations; query only specific unresolved expanded meanings in INPUT.json. Once all six checks are settled, ' +
-        submission[0].toLowerCase() +
-        submission.slice(1) +
-        '\nBEGIN AUDIT READING VIEW\n' +
-        inlineView +
-        '\nEND AUDIT READING VIEW\nBEGIN OUTPUT.schema.json\n' +
-        schemaText +
-        '\nEND OUTPUT.schema.json'
-      : Buffer.byteLength(inputText) + Buffer.byteLength(schemaText) <= 128 * 1024
-        ? 'Perform the independent audit using the complete frozen input and schema below. Follow the developer protocol; do not reread these files. ' +
-          submission +
-          '\nBEGIN INPUT.json\n' +
-          inputText +
-          '\nEND INPUT.json\nBEGIN OUTPUT.schema.json\n' +
-          schemaText +
-          '\nEND OUTPUT.schema.json'
-        : 'Perform the independent audit using INPUT.json and OUTPUT.schema.json. The complete protocol is in the developer instructions; ROLE.md is its frozen copy. ' +
-          submission;
-    const submissionMessage = cliHandoff
-      ? message +
-        '\nSubmit through ' +
-        handoffRolePath +
-        '. Do not write OUTPUT.json. The final stdout response is not the audit handoff.'
-      : message;
+    const submissionMessage = nativeAudit
+      ? nativeAudit.turn(cliHandoff, inlineView)
+      : auditTurnMessage(inputText, schemaText, inlineView, cliHandoff);
     record.status = await session.run(submissionMessage, crypto.randomUUID(), workspace, turnId => {
       record.turnId = turnId;
       record.turns = 1;
@@ -407,27 +437,33 @@ export async function runFormalizationAudit(
       : receivedUsage && !incomplete;
     record.usageAccounting.reportedTurns = complete ? 1 : 0;
     record.usageAccounting.incomplete = !complete;
-    if (!['completed', 'submitted'].includes(record.status) || !record.turnId)
+    if (nativeAudit) nativeAudit.completion(record.status, record.turnId, session.lastFailureDiagnostic?.code);
+    else if (!['completed', 'submitted'].includes(record.status) || !record.turnId)
       throw new Error(
         'formalization_audit_session_incomplete:' +
           record.status +
           (session.lastFailureDiagnostic ? ':' + session.lastFailureDiagnostic.code : ''),
       );
     if (record.status === 'submitted') record.completionReason = 'validated-output';
-    for (const [file, text] of Object.entries(frozen)) {
-      const filename = path.join(workspace, file);
-      assertMathCanonicalPath(filename);
-      if (readMathText(filename) !== text) throw new Error('formalization_audit_contract_changed');
+    let review: FormalizationAuditResult['review'];
+    if (nativeAudit) {
+      review = nativeAudit.accept(workspace, cliHandoff, record.turnId!, session.lastCompletedResponse);
+    } else {
+      for (const [file, text] of Object.entries(frozen)) {
+        const filename = path.join(workspace, file);
+        assertMathCanonicalPath(filename);
+        if (readMathText(filename) !== text) throw new Error('formalization_audit_contract_changed');
+      }
+      if (cliHandoff) assertMathCanonicalPath(handoffFile);
+      const finalResponse = cliHandoff
+        ? readMathText(handoffFile, 4_000_000)
+        : session.lastCompletedResponse?.turnId === record.turnId
+          ? session.lastCompletedResponse.text
+          : undefined;
+      if (finalResponse === undefined) throw new Error('formalization_audit_final_response_missing');
+      review = assertFormalizationAuditReview(evidence, JSON.parse(finalResponse));
+      writeMathFrozen(outputFile, canonicalMathJson(review) + '\n');
     }
-    if (cliHandoff) assertMathCanonicalPath(handoffFile);
-    const finalResponse = cliHandoff
-      ? readMathText(handoffFile, 4_000_000)
-      : session.lastCompletedResponse?.turnId === record.turnId
-        ? session.lastCompletedResponse.text
-        : undefined;
-    if (finalResponse === undefined) throw new Error('formalization_audit_final_response_missing');
-    const review = assertFormalizationAuditReview(evidence, JSON.parse(finalResponse));
-    writeMathFrozen(outputFile, canonicalMathJson(review) + '\n');
     record.outputDigest = formalizationDigest(review);
     const budget = buildTokenBudget(maxTotalTokens, [record]);
     if (!modelDispatchAllowed(budget)) throw new Error(budget.reason!);
@@ -451,9 +487,12 @@ export async function runFormalizationAudit(
       },
     });
     assertFormalizationAuditResult(evidence, result);
-    writeMathFrozen(resultFile, canonicalMathJson(result) + '\n');
+    if (nativeAudit) state.resultSha256 = nativeAudit.publish(directory, result);
+    else {
+      writeMathFrozen(resultFile, canonicalMathJson(result) + '\n');
+      state.resultSha256 = formalizationDigest(result);
+    }
     state.status = 'completed';
-    state.resultSha256 = formalizationDigest(result);
     save();
     return result;
   } catch (cause) {

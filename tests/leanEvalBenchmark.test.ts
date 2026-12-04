@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   historicalLeanEvalManifest,
   leanEvalBenchmarkCommit,
@@ -90,4 +90,12 @@ describe('explicit historical Lean-Eval environment', () => {
       /source_identity_changed/,
     );
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

@@ -52,45 +52,7 @@ if (args.length === 1 && args[0] === '-h') args[0] = '--help';
 const runHelp = command === 'run' && args.length === 1 && args[0] === '--help';
 const missingBundle = command === 'run' && !fs.existsSync(path.join(root, commands.run));
 if (!command || ['help', '--help', '-h'].includes(command)) {
-  console.log(`theorem-os <command> [arguments]
-
-  build                Freeze mathematical sources and build the solver
-  doctor               Check local tools, login and sandbox permissions
-  example              Replay or solve a small Lean tutorial without Mathlib
-  component            Create and check a replaceable search component
-  run                  Run or resume an isolated mathematics proof (optional --portfolio-exploration)
-  batch                Run prepared problems concurrently in separate processes
-  bootstrap-imo        Prepare an IMO2026 proof workspace
-  bootstrap-lean-eval   Prepare a public Lean-Eval workspace
-  list-lean-eval        List V1 obligations and public formalization gap warnings
-  freeze-retrieval     Freeze allowed local Lean declaration sources
-  search-lean          Find declarations in verified local Lean packages
-  declarations         Search saved owned declarations with bounded type previews
-  knowledge            Build and query previously checked theorem sources
-  hub                  Export frozen results and import private HuggingMath drafts
-  check-lean           Check changed Lean files with bounded diagnostics
-  checkpoint           Save the acknowledgment requested by the active host
-  plan-validate        Check a cooperative Lead plan and report field-level issues
-  check-finite         Replay finite Boolean constraints and return witnesses
-  kernel-certificate   Generate chunked decide +kernel certificate modules
-  library-pack         Extract checked run modules or backport upstream files as a frozen library
-  library-catalog      Index versioned library releases and select only the modules a task needs
-  library              Search the pinned release, inspect sources and request host installation
-  auto-library         Plan, prove and publish the library modules a problem needs, before solving it
-  continuation         Read or search frozen continuation attachments in bounded pages
-  continuation-seed    Initialize a new prepared run from advisory sources and fresh helper checks
-  inspect              Read a research report or export a versioned task plan
-  recover              Restore a research snapshot and recheck saved helpers
-  edit                 Approve the exact version of a native team's initial route
-  compare              Read and check saved comparison reports
-  sample-putnam        Read and check saved PutnamBench sample reports
-  first-proof          Audit and prepare the First Proof Batch 3 Lean adaptation offline
-  formalize            Formalize an informal problem and review its Lean statement
-  informalize          Explain a checked Lean proof in natural language, step by step with audits
-  evaluate-formalization Prepare, review and score blind formalization candidates
-  summarize           Summarize saved proof-run receipts
-
-Use theorem-os <command> --help for command arguments.`);
+  process.stdout.write(fs.readFileSync(path.join(root, 'bin/math-help.txt')));
 } else if (!Object.hasOwn(commands, command)) {
   console.error(`Unknown command: ${command}. Run theorem-os --help to list commands.`);
   process.exitCode = 1;
@@ -99,7 +61,9 @@ Use theorem-os <command> --help for command arguments.`);
   process.exitCode = 1;
 } else {
   // Only help may use the source entry; proof runs require the frozen bundle.
-  const entry = missingBundle ? 'scripts/mathematics/runMathProof.ts' : commands[command]!;
+  const bundledSeed = command === 'continuation-seed' && fs.existsSync(path.join(root, commands.run));
+  const entry = bundledSeed ? commands.run : missingBundle ? 'scripts/mathematics/runMathProof.ts' : commands[command]!;
+  if (bundledSeed) args.unshift('--theoremos-continuation-seed');
   const env = {
     ...process.env,
     CODEX_HOME: process.env.CODEX_HOME || path.join(os.homedir(), '.config', 'deepscientist', 'math-sol-codex'),

@@ -5,6 +5,7 @@ import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  assertFormalizationEvidence,
   formalizationDigest,
   formalizationInputDigest,
   prepareFormalization,
@@ -19,6 +20,7 @@ import {
   type FormalizationAuditResult,
   type FormalizationAuditReview,
 } from '../src/math/formalizationAudit';
+import { elaborateFormalization } from '../src/solver/formalizationElaboration';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest, readMathText } from '../src/math/mathRuntimeIo';
 import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
@@ -31,8 +33,7 @@ import { buildFixture, candidateFixture, fixtureStatement, syntheticElaboration 
 import { bindResearchHarness } from '../src/runtime/researchHarness';
 import * as workflowSession from '../src/solver/workflowSession';
 
-// Compiler evidence is synthetic. Native fixtures below use only fixed local provider
-// replies; they establish transport/lifecycle contracts, never mathematical accuracy.
+// The real CLI uses a fixed local provider reply. The opt-in Lean run compiles the statement used for that audit.
 const temporary: string[] = [];
 const servers: Server[] = [];
 const auditToolchain = getLeanTaskEnvironment('standard').toolchain.replaceAll('/', '--').replaceAll(':', '---');
@@ -54,6 +55,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 function fixture(padding = 0) {
   const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'formalization-audit-')));
   temporary.push(parent);
@@ -359,6 +368,30 @@ describe('portable independent audit delivery', () => {
     async mode => {
       const f = fixture(),
         hostKey = 'audit-local-fixture-host-key';
+      if (mode === 'valid' && process.env.THEOREMOS_TEST_REFERENCE_LEAN === '1') {
+        const compiled = await elaborateFormalization(
+          path.join(f.parent, 'real-elaboration'),
+          f.evidence.candidate.source,
+          f.evidence.request.environment,
+          {
+            env: process.env,
+            timeoutMs: 60_000,
+            detailedContext: true,
+            semanticContext: true,
+            structureContext: true,
+            boundedLibraryContext: true,
+          },
+        );
+        expect(compiled.source).toBe(f.evidence.candidate.source);
+        Object.assign(f.evidence, {
+          sourceSha256: compiled.sourceSha256,
+          targets: compiled.targets,
+          snapshot: compiled.snapshot,
+          snapshotDigest: compiled.snapshotDigest,
+          compilation: compiled.compilation,
+        });
+        assertFormalizationEvidence(f.evidence);
+      }
       let requests = 0;
       const reviewText =
         mode === 'invalid-json'
@@ -471,7 +504,7 @@ describe('portable independent audit delivery', () => {
       );
       expect(f.evidence).toEqual(before);
     },
-    30_000,
+    process.env.THEOREMOS_TEST_REFERENCE_LEAN === '1' ? 90_000 : 30_000,
   );
 });
 

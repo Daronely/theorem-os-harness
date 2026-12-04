@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { mathDigest } from '../src/math/mathRuntimeIo';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { createMathRetrievalCorpus } from '../src/math/mathRetrievalCorpus';
 import { approvedFormalization } from './helpers/approvedFormalizationFixture';
+import { buildFixture } from './helpers/formalizationFixture';
 import { workflowHarnessFixture } from './helpers/workflowHarnessFixture';
 
 // Build identity is tested separately by mathBuildManifest tests. These CLI tests use a disposable
@@ -660,6 +662,97 @@ describe('formalize offline CLI', () => {
     expect(fs.existsSync(f.directory)).toBe(false);
   });
 
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'freezes identical request bytes through the native package entry',
+    async () => {
+      const f = fixture(),
+        build = buildFixture(f.base),
+        dir = path.join(f.base, 'native');
+      const retrieval = await retrievalFixture(f);
+      const corpus = path.join(f.base, 'examples.json'),
+        names = path.join(f.base, 'names.txt');
+      fs.writeFileSync(
+        corpus,
+        JSON.stringify({
+          schema: 'theorem-os.formalization-exemplar-corpus.v1',
+          provenance: 'Synthetic only.',
+          items: [
+            { id: 'one', statement: 'A natural number.', lean: 'fixture one' },
+            { id: 'two', statement: 'Another source.', lean: 'fixture two' },
+          ],
+        }),
+      );
+      fs.writeFileSync(names, 'Nat\nNat\nNat.add\n');
+      const selected = workflowHarnessFixture(f.base, 'cli');
+      const options = [
+        ...f.args.slice(0, -1),
+        build.manifest,
+        ...selected.flags,
+        ...retrieval.flags,
+        '--retrieval-symbols',
+        'lean-exact-names-v1',
+        '--retrieval-queries',
+        'lean-resolved-objects-v1',
+        '--compatibility-names',
+        names,
+        '--compatibility-provenance',
+        'local',
+        '--exemplar-corpus',
+        corpus,
+        '--exemplar-count',
+        '1',
+        '--max-rounds',
+        '3',
+      ];
+      const old = await invoke(options);
+      const args = options.map(v => (v === f.directory ? dir : v));
+      const native = spawnSync(
+        process.env.THEOREMOS_TEST_BINARY!,
+        ['__package', path.join(build.root, 'bin/math.ts'), 'formalize', ...args],
+        { encoding: 'utf8', env: { ...process.env, PATH: '' } },
+      );
+      expect(native.status, native.stderr).toBe(0);
+      expect(JSON.parse(native.stdout)).toEqual({ ...old.report, directory: dir });
+      for (const file of ['request.json', 'retrieval-corpus.json', 'compatibility-names.txt'])
+        expect(fs.readFileSync(path.join(dir, file))).toEqual(fs.readFileSync(path.join(f.directory, file)));
+    },
+  );
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'reads pending, approved and damaged archives with the standalone inspector',
+    async () => {
+      const f = fixture();
+      await invoke([...f.args, '--statement-only']);
+      const approved = await approvedFormalization(roots);
+      for (const directory of [f.directory, approved]) {
+        const args = ['--phase', 'inspect', '--directory', directory];
+        const old = await invoke(args);
+        const native = spawnSync(process.env.THEOREMOS_TEST_BINARY!, ['formalize', ...args], {
+          env: { ...process.env, PATH: '' },
+          encoding: 'utf8',
+        });
+        expect(native.status, native.stderr).toBe(old.code);
+        expect(JSON.parse(native.stdout)).toEqual(old.report);
+      }
+      const statement = path.join(approved, 'artifact/Statement.lean');
+      fs.chmodSync(statement, 0o600);
+      fs.appendFileSync(statement, 'changed');
+      const bad = spawnSync(
+        process.env.THEOREMOS_TEST_BINARY!,
+        ['formalize', '--phase', 'inspect', '--directory', approved],
+        {
+          env: { ...process.env, PATH: '' },
+          encoding: 'utf8',
+        },
+      );
+      expect(bad.status).toBe(2);
+      expect(JSON.parse(bad.stdout).artifact).toEqual({
+        status: 'invalid',
+        valid: false,
+        error: 'formalization_artifact_changed',
+      });
+    },
+  );
+
   it('inspects without creating a run, revealing source text or attaching unvalidated approval', async () => {
     const f = fixture();
     await invoke(f.args);
@@ -695,6 +788,33 @@ describe('formalize offline CLI', () => {
     expect(result.output).not.toContain('not part of the bounded summary');
     expect(fs.existsSync(path.join(f.directory, 'workspace'))).toBe(false);
   });
+
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY || !fs.existsSync(path.join(root, 'out/web-report/formalization.js')))(
+    'exports the same standalone HTML as the Web report from a saved approval',
+    async () => {
+      const directory = await approvedFormalization(roots);
+      const output = path.join(path.dirname(directory), 'native.html');
+      const evidence = readFormalizationArtifact(path.join(directory, 'artifact'));
+      const { staticReportHtml } =
+        await vi.importActual<typeof import('../apps/web/staticReport')>('../apps/web/staticReport');
+      const expected = staticReportHtml(root, { page: 'formalization', data: formalizationReport(evidence) });
+      const result = spawnSync(
+        process.env.THEOREMOS_TEST_BINARY!,
+        ['formalize', '--phase', 'report', '--directory', directory, '--output', output],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: '' },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      const actual = fs.readFileSync(output, 'utf8');
+      const payload = (html: string) =>
+        JSON.parse(/<script type="application\/json" id="report-data">([^<]+)<\/script>/u.exec(html)![1]!);
+      expect(payload(actual)).toEqual(payload(expected));
+      expect(mathDigest(actual)).toBe(mathDigest(expected));
+      expect(JSON.parse(result.stdout).bytes).toBe(Buffer.byteLength(expected));
+    },
+  );
 
   it('writes the offline comparison page of an approved run without a model', async () => {
     const run = await approvedFormalization(roots),

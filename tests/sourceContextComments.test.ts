@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { assertSolverProjectSources, readSolverProblem, solverSourceConstraints } from '../src/solver/problem';
@@ -85,4 +85,12 @@ describe('comment-compatible frozen source context', () => {
     expect(continued.sourceStructure).toEqual(legacy.sourceStructure);
     expect(() => assertSolverProjectSources(continued, receipt.projectRoot)).not.toThrow();
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

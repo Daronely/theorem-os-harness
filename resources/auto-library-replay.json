@@ -1,0 +1,134 @@
+{
+  "source": "theorem replay_target (n : Nat) : n + n + (n + n) = 4 * n := by\n  sorry\n",
+  "task": "Prove replay_target.",
+  "base": {
+    "schema": "theorem-os.library-pack.v1",
+    "modules": [
+      {
+        "file": "Submission/Library/Fixture/Double.lean",
+        "source": "namespace Fixture\n\ndef double (n : Nat) : Nat := n + n\n\ntheorem double_eq_two_mul (n : Nat) : double n = 2 * n := by\n  unfold double; omega\n\nend Fixture\n",
+        "origin": {
+          "kind": "upstream",
+          "repository": "theorem-os-auto-library-replay",
+          "commit": "0000000000000000000000000000000000000000",
+          "file": "Fixture/Double.lean"
+        }
+      }
+    ]
+  },
+  "plans": {
+    "0/1": {
+      "decision": "module",
+      "reason": "global notation (host rejects it)",
+      "name": "Quadruple",
+      "summary": "Quadrupling natural numbers as two doublings, with its closed form and additivity.",
+      "sources": [
+        "Peano arithmetic (standard)"
+      ],
+      "lean": "import Submission.Library.Fixture.Double\n\nopen Fixture\n\nnotation \"𝟜\" => 4\n\nnamespace TheoremOS.Auto.Quadruple\n\n/-- Four times a number, as two doublings. -/\ndef quadruple (n : Nat) : Nat := double (double n)\n\ntheorem quadruple_eq (n : Nat) : quadruple n = 4 * n := by\n  sorry\n\ntheorem quadruple_add (m n : Nat) : quadruple (m + n) = quadruple m + quadruple n := by\n  sorry\n\nend TheoremOS.Auto.Quadruple\n",
+      "target": "replay_target",
+      "application": "Apply TheoremOS.Auto.Quadruple.quadruple_eq to the consumer parameter n.",
+      "remaining": [],
+      "consumerApplication": {
+        "declaration": "TheoremOS.Auto.Quadruple.quadruple_eq",
+        "application": {
+          "expression": "TheoremOS.Auto.Quadruple.quadruple_eq",
+          "expectedType": "∀ n : Nat, n + n + (n + n) = 4 * n",
+          "context": {
+            "file": "Submission.lean",
+            "declaration": "replay_target"
+          },
+          "remainingGoals": []
+        }
+      }
+    },
+    "0/2": {
+      "decision": "module",
+      "reason": "misspelled definition (Lean rejects it)",
+      "name": "Quadruple",
+      "summary": "Quadrupling natural numbers as two doublings, with its closed form and additivity.",
+      "sources": [
+        "Peano arithmetic (standard)"
+      ],
+      "lean": "import Submission.Library.Fixture.Double\n\nopen Fixture\n\nnamespace TheoremOS.Auto.Quadruple\n\n/-- Four times a number, as two doublings. -/\ndef quadruple (n : Nat) : Nat := doubel (double n)\n\ntheorem quadruple_eq (n : Nat) : quadruple n = 4 * n := by\n  sorry\n\ntheorem quadruple_add (m n : Nat) : quadruple (m + n) = quadruple m + quadruple n := by\n  sorry\n\nend TheoremOS.Auto.Quadruple\n",
+      "target": "replay_target",
+      "application": "Apply TheoremOS.Auto.Quadruple.quadruple_eq to the consumer parameter n.",
+      "remaining": [],
+      "consumerApplication": {
+        "declaration": "TheoremOS.Auto.Quadruple.quadruple_eq",
+        "application": {
+          "expression": "TheoremOS.Auto.Quadruple.quadruple_eq",
+          "expectedType": "∀ n : Nat, n + n + (n + n) = 4 * n",
+          "context": {
+            "file": "Submission.lean",
+            "declaration": "replay_target"
+          },
+          "remainingGoals": []
+        }
+      }
+    },
+    "0/3": {
+      "decision": "module",
+      "reason": "the replay solver proves nothing in this round",
+      "name": "Quadruple",
+      "summary": "Quadrupling natural numbers as two doublings, with its closed form and additivity.",
+      "sources": [
+        "Peano arithmetic (standard)"
+      ],
+      "lean": "import Submission.Library.Fixture.Double\n\nopen Fixture\n\nnamespace TheoremOS.Auto.Quadruple\n\n/-- Four times a number, as two doublings. -/\ndef quadruple (n : Nat) : Nat := double (double n)\n\ntheorem quadruple_eq (n : Nat) : quadruple n = 4 * n := by\n  sorry\n\ntheorem quadruple_add (m n : Nat) : quadruple (m + n) = quadruple m + quadruple n := by\n  sorry\n\nend TheoremOS.Auto.Quadruple\n",
+      "target": "replay_target",
+      "application": "Apply TheoremOS.Auto.Quadruple.quadruple_eq to the consumer parameter n.",
+      "remaining": [],
+      "consumerApplication": {
+        "declaration": "TheoremOS.Auto.Quadruple.quadruple_eq",
+        "application": {
+          "expression": "TheoremOS.Auto.Quadruple.quadruple_eq",
+          "expectedType": "∀ n : Nat, n + n + (n + n) = 4 * n",
+          "context": {
+            "file": "Submission.lean",
+            "declaration": "replay_target"
+          },
+          "remainingGoals": []
+        }
+      }
+    },
+    "0/4": {
+      "decision": "module",
+      "reason": "the replay solver proves both theorems",
+      "name": "Quadruple",
+      "summary": "Quadrupling natural numbers as two doublings, with its closed form and additivity.",
+      "sources": [
+        "Peano arithmetic (standard)"
+      ],
+      "lean": "import Submission.Library.Fixture.Double\n\nopen Fixture\n\nnamespace TheoremOS.Auto.Quadruple\n\n/-- Four times a number, as two doublings. -/\ndef quadruple (n : Nat) : Nat := double (double n)\n\ntheorem quadruple_eq (n : Nat) : quadruple n = 4 * n := by\n  sorry\n\ntheorem quadruple_add (m n : Nat) : quadruple (m + n) = quadruple m + quadruple n := by\n  sorry\n\nend TheoremOS.Auto.Quadruple\n",
+      "target": "replay_target",
+      "application": "Apply TheoremOS.Auto.Quadruple.quadruple_eq to the consumer parameter n.",
+      "remaining": [],
+      "consumerApplication": {
+        "declaration": "TheoremOS.Auto.Quadruple.quadruple_eq",
+        "application": {
+          "expression": "TheoremOS.Auto.Quadruple.quadruple_eq",
+          "expectedType": "∀ n : Nat, n + n + (n + n) = 4 * n",
+          "context": {
+            "file": "Submission.lean",
+            "declaration": "replay_target"
+          },
+          "remainingGoals": []
+        }
+      }
+    },
+    "1/1": {
+      "decision": "none",
+      "reason": "the published module is enough",
+      "name": null,
+      "summary": null,
+      "sources": null,
+      "lean": null,
+      "target": null,
+      "application": null,
+      "remaining": null
+    }
+  },
+  "solution": "import Submission.Library.Auto.Quadruple\n\ntheorem replay_target (n : Nat) : n + n + (n + n) = 4 * n := by\n  exact TheoremOS.Auto.Quadruple.quadruple_eq n\n",
+  "proofCandidate": "import Submission.Library.Fixture.Double\n\nopen Fixture\n\nnamespace TheoremOS.Auto.Quadruple\n\n/-- Four times a number, as two doublings. -/\ndef quadruple (n : Nat) : Nat := double (double n)\n\ntheorem quadruple_eq (n : Nat) : quadruple n = 4 * n := by\n  unfold quadruple double; omega\n\ntheorem quadruple_add (m n : Nat) : quadruple (m + n) = quadruple m + quadruple n := by\n  simp only [quadruple, double]; omega\n\nend TheoremOS.Auto.Quadruple\n"
+}

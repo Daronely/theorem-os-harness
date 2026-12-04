@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { hashMathFormalSourceDeclaration } from '../src/math/leanSource';
 import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
@@ -327,4 +327,12 @@ describe.skipIf(!lean)('implicit instance dependencies in task source projection
       expectAccepted(compile(f, f.projection()));
     });
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

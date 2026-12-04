@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { nativeProcess } from '../math/nativeProcess';
 
 type Json = Record<string, unknown>;
 
@@ -49,6 +50,39 @@ const object = (value: unknown): Json => {
   return value as Json;
 };
 
+function sourceTurnCallback(params: Json): string | undefined {
+  if (
+    params.version !== 1 ||
+    ['sessionId', 'threadId', 'operationId', 'operation'].some(key => typeof params[key] !== 'string' || !params[key])
+  )
+    throw new Error('math_native_agent_control_invalid_message');
+  const payload = object(params.payload);
+  const outcome = params.operation === 'turnFinished' ? object(payload.outcome) : undefined;
+  const nativeTurnId = outcome?.turnId ?? payload.turnId;
+  if (
+    typeof nativeTurnId === 'string' &&
+    ['admitTurn', 'turnFinished', 'releaseTurn'].includes(String(params.operation))
+  )
+    return nativeTurnId;
+}
+
+function createTurnHandoff() {
+  if (nativeProcess) return new nativeProcess.TeamTurnHandoff();
+  let admitted = false,
+    reported = false,
+    released = false;
+  return {
+    acknowledge(operation: string, reply: Json) {
+      if (operation === 'admitTurn') admitted = object(reply.result).admitted === true;
+      if (operation === 'turnFinished') reported = true;
+      if (operation === 'releaseTurn') released = true;
+    },
+    ready(interrupted: boolean) {
+      return (interrupted || reported) && (!admitted || released);
+    },
+  };
+}
+
 /** Owns the trusted stdio callbacks for one isolated writer process. */
 export class NativeAgentControl {
   readonly connection: NativeAgentControlConnection;
@@ -58,7 +92,7 @@ export class NativeAgentControl {
   private info?: Json;
   private readonly turns = new Map<
     string,
-    { admitted: boolean; reported: boolean; released: boolean; error?: unknown; changed: Set<() => void> }
+    { handoff: ReturnType<typeof createTurnHandoff>; error?: unknown; changed: Set<() => void> }
   >();
 
   constructor(
@@ -87,7 +121,7 @@ export class NativeAgentControl {
   private turn(turnId: string) {
     let turn = this.turns.get(turnId);
     if (!turn) {
-      turn = { admitted: false, reported: false, released: false, changed: new Set() };
+      turn = { handoff: createTurnHandoff(), changed: new Set() };
       this.turns.set(turnId, turn);
     }
     return turn;
@@ -96,7 +130,7 @@ export class NativeAgentControl {
   /** Codex emits the terminal notification before reporting its outcome and dropping its guard. */
   async waitTurnSettled(turnId: string, status: unknown): Promise<void> {
     const turn = this.turn(turnId);
-    const ready = () => (status === 'interrupted' || turn.reported) && (!turn.admitted || turn.released);
+    const ready = () => turn.handoff.ready(status === 'interrupted');
     const check = () => {
       this.abort.signal.throwIfAborted();
       if (turn.error) throw turn.error;
@@ -153,38 +187,28 @@ export class NativeAgentControl {
 
   call(params: Json): Promise<Json> {
     if (this.abort.signal.aborted) return Promise.reject(new Error('math_native_agent_control_closed'));
-    if (
-      params.version !== 1 ||
-      typeof params.sessionId !== 'string' ||
-      !params.sessionId ||
-      typeof params.threadId !== 'string' ||
-      !params.threadId ||
-      typeof params.operation !== 'string' ||
-      !params.operation ||
-      typeof params.operationId !== 'string' ||
-      !params.operationId
-    )
-      return Promise.reject(new Error('math_native_agent_control_invalid_message'));
-    const request = { ...params, payload: object(params.payload) } as NativeAgentControlRequest;
-    const outcome = request.operation === 'turnFinished' ? object(request.payload.outcome) : undefined;
-    const nativeTurnId = outcome?.turnId ?? request.payload.turnId;
-    const turn =
-      typeof nativeTurnId === 'string' && ['admitTurn', 'turnFinished', 'releaseTurn'].includes(request.operation)
-        ? this.turn(nativeTurnId)
-        : undefined;
+    let nativeTurnId: string | null | undefined;
+    try {
+      nativeTurnId = nativeProcess ? nativeProcess.teamTurnCallback(params) : sourceTurnCallback(params);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const request = { ...params } as NativeAgentControlRequest;
+    const turn = nativeTurnId == null ? undefined : this.turn(nativeTurnId);
     const result = Promise.resolve()
       .then(() => {
         this.abort.signal.throwIfAborted();
         return this.options.request(request, this.connection, { signal: this.abort.signal });
       })
       .then(object)
+      .then(value => {
+        turn?.handoff.acknowledge(request.operation, value);
+        return value;
+      })
       .then(
         value => {
           this.pending.delete(result);
           if (turn) {
-            if (request.operation === 'admitTurn') turn.admitted = object(value.result).admitted === true;
-            if (request.operation === 'turnFinished') turn.reported = true;
-            if (request.operation === 'releaseTurn') turn.released = true;
             for (const changed of turn.changed) changed();
           }
           return value;

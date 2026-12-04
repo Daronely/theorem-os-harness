@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { committedSource, readSolverProblem } from '../src/solver/problem';
@@ -197,4 +197,12 @@ describe('macro quotation context after source projection', () => {
     expect(checked.status, checked.output).toBe(0);
     expect(checked.output).not.toContain('sorryAx');
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

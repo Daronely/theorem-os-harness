@@ -31,6 +31,31 @@ function fixture() {
 }
 
 describe('account suspension and terms changes', () => {
+  it('invalidates a verification email still being delivered when the account is suspended and restored', async () => {
+    const { config, storage, login } = fixture();
+    const account = await login();
+    let release!: () => void;
+    let code = '';
+    const auth = new WebAuth(
+      config,
+      storage,
+      async message => {
+        code = message.text.match(/\b\d{6}\b/u)![0]!;
+        await new Promise<void>(resolve => {
+          release = resolve;
+        });
+      },
+      () => '12345',
+    );
+    const captcha = auth.captcha('fixture');
+    const delivery = auth.requestCode('fixture', { email: account.email, captchaId: captcha.id, captcha: '12345' });
+    auth.setSuspended(account.email, true);
+    auth.setSuspended(account.email, false);
+    release();
+    await expect(delivery).rejects.toMatchObject({ status: 403 });
+    expect(() => auth.verifyCode({ email: account.email, code })).toThrow('验证码已过期');
+  });
+
   it.each(['login', 'change'] as const)(
     'rejects a pending password %s authorized against a replaced credential',
     async operation => {

@@ -1,3 +1,4 @@
+import { nativeProcess } from '../math/nativeProcess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -180,6 +181,15 @@ function writeFrozen(file: string, text: string) {
 export function freezeContinuationInput(input: ContinuationInput, runtimeDirectory: string): ContinuationSnapshot {
   const manifest = validateSnapshot(input.manifest),
     text = canonicalMathJson(manifest);
+  if (nativeProcess) {
+    const file = nativeProcess.freezeContinuation(
+      runtimeDirectory,
+      text,
+      input.digest,
+      Object.fromEntries(input.contents),
+    );
+    return { file, digest: input.digest, manifest };
+  }
   if (!digest.safeParse(input.digest).success || mathDigest(text) !== input.digest)
     throw new Error('math_continuation_identity_changed');
   const directory = path.resolve(runtimeDirectory),

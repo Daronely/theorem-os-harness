@@ -3,12 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { VerificationCheckpointError, withVerificationCheckpoints } from './verificationCheckpoint';
-import { parseArgs } from 'node:util';
+import { parseRunOptions, resolveRunStrategy, resolveRunLimits, frozenRunConfiguration } from './runOptions';
 import { readMathBuildManifest } from '../math/mathBuildManifest';
 import { MathGitError } from '../math/mathGit';
 import { scheduleMathTimeout } from '../math/mathTimers';
 import {
-  canonicalMathJson,
   mathDigest,
   readMathJson,
   readMathText,
@@ -27,7 +26,7 @@ import { DEFAULT_LEAN_LIBRARY_CACHE_ROOT } from '../math/leanCompilationCache';
 import { resolveMathematicsLakePackagesCache } from '../math/verifier';
 import { bindLeanPackages, prepareLeanDiagnosticOverrides, runLeanDiagnostics } from '../math/leanDiagnostics';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
-import { git, readSolverProblem, assertSolverSources, solverSourceConstraints } from './problem';
+import { git, readSolverProblem, assertSolverSources } from './problem';
 import { solverSourceFeedback } from './feedback';
 import {
   assertMathRetrievalCorpus,
@@ -44,8 +43,9 @@ import {
   type RuntimeSolverModules,
 } from './modules/runtime';
 import { researchModulePlanSchema, type ResearchModulePlan } from './modules/policy';
+import { concludeRun, type ResearchDriver } from './researchLoop';
 import { runResearchLead, type WorkerAccess } from './research';
-import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
+import { DEFAULT_TEAM_AGENTS } from './teamCapacity';
 import { getPreferredAgentTeamProfiles } from './agentTeamProfiles';
 import { readPersonalExperts } from './personalExperts';
 import { evaluateSolverProof } from './evaluation';
@@ -71,12 +71,12 @@ import {
   type ContinuationSnapshot,
 } from './continuationInput';
 import { continuationSourceStateFile, seedSingleSolverContinuation } from './singleContinuationSeed';
-import { assertActiveResearchState, legacyCollaborationRetired } from './researchRetirement';
+import { assertActiveResearchState } from './researchRetirement';
 import { verifierFailureDiagnostic } from './verifierFailure';
 import type { SolverExplanations } from './automaticExplanations';
 import { readMathAgentSkill } from '../runtime/agentSkills';
 import { prepareResearchSkill, researchSkillIdentity } from './researchSkill';
-import { writeWorkerProject } from './workerProject';
+import { prepareWorkerProject } from './workerProject';
 import { prepareSolverRuntimeEnvironment } from './environment';
 import {
   assertResearchHarnessCurrent,
@@ -121,60 +121,9 @@ export async function runSolver(
   customModules?: RuntimeSolverModules,
   hostSignal?: AbortSignal,
   entryPoint: 'internal' | 'cli' | 'historical-component' = 'internal',
+  owner?: { drive: ResearchDriver; lockDescriptor: number; conclude: typeof concludeRun },
 ): Promise<number> {
-  const { values } = parseArgs({
-    args,
-    options: {
-      workspace: { type: 'string' },
-      'receipt-file': { type: 'string' },
-      'task-file': { type: 'string' },
-      output: { type: 'string' },
-      'build-manifest': { type: 'string' },
-      model: { type: 'string', default: 'deepseek-flash' },
-      effort: { type: 'string', default: 'high' },
-      codex: { type: 'string' },
-      resume: { type: 'boolean' },
-      harness: { type: 'string' },
-      'harness-executable': { type: 'string' },
-      'harness-profile': { type: 'string' },
-      'max-run-seconds': { type: 'string', default: '0' },
-      'max-turns': { type: 'string', default: '0' },
-      'max-total-tokens': { type: 'string', default: '0' },
-      'prepare-timeout-seconds': { type: 'string', default: '0' },
-      'max-turn-seconds': { type: 'string', default: '0' },
-      'evaluator-command': { type: 'string' },
-      'evaluator-timeout-seconds': { type: 'string', default: '0' },
-      'proof-timeout-seconds': { type: 'string', default: '0' },
-      'no-explanations': { type: 'boolean' },
-      'no-original-tactics': { type: 'boolean' },
-      'explanation-language': { type: 'string' },
-      'proof-environment-cache-dir': { type: 'string' },
-      'startup-only': { type: 'boolean' },
-      'check-statement': { type: 'boolean' },
-      help: { type: 'boolean' },
-      'knowledge-base': { type: 'string' },
-      'continuation-manifest': { type: 'string' },
-      'library-catalog': { type: 'string' },
-      'library-catalog-sha256': { type: 'string' },
-      'continuation-source-run': { type: 'string' },
-      method: { type: 'string', default: 'direct' },
-      workers: { type: 'string' },
-      'module-plan': { type: 'string' },
-      scheduler: { type: 'string', default: 'plan' },
-      coordination: { type: 'string' },
-      'plan-approval': { type: 'boolean' },
-      'research-mode': { type: 'string' },
-      'skill-loading': { type: 'string' },
-      'common-research-skill': { type: 'string' },
-      'skill-delegation': { type: 'string' },
-      'skill-max-agents': { type: 'string' },
-      'agent-team': { type: 'string' },
-      'skill-preferred-profiles': { type: 'string' },
-      'skill-expert-cards-file': { type: 'string' },
-      'portfolio-exploration': { type: 'boolean' },
-      'portfolio-seconds': { type: 'string' },
-    },
-  });
+  const values = parseRunOptions(args, entryPoint);
   if (values.help) {
     if (entryPoint === 'historical-component') {
       console.log('Run host scheduling experiments with their pinned historical TheoremOS revision.');
@@ -232,40 +181,7 @@ export async function runSolver(
     return 0;
   }
   const specified = (key: string) => args.some(arg => arg === '--' + key || arg.startsWith('--' + key + '='));
-  if (
-    entryPoint === 'historical-component' ||
-    values['portfolio-exploration'] ||
-    values['portfolio-seconds'] !== undefined
-  )
-    throw new Error(legacyCollaborationRetired);
   const publicRun = entryPoint !== 'internal';
-  if (publicRun && !values.resume) {
-    if (
-      (values.workers !== undefined && values.workers !== '1') ||
-      values['skill-delegation'] === 'read-only' ||
-      (values.coordination !== undefined && values.coordination !== 'independent') ||
-      values['module-plan'] ||
-      values.scheduler !== 'plan' ||
-      (values['common-research-skill'] && values.workers !== '1')
-    )
-      throw new Error(
-        'math_native_team_required: use --agent-team N for collaboration or your pinned historical revision for host scheduling experiments.',
-      );
-    const codex = (values.harness ?? 'codex') === 'codex';
-    if (codex && values.workers === undefined && values['research-mode'] !== 'legacy' && !values['skill-delegation'])
-      values['agent-team'] ??= values['skill-max-agents'] ?? String(DEFAULT_TEAM_AGENTS);
-  }
-  if (values['agent-team'] !== undefined) {
-    if (
-      (values['research-mode'] !== undefined && values['research-mode'] !== 'skill') ||
-      (values['skill-delegation'] !== undefined && values['skill-delegation'] !== 'team') ||
-      (values['skill-max-agents'] !== undefined && values['skill-max-agents'] !== values['agent-team'])
-    )
-      throw new Error('conflicting --agent-team and Skill research options');
-    values['research-mode'] = 'skill';
-    values['skill-delegation'] = 'team';
-    values['skill-max-agents'] = values['agent-team'];
-  }
   let savedConfiguration: SolverRunState | undefined;
   if (values.resume && values.output) {
     try {
@@ -275,71 +191,16 @@ export async function runSolver(
     }
   }
   if (savedConfiguration) assertActiveResearchState(savedConfiguration);
-  if (
-    values['skill-delegation'] === 'read-only' ||
-    Number(values.workers) > 1 ||
-    (!values.resume && values.coordination === 'cooperative' && !values['skill-delegation'])
-  )
-    throw new Error(legacyCollaborationRetired);
-  if (values.workers !== undefined && values.workers !== '1') throw new Error('invalid --workers');
-  const coordination =
-    values.coordination ?? (savedConfiguration ? (savedConfiguration.coordination ?? 'cooperative') : 'independent');
-  const harness = researchHarness(values.harness ?? savedConfiguration?.agentHarness?.id ?? 'codex');
-  if (harness.id !== 'codex' && values.codex) throw new Error('--codex requires --harness codex');
-  if (values.codex && values['harness-executable'] && values.codex !== values['harness-executable'])
-    throw new Error('conflicting --codex and --harness-executable');
-  if (harness.id !== 'codex' && !specified('model') && !savedConfiguration)
-    throw new Error('--model is required for --harness ' + harness.id);
-  if (savedConfiguration && !specified('model')) values.model = savedConfiguration.model;
-  const researchMode =
-    values['research-mode'] ??
-    savedConfiguration?.researchMode ??
-    (harness.id === 'codex' && (!publicRun || values.resume) ? 'legacy' : 'skill');
-  if (!['legacy', 'skill'].includes(researchMode)) throw new Error('invalid --research-mode');
+  const strategyValues =
+    publicRun && !values.resume && values['research-mode'] === undefined
+      ? { ...values, 'research-mode': 'skill' }
+      : values;
+  const options = resolveRunStrategy(strategyValues, savedConfiguration, specified('model'), Boolean(customModules));
+  values.model = options.model;
+  const { coordination, researchMode, skillLoading, commonLoading, delegationMode, maxAgents } = options;
   const skillMode = researchMode === 'skill';
-  const skillLoading =
-    values['skill-loading'] ?? savedConfiguration?.researchSkill?.loading ?? (harness.nativeSkills ? 'native' : 'file');
-  if (!['native', 'file'].includes(skillLoading) || (!skillMode && values['skill-loading']))
-    throw new Error('invalid --skill-loading');
-  if (!harness.nativeSkills && skillLoading === 'native')
-    throw new Error('math_harness_native_skill_loading_unsupported');
-  const commonLoading = values['common-research-skill'] ?? savedConfiguration?.commonResearchSkill?.loading;
-  if (commonLoading && (!['native', 'file'].includes(commonLoading) || (skillMode && commonLoading !== skillLoading)))
-    throw new Error('invalid --common-research-skill');
-  const delegationMode = values['skill-delegation'] ?? savedConfiguration?.researchDelegation?.mode;
-  if ((delegationMode && (!skillMode || delegationMode !== 'team')) || (values['skill-max-agents'] && !delegationMode))
-    throw new Error('invalid --skill-delegation');
-  const maxAgents = Number(
-    values['skill-max-agents'] ?? savedConfiguration?.researchDelegation?.maxAgents ?? DEFAULT_TEAM_AGENTS,
-  );
-  if (
-    delegationMode &&
-    (!Number.isSafeInteger(maxAgents) || maxAgents < MIN_TEAM_AGENTS || maxAgents > MAX_TEAM_AGENTS)
-  )
-    throw new Error('invalid --skill-max-agents');
-  if (delegationMode === 'team' && harness.id !== 'codex') throw new Error('math_team_requires_codex_dynamic_tools');
-  if (values['skill-preferred-profiles'] !== undefined && delegationMode !== 'team')
-    throw new Error('invalid --skill-preferred-profiles: requires --skill-delegation team');
-  if (values['skill-expert-cards-file'] !== undefined && delegationMode !== 'team')
-    throw new Error('invalid --skill-expert-cards-file: requires --skill-delegation team');
-  if (
-    skillMode &&
-    savedConfiguration &&
-    !savedConfiguration.researchSkillWorkflow &&
-    (coordination !== 'independent' ||
-      values.method !== 'direct' ||
-      values.scheduler !== 'plan' ||
-      values['module-plan'] ||
-      values['plan-approval'])
-  )
-    throw new Error('math_skill_research_requires_single_independent_direct');
-  if (delegationMode === 'team' && (coordination !== 'independent' || values['module-plan']))
-    throw new Error('math_team_requires_single_lead');
+  const harness = researchHarness(options.harness);
   const configured = configuredRuntimeModules(values.method!, values.scheduler!);
-  if (customModules && values.scheduler !== 'plan') throw new Error('custom modules cannot combine with --scheduler');
-  if (coordination !== 'independent' && coordination !== 'cooperative') throw new Error('invalid --coordination');
-  if (values['module-plan'] && (customModules || values.scheduler !== 'plan'))
-    throw new Error('--module-plan requires --scheduler plan and no injected modules');
   const baseModules = values['module-plan']
     ? configurableRuntimeModules(
         researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan,
@@ -366,29 +227,11 @@ export async function runSolver(
     if (typeof value !== 'string' || !value.trim()) throw new Error(`--${key} is required`);
     return value;
   };
-  const limit = (key: keyof typeof values, unlimited = false): number => {
-    const value = Number(required(key));
-    if (!Number.isSafeInteger(value) || value < (unlimited ? 0 : 1)) throw new Error(`invalid --${key}`);
-    return unlimited && value === 0 ? Infinity : value;
-  };
-  const maxRunMs = limit('max-run-seconds', true) * 1000;
-  const proofTimeoutMs = limit('proof-timeout-seconds', true) * 1000;
-  const preparationMs = limit('prepare-timeout-seconds', true) * 1000;
-  const maxTurnMs = limit('max-turn-seconds', true) * 1000;
-  const maxTurns = limit('max-turns', true);
-  let maxTotalTokens = Number(values['max-total-tokens']);
-  if (!Number.isSafeInteger(maxTotalTokens) || maxTotalTokens < 0) throw new Error('invalid --max-total-tokens');
-  const tokenLimitSpecified = args.some(arg => arg === '--max-total-tokens' || arg.startsWith('--max-total-tokens='));
-  const effortSpecified = args.some(arg => arg === '--effort' || arg.startsWith('--effort='));
-  const evaluatorMs = limit('evaluator-timeout-seconds', true) * 1000;
-  if (values['explanation-language'] !== undefined && !['zh', 'en'].includes(values['explanation-language']))
-    throw new Error('invalid --explanation-language');
-  if (values['continuation-source-run'] && !skillMode)
-    throw new Error('--continuation-source-run requires Skill research');
-  const planApproval = values['plan-approval'] ?? savedConfiguration?.planApproval === true;
-  if (planApproval && delegationMode !== 'team') throw new Error('--plan-approval requires a native team');
-  if (values['continuation-source-run'] && values['continuation-manifest'])
-    throw new Error('--continuation-source-run cannot combine with --continuation-manifest');
+  const { maxRunMs, proofTimeoutMs, preparationMs, maxTurnMs, maxTurns, evaluatorMs, tokenLimit, planApproval } =
+    resolveRunLimits(values, options, Boolean(savedConfiguration?.planApproval));
+  let maxTotalTokens = tokenLimit;
+  const tokenLimitSpecified = specified('max-total-tokens');
+  const effortSpecified = specified('effort');
   const workspace = fs.realpathSync(required('workspace'));
   const output = path.resolve(required('output'));
   assertMathCanonicalPath(output);
@@ -700,34 +543,24 @@ export async function runSolver(
           throw new Error('math_resume_continuation_changed');
         continuationSourceRun ??= state.pendingContinuationSource;
         assertAgentTeamProcessesStopped(state);
-        if (canonicalMathJson(state.agentHarness ?? null) !== canonicalMathJson(agentHarness ?? null))
-          throw new Error('math_resume_harness_identity_changed');
-        if (
-          (state.researchMode ?? 'legacy') !== researchMode ||
-          canonicalMathJson(state.researchSkill ?? null) !== canonicalMathJson(researchSkill ?? null) ||
-          canonicalMathJson(state.commonResearchSkill ?? null) !== canonicalMathJson(commonResearchSkill ?? null) ||
-          canonicalMathJson(state.researchDelegation ?? null) !== canonicalMathJson(researchDelegation ?? null)
-        )
-          throw new Error('math_resume_research_strategy_changed');
-        if (state.agentSessionPlan && canonicalMathJson(state.agentSessionPlan) !== canonicalMathJson(plannedSession))
-          throw new Error('math_resume_session_plan_changed');
-        if (problem.libraryBinding?.hostConfiguration && state.continuationDigest)
-          throw new Error('library_knowledge_history_unauthorized');
-        if (state.writerStopUnconfirmed)
-          throw new Error('math_writer_stop_unconfirmed: recover into a new isolated workspace before resuming.');
-        if (!tokenLimitSpecified) maxTotalTokens = state.tokenBudget?.maxTotalTokens ?? 0;
-        if (!state.methodDigest && defaultRuntimeConfigurations.has(modules) && coordination === 'cooperative')
-          state.methodDigest = identity.methodDigest;
-        if ((state.coordination ?? 'cooperative') !== coordination) throw new Error('math_resume_coordination_changed');
-        if (Boolean(state.planApproval) !== planApproval) throw new Error('math_resume_plan_approval_changed');
-        if (
-          state.schema !== 'deepscientist.math.solver.v1' ||
-          state.problem.workspace !== workspace ||
-          state.problem.receiptDigest !== problem.receiptDigest ||
-          (Object.keys(identity) as (keyof typeof identity)[]).some(key => state[key] !== identity[key]) ||
-          state.worktree !== path.join(directory, 'worktree')
-        )
-          throw new Error('math_resume_identity_changed');
+        const frozen = frozenRunConfiguration(state, {
+          agentHarness,
+          researchMode,
+          researchSkill,
+          commonResearchSkill,
+          researchDelegation,
+          plannedSession,
+          coordination,
+          planApproval,
+          workspace,
+          receiptDigest: problem.receiptDigest,
+          worktree,
+          identity,
+          hostLibrary: Boolean(problem.libraryBinding?.hostConfiguration),
+          legacyMethod: defaultRuntimeConfigurations.has(modules) && coordination === 'cooperative',
+        });
+        if (!tokenLimitSpecified) maxTotalTokens = frozen.tokenLimit;
+        if (frozen.restoreMethod) state.methodDigest = identity.methodDigest;
         if (state.continuationDigest) {
           continuation = readContinuationSnapshot(
             path.join(directory, 'continuation.json'),
@@ -835,13 +668,7 @@ export async function runSolver(
         writeSolverRunState(stateFile, state);
       };
       const prepareProject = (worktree: string) => {
-        const project = path.join(worktree, state.problem.projectRelative);
-        fs.mkdirSync(path.join(project, '.lake'), { recursive: true });
-        writeMathJsonDurable(
-          path.join(project, '.lake/source-constraints.json'),
-          solverSourceConstraints(state.problem),
-          0o400,
-        );
+        const project = prepareWorkerProject(worktree, state.problem);
         if (sourcePackages) bindLeanPackages(project, sourcePackages);
         return project;
       };
@@ -862,7 +689,6 @@ export async function runSolver(
         }
       }
       const project = prepareProject(state.worktree);
-      writeWorkerProject(state.worktree, state.problem.projectRelative);
       if (!values.resume) sourceFeedback = solverSourceFeedback(state.problem, state.worktree);
       if (sourceFeedback) {
         state.check = undefined;
@@ -937,10 +763,11 @@ export async function runSolver(
         return diagnostics;
       };
       const diagnostics = await checkDependencies('solver', project);
+      const checkSources = modules.M2.checkPreparedSources?.bind(undefined, problem.baseCommit) ?? runLeanDiagnostics;
       // Library-pack modules are only advisory until Lean accepts them in this environment, without sorry.
       if (problem.frozenFiles && Object.keys(problem.frozenFiles).length) {
         emit('library_pack_check', { files: Object.keys(problem.frozenFiles).length });
-        const library = await runLeanDiagnostics({
+        const library = await checkSources({
           projectRoot: project,
           files: Object.keys(problem.frozenFiles),
           env,
@@ -968,7 +795,7 @@ export async function runSolver(
       }
       // A generated statement (auto-library spec) must elaborate before any model turn tries to prove it.
       if (values['check-statement']) {
-        const statement = await runLeanDiagnostics({
+        const statement = await checkSources({
           projectRoot: project,
           files: [...new Set(problem.targets.map(target => target.proofPath))],
           env,
@@ -1186,6 +1013,7 @@ export async function runSolver(
         },
         () =>
           runResearchLead({
+            drive: owner?.drive,
             state,
             access: leadAccess,
             modules,
@@ -1226,17 +1054,11 @@ export async function runSolver(
       }
       state.phase = 'finished';
       save();
-      const status = signal.aborted
-        ? 'limit_reached'
-        : evaluation.status === 'passed'
-          ? 'evaluated_passed'
-          : evaluation.status === 'failed'
-            ? 'evaluated_failed'
-            : evaluation.status === 'error'
-              ? 'runtime_error'
-              : state.tokenBudget?.reason
-                ? 'limit_reached'
-                : 'incomplete';
+      const { status, code } = (owner?.conclude ?? concludeRun)({
+        aborted: signal.aborted,
+        evaluation: String(evaluation.status),
+        limited: Boolean(state.tokenBudget?.reason),
+      });
       const result = {
         schema: 'deepscientist.math.run.v2',
         runId: state.runId,
@@ -1262,7 +1084,7 @@ export async function runSolver(
       writeMathJsonDurable(output, result);
       if (status === 'evaluated_passed') await explainAccepted(state, result, winner!.worktree);
       emit('finished', { status, output });
-      return status === 'evaluated_passed' ? 0 : status === 'evaluated_failed' ? 2 : status === 'runtime_error' ? 1 : 4;
+      return code;
     };
     try {
       const code = await execute();
@@ -1344,7 +1166,12 @@ export async function runSolver(
   };
   try {
     return await withMathRuntimeLease(
-      { lockPath: path.join(directory, 'run.lock'), flockExecutable: '/usr/bin/flock', signal: controller.signal },
+      {
+        lockPath: path.join(directory, 'run.lock'),
+        flockExecutable: '/usr/bin/flock',
+        signal: controller.signal,
+        inheritedDescriptor: owner?.lockDescriptor,
+      },
       runWithLease,
     );
   } catch (error) {

@@ -56,7 +56,7 @@ const expressionSnapshot = z
     universes: z.array(z.string().min(1)),
   })
   .strict();
-const transformation = z
+export const transformation = z
   .object({
     ruleId: z.enum(['group-conjugacy-exists', 'group-multiplication-association', 'finite-family-reindex']),
     ruleVersion: z.literal(1),

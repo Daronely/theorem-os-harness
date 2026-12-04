@@ -4,6 +4,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createConnection } from 'node:net';
+import { text } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseToml } from 'smol-toml';
 import { prepareFormalizationSandbox, type FormalizationSandbox } from '../src/runtime/formalizationSandbox';
@@ -35,6 +37,11 @@ const roots: string[] = [],
   relayClosers: (() => Promise<void>)[] = [];
 const observed: { host: string | undefined; route: string | undefined; authorized: boolean }[] = [];
 const nativePython = fs.existsSync('/usr/bin/python3') ? fs.realpathSync('/usr/bin/python3') : '';
+const nativeRoleCli = process.env.THEOREMOS_TEST_CLI;
+function useNativeRoleLauncher() {
+  const file = fs.realpathSync(nativeRoleCli!);
+  vi.stubGlobal('__THEOREMOS_ROLE_LAUNCHER__', { file, sha256: mathDigest(fs.readFileSync(file)) });
+}
 const legacyElanRoot = process.env.THEOREMOS_TEST_LEGACY_ELAN_ROOT;
 const legacyPackages = process.env.THEOREMOS_TEST_LEGACY_PACKAGES;
 const installedCodex = (process.env.PATH ?? '')
@@ -86,7 +93,11 @@ async function prepare(f: ReturnType<typeof fixture>, overrides: Record<string, 
   return sandbox;
 }
 function runCommand(sandbox: FormalizationSandbox, command: string[], input = '', timeoutMs = 8000) {
-  const helper = sandbox.args.lastIndexOf('/opt/formalization/launch.py');
+  const helper = Math.max(
+    sandbox.args.lastIndexOf('/opt/formalization/launch.py'),
+    sandbox.args.lastIndexOf('__role-launch'),
+  );
+  expect(helper).toBeGreaterThan(sandbox.args.indexOf('--'));
   const args = [...sandbox.args.slice(0, helper + 1), ...command];
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(sandbox.command, args, {
@@ -158,6 +169,7 @@ beforeEach(() => {
   });
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const sandbox of sandboxes.splice(0)) await sandbox.close();
   for (const close of relayClosers.splice(0)) await close();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
@@ -685,14 +697,22 @@ print(json.dumps({'identities': identities, 'packet': packet}))`,
       expect(observed).toEqual([]);
     }, 100_000);
 
-    it('forwards only the role model route through Unix transport with a fixed Host and disposable capability', async () => {
-      const f = fixture(),
-        sandbox = await prepare(f);
-      const result = await run(
-        sandbox,
-        `import http.client, json, os
+    it.each(nativeRoleCli ? ['Python', 'Rust'] : ['Python'])(
+      'forwards only the role model route through %s with a fixed Host and disposable capability',
+      async implementation => {
+        if (implementation === 'Rust') useNativeRoleLauncher();
+        const f = fixture(),
+          sandbox = await prepare(f);
+        if (implementation === 'Rust')
+          expect(sandbox.args.slice(sandbox.args.indexOf('--') + 1, sandbox.args.indexOf('--') + 3)).toEqual([
+            '/opt/formalization/role-launcher',
+            '__role-launch',
+          ]);
+        const result = await run(
+          sandbox,
+          `import http.client, json, os
 connection = http.client.HTTPConnection('127.0.0.1', 18888)
-connection.request('POST', '/v1/responses', '{}', {'Authorization': 'Bearer ' + os.environ['FORMALIZATION_RELAY_CAPABILITY'], 'Content-Type': 'application/json'})
+connection.request('POST', '/v1/responses', '{}', {'Host': 'fixture.invalid', 'Authorization': 'Bearer ' + os.environ['FORMALIZATION_RELAY_CAPABILITY'], 'Content-Type': 'application/json'})
 response = connection.getresponse()
 assert response.status == 200
 assert json.loads(response.read()) == {'synthetic': 'no-model'}
@@ -700,19 +720,75 @@ connection.close()
 connection = http.client.HTTPConnection('127.0.0.1', 18888)
 connection.request('CONNECT', 'example.com:443')
 assert connection.getresponse().status == 403
+connection.close()
+connection = http.client.HTTPConnection('127.0.0.1', 18888)
+connection.request('POST', '/v1/unlisted', '{}')
+assert connection.getresponse().status == 403
 print('synthetic relay passed')`,
-      );
-      expect(result).toMatchObject({ status: 0, stdout: 'synthetic relay passed\n', stderr: '' });
-      expect(observed).toEqual([{ host: 'formalization-relay.local', route: '/v1/responses', authorized: true }]);
-      const config = parseToml(fs.readFileSync(path.join(sandbox.receipt.auditDirectory, 'config.toml'), 'utf8'));
-      expect(config.model_catalog_json).toBe('/profile/models.json');
-      expect(config.model_providers.sub2api).toMatchObject({
-        base_url: 'http://127.0.0.1:18888/v1',
-        env_key: 'FORMALIZATION_RELAY_CAPABILITY',
-      });
-      expect(config.model_providers.sub2api.auth).toBeUndefined();
-      expect(Object.keys(sandbox.env).sort()).toEqual(['LANG', 'PATH']);
-    });
+        );
+        expect(result).toMatchObject({ status: 0, stdout: 'synthetic relay passed\n', stderr: '' });
+        expect(observed).toEqual([{ host: 'formalization-relay.local', route: '/v1/responses', authorized: true }]);
+        const config = parseToml(fs.readFileSync(path.join(sandbox.receipt.auditDirectory, 'config.toml'), 'utf8'));
+        expect(config.model_catalog_json).toBe('/profile/models.json');
+        expect(config.model_providers.sub2api).toMatchObject({
+          base_url: 'http://127.0.0.1:18888/v1',
+          env_key: 'FORMALIZATION_RELAY_CAPABILITY',
+        });
+        expect(config.model_providers.sub2api.auth).toBeUndefined();
+        expect(Object.keys(sandbox.env).sort()).toEqual(['LANG', 'PATH']);
+      },
+    );
+
+    it.skipIf(!nativeRoleCli)(
+      'bridges the Rust role control socket and forwards SIGTERM and the child exit status',
+      async () => {
+        useNativeRoleLauncher();
+        const f = fixture();
+        const sandbox = await prepare(f, {
+          runtime: {
+            harness: 'cli',
+            executable: nativePython,
+            command: '/opt/role/python',
+            profileFiles: {},
+            environment: {},
+            relay: {
+              endpoint: 'http://fixture.invalid/v1/responses',
+              envKey: 'FIXTURE_KEY',
+              route: '/v1/responses',
+              wireApi: 'responses',
+            },
+            controlPort: 18989,
+          },
+        });
+        const role = run(
+          sandbox,
+          `import os, signal, socket, sys, time
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(37))
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', 18989))
+    listener.listen()
+    open('/workspace/control-ready', 'w').close()
+    conn, _ = listener.accept()
+    with conn, conn.makefile('rb') as reader:
+        assert reader.read() == b'fixture-request'
+        conn.sendall(b'fixture-response')
+while not os.path.exists('/workspace/control-delivered'):
+    time.sleep(0.01)
+os.kill(os.getppid(), signal.SIGTERM)
+signal.pause()`,
+        );
+        await vi.waitFor(() => expect(fs.existsSync(path.join(f.workspace, 'control-ready'))).toBe(true), {
+          timeout: 4000,
+        });
+        expect(fs.statSync(sandbox.controlSocket!).mode & 0o777).toBe(0o600);
+        const control = createConnection(sandbox.controlSocket!);
+        control.end('fixture-request');
+        expect(await text(control)).toBe('fixture-response');
+        fs.writeFileSync(path.join(f.workspace, 'control-delivered'), '');
+        expect(await role).toMatchObject({ status: 37, stderr: '' });
+        expect(observed).toEqual([]);
+      },
+    );
 
     it('isolates HTTPS BYOK roles without exposing the upstream key, host profile or a Sub2API model catalog', async () => {
       const relay = mocks.relay.getMockImplementation()!;

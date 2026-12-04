@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_EXAMPLE_PROOF } from '../src/math/localExample';
 import { createTaskSourceProjector, ownedSourceDigest, type TaskProof } from '../src/solver/cooperativeProof';
 import { parseLeadPlan } from '../src/solver/cooperationShared';
@@ -208,4 +208,12 @@ describe('source-bound projection dependency planning', () => {
     f.helper.task = { ...f.helper.task, revision: f.helper.task.revision + 1 };
     expect(f.connections()).toEqual([]);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

@@ -312,12 +312,12 @@ let openaiCharacter: LeanTaskEnvironmentConfig | undefined;
 
 // Earlier releases pinned these environments under the same ids. Saved receipts name their exact
 // digest, so they remain checkable as historical evidence; new work always uses the current pins.
-const superseded: readonly LeanTaskEnvironmentConfig[] = Object.freeze([
+export const supersededLeanTaskEnvironments: readonly LeanTaskEnvironmentConfig[] = Object.freeze([
   configuration('standard', 'leanprover/lean4:v4.33.0', standardFilesFor('leanprover/lean4:v4.33.0')),
   mathlibConfiguration(resource433),
 ]);
 if (
-  superseded.map(item => item.dependencyDigest).join() !==
+  supersededLeanTaskEnvironments.map(item => item.dependencyDigest).join() !==
   '8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2,c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db'
 )
   throw new Error('lean_task_superseded_environment_changed');
@@ -343,5 +343,5 @@ export function recordedLeanTaskEnvironment(
 ): LeanTaskEnvironmentConfig | undefined {
   const current = getLeanTaskEnvironment(id);
   if (current.dependencyDigest === dependencyDigest) return current;
-  return superseded.find(item => item.id === id && item.dependencyDigest === dependencyDigest);
+  return supersededLeanTaskEnvironments.find(item => item.id === id && item.dependencyDigest === dependencyDigest);
 }

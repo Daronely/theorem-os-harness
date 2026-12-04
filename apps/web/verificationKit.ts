@@ -1,3 +1,4 @@
+import instructions from './verification-readme.json';
 import { inspectScopedLeanDeclarations } from '../../src/math/leanSource';
 import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import type { WebProofOutline, WebProofOutlineDeclaration, WebRun } from './shared';
@@ -159,31 +160,12 @@ export function verificationKit(run: WebRun, now = new Date()): { filename: stri
   const directory = `theoremos-${run.id.slice(0, 8)}`;
   const mathlib = Boolean(environment.mathlibRevision);
   const check = ['import Submission', '', ...targets.map(name => `#print axioms ${identifier(name)}`), ''].join('\n');
-  const readme = [
-    `TheoremOS local verification · run ${run.id}`,
-    `Lean ${environment.toolchain}${mathlib ? ` · Mathlib ${environment.mathlibRevision}` : ' · core library only'}`,
-    '',
-    '中文',
-    '1. 安装 elan（Lean 版本管理器）：https://github.com/leanprover/elan ；lean-toolchain 会自动选用上面的 Lean 版本。',
-    ...(mathlib
-      ? ['2. 在本目录运行 `lake exe cache get` 下载预编译的 Mathlib（首次约数 GB）。']
-      : ['2. 标准库环境无需下载依赖。']),
-    '3. 运行 `lake build Submission`：没有 error 即 Lean 内核接受了 Submission.lean 中的全部证明。',
-    '4. 运行 `lake env lean Check.lean`：每个目标只应依赖 propext、Classical.choice、Quot.sound；出现 sorryAx 表示证明不完整，其他公理需逐一核对。',
-    '5. 比较 Original.lean 与 Submission.lean（如 `diff Original.lean Submission.lean`）：目标定理的陈述应保持不变，只有证明和新增的辅助声明不同。',
-    'report.json 是平台的验收记录，供对照，不参与上述检查。',
-    '',
-    'English',
-    '1. Install elan (the Lean version manager): https://github.com/leanprover/elan . lean-toolchain selects the Lean version above.',
-    ...(mathlib
-      ? ['2. Run `lake exe cache get` here to download prebuilt Mathlib (several GB the first time).']
-      : ['2. The core-library environment needs no downloads.']),
-    '3. Run `lake build Submission`. No errors means the Lean kernel accepted every proof in Submission.lean.',
-    '4. Run `lake env lean Check.lean`. Each target should depend only on propext, Classical.choice and Quot.sound; sorryAx means an incomplete proof, and any other axiom needs review.',
-    '5. Compare Original.lean with Submission.lean (for example `diff Original.lean Submission.lean`). Target statements should be unchanged; only proofs and added helper declarations differ.',
-    "report.json is the platform's acceptance record, kept for comparison; the steps above do not use it.",
-    '',
-  ].join('\n');
+  const readme = instructions.template
+    .replace('{run}', run.id)
+    .replace('{toolchain}', environment.toolchain)
+    .replace('{dependency}', mathlib ? `Mathlib ${environment.mathlibRevision}` : 'core library only')
+    .replace('{stepZh}', mathlib ? instructions.mathlibZh : instructions.coreZh)
+    .replace('{stepEn}', mathlib ? instructions.mathlibEn : instructions.coreEn);
   const files = [
     ...Object.entries(environment.files).map(([name, content]) => ({ name, content })),
     { name: 'Submission.lean', content: run.result!.proof },

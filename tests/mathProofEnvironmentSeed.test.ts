@@ -18,6 +18,14 @@ import {
 import { openMathProofEnvironmentCache } from '../src/math/mathProofEnvironmentCache';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 // Real tiny squashfs images, but no FUSE or privileges: the custodian fixture extracts
 // into an independent directory and publishes a live /proc FD. Runtime source,
 // metadata, mounted path/content/mode, final fingerprint and HMAC checks remain real.

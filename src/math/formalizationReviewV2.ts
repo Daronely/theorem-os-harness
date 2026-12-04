@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeProcess } from './nativeProcess';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
 import {
   formalizationEvaluationInputDigest,
@@ -72,26 +73,30 @@ export const structuredReviewReplaySchema = z
       .max(150_000),
   })
   .strict();
+export const evaluationObservationSchema = z
+  .object({
+    schema: z.literal('theorem-os.formalization-review-observation.v2'),
+    caseId,
+    inputDigest: hash,
+    sourceSha256: hash,
+    environment: z.unknown(),
+    status: z.enum(['elaborated', 'unavailable']),
+    snapshot: z.unknown(),
+    snapshotDigest: hash.nullable(),
+    diagnostics: z.string().max(16_000),
+  })
+  .strict();
 export function assertReviewStatementObservation(
   input: FormalizationEvaluationReviewerInput,
   environment: ReviewEnvironmentContext,
   value: unknown,
   contextProtocol?: LeanStatementContextProtocol,
 ): ReviewStatementObservation {
-  const observation = z
-    .object({
-      schema: z.literal('theorem-os.formalization-review-observation.v2'),
-      caseId,
-      inputDigest: hash,
-      sourceSha256: hash,
-      environment: z.unknown(),
-      status: z.enum(['elaborated', 'unavailable']),
-      snapshot: z.unknown(),
-      snapshotDigest: hash.nullable(),
-      diagnostics: z.string().max(16_000),
-    })
-    .strict()
-    .parse(value) as ReviewStatementObservation;
+  const observation = evaluationObservationSchema.parse(value) as ReviewStatementObservation;
+  if (nativeProcess) {
+    nativeProcess.evaluationObservation(input, environment, observation, contextProtocol);
+    return observation;
+  }
   if (
     observation.caseId !== input.caseId ||
     observation.inputDigest !== formalizationEvaluationInputDigest(input) ||
@@ -167,6 +172,7 @@ export function structuredReviewRecheckReasons(
   input: StructuredReviewInput,
   review: StructuredSemanticReview,
 ): string[] {
+  if (nativeProcess) return nativeProcess.evaluationRecheckReasons(input, review);
   const reasons = new Set<string>();
   if (review.verdict === 'unknown') reasons.add('unresolved-review');
   if (review.verdict === 'changes_requested') reasons.add('proposed-rejection');
@@ -193,6 +199,15 @@ export function assertReviewBacktranslation(
   observation: ReviewStatementObservation,
   value: unknown,
 ): FormalizationTranslation {
+  if (nativeProcess) {
+    try {
+      return nativeProcess.evaluationTranslation(observation, value);
+    } catch (cause) {
+      if (cause instanceof Error && cause.message.startsWith('formalization_eval_invalid:'))
+        formalizationTranslationSchema.parse(value);
+      throw cause;
+    }
+  }
   const translation = formalizationTranslationSchema.parse(value);
   if (
     translation.snapshotDigest !== observation.snapshotDigest ||

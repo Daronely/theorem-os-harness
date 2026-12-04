@@ -1,0 +1,3 @@
+[workspace]
+members = ["rust/supervision", "rust/lean", "rust/cli", "rust/process", "rust/web", "rust/solver", "rust/retrieval", "rust/library"]
+resolver = "2"

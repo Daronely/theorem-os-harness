@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeProcess } from './nativeProcess';
 import type { LeanDeclarationReferences } from './leanReferences';
 import {
   LEAN_STATEMENT_CONTEXT_BYTES,
@@ -316,6 +317,10 @@ export function parseLeanStatementContexts(
   ids: readonly string[],
   options?: { boundedLibraryContext?: boolean },
 ): Map<string, LeanStatementContext> {
+  if (nativeProcess)
+    return new Map(
+      JSON.parse(nativeProcess.parseLeanStatementContexts(text, ids, options?.boundedLibraryContext === true)),
+    );
   const invalid = () => {
     throw new Error('math_statement_elaboration_invalid');
   };

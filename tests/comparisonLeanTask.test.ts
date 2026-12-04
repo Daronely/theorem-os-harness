@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { expectNativeComparison } from './helpers/historicalReportNative';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -269,6 +270,7 @@ describe('isolated Lean task comparisons', () => {
   it('retains every planned missing attempt and unavailable usage in the report', async () => {
     const { directory, plan } = await prepare(),
       report = comparisonReport(directory, plan);
+    expectNativeComparison(directory, report);
     expect(report).toMatchObject({
       dataset: 'lean-task',
       sourceCommitKind: 'input-sha256',

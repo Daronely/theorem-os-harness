@@ -1,3 +1,4 @@
+import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import { mathDigest } from './mathRuntimeIo';
 import {
@@ -22,7 +23,7 @@ export const legacyLibraryArtifactLimits = {
   'verification.json': 32 << 20,
 };
 export type LegacyLibraryArtifacts = Readonly<Record<keyof typeof legacyLibraryArtifactLimits, Uint8Array>>;
-const schema = z
+export const legacyBindingSchema = z
   .object({
     schema: z.literal('theorem-os.legacy-library-binding.v1'),
     generator: z.literal('theorem-os-legacy-binding-v1'),
@@ -62,7 +63,7 @@ function requireLegacy(condition: unknown, reason: string): asserts condition {
 }
 const object = (bytes: Uint8Array) => z.record(z.unknown()).parse(parseLibraryJson(bytes));
 const exit = z.object({ exit: z.literal(0) }).passthrough();
-const summarySchema = z
+export const legacySummarySchema = z
   .object({
     schema: z.literal('theorem-os.library-verification.v1'),
     commit,
@@ -112,7 +113,27 @@ export function validateLegacyLibraryBinding(
     hash.safeParse(expectedSha256).success && mathDigest(bytes) === expectedSha256,
     'binding_digest_mismatch',
   );
-  const binding = schema.parse(parseLibraryJson(bytes));
+  if (nativeProcess) {
+    const buffer = (name: keyof LegacyLibraryArtifacts) => {
+      const data = original[name];
+      requireLegacy(
+        data instanceof Uint8Array && data.byteLength <= legacyLibraryArtifactLimits[name],
+        'artifact_size',
+      );
+      return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    };
+    const files = {
+      'pack.json': buffer('pack.json'),
+      'library.json': buffer('library.json'),
+      'verification.json': buffer('verification.json'),
+    };
+    return nativeProcess.validateLegacyRelease(
+      files,
+      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      expectedSha256,
+    );
+  }
+  const binding = legacyBindingSchema.parse(parseLibraryJson(bytes));
   for (const [name, limit] of Object.entries(legacyLibraryArtifactLimits)) {
     const data = original[name as keyof LegacyLibraryArtifacts];
     requireLegacy(data instanceof Uint8Array && data.byteLength <= limit, 'artifact_size');
@@ -161,7 +182,7 @@ export function validateLegacyLibraryBinding(
     mathDigest(policyBytes) === binding.policy_source.sha256 && same(policy.exclusions, release.exclusions),
     'policy_mismatch',
   );
-  const verification = summarySchema.parse(parseLibraryJson(original['verification.json']));
+  const verification = legacySummarySchema.parse(parseLibraryJson(original['verification.json']));
   requireLegacy(!Object.hasOwn(verification.replay, 'coverage'), 'coverage_unsupported');
   requireLegacy(
     same([...verification.replay.nanoda.permittedAxioms].sort(), ['Classical.choice', 'Quot.sound', 'propext']),

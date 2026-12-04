@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import { nativeProcess } from '../src/math/nativeProcess';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertFormalizationEvidence,
   bootstrapFormalizedProblem,
@@ -102,6 +103,7 @@ function fixture() {
 describe('direct generation and compilation evidence', () => {
   it('round-trips a compiler-checked artifact and preserves the original in its proof task without claiming review', () => {
     const f = fixture();
+    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(f.evidence)).toBe(true);
     expect(() => assertFormalizationEvidence(f.evidence)).not.toThrow();
     const artifact = writeFormalizationArtifact(f.directory, f.evidence),
       restored = readFormalizationArtifact(artifact);
@@ -176,4 +178,12 @@ describe('direct generation and compilation evidence', () => {
     );
     expect(fs.existsSync(path.join(f.parent, 'first-proof'))).toBe(false);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

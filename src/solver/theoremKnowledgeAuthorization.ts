@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { nativeProcess } from '../math/nativeProcess';
 import { libraryHostConfigPath, resolveHostLibrary } from '../math/libraryHostConfig';
 import { canonicalMathJson, mathDigest, readMathFile } from '../math/mathRuntimeIo';
 import { MAX_LIBRARY_MODULE_BYTES } from '../math/libraryPacks';
@@ -18,8 +19,21 @@ export function buildAuthorizedLibraryKnowledge(
   receiptFile = path.join(workspace, 'active-problem.json'),
 ) {
   const problem = readSolverProblem(workspace, receiptFile);
-  if (!libraryHostConfigPath() || !problem.libraryBinding?.hostConfiguration || !problem.libraryHostTask)
+  const config = libraryHostConfigPath();
+  if (!config || !problem.libraryBinding?.hostConfiguration || !problem.libraryHostTask)
     throw new Error('library_knowledge_host_binding_required');
+  if (nativeProcess)
+    return nativeProcess.buildAuthorizedKnowledge(config, {
+      workspace: problem.workspace,
+      projectRelative: problem.projectRelative,
+      libraryHostTask: problem.libraryHostTask,
+      libraryBinding: problem.libraryBinding,
+      frozenFiles: problem.frozenFiles,
+      trustedFiles: problem.trustedFiles,
+      contract: { problemId: problem.contract.problemId },
+      activeProblemPath: problem.activeProblemPath,
+      receiptDigest: problem.receiptDigest,
+    });
   const project = path.join(problem.workspace, problem.projectRelative);
   const read = (file: string) => {
     const absolute = path.join(project, file);
@@ -47,43 +61,46 @@ export function buildAuthorizedLibraryKnowledge(
     if (mathDigest(bytes) !== digest) throw new Error('library_knowledge_installation_changed');
     files[file] = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   }
-  const metadata = new Map(effective.declarations.map(item => [`${item.installed_file}:${item.name}`, item]));
-  const candidates: KnowledgeCandidate[] = [];
-  for (const file of Object.keys(installed).sort()) {
-    const source = files[file]!,
-      regions = new Map(inspectLeanDeclarationRegions(source).map(item => [item.startOffset, item]));
-    const declarations = inspectScopedLeanDeclarations(source),
-      counts = new Map<string, number>();
-    for (const item of declarations) counts.set(item.qualifiedName, (counts.get(item.qualifiedName) ?? 0) + 1);
-    for (const item of declarations) {
-      if (!['theorem', 'definition'].includes(item.kind) || counts.get(item.qualifiedName) !== 1) continue;
-      const region = regions.get(item.startOffset);
-      if (!region) continue;
-      const libraryMetadata = metadata.get(`${file}:${item.qualifiedName}`);
-      candidates.push({
-        name: item.qualifiedName,
-        file,
-        type: region.declarationType,
-        typeKind: 'source-header',
-        kind: item.kind === 'definition' ? 'definition' : 'lemma',
-        description: `Frozen library declaration from ${file.slice(0, -5).replaceAll('/', '.')}.`,
-        premises: [],
-        ...(libraryMetadata ? { libraryMetadata } : {}),
-        dependencies: { statement: [], proof: [], tasks: [], coverage: 'unavailable' },
-        files,
-        provenance: {
-          kind: 'frozen-library-pack',
-          problemId: problem.contract.problemId,
-          source: problem.activeProblemPath,
-          sourceDigest: problem.receiptDigest,
-          problemReceiptDigest: problem.receiptDigest,
-          environmentDigest: effective.binding.runtimeEnvironmentDigest,
-          receiptIds: [],
-        },
-      });
+  const base = fromSources();
+  function fromSources() {
+    const metadata = new Map(effective!.declarations.map(item => [`${item.installed_file}:${item.name}`, item]));
+    const candidates: KnowledgeCandidate[] = [];
+    for (const file of Object.keys(installed).sort()) {
+      const source = files[file]!,
+        regions = new Map(inspectLeanDeclarationRegions(source).map(item => [item.startOffset, item]));
+      const declarations = inspectScopedLeanDeclarations(source),
+        counts = new Map<string, number>();
+      for (const item of declarations) counts.set(item.qualifiedName, (counts.get(item.qualifiedName) ?? 0) + 1);
+      for (const item of declarations) {
+        if (!['theorem', 'definition'].includes(item.kind) || counts.get(item.qualifiedName) !== 1) continue;
+        const region = regions.get(item.startOffset);
+        if (!region) continue;
+        const libraryMetadata = metadata.get(`${file}:${item.qualifiedName}`);
+        candidates.push({
+          name: item.qualifiedName,
+          file,
+          type: region.declarationType,
+          typeKind: 'source-header',
+          kind: item.kind === 'definition' ? 'definition' : 'lemma',
+          description: `Frozen library declaration from ${file.slice(0, -5).replaceAll('/', '.')}.`,
+          premises: [],
+          ...(libraryMetadata ? { libraryMetadata } : {}),
+          dependencies: { statement: [], proof: [], tasks: [], coverage: 'unavailable' },
+          files,
+          provenance: {
+            kind: 'frozen-library-pack',
+            problemId: problem.contract.problemId,
+            source: problem.activeProblemPath,
+            sourceDigest: problem.receiptDigest,
+            problemReceiptDigest: problem.receiptDigest,
+            environmentDigest: effective!.binding.runtimeEnvironmentDigest,
+            receiptIds: [],
+          },
+        });
+      }
     }
+    return buildTheoremKnowledge(candidates);
   }
-  const base = buildTheoremKnowledge(candidates);
   base.libraryAuthorization = {
     schema: 'theorem-os.library-knowledge-authorization.v1',
     generator: 'installed-library-knowledge-v1',
@@ -113,6 +130,10 @@ export function readAuthorizedKnowledgeCatalog(
     return loaded;
   }
   const expected = buildAuthorizedLibraryKnowledge(workspace, receiptFile);
+  if (nativeProcess) {
+    nativeProcess.verifyAuthorizedKnowledge(file, loaded.digest, expected);
+    return loaded;
+  }
   if (
     loaded.format !== 'v2' ||
     (fs.statSync(file).mode & 0o222) !== 0 ||

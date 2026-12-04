@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { readSolverProblem } from '../src/solver/problem';
 import type { CooperativeTask, TaskRecord } from '../src/solver/tasks';
@@ -236,4 +236,12 @@ describe('conservative notation context without invented dependency hints', () =
     expect(f.project.possibleContextGoals(other, []).map(item => item.name)).toEqual(['NotationContext.second']);
     expect(f.project.possibleContextGoals(f.task, [])).toEqual([]);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

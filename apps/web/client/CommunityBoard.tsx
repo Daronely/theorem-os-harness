@@ -68,7 +68,9 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
   const [overview, setOverview] = useState<CommunityOverview>();
   const [session, setSession] = useState<WebSession>();
   const [me, setMe] = useState<Me>();
-  const [{ tab, open }, setRoute] = useState(route);
+  const [selected, setRoute] = useState(route);
+  const { open } = selected;
+  const tab = overview?.readOnly && selected.tab === 'join' ? 'tasks' : selected.tab;
   const [filter, setFilter] = useState<Filter>('open');
   const tabs = useRef<HTMLElement>(null),
     came = useRef<string>(),
@@ -76,14 +78,12 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
   const [error, setError] = useState('');
   const refresh = async () => {
     try {
-      const [board, current] = await Promise.all([
-        call<CommunityOverview>('/api/community/overview'),
-        call<WebSession>('/api/session'),
-      ]);
-      csrf = current.csrfToken;
+      const board = await call<CommunityOverview>('/api/community/overview');
+      const current = board.readOnly ? undefined : await call<WebSession>('/api/session');
+      csrf = current?.csrfToken ?? '';
       setOverview(board);
       setSession(current);
-      setMe(current.account ? await call<Me>('/api/community/me') : undefined);
+      setMe(current?.account ? await call<Me>('/api/community/me') : undefined);
       setError('');
     } catch (failure) {
       setError(localizeMessage((failure as Error).message));
@@ -126,8 +126,8 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
     ['tasks', tx('题目', 'Problems')],
     ['boards', tx('排行榜', 'Leaderboards')],
     ['activity', tx('动态', 'Activity')],
-    ['join', tx('参与', 'Join')],
   ];
+  if (!overview?.readOnly) names.push(['join', tx('参与', 'Join')]);
   const keys = (event: KeyboardEvent) => {
     const buttons = [...(tabs.current?.querySelectorAll<HTMLElement>('[role=tab]') ?? [])],
       last = buttons.length - 1;
@@ -212,8 +212,13 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
           </button>
         )}
       </div>
-      <Steps tx={tx} signedIn={signedIn} browse={browse} />
-      {!overview.checker && (
+      {!overview.readOnly && <Steps tx={tx} signedIn={signedIn} browse={browse} />}
+      {overview.readOnly && (
+        <p class="community-notice">
+          {tx('这里只能浏览公开题目和证明。', 'You can browse public problems and proofs here.')}
+        </p>
+      )}
+      {!overview.readOnly && !overview.checker && (
         <p class="community-notice">
           {tx('证明校验服务当前不可用，暂不接收提交。', 'The proof checker is unavailable; submissions are paused.')}
         </p>
@@ -256,6 +261,7 @@ export function CommunityBoard({ language }: { language: 'zh' | 'en' }) {
               me={me}
               signedIn={signedIn}
               checker={overview.checker}
+              readOnly={Boolean(overview.readOnly)}
               back={() => show()}
               changed={refresh}
             />
@@ -389,6 +395,7 @@ function TaskDetail({
   me,
   signedIn,
   checker,
+  readOnly,
   back,
   changed,
 }: {
@@ -399,6 +406,7 @@ function TaskDetail({
   me?: Me;
   signedIn: boolean;
   checker: boolean;
+  readOnly: boolean;
   back: () => void;
   changed: () => Promise<void>;
 }) {
@@ -513,7 +521,7 @@ function TaskDetail({
           <pre class="community-code">{detail.solution.source}</pre>
         </>
       )}
-      {task.status === 'open' && (
+      {!readOnly && task.status === 'open' && (
         <section class="community-work">
           <h3>{tx('认领与提交', 'Claim and submit')}</h3>
           <p class="community-hint">

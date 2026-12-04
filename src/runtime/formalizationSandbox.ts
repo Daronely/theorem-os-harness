@@ -30,7 +30,9 @@ import {
 const CAPABILITY_ENV = 'FORMALIZATION_RELAY_CAPABILITY';
 const BASE_URL = 'http://127.0.0.1:18888/v1';
 const SOCKET = '/run/model.sock';
-const HELPER = '/opt/formalization/launch.py';
+declare const __THEOREMOS_ROLE_LAUNCHER__: Readonly<{ file: string; sha256: string }>;
+const NATIVE_LAUNCHER = '/opt/formalization/role-launcher';
+const PYTHON_LAUNCHER = '/opt/formalization/launch.py';
 const COMMAND = '/opt/codex/bin/codex';
 const SPAWN_ENV = Object.freeze({ PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' });
 const PROTOCOL_FILES = [
@@ -509,7 +511,21 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
     }
     for (const { name, bytes } of protocol)
       fs.writeFileSync(path.join(temporary, name), bytes, { flag: 'wx', mode: 0o400 });
-    fs.writeFileSync(path.join(temporary, 'launch.py'), LAUNCHER, { flag: 'wx', mode: 0o400 });
+    const native = typeof __THEOREMOS_ROLE_LAUNCHER__ === 'undefined' ? undefined : __THEOREMOS_ROLE_LAUNCHER__;
+    const launcher = native ? NATIVE_LAUNCHER : PYTHON_LAUNCHER;
+    const stagedLauncher = path.join(temporary, path.basename(launcher));
+    if (native) {
+      fs.copyFileSync(
+        nativeFile(native.file),
+        stagedLauncher,
+        fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE,
+      );
+      if (mathDigest(fs.readFileSync(stagedLauncher)) !== native.sha256)
+        throw new Error('formalization_sandbox_launcher_changed');
+      fs.chmodSync(stagedLauncher, 0o500);
+    } else {
+      fs.writeFileSync(stagedLauncher, LAUNCHER, { flag: 'wx', mode: 0o400 });
+    }
     const args = [
       '--unshare-user',
       '--uid',
@@ -564,8 +580,8 @@ export async function prepareFormalizationSandbox(input: Input): Promise<Formali
       relay.socketPath!,
       SOCKET,
       '--ro-bind',
-      path.join(temporary, 'launch.py'),
-      HELPER,
+      stagedLauncher,
+      launcher,
       '--ro-bind',
       path.join(temporary, 'library-api.py'),
       '/opt/formalization/library-api.py',
@@ -709,9 +725,7 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
       args: [
         ...args,
         '--',
-        '/usr/bin/python3',
-        '-I',
-        HELPER,
+        ...(native ? [launcher, '__role-launch'] : ['/usr/bin/python3', '-I', launcher]),
         input.runtime?.command ?? COMMAND,
         ...(input.runtime?.prefixArgs ?? []),
         ...arguments_,

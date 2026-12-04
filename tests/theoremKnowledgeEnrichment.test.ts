@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compareKnowledgeImport } from './helpers/nativeKnowledgeImport';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import {
@@ -19,6 +20,14 @@ import {
   writeKnowledgeEnrichment,
   type KnowledgeEnrichment,
 } from '../src/solver/theoremKnowledgeEnrichment';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const host = vi.hoisted(() => ({ collect: vi.fn() }));
 vi.mock('../src/math/leanKnowledgeEnrichment', async importOriginal => ({
@@ -65,8 +74,20 @@ describe('explicit accepted knowledge enrichment sidecars', () => {
     source_sha256: Object.fromEntries(Object.entries(files).map(([file, text]) => [file, mathDigest(text)])),
   });
   const importRaw = () => importAcceptedKnowledge(manifestFile).candidates;
-  const apply = (sidecar: unknown, candidates: KnowledgeCandidate[] = importRaw()) =>
-    applyKnowledgeEnrichment(candidates, sidecar, { manifestFile });
+  const apply = (sidecar: unknown, candidates: KnowledgeCandidate[] = importRaw()) => {
+    const result = applyKnowledgeEnrichment(candidates, sidecar, { manifestFile });
+    if (process.env.THEOREMOS_TEST_BINARY) {
+      const snapshot = path.join(directory, 'native-parity-sidecar.json');
+      fs.writeFileSync(snapshot, JSON.stringify(sidecar));
+      compareKnowledgeImport({ candidates: result, skipped: [] }, [
+        '--accepted-manifest',
+        manifestFile,
+        '--accepted-enrichment',
+        snapshot,
+      ]);
+    }
+    return result;
+  };
   const collect = (
     input: {
       projectRoot: string;

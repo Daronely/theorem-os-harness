@@ -1065,64 +1065,75 @@ describe('Agent actions as the run owner sees them', () => {
     }
   });
 
-  test('an isolated worker hides the application from every session and names the bundled commands', () => {
-    const sent: { command?: string }[] = [];
-    const request = {
-      id: 'fixture',
-      provider: { id: 'openai', name: 'Fixture', baseUrl: 'https://example.invalid/v1' },
-      input: { apiKey: key, workers: 3, coordination: 'cooperative' },
-    } as unknown as WorkerInput;
-    const builds = '/opt/runtime-state';
-    const modules = webSolverModules(
-      request,
-      { sink: action => sent.push(action), hidden: [app, run] },
-      { tools, hiddenRoots: [app, builds] },
-    );
-    opened.length = 0;
-    const hostCache = '/var/tmp/fixture-host-tactic-cache';
-    void modules.M1.open({
-      workspace: own,
-      hiddenRoots: [hostCache],
-      environment: { DEEPSCIENTIST_MATH_WORKER_ID: 'engineer' },
-    } as unknown as MathAgentOptions);
-    expect(opened[0]!.hiddenRoots).toEqual([hostCache, app, builds]);
-    opened[0]!.onItem!('completed', {
-      id: 'c',
-      type: 'commandExecution',
-      exitCode: 0,
-      command: `bun ${tools} check-finite --json '{}'`,
-      aggregatedOutput: '{}',
-    });
-    expect(sent[0]!.command).toBe("math check-finite --json '{}'");
-    const problem = {
-      projectRelative: '.',
-      ownedFiles: ['Submission.lean'],
-      declarations: {},
-      targets: [],
-      receiptDigest: 'problem',
-      baseCommit: 'fixed-commit',
-      contract: { formalStatement: 'theorem target : True := by sorry', assumptions: [] },
-    } as unknown as SolverProblem;
-    const { instructions } = modules.M4.build(problem, {} as SolverRunState, {
-      root: app,
-      worktree: own,
-      environment: {},
-      taskText: 'Prove it',
-      retrievalRoot: own,
-      frozenContexts: { 'Submission.lean': 'theorem target : True := by sorry' },
-    });
-    expect(instructions).toContain(`bun '${tools}' check-lean`);
-    expect(instructions).not.toContain(`${app}/`);
-    // Without isolation (the CLI and campaigns) nothing changes.
-    expect(
-      webSolverModules(request).M4.build(problem, {} as SolverRunState, {
+  test.each([tools, '/opt/theoremos-agent-tools/math.native'])(
+    'an isolated worker runs and displays commands from %s',
+    tools => {
+      const native = tools.endsWith('.native');
+      const command = native ? `'${tools}'` : `bun '${tools}'`;
+      const sent: { command?: string }[] = [];
+      const request = {
+        id: 'fixture',
+        provider: { id: 'openai', name: 'Fixture', baseUrl: 'https://example.invalid/v1' },
+        input: { apiKey: key, workers: 3, coordination: 'cooperative' },
+      } as unknown as WorkerInput;
+      const builds = '/opt/runtime-state';
+      const modules = webSolverModules(
+        request,
+        { sink: action => sent.push(action), hidden: [app, run] },
+        { tools, hiddenRoots: [app, builds] },
+      );
+      opened.length = 0;
+      const hostCache = '/var/tmp/fixture-host-tactic-cache';
+      void modules.M1.open({
+        workspace: own,
+        hiddenRoots: [hostCache],
+        leanHealthCheck: { executable: 'bun', arguments: ['checkLean.ts', '--health'] },
+        environment: { DEEPSCIENTIST_MATH_WORKER_ID: 'engineer' },
+      } as unknown as MathAgentOptions);
+      expect(opened[0]!.leanHealthCheck).toEqual(
+        native
+          ? { executable: tools, arguments: ['check-lean', '--health'] }
+          : { executable: 'bun', arguments: [tools, 'check-lean', '--health'] },
+      );
+      expect(opened[0]!.hiddenRoots).toEqual([hostCache, app, builds]);
+      opened[0]!.onItem!('completed', {
+        id: 'c',
+        type: 'commandExecution',
+        exitCode: 0,
+        command: `${command} check-finite --json '{}'`,
+        aggregatedOutput: '{}',
+      });
+      expect(sent[0]!.command).toBe("math check-finite --json '{}'");
+      const problem = {
+        projectRelative: '.',
+        ownedFiles: ['Submission.lean'],
+        declarations: {},
+        targets: [],
+        receiptDigest: 'problem',
+        baseCommit: 'fixed-commit',
+        contract: { formalStatement: 'theorem target : True := by sorry', assumptions: [] },
+      } as unknown as SolverProblem;
+      const { instructions } = modules.M4.build(problem, {} as SolverRunState, {
         root: app,
         worktree: own,
         environment: {},
         taskText: 'Prove it',
         retrievalRoot: own,
         frozenContexts: { 'Submission.lean': 'theorem target : True := by sorry' },
-      }).instructions,
-    ).toContain(`bun '${app}/bin/math.ts' check-lean`);
-  });
+      });
+      expect(instructions).toContain(`${command} check-lean`);
+      expect(instructions).not.toContain(`${app}/`);
+      // Without isolation (the CLI and campaigns) nothing changes.
+      expect(
+        webSolverModules(request).M4.build(problem, {} as SolverRunState, {
+          root: app,
+          worktree: own,
+          environment: {},
+          taskText: 'Prove it',
+          retrievalRoot: own,
+          frozenContexts: { 'Submission.lean': 'theorem target : True := by sorry' },
+        }).instructions,
+      ).toContain(`bun '${app}/bin/math.ts' check-lean`);
+    },
+  );
 });

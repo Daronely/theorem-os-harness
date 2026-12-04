@@ -1,0 +1,13 @@
+set_option autoImplicit false
+set_option pp.fullNames true
+run_cmd Lean.Elab.Command.liftTermElabM do
+  let parsed <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") "__TYPE__" with
+    | .ok stx => pure stx
+    | .error message => throwError "{message}"
+  let expression <- Lean.Elab.Term.elabType parsed
+  Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing
+  let expression <- Lean.instantiateMVars expression
+  if expression.hasMVar || expression.hasFVar || expression.hasLooseBVars then
+    throwError "Requested type must be closed without free variables or metavariables"
+  let rendered := (<- Lean.Meta.ppExpr expression).pretty
+  if rendered.utf8ByteSize > 24000 then throwError "Elaborated type exceeds its export bound"

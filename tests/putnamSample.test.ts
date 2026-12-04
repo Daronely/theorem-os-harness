@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeReport } from './helpers/historicalReportNative';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,8 @@ import * as inspection from '../src/solver/inspection';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
+import { writeSolverRunState, type SolverRunState } from '../src/solver/archive';
+import { taskVersion } from '../src/solver/tasks';
 import { buildTokenBudget } from '../src/solver/usageBudget';
 import { buildTheoremKnowledge, writeTheoremKnowledge, type KnowledgeCandidate } from '../src/solver/theoremKnowledge';
 import { writePackedKnowledge } from '../src/solver/theoremKnowledgeStore';
@@ -284,10 +287,16 @@ describe('offline PutnamBench module samples', () => {
         sameProblemEntries: 0,
         sameProblemFindings: 0,
       });
+      if (process.env.THEOREMOS_TEST_BINARY) {
+        expect(nativeReport('sample-putnam', 'check-report', output).freshness).toBe('current');
+        expect(nativeReport('sample-putnam', 'report', output).problems).toBe(1);
+      }
       expectOffline(context);
       fs.chmodSync(plan.knowledge!.file, 0o600);
       fs.appendFileSync(plan.knowledge!.file, '\n');
       fs.chmodSync(plan.knowledge!.file, 0o400);
+      if (process.env.THEOREMOS_TEST_BINARY)
+        expect(() => nativeReport('sample-putnam', 'check-report', output)).toThrow('math_knowledge_identity_changed');
       await expect(compareMathRuns(['--phase', 'run', '--directory', child.comparisonDirectory])).rejects.toThrow(
         'math_knowledge_identity_changed',
       );
@@ -475,7 +484,19 @@ describe('offline PutnamBench module samples', () => {
       job = plan.jobs[0];
     const source = context.problems.find(problem => problem.id === plan.problem)!.source;
     const recorded = recordedRun(plan, job, source, 100),
-      consumer = { taskId: 'original', taskDigest: 'exact-contract' };
+      target = { theoremName: plan.problem, proofPath: 'Submission.lean', declarationHash: 'historical' },
+      consumer = {
+        taskId: 'original_goal_1',
+        taskDigest: taskVersion({
+          id: 'original_goal_1',
+          kind: 'goal',
+          objective: `Prove ${plan.problem}`,
+          revision: 0,
+          dependsOn: [],
+          ...target,
+        }),
+      };
+    Object.assign(recorded.state.problem, { targets: [target], workspace: context.directory });
     const observation = {
       sectionId: 'knowledge',
       catalogDigest: plan.knowledge!.digest,
@@ -522,11 +543,19 @@ describe('offline PutnamBench module samples', () => {
         },
       ],
     });
-    fs.writeFileSync(job.output, '{}');
-    vi.spyOn(inspection, 'readRunInspection').mockImplementation(file => {
-      if (file !== job.output) throw new Error('missing_fixture_result');
-      return recorded as never;
-    });
+    const stateFile = job.output + '.runtime/state.json';
+    fs.mkdirSync(path.dirname(stateFile));
+    const save = () => writeSolverRunState(stateFile, recorded.state as unknown as SolverRunState);
+    save();
+    fs.writeFileSync(
+      job.output,
+      JSON.stringify({
+        ...recorded.result,
+        schema: 'deepscientist.math.run.v2',
+        runId: recorded.state.runId,
+        stateFile,
+      }),
+    );
     await samplePutnamRuns(['--phase', 'report', '--directory', output]);
     const report = read(path.join(output, 'report.json')),
       funnel = report.runs[0].knowledgeFunnel;
@@ -548,12 +577,51 @@ describe('offline PutnamBench module samples', () => {
     });
     expect(read(path.join(child.comparisonDirectory, 'report.json')).runs[0].knowledgeFunnel).toEqual(funnel);
     expect(report.runs.slice(1).every(row => row.knowledgeFunnel === null)).toBe(true);
+    if (process.env.THEOREMOS_TEST_BINARY) {
+      const freshness = nativeReport('sample-putnam', 'check-report', output);
+      nativeReport('sample-putnam', 'report', output);
+      expect(read(path.join(output, 'report.json')).runs).toEqual(report.runs);
+      const childReport = read(path.join(child.comparisonDirectory, 'report.json'));
+      const { generatedAt: _now, reportHash: _digest, ...actual } = childReport;
+      const { generatedAt: _before, reportHash: _previous, ...expected } = report.problems[0].report;
+      expect(actual).toEqual(expected);
+      expect(freshness.freshness).toBe('current');
+    }
     observation.searchCandidateIds.push('new-hit');
+    save();
     await samplePutnamRuns(['--phase', 'check-report', '--directory', output]);
     expect(JSON.parse(String(context.log.mock.calls.at(-1)![0])).freshness).toBe('stale');
     expectOffline(context);
   });
 
+  it.runIf(process.env.THEOREMOS_TEST_BINARY)(
+    'writes and verifies the aggregate through the installed Rust sample command',
+    async () => {
+      const context = await prepare();
+      const native = (phase: string) => nativeReport('sample-putnam', phase, context.output);
+      await samplePutnamRuns(['--phase', 'report', '--directory', context.output]);
+      const file = path.join(context.output, 'report.json'),
+        original = read(file);
+      expect(native('check-report').freshness).toBe('current');
+      expect(native('report')).toMatchObject({ plannedRuns: 12, missingResults: 12, problems: 3, invokesModel: false });
+      const current = read(file);
+      expect(current.totals).toEqual(original.totals);
+      expect(current.runs).toEqual(original.runs);
+      for (const [i, p] of current.problems.entries()) {
+        const { generatedAt, reportHash, ...body } = p.report;
+        const { generatedAt: _time, reportHash: _hash, ...expected } = original.problems[i].report;
+        expect(body).toEqual(expected);
+        expect(reportHash).toBe(mathDigest(canonicalMathJson({ ...body, generatedAt })));
+      }
+      const snapshot = fs.readFileSync(file, 'utf8');
+      expect(native('check-report').freshness).toBe('current');
+      expect(fs.readFileSync(file, 'utf8')).toBe(snapshot);
+      const child = context.sample.problems[0];
+      fs.appendFileSync(path.join(child.comparisonDirectory, 'comparison.json'), '\n');
+      expect(() => native('check-report')).toThrow('putnam_sample_plan_changed');
+      expect(fs.readFileSync(file, 'utf8')).toBe(snapshot);
+    },
+  );
   it('checks saved child report freshness offline without replacing reports or creating history', async () => {
     const context = await prepare();
     await samplePutnamRuns(['--phase', 'report', '--directory', context.output]);

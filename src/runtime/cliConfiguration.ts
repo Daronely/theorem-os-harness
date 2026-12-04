@@ -5,19 +5,21 @@ import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import { readMathText } from '../math/mathRuntimeIo';
 import { sealedRoleProviderSchema } from './sealedRoleProtocol';
 
-const pointer = z
+export const cliFieldPointer = z
   .string()
   .max(512)
   .refine(value => value === '' || (value.startsWith('/') && !/~[^01]|~$/u.test(value)));
 const environmentName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/u);
-const argument = z
+export const cliArgument = z
   .string()
   .max(32_768)
   .refine(value => !value.includes('\0'));
-const arguments_ = z.array(argument).max(128);
-const equality = z.object({ field: pointer, value: z.union([z.string(), z.number(), z.boolean(), z.null()]) }).strict();
+const arguments_ = z.array(cliArgument).max(128);
+const equality = z
+  .object({ field: cliFieldPointer, value: z.union([z.string(), z.number(), z.boolean(), z.null()]) })
+  .strict();
 const when = z.union([equality, z.array(equality).min(1).max(8)]);
-const field = z.object({ field: pointer, when: when.optional() }).strict();
+const field = z.object({ field: cliFieldPointer, when: when.optional() }).strict();
 const failure = z
   .object({ when, reason: z.enum(['authentication', 'context', 'rate-limit', 'request', 'invalid-request']) })
   .strict();
@@ -27,11 +29,11 @@ const structuredOutput = {
   usage: z
     .object({
       when: when.optional(),
-      inputTokens: pointer,
-      outputTokens: pointer,
-      cachedInputTokens: pointer.optional(),
-      reasoningOutputTokens: pointer.optional(),
-      lastInputTokens: pointer.optional(),
+      inputTokens: cliFieldPointer,
+      outputTokens: cliFieldPointer,
+      cachedInputTokens: cliFieldPointer.optional(),
+      reasoningOutputTokens: cliFieldPointer.optional(),
+      lastInputTokens: cliFieldPointer.optional(),
       scope: z.enum(['turn', 'session']).default('turn'),
       completeness: z.enum(['complete', 'partial']).default('partial'),
     })
@@ -69,14 +71,14 @@ export const cliConfigurationSchema = z
       ])
       .default({ format: 'text' }),
     efforts: z.array(z.string().min(1).max(32)).min(1).max(16).default(['none']),
-    environment: z.record(environmentName, argument).default({}),
+    environment: z.record(environmentName, cliArgument).default({}),
     inheritEnvironment: z.array(environmentName).max(64).default([]),
     configurationFiles: z.array(z.string().min(1).max(4096)).max(64).default([]),
     sealedRole: z
       .object({
         provider: sealedRoleProviderSchema,
         client: z.object({ baseUrlEnvironment: environmentName, apiKeyEnvironment: environmentName }).strict(),
-        profileFiles: z.record(argument).default({}),
+        profileFiles: z.record(cliArgument).default({}),
         runtime: sealedRuntime.optional(),
       })
       .strict()

@@ -35,7 +35,19 @@ export const directRuntimeModules = {
 
 export type RuntimeSolverModules = Omit<typeof directRuntimeModules, 'M2' | 'M4'> & {
   M2: Pick<typeof directRuntimeModules.M2, 'version' | 'check'> &
-    Partial<Omit<typeof directRuntimeModules.M2, 'version' | 'check'>>;
+    Partial<Omit<typeof directRuntimeModules.M2, 'version' | 'check'>> & {
+      /** Offline replay can elaborate its frozen sources directly from the base commit. */
+      checkPreparedSources?: (
+        commit: string,
+        input: Parameters<typeof import('../../math/leanDiagnostics').runLeanDiagnostics>[0],
+      ) => Promise<{
+        exitCode: number | null;
+        timedOut: boolean;
+        stdout: string;
+        stderr: string;
+        messages?: { file?: string; message: string }[];
+      }>;
+    };
   M4: typeof directRuntimeModules.M4 & { tools?: string };
 };
 

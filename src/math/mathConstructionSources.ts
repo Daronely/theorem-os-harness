@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
 import { isAllowedMathProofSource } from './mathProofSourcePolicy';
+import { nativeProcess } from './nativeProcess';
 import { mathDigest } from './mathRuntimeIo';
 
 /** Lake project configuration, in the order recorded by every environment digest. */
@@ -28,6 +29,7 @@ export function mathConstructionHeader(source: string): {
   directivesEnd: number;
   imports: { name: string; start: number; end: number }[];
 } {
+  if (nativeProcess) return nativeProcess.leanImportHeader(source);
   let offset = 0,
     tokenStart = 0;
   const next = (sameLine = false): string | undefined => {
@@ -153,6 +155,7 @@ function localSourceDirectories(root: string): Set<string> {
 }
 
 export const localModuleFile = (name: string): string => {
+  if (nativeProcess) return nativeProcess.leanModuleFile(name);
   const parts = (name.match(/«[^»]+»|[^.]+/gu) ?? []).map(part => part.replaceAll('«', '').replaceAll('»', ''));
   if (parts.some(part => !part || part === '.' || part === '..' || /[/\\\0]/u.test(part)))
     throw new Error('math_local_module_import_invalid');
@@ -166,6 +169,7 @@ const localImportFiles = (root: string, directories: Iterable<string>, moduleFil
 
 /** Validate paths before reading them, including the transitive project-local import closure. */
 export function assertMathConstructionSources(rootInput: string, files: readonly string[]): void {
+  if (nativeProcess) return nativeProcess.checkLeanSources(rootInput, files);
   for (const file of files)
     if (!isAllowedMathProofSource(file)) throw new Error(`math_construction_source_excluded: ${file}`);
   const root = fs.realpathSync(rootInput);
@@ -197,6 +201,7 @@ export type MathLocalModule = {
 
 /** Dependency-first project-local import closure; package imports stay with the frozen package artifacts. */
 export function mathLocalModuleGraph(rootInput: string, input: string | readonly string[]): MathLocalModule[] {
+  if (nativeProcess) return nativeProcess.leanModuleGraph(rootInput, typeof input === 'string' ? [input] : input);
   const root = fs.realpathSync(rootInput);
   const directories = [...localSourceDirectories(root)];
   const ordered: MathLocalModule[] = [];

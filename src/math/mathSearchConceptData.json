@@ -1,0 +1,138 @@
+[
+  {
+    "prose": "闭包|\\bclosure\\b",
+    "lean": ["closure"]
+  },
+  {
+    "prose": "闭集|封闭|闭的|是闭|闭且|\\bclosed\\b",
+    "lean": ["isclosed", "closed"]
+  },
+  {
+    "prose": "紧集|紧子集|紧的|紧性|\\bcompact\\b",
+    "lean": ["iscompact", "compact"]
+  },
+  {
+    "prose": "豪斯多夫|豪斯道夫|\\bhausdorff\\b",
+    "lean": ["t2space", "hausdorff"]
+  },
+  {
+    "prose": "连续|\\bcontinu(?:ous|ity)\\b",
+    "lean": ["continuous"]
+  },
+  {
+    "prose": "复合|\\b(?:compose[ds]?|composition)\\b",
+    "lean": ["comp", "∘"]
+  },
+  {
+    "prose": "像集|的像|映为|映成|变成|\\bimage\\b",
+    "lean": ["image", "''"]
+  },
+  {
+    "prose": "有界|\\bbounded\\b",
+    "lean": ["isbounded", "bounded"]
+  },
+  {
+    "prose": "行列式|\\bdeterminants?\\b",
+    "lean": ["det"]
+  },
+  {
+    "prose": "矩阵|方阵|\\bmatri(?:x|ces)\\b",
+    "lean": ["matrix"]
+  },
+  {
+    "prose": "转置|\\btranspos(?:e[ds]?|ition)\\b",
+    "lean": ["transpose", "ᵀ"]
+  },
+  {
+    "prose": "乘积|相乘|\\b(?:products?|multiplication|multiplied)\\b",
+    "lean": ["mul", "*"]
+  },
+  {
+    "prose": "有限集(?:合)?|\\b(?:finite sets?|finsets?)\\b",
+    "lean": ["finset"]
+  },
+  {
+    "prose": "并集|集合的并|\\bunion\\b",
+    "lean": ["union", "∪"]
+  },
+  {
+    "prose": "交集|\\bintersection\\b",
+    "lean": ["inter", "∩"]
+  },
+  {
+    "prose": "基数|元素个数|\\bcardinalit(?:y|ies)\\b",
+    "lean": ["card", "#"]
+  },
+  {
+    "prose": "有限子集|包含于|\\b(?:finite subsets?|is a subset of|contained in)\\b",
+    "lean": ["subset", "⊆"]
+  },
+  {
+    "prose": "积分|\\bintegrals?\\b",
+    "lean": ["integral", "∫"]
+  },
+  {
+    "prose": "可积|\\bintegrable\\b",
+    "lean": ["integrable"]
+  },
+  {
+    "prose": "勒贝格|\\blebesgue\\b",
+    "lean": ["measuretheory", "integrable"]
+  },
+  {
+    "prose": "和的|之和|相加|加法|\\b(?:addition|sums?|additive|plus)\\b",
+    "lean": ["add", "+", "sum"]
+  },
+  {
+    "prose": "的差|相减|减法|\\b(?:subtraction|difference|minus)\\b",
+    "lean": ["sub", "-"]
+  },
+  {
+    "prose": "测度|\\bmeasures?\\b",
+    "lean": ["measure", "measuretheory", "outermeasure"]
+  },
+  {
+    "prose": "至多|不超过|小于等于|有序|\\b(?:at most|no greater than|does not exceed|bounded by|less than or equal|ordered)\\b",
+    "lean": ["le", "≤", "mono"]
+  },
+  {
+    "prose": "几乎处处|\\balmost everywhere\\b",
+    "lean": ["ae", "ᵐ"]
+  },
+  {
+    "prose": "最大公约数|最大公因数|\\b(?:greatest common (?:divisor|factor)|gcd)\\b",
+    "lean": ["gcd"]
+  },
+  {
+    "prose": "线性组合|\\blinear combination\\b",
+    "lean": ["linearcombination", "gcda", "gcdb"]
+  },
+  {
+    "prose": "整数|\\bintegers?\\b",
+    "lean": ["int", "ℤ"]
+  },
+  {
+    "prose": "内积|\\binner products?\\b",
+    "lean": ["inner", "⟪"]
+  },
+  {
+    "prose": "范数|\\b(?:norms?|cauchy[–— -]+schwarz)\\b",
+    "lean": ["norm", "‖"]
+  },
+  {
+    "prose": "柯西[–— -]?施瓦茨|\\bcauchy[–— -]+schwarz\\b",
+    "lean": ["le", "≤"]
+  },
+  {
+    "prose": "平方根|根号|\\bsquare root\\b",
+    "lean": ["sqrt", "√"]
+  },
+  {
+    "prose": "无理数|\\birrational\\b",
+    "lean": ["irrational"]
+  },
+  {
+    "prose": "根号\\s*二|平方根\\s*二|二的平方根|根号\\s*2|平方根\\s*2|\\bsquare root of (?:two|2)\\b",
+    "lean": ["two", "2"]
+  }
+]

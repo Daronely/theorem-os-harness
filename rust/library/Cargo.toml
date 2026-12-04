@@ -1,0 +1,28 @@
+[package]
+name = "theoremos-library"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+crc32fast = "1"
+flate2 = "1"
+base64 = "0.22"
+libc = "0.2"
+regex = "1"
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip", "raw_value", "unbounded_depth"] }
+sha2 = "0.10"
+tempfile = "3"
+unicode-normalization = "0.1"
+icu_properties = "2.2"
+icu_segmenter = { version = "2.2", features = ["compiled_data"] }
+theoremos-solver = { path = "../solver" }
+tokio = { version = "1", features = ["rt", "time", "process", "signal"] }
+theoremos-lean = { path = "../lean" }
+icu_collator = "2.2"
+url = "2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ureq = "3.3.0"

@@ -1,5 +1,7 @@
 # TheoremOS
 
+Rust 首版面向 Linux 命令行，支持单人求解、在线组队、Lean 独立验收、续跑和手动选用库包。浏览器工作台后置。参见 [Rust CLI 快速开始](docs/rust-migration.md)。
+
 [English](README.md) · 简体中文
 
 TheoremOS 是[西湖大学 WestlakeNLP 实验室](https://westlakenlp.com/)开发的 Lean 4 数学研究工作台。你可以输入一道数学题，核对形式化后的题意，再交给单个 Agent 或研究团队写证明。每次运行保留源码、尝试记录和 Lean 诊断；宿主重新检查完整原题后，才把证明记为通过。
@@ -14,22 +16,20 @@ TheoremOS 是[西湖大学 WestlakeNLP 实验室](https://westlakenlp.com/)开�
 
 ## 快速开始
 
-先在本机验证一个小证明。这个例子不需要模型密钥，也不下载 Mathlib。需要 Linux、Git、Bun（CI 使用 1.4.0）、Node.js 22+、Python 3、util-linux、能创建用户命名空间的 Bubblewrap，以及 Elan。环境配置见[入门指南](examples/getting-started/README.md)。
+先在本机验证一个小证明。这个例子不需要模型密钥，也不下载 Mathlib。需要 Linux、Rust 1.95 或更新版本、Git、能创建用户命名空间的 Bubblewrap，以及 Elan。
 
 ```bash
-git clone https://github.com/HuggingMath/theorem-os.git
-cd theorem-os
-bun install --frozen-lockfile
+cargo build --locked --release -p theorem-os --bins
 elan toolchain install leanprover/lean4:v4.36.0
-bun run math doctor --lean-only
+./target/release/theorem-os doctor --lean-only
 
 # 选择仓库外尚未使用的目录。
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
-bun run math example replay --dir "$THEOREMOS_REPLAY"
-bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
+./target/release/theorem-os example replay --dir "$THEOREMOS_REPLAY"
+./target/release/theorem-os inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-第一次尝试在 `0 + n = n` 处被 Lean 拒绝；第二次用 `Nat.zero_add` 修复，两个目标都通过。成功时状态为 `evaluated_passed`，本地验收标为 `official: false`。两次候选都由示例提供（`modelInvoked: false`）。要让模型自己写证明，接着看[运行第一个 Agent](examples/getting-started/README.md#再让-agent-自己证明)。
+第一次尝试在 `0 + n = n` 处被 Lean 拒绝。第二次用 `Nat.zero_add` 修复，两个目标都通过。成功时状态为 `evaluated_passed`，本地验收标为 `official: false`。两次候选都由示例提供（`modelInvoked: false`）。要把自己的题交给单个 Agent 或研究团队，接着看 [Rust CLI 指南](docs/rust-migration.md)。
 
 ## 按任务找入口
 

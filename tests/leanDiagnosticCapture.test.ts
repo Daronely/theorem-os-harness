@@ -1,5 +1,5 @@
 import os from 'node:os';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createLeanDiagnosticCapture,
   leanDiagnosticPreview,
@@ -7,6 +7,14 @@ import {
 } from '../src/math/leanDiagnosticMessages';
 import { MATH_PROCESS_OUTPUT_LIMIT, runMathProcess } from '../src/math/mathProcess';
 import { mathDigest } from '../src/math/mathRuntimeIo';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 describe('located Lean diagnostics across bounded process output', () => {
   it.each(['stdout', 'stderr'] as const)(

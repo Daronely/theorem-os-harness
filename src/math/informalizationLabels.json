@@ -1,0 +1,62 @@
+{
+  "zh": {
+    "title": "证明：",
+    "colon": "：",
+    "separator": "，",
+    "notice": "本文由模型根据 Lean 证明自动撰写，并由独立的模型审核逐步核对它与 Lean 源码的对应关系。Lean 已检查证明本身；这里的自然语言表述没有经过人工审阅。",
+    "main": "主定理",
+    "statement": "陈述",
+    "summary": "概要",
+    "route": "证明主线",
+    "overview": "证明思路",
+    "definitions": "定义与引理",
+    "proof": "证明",
+    "notes": "说明",
+    "mainProof": "主定理的证明",
+    "basis": "依据",
+    "source": "来源",
+    "axioms": "使用的公理",
+    "leanName": "Lean 名称",
+    "stop": "。",
+    "kinds": {
+      "theorem": "引理",
+      "definition": "定义",
+      "instance": "实例",
+      "opaque": "定义",
+      "axiom": "公理",
+      "inductive": "归纳类型",
+      "structure": "结构",
+      "class": "类"
+    }
+  },
+  "en": {
+    "title": "Proof of ",
+    "colon": ": ",
+    "separator": ", ",
+    "notice": "This text was written by a model from the Lean proof, and independent model auditors checked each step against the Lean source. Lean checked the proof itself; the natural-language text has not been reviewed by a person.",
+    "main": "Main theorem",
+    "statement": "Statement",
+    "summary": "In short",
+    "route": "Main line",
+    "overview": "Proof outline",
+    "definitions": "Definitions and lemmas",
+    "proof": "Proof",
+    "notes": "Notes",
+    "mainProof": "Proof of the main theorem",
+    "basis": "Uses",
+    "source": "Source",
+    "axioms": "Axioms used",
+    "leanName": "Lean name",
+    "stop": ".",
+    "kinds": {
+      "theorem": "Lemma",
+      "definition": "Definition",
+      "instance": "Instance",
+      "opaque": "Definition",
+      "axiom": "Axiom",
+      "inductive": "Inductive type",
+      "structure": "Structure",
+      "class": "Class"
+    }
+  }
+}

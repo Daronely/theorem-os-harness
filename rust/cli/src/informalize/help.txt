@@ -1,0 +1,17 @@
+Usage: theorem-os informalize --phase prepare|run|inspect|report --directory DIR [options]
+prepare (offline): --proof-file FILE --target NAME --build-manifest FILE
+  [--project-root DIR] (default: the proof file directory; its local imports are frozen too)
+  [--proof-id ID] [--environment mathlib|standard] [--statement-file FILE] (writer vocabulary only; auditors never see it)
+  [--formalization DIR] (an approved formalization run or its artifact; its original problem becomes the statement and
+    the proof must keep its declarations; excludes --statement-file)
+  [--alignment lean-phrase-alignment-v2|none] (default lean-phrase-alignment-v2: phrases paired with Lean, steps checked against goals)
+  [--language zh|en] [--model deepseek-flash] [--effort max] [--profile DIR] [--codex FILE] [--harness codex|claude-code|opencode|cli --harness-profile DIR --harness-executable FILE] [--auditors 2]
+  [--explanation-policy mathematical-steps-v1|mathematical-steps-v2|none] (default mathematical-steps-v2: connected reasoning in ordinary mathematical notation)
+  [--outline-policy proof-outline-v1|none] (default proof-outline-v1: a one-sentence summary per declaration and a short route to the target, both audited)
+  [--max-rounds-per-batch 6] [--max-units-per-batch 12] [--max-batch-source-bytes 60000]
+  [--max-run-seconds 0] [--max-turn-seconds 0] [--max-compile-seconds 0] [--max-total-tokens 0] (0 = unlimited)
+run: compile the frozen proof in the pinned environment, extract its declarations, then write and audit the explanation batch by batch.
+inspect (offline): read a bounded summary and validate the approved artifact; never starts or resumes a run.
+report (offline): --output FILE.html; export the approved explanation as one self-contained page.
+The artifact is artifact/proof.md with artifact/informalization.json. The prose is model-written and model-audited, not human-reviewed.
+All directories must be outside the source repository. See docs/informalization.md.

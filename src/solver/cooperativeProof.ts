@@ -1,8 +1,8 @@
 import fs from 'node:fs';
+import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { isSimpleLeanName, maskLeanComments, maskLeanCommentsAndStrings } from '../math/leanSyntax';
-import { mathConstructionImports, mathConstructionImportSpans } from '../math/mathConstructionSources';
 import {
   hashMathFormalSourceDeclaration,
   inspectLeanDeclarationRegions,
@@ -19,6 +19,7 @@ import {
   git,
   originalDeclarationRegions,
   solverProofImports,
+  sourceReadError,
   withSolverWorktree,
   type SolverProblem,
 } from './problem';
@@ -32,7 +33,7 @@ import {
   type TaskRecord,
 } from './tasks';
 import { captureProofReferences, type ProofReferences } from './proofReferences';
-import { hasDeterministicLeanFailure, proofReuseEnvironment } from './proofReuse';
+import { hasDeterministicLeanFailure, proofReuseEnvironment, verificationFailureInput } from './proofReuse';
 import { TaskProofCache, type TaskVerificationArtifact } from './taskProofCache';
 import {
   formalVerificationToolIdentity,
@@ -49,7 +50,12 @@ import {
 } from './projectionDependencyHints';
 import { assertTaskTypeContract } from './taskTypeContract';
 import { inspectProjectionNotations, type ProjectionNotation } from './projectionNotation';
-import { conditionalExpectedType, conditionalProjection } from './conditionalProjection';
+import { declarationStartWithDoc } from './taskDeclarationStart';
+export { declarationStartWithDoc } from './taskDeclarationStart';
+import { nativeTaskSourceProjector } from './taskSourceSnapshot';
+import { taskOpenBindings, openedNames } from './taskOpenBindings';
+import { renderTaskFile, type TaskFileProjection } from './taskProjectionFile';
+import { conditionalExpectedType } from './conditionalProjection';
 
 export { TaskProofCache } from './taskProofCache';
 
@@ -190,6 +196,7 @@ export function omitTaskHelpers(
   source: string,
   names: readonly string[],
 ): string {
+  if (nativeProcess) return nativeProcess.omitTaskHelpers(source, problem.declarations[file] ?? [], names);
   const originals = new Set((problem.declarations[file] ?? []).map(item => item.name));
   const hidden = new Set(names.map(local));
   const regions = inspectLeanDeclarationRegions(source);
@@ -225,6 +232,19 @@ export function taskChanges(
         `math_library_module_changed\nFile: ${problem.projectRelative}/${file}\n` +
           `This Submission/Library module is a frozen host library. Restore it with git show ${assignment.seedCommit}:${problem.projectRelative}/${file}, import it and add new helpers in another owned file.`,
       );
+    if (nativeProcess) {
+      for (const change of nativeProcess.taskFileChanges(
+        file,
+        problem.projectRelative,
+        problem.declarations[file] ?? [],
+        before,
+        after,
+        assignment.seedCommit,
+        task,
+      ))
+        changes.push(change);
+      continue;
+    }
     const originals = keyedRegions(before),
       updated = keyedRegions(after);
     // Only the statement's own repeated final components may repeat; each copy keeps its qualified identity.
@@ -317,6 +337,58 @@ export function taskChanges(
   return changes;
 }
 
+function bindingInfo(header: string, parametersOffset: number, startOffset: number) {
+  if (nativeProcess) return nativeProcess.taskBindingInfo(header, parametersOffset - startOffset, startOffset);
+  // Only declaration parameters bind throughout the remaining declaration.
+  // A parameter is not in scope in its own type, and `(value : Type)` in
+  // the result is a type ascription rather than another parameter.
+  const clean = maskLeanCommentsAndStrings(header);
+  const bound: { name: string; offset: number; scope: number }[] = [];
+  let cursor = parametersOffset - startOffset;
+  while (cursor < clean.length) {
+    if (/\s/u.test(clean[cursor]!)) {
+      cursor++;
+      continue;
+    }
+    if (clean[cursor] === ':') break;
+    const start = cursor,
+      opening = '([{⦃'.indexOf(clean[cursor]!);
+    if (opening < 0) {
+      const name = /^[\p{L}_][\p{L}\p{M}\p{N}_'?!]*/u.exec(clean.slice(cursor));
+      if (name) {
+        cursor += name[0].length;
+        bound.push({ name: name[0], offset: startOffset + start, scope: startOffset + cursor });
+      } else cursor++;
+      continue;
+    }
+    const stack = [')]}⦄'[opening]];
+    for (cursor++; cursor < clean.length && stack.length; cursor++) {
+      const nested = '([{⦃'.indexOf(clean[cursor]!);
+      if (nested >= 0) stack.push(')]}⦄'[nested]);
+      else if (clean[cursor] === stack.at(-1)) stack.pop();
+    }
+    // Universe levels are not term parameters; an anonymous instance supplies a type, not names.
+    if (clean[start - 1] === '.') continue;
+    const names = /^\s*([\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\s+[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*)\s*(?::|$)/u.exec(
+      clean.slice(start + 1, cursor - 1),
+    );
+    if (opening === 1 && !names?.[0].endsWith(':')) continue;
+    if (names)
+      for (const name of names[1]!.matchAll(/[\p{L}_][\p{L}\p{M}\p{N}_'?!]*/gu))
+        bound.push({
+          name: name[0],
+          offset: startOffset + start + 1 + names[0].indexOf(names[1]!) + name.index,
+          scope: startOffset + cursor,
+        });
+  }
+  return {
+    resultOffset: startOffset + cursor + 1,
+    parameters: clean.slice(parametersOffset - startOffset, cursor),
+    resultType: clean.slice(cursor + 1).replace(/(?::=|\bwhere)\s*$/u, ''),
+    bound,
+  };
+}
+
 /** Deterministic proof projection shared by the checker and the host receipt boundary. One immutable canonical snapshot
  * shares source reads and declaration indexes across its targets. */
 export function createTaskSourceProjector(
@@ -333,6 +405,15 @@ export function createTaskSourceProjector(
       committedSource(worktree, sourceCommit, `${problem.projectRelative}/${file}`),
     ]),
   );
+  if (nativeProcess)
+    return nativeTaskSourceProjector(
+      nativeProcess.TaskSourceSnapshot,
+      problem,
+      worktree,
+      sourceCommit,
+      sourceSnapshot,
+      options,
+    );
   const regions = new Map(
     [...sourceSnapshot]
       .filter(([file]) => file.endsWith('.lean'))
@@ -354,48 +435,6 @@ export function createTaskSourceProjector(
       return regions.get(file)!.map(region => {
         const declaration = region;
         const header = source.slice(region.startOffset, region.bodyOffset);
-        // Only declaration parameters bind throughout the remaining declaration.
-        // A parameter is not in scope in its own type, and `(value : Type)` in
-        // the result is a type ascription rather than another parameter.
-        const clean = maskLeanCommentsAndStrings(header);
-        const bound: { name: string; offset: number; scope: number }[] = [];
-        let cursor = declaration.parametersOffset - region.startOffset;
-        while (cursor < clean.length) {
-          if (/\s/u.test(clean[cursor]!)) {
-            cursor++;
-            continue;
-          }
-          if (clean[cursor] === ':') break;
-          const start = cursor,
-            opening = '([{⦃'.indexOf(clean[cursor]!);
-          if (opening < 0) {
-            const name = /^[\p{L}_][\p{L}\p{M}\p{N}_'?!]*/u.exec(clean.slice(cursor));
-            if (name) {
-              cursor += name[0].length;
-              bound.push({ name: name[0], offset: region.startOffset + start, scope: region.startOffset + cursor });
-            } else cursor++;
-            continue;
-          }
-          const stack = [')]}⦄'[opening]];
-          for (cursor++; cursor < clean.length && stack.length; cursor++) {
-            const nested = '([{⦃'.indexOf(clean[cursor]!);
-            if (nested >= 0) stack.push(')]}⦄'[nested]);
-            else if (clean[cursor] === stack.at(-1)) stack.pop();
-          }
-          // Universe levels are not term parameters; an anonymous instance supplies a type, not names.
-          if (clean[start - 1] === '.') continue;
-          const names = /^\s*([\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\s+[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*)\s*(?::|$)/u.exec(
-            clean.slice(start + 1, cursor - 1),
-          );
-          if (opening === 1 && !names?.[0].endsWith(':')) continue;
-          if (names)
-            for (const name of names[1]!.matchAll(/[\p{L}_][\p{L}\p{M}\p{N}_'?!]*/gu))
-              bound.push({
-                name: name[0],
-                offset: region.startOffset + start + 1 + names[0].indexOf(names[1]!) + name.index,
-                scope: region.startOffset + cursor,
-              });
-        }
         return {
           ...declaration,
           name: declaration.name ?? '',
@@ -406,10 +445,7 @@ export function createTaskSourceProjector(
           id: key(file, declaration.qualifiedName ?? `@${region.startOffset}`),
           theorem: /^(?:theorem|lemma)\s/u.test(header),
           instance: /^instance\b/u.test(header),
-          resultOffset: region.startOffset + cursor + 1,
-          parameters: clean.slice(declaration.parametersOffset - region.startOffset, cursor),
-          resultType: clean.slice(cursor + 1).replace(/(?::=|\bwhere)\s*$/u, ''),
-          bound,
+          ...bindingInfo(header, declaration.parametersOffset, region.startOffset),
           notation: undefined as ProjectionNotation | undefined,
           references: sourceReferences(source.slice(region.startOffset, region.endOffset), region.startOffset),
         };
@@ -456,112 +492,7 @@ export function createTaskSourceProjector(
         return [file, { text, regions: inspectLeanProjectionDeclarations(text) }] as const;
       }),
   );
-  const visible = new Map(
-    [...sourceSnapshot.keys()].map(file => {
-      const files = new Set([file]);
-      for (const current of files)
-        for (const module of mathConstructionImports(sourceSnapshot.get(current)!)) {
-          const imported = module.replaceAll('.', '/') + '.lean';
-          if (sourceSnapshot.has(imported)) files.add(imported);
-        }
-      return [file, files] as const;
-    }),
-  );
-  // Resolve an `open` where it occurs, rather than reinterpreting a parent's open in a child namespace.
-  // This index concerns owned dependencies only; imported constants still undergo the normal Lean check.
-  const namespaces = new Map(
-    [...visible].map(([file, files]) => [
-      file,
-      new Set(
-        declarations
-          .filter(item => files.has(item.file))
-          .flatMap(item => {
-            const parts = (item.qualifiedName || item.namespace).split('.');
-            return parts.slice(1).map((_, index) => parts.slice(0, index + 1).join('.'));
-          }),
-      ),
-    ]),
-  );
-  type OpenBinding = { namespace: string; excluded?: string[]; aliases?: { from: string; to: string }[] };
-  const restrictedOpens = new Map<
-    string,
-    Map<
-      number,
-      {
-        startOffset: number;
-        endOffset: number;
-        local: boolean;
-        name: string;
-        mode: string;
-        namespaces: string[];
-        excluded?: string[];
-        aliases?: { from: string; to: string }[];
-      }
-    >
-  >();
-  const openedNames = (open: OpenBinding, name: string): string[] =>
-    open.aliases
-      ? open.aliases
-          .filter(alias => name === alias.to || name.startsWith(alias.to + '.'))
-          .map(alias => `${open.namespace}.${alias.from}${name.slice(alias.to.length)}`)
-      : open.excluded?.includes(name)
-        ? []
-        : [`${open.namespace}.${name}`];
-  const openedBindings = new Map(
-    declarations.map(declaration => {
-      const resolved: OpenBinding[] = [],
-        known = namespaces.get(declaration.file)!;
-      for (const open of declaration.opens) {
-        const selected = /^(\S+)\s*\(([^()]*)\)\s*$/u.exec(open.command);
-        const restricted = /^(\S+)\s+(hiding|renaming)\s+(.+)$/u.exec(open.command);
-        const names = selected || restricted ? [(selected ?? restricted)![1]!] : open.command.split(/\s+/u);
-        if (!names.every(isSimpleLeanName)) continue;
-        let excluded: string[] | undefined, aliases: OpenBinding['aliases'];
-        if (selected) {
-          const members = selected[2]!.trim().split(/\s+/u);
-          if (!members.every(isSimpleLeanName)) continue;
-          aliases = members.map(name => ({ from: name, to: name }));
-        } else if (restricted?.[2] === 'hiding') {
-          excluded = restricted[3]!.trim().split(/\s+/u);
-          if (!excluded.every(isSimpleLeanName)) continue;
-        } else if (restricted) {
-          const renamed = restricted[3]!.split(',').map(pair => pair.trim().split(/\s*(?:→|->)\s*/u));
-          if (!renamed.every(pair => pair.length === 2 && pair.every(isSimpleLeanName))) continue;
-          aliases = renamed.map(([from, to]) => ({ from: from!, to: to! }));
-        }
-        const start = resolved.length;
-        for (const name of names) {
-          const parts = open.namespace.split('.').filter(Boolean);
-          const scoped = name.startsWith('_root_.')
-            ? [name.slice(7)]
-            : Array.from({ length: parts.length + 1 }, (_, index) =>
-                [...parts.slice(0, parts.length - index), name].join('.'),
-              );
-          const nearest = scoped.find(candidate => known.has(candidate));
-          const opened = name.startsWith('_root_.')
-            ? []
-            : resolved
-                .filter(item => !item.aliases)
-                .flatMap(item => openedNames(item, name))
-                .filter(candidate => known.has(candidate));
-          for (const namespace of new Set([...(nearest ? [nearest] : []), ...opened]))
-            resolved.push({ namespace, excluded, aliases });
-        }
-        if (selected || restricted) {
-          if (!restrictedOpens.has(declaration.file)) restrictedOpens.set(declaration.file, new Map());
-          restrictedOpens.get(declaration.file)!.set(open.startOffset, {
-            ...open,
-            name: names[0]!,
-            mode: selected ? 'selected' : restricted![2]!,
-            namespaces: resolved.slice(start).map(item => item.namespace),
-            excluded,
-            aliases,
-          });
-        }
-      }
-      return [declaration, resolved] as const;
-    }),
-  );
+  const { visible, openedBindings, restrictedOpens } = taskOpenBindings(sourceSnapshot, declarations);
   const frozenModules = new Map(
     declarations
       .filter(item => item.name && Object.hasOwn(problem.frozenFiles ?? {}, item.file))
@@ -768,16 +699,49 @@ export function createTaskSourceProjector(
         ]),
       ];
     };
+    const isBound = (declaration: (typeof declarations)[number], name: string, offset: number) =>
+      declaration.bound.some(
+        binding => binding.name === name && (binding.offset === offset || binding.scope <= offset),
+      );
+    // Body substitution must match an actual name, not replace `receiver.field` with a bare assumption:
+    // Lean decides the receiver argument's position, which source-only dependency lookup cannot infer.
+    const referenceKey = (declaration: (typeof declarations)[number], name: string, offset: number) => {
+      if (!name.includes('.') && isBound(declaration, name, offset)) return;
+      const candidates = scopedReferences(declaration, name);
+      return candidates.length === 1 ? candidates[0] : undefined;
+    };
+    const describe = (item: (typeof declarations)[number]): ProjectionDeclaration => ({
+      file: item.file,
+      name: item.qualifiedName,
+      declarationDigest: mathDigest(sourceSnapshot.get(item.file)!.slice(item.startOffset, item.endOffset)),
+    });
+    const requiredNotations = new Set<string>();
+    type Item = (typeof declarations)[number];
+    let snapshotDigest: string | undefined;
+    const hint = (
+      route: Item[],
+      reason: ProjectionDependencyHint['root']['removedBecause'],
+    ): ProjectionDependencyHint => {
+      const content: Omit<ProjectionDependencyHint, 'id'> = {
+        authority: 'unambiguous-source-reference',
+        proofAcceptance: 'not-assessed',
+        problemReceiptDigest: problem.receiptDigest,
+        sourceCommit,
+        sourceDigest: (snapshotDigest ??= mathDigest(
+          canonicalMathJson([...sourceSnapshot].map(([file, text]) => [file, mathDigest(text)])),
+        )),
+        consumer: { taskId: task.id, taskDigest: taskVersion(task), declaration: describe(route[0]!) },
+        path: route.filter(item => item.name).map(describe),
+        root: { ...describe(route.at(-1)!), removedBecause: reason },
+      };
+      return { id: projectionDependencyHintId(content), ...content };
+    };
     const fields = new Map<string, { file: string; id: string }[]>();
     for (const [name, candidates] of bindings)
       fields.set(local(name), [...(fields.get(local(name)) ?? []), ...candidates]);
     // Dot notation can reference an owned declaration through a receiver or as a prefix of a chain:
     // `trace.finiteIdeal.topologicalClosure` and `existsWitness.choose` both carry dependencies.
     // Candidate groups are conservative for removal; only a unique group may become an advisory hint.
-    const isBound = (declaration: (typeof declarations)[number], name: string, offset: number) =>
-      declaration.bound.some(
-        binding => binding.name === name && (binding.offset === offset || binding.scope <= offset),
-      );
     const resolveReferenceGroups = (
       declaration: (typeof declarations)[number],
       { name, offset, receiverField }: ReturnType<typeof sourceReferences>[number],
@@ -962,13 +926,6 @@ export function createTaskSourceProjector(
       implicitGroupsCache.set(item, groups);
       return groups;
     };
-    // Body substitution must match an actual name, not replace `receiver.field` with a bare assumption:
-    // Lean decides the receiver argument's position, which source-only dependency lookup cannot infer.
-    const referenceKey = (declaration: (typeof declarations)[number], name: string, offset: number) => {
-      if (!name.includes('.') && isBound(declaration, name, offset)) return;
-      const candidates = scopedReferences(declaration, name);
-      return candidates.length === 1 ? candidates[0] : undefined;
-    };
     for (const item of declarations)
       if (
         item.theorem &&
@@ -980,8 +937,7 @@ export function createTaskSourceProjector(
       }
     // Keep the syntax used by a retained target even if its input was excluded. Removing
     // it could turn an identifier in the target's type into a new autoImplicit parameter.
-    const requiredNotations = new Set<string>(),
-      syntaxConsumers = declarations.filter(item => keep.has(item.id));
+    const syntaxConsumers = declarations.filter(item => keep.has(item.id));
     const visitedSyntax = new Set(syntaxConsumers.map(item => item.id));
     const syntaxDependencies = observe ? new Map<string, Set<string>>() : undefined;
     const conditionalContext = observe ? new Set<string>() : undefined;
@@ -1083,11 +1039,6 @@ export function createTaskSourceProjector(
       );
       const consumer = unique.get(target),
         requested = task.theoremName?.replace(/^_root_\./u, '');
-      const describe = (item: (typeof declarations)[number]): ProjectionDeclaration => ({
-        file: item.file,
-        name: item.qualifiedName,
-        declarationDigest: mathDigest(sourceSnapshot.get(item.file)!.slice(item.startOffset, item.endOffset)),
-      });
       const localBindings = (item: (typeof declarations)[number]) =>
         new Set(
           [
@@ -1110,23 +1061,12 @@ export function createTaskSourceProjector(
           visited.add(current.id);
           const reason = removalRoots!.get(current.id);
           if (route.length > 1 && reason) {
-            const root = { ...describe(current), removedBecause: reason };
-            const content: Omit<ProjectionDependencyHint, 'id'> = {
-              authority: 'unambiguous-source-reference',
-              proofAcceptance: 'not-assessed',
-              problemReceiptDigest: problem.receiptDigest,
-              sourceCommit,
-              sourceDigest: mathDigest(
-                canonicalMathJson([...sourceSnapshot].map(([file, source]) => [file, mathDigest(source)])),
+            hints.push(
+              hint(
+                route.map(id => unique.get(id)!),
+                reason,
               ),
-              consumer: { taskId: task.id, taskDigest: taskVersion(task), declaration: describe(consumer) },
-              path: route
-                .map(id => unique.get(id)!)
-                .filter(item => item.name)
-                .map(describe),
-              root,
-            };
-            hints.push({ id: projectionDependencyHintId(content), ...content });
+            );
             continue;
           }
           // Closed task and condition types supply qualified references even when the source
@@ -1204,11 +1144,13 @@ export function createTaskSourceProjector(
       return sources;
     }
     for (const file of problem.ownedFiles) {
-      let source = sources.get(file)!;
       if (!file.endsWith('.lean')) continue;
-      let conditionalPrelude: string | undefined;
-      // Doc comments require a following declaration, which this projection may remove.
-      source = masked.get(file)!.text;
+      const source = masked.get(file)!.text;
+      const edits: TaskFileProjection = {
+        commands: [],
+        declarations: [],
+        modules: file === task.proofPath ? [...conditionModules].sort() : [],
+      };
       // A notation quotation is checked even when no retained theorem uses it. Drop the
       // complete command when its owned inputs were excluded, keeping edit offsets stable.
       for (const notation of notations.get(file) ?? [])
@@ -1216,11 +1158,7 @@ export function createTaskSourceProjector(
           removed.has(key(file, `@notation:${notation.startOffset}`)) &&
           !requiredNotations.has(key(file, `@notation:${notation.startOffset}`))
         ) {
-          const { startOffset, endOffset } = notation;
-          source =
-            source.slice(0, startOffset) +
-            source.slice(startOffset, endOffset).replace(/[^\r\n]/gu, ' ') +
-            source.slice(endOffset);
+          edits.commands.push({ start: notation.startOffset, end: notation.endOffset });
         }
       // Restricted opens require their named members to exist. Remove references to declarations
       // actually excluded by this projection, while keeping offsets stable for declaration edits below.
@@ -1246,72 +1184,48 @@ export function createTaskSourceProjector(
               : `open ${open.name} renaming ${aliases.map(alias => `${alias.from}→${alias.to}`).join(',')}`;
         }
         if (replacement && open.local) replacement += ' in';
-        source =
-          source.slice(0, open.startOffset) +
-          replacement.padEnd(open.endOffset - open.startOffset) +
-          source.slice(open.endOffset);
+        edits.commands.push({ start: open.startOffset, end: open.endOffset, replacement });
       }
       const fileRegions = masked.get(file)!.regions;
       for (const [index, region] of [...fileRegions.entries()].reverse()) {
         const declaration = byOffset.get(`${file}\0${region.startOffset}`)!;
+        const span = {
+          start: region.startOffset,
+          end: region.endOffset,
+          floor: index ? fileRegions[index - 1]!.endOffset : 0,
+        };
         if (conditions.length && declaration.id === target) {
-          const header = source.slice(region.startOffset, region.bodyOffset - 2);
-          const name = (originalDefinition ? /^def\s+[^\s(\[{:]+/u : /^(?:theorem|lemma)\s+[^\s(\[{:]+/u).exec(header);
-          if (!name || !region.name || source.slice(region.bodyOffset - 2, region.bodyOffset) !== ':=')
-            throw new Error('math_task_conditional_header_unsupported');
-          let body = source.slice(region.bodyOffset, region.endOffset);
-          // Keep original lookup identities while the helper elaborates polymorphic dependencies.
-          for (const reference of sourceReferences(body, region.bodyOffset).reverse()) {
-            if (reference.receiverField) continue;
-            const dependency =
-              conditions.find(item => item.theoremName === reference.name) ??
-              assumptions.get(referenceKey(declaration, reference.name, reference.offset) ?? '');
-            const index = reference.offset - region.bodyOffset;
-            if (dependency)
-              body =
-                body.slice(0, index) +
-                '_root_.' +
-                inputs[conditions.indexOf(dependency)]!.theoremName +
-                body.slice(index + reference.name.length);
-          }
-          const projected = conditionalProjection({
-            theoremName: declaration.qualifiedName,
-            writtenName: region.name,
-            declaration: header + ':=' + body,
-            dependencies: inputs,
+          // Fully qualify input names before Lean elaborates their polymorphic types.
+          const terms = sourceReferences(source.slice(region.bodyOffset, region.endOffset), region.bodyOffset)
+            .reverse()
+            .flatMap(reference => {
+              if (reference.receiverField) return [];
+              const dependency =
+                conditions.find(item => item.theoremName === reference.name) ??
+                assumptions.get(referenceKey(declaration, reference.name, reference.offset) ?? '');
+              return dependency
+                ? [
+                    {
+                      start: reference.offset,
+                      end: reference.offset + reference.name.length,
+                      value: '_root_.' + inputs[conditions.indexOf(dependency)]!.theoremName,
+                    },
+                  ]
+                : [];
+            });
+          edits.declarations.push({
+            ...span,
+            conditional: {
+              body: region.bodyOffset,
+              writtenName: region.name ?? '',
+              definition: Boolean(originalDefinition),
+              dependencies: inputs,
+              terms,
+            },
           });
-          conditionalPrelude = projected.prelude;
-          source = source.slice(0, region.startOffset) + projected.source + source.slice(region.endOffset);
-        } else if (removed.has(declaration.id)) {
-          // A prefix left behind would bind to the following command, often the closing `end`.
-          const start = declarationStartWithDoc(
-            source,
-            region.startOffset,
-            index ? fileRegions[index - 1]!.endOffset : 0,
-          );
-          source = source.slice(0, start) + source.slice(region.endOffset);
-        }
+        } else if (removed.has(declaration.id)) edits.declarations.push(span);
       }
-      if (file === task.proofPath && conditionModules.size) {
-        const existing = new Set(mathConstructionImports(source));
-        const modules = solverProofImports(
-          problem,
-          [...conditionModules]
-            .sort()
-            .map(module => `import ${module}\n`)
-            .join(''),
-        ).filter(module => !existing.has(module));
-        source = modules.map(module => `import ${module}\n`).join('') + source;
-      }
-      if (conditionalPrelude) {
-        const imports = mathConstructionImportSpans(source);
-        const headerEnd =
-          imports.at(-1)?.end ??
-          /^(?:\s*(?:module|prelude)\b)*\s*/u.exec(maskLeanCommentsAndStrings(source))![0].length;
-        const lean = imports.some(item => item.name === 'Lean') ? '' : 'import Lean\n';
-        source = source.slice(0, headerEnd) + '\n' + lean + conditionalPrelude + '\n' + source.slice(headerEnd);
-      }
-      sources.set(file, source);
+      sources.set(file, renderTaskFile(problem, source, edits));
     }
     return options.compact ? compactTaskSources(problem, sources, task, retainedGoals, options.preserved) : sources;
   };
@@ -1430,17 +1344,25 @@ export async function checkTaskProofs(
   // Retry only Lean elaboration failures; forbidden-axiom and draft-source
   // rejections cannot be repaired by restoring unrelated helpers.
   if (
-    proofs.some(
-      proof =>
-        proof.projectionMode === 'compact' &&
-        !proof.passed &&
-        hasDeterministicLeanFailure(proof.verification) &&
-        proof.verification.results.some(
-          result =>
-            result.status === 'failed' &&
-            (!result.error || /^Lean exited with status 1\.?$/u.test(result.error.trim())),
-        ),
-    )
+    nativeProcess
+      ? nativeProcess.shouldRetryFullTaskProjection(
+          proofs.map(({ projectionMode, passed, verification }) => ({
+            projectionMode,
+            passed,
+            verification: verificationFailureInput(verification),
+          })),
+        )
+      : proofs.some(
+          proof =>
+            proof.projectionMode === 'compact' &&
+            !proof.passed &&
+            hasDeterministicLeanFailure(proof.verification) &&
+            proof.verification.results.some(
+              result =>
+                result.status === 'failed' &&
+                (!result.error || /^Lean exited with status 1\.?$/u.test(result.error.trim())),
+            ),
+        )
   )
     return checkTaskProofsWithProjection(
       problem,
@@ -1482,29 +1404,33 @@ async function checkTaskProofsWithProjection(
     assertSolverSources(problem, checkout);
     const projectSources = createTaskSourceProjector(problem, checkout, sourceCommit);
     const prepared = requests.map(({ task, assignment, retainedGoals, conditions = [] }) => {
-      const connection = hasTaskConnectionCheck(task, assignment);
-      if (
-        assignment.connectionCheck &&
-        (!connection ||
-          assignment.connectionCheck.environmentDigest !== environmentDigest ||
-          assignment.connectionCheck.problemReceiptDigest !== problem.receiptDigest)
-      )
-        throw new Error('math_task_condition_version_invalid');
-      if (
-        conditions.some(
-          dependency =>
-            !(task.conditional || connection) ||
-            !assumableLemma(dependency) ||
-            (connection &&
-              !(assignment.connectionCheck!.assumedInputs ?? assignment.connectionCheck!.inputs).some(
-                input => input.taskId === dependency.id && input.taskDigest === taskVersion(dependency),
-              )) ||
-            !assignment.dependencies?.some(
-              version => version.taskId === dependency.id && version.taskDigest === taskVersion(dependency),
-            ),
+      if (nativeProcess)
+        nativeProcess.checkTaskInputs(task, assignment, conditions, environmentDigest, problem.receiptDigest);
+      else {
+        const connection = hasTaskConnectionCheck(task, assignment);
+        if (
+          assignment.connectionCheck &&
+          (!connection ||
+            assignment.connectionCheck.environmentDigest !== environmentDigest ||
+            assignment.connectionCheck.problemReceiptDigest !== problem.receiptDigest)
         )
-      )
-        throw new Error('math_task_condition_version_invalid');
+          throw new Error('math_task_condition_version_invalid');
+        if (
+          conditions.some(
+            dependency =>
+              !(task.conditional || connection) ||
+              !assumableLemma(dependency) ||
+              (connection &&
+                !(assignment.connectionCheck!.assumedInputs ?? assignment.connectionCheck!.inputs).some(
+                  input => input.taskId === dependency.id && input.taskDigest === taskVersion(dependency),
+                )) ||
+              !assignment.dependencies?.some(
+                version => version.taskId === dependency.id && version.taskDigest === taskVersion(dependency),
+              ),
+          )
+        )
+          throw new Error('math_task_condition_version_invalid');
+      }
       const changes = taskChanges(problem, checkout, sourceCommit, task, assignment);
       // Assumed children are supplied by their own checked deliveries, never by this parent's draft.
       const assumed = new Set(
@@ -1747,84 +1673,6 @@ async function checkTaskProofsWithProjection(
   });
 }
 
-// Attribute lines and `omit/include/open/... in` commands bind to the next command, which is `end NS` once their declaration is removed.
-const modifiers =
-  /^(?:private|protected|public|noncomputable|nonrec|unsafe|partial|meta)(?:\s+(?:private|protected|public|noncomputable|nonrec|unsafe|partial|meta))*$/u;
-const inPrefix =
-  /^(?:(?:local|scoped|private|public)\s+)*(?:omit|include|open|set_option|variable|attribute|unseal|notation|macro|syntax)\b[\s\S]*\sin$/u;
-function attributes(command: string): boolean {
-  let depth = 0;
-  for (let index = 0; index < command.length; index++) {
-    if (depth) depth += command[index] === '[' ? 1 : command[index] === ']' ? -1 : 0;
-    else if (command.startsWith('@[', index)) {
-      depth = 1;
-      index++;
-    } else if (!/\s/u.test(command[index])) return false;
-  }
-  return !depth;
-}
-
-/** Move an attached document comment, attribute lines and `... in` prefix commands with their declaration
- * without changing archived patch text. The result never precedes `floor`, the previous declaration's end. */
-export function declarationStartWithDoc(source: string, startOffset: number, floor?: number): number {
-  const lineStart = source.lastIndexOf('\n', startOffset - 1) + 1;
-  const low = Math.min(
-    lineStart,
-    floor ??
-      Math.max(
-        0,
-        ...inspectLeanDeclarationRegions(source)
-          .filter(region => region.endOffset <= lineStart)
-          .map(region => region.endOffset),
-      ),
-  );
-  const masked = maskLeanComments(source.slice(low)),
-    at = (offset: number) => offset - low;
-  const indentation = startOffset - lineStart - source.slice(lineStart, startOffset).trimStart().length;
-  let start = lineStart;
-  for (;;) {
-    const doc = docCommentStart(source, start);
-    if (doc >= low && doc < start) {
-      start = doc;
-      continue;
-    }
-    // Walk over blank, comment and continuation lines to the head of the previous command.
-    let head = start;
-    while (head > low) {
-      const line = at(head) < 2 ? low : masked.lastIndexOf('\n', at(head) - 2) + 1 + low;
-      const text = masked.slice(at(line), at(head)).replace(/\r?\n$/u, '');
-      head = line;
-      if (text.trim() && text.length - text.trimStart().length <= indentation) break;
-    }
-    const command = masked.slice(at(head), at(start)).trim();
-    if (head >= start || !command || (!attributes(command) && !modifiers.test(command) && !inPrefix.test(command)))
-      return start;
-    start = head;
-  }
-}
-
-function docCommentStart(source: string, lineStart: number): number {
-  let cursor = lineStart;
-  while (cursor > 0 && /\s/u.test(source[cursor - 1])) cursor--;
-  if (source.slice(cursor - 2, cursor) !== '-/') return lineStart;
-  cursor -= 2;
-  let depth = 1;
-  while (cursor > 0) {
-    const pair = source.slice(cursor - 2, cursor);
-    if (pair === '-/') {
-      depth++;
-      cursor -= 2;
-    } else if (pair === '/-') {
-      cursor -= 2;
-      if (--depth === 0) {
-        const commentLine = source.lastIndexOf('\n', cursor - 1) + 1;
-        return source.startsWith('/--', cursor) && !source.slice(commentLine, cursor).trim() ? commentLine : lineStart;
-      }
-    } else cursor--;
-  }
-  return lineStart;
-}
-
 /** Discharge saved assumptions against declarations that may have arrived after the old insertion anchor. */
 function orderConditionalChanges(
   source: string,
@@ -1909,12 +1757,35 @@ export function applyTaskChanges(
   conditions: readonly CooperativeTask[] = [],
   delivery?: Pick<TaskProof, 'commit' | 'seedCommit'>,
 ): void {
-  if (delivery && !conditions.length) {
-    const sources = problem.ownedFiles.map(file => ({
-      file,
-      before: committedSource(worktree, delivery.seedCommit, `${problem.projectRelative}/${file}`),
-      after: committedSource(worktree, delivery.commit, `${problem.projectRelative}/${file}`),
-    }));
+  const sources =
+    delivery && !conditions.length
+      ? problem.ownedFiles.map(file => ({
+          file,
+          before: committedSource(worktree, delivery.seedCommit, `${problem.projectRelative}/${file}`),
+          after: committedSource(worktree, delivery.commit, `${problem.projectRelative}/${file}`),
+        }))
+      : undefined;
+  if (nativeProcess) {
+    const project = path.join(worktree, problem.projectRelative);
+    const { ownedFiles, projectRelative, frozenFiles, sourceImports, declarations, trustedFiles } = problem;
+    const merged = nativeProcess.mergeTaskChanges(
+      project,
+      { ownedFiles, projectRelative, frozenFiles, sourceImports, declarations, trustedFiles },
+      changes,
+      imports,
+      conditions,
+      delivery && sources ? { seed: delivery.seedCommit, sources } : undefined,
+    );
+    if ('io' in merged) throw sourceReadError(merged.io);
+    if ('missing' in merged) {
+      const { file, name, role } = merged.missing;
+      throw new TaskIntegrationMissingDeclarationError({ file, name }, role);
+    }
+    for (const [file, text] of Object.entries(merged.files)) fs.writeFileSync(path.join(project, file), text);
+    assertSolverSources(problem, worktree);
+    return;
+  }
+  if (delivery && sources) {
     const exactSeed = sources.every(
       ({ file, before }) => fs.readFileSync(path.join(worktree, problem.projectRelative, file), 'utf8') === before,
     );

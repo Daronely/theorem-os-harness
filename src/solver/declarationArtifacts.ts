@@ -107,7 +107,7 @@ const manifestBytes = 32 * 1024 * 1024,
   manifestRecords = 4096;
 const segmentDirectory = 'declarations.d';
 const manifestIdentity = { runId: z.string().min(1), problemReceiptDigest: hash, environmentDigest: hash };
-const segmentedManifestSchema = z
+export const segmentedManifestSchema = z
   .object({
     schema: z.literal('theorem-os.declaration-artifacts.v2'),
     ...manifestIdentity,
@@ -115,7 +115,7 @@ const segmentedManifestSchema = z
     count: z.number().int().positive().safe(),
   })
   .strict();
-const segmentSchema = z
+export const segmentSchema = z
   .object({
     schema: z.literal('theorem-os.declaration-artifacts.segment.v1'),
     ...manifestIdentity,
@@ -189,25 +189,26 @@ export function readDeclarationSubmission(
   return parseDeclarationSubmission(value);
 }
 
+export const declarationArtifactSchema = z
+  .object({
+    schema: z.literal('theorem-os.declaration-artifact.v1'),
+    id: hash,
+    runId: z.string().min(1),
+    problemReceiptDigest: hash,
+    environmentDigest: hash,
+    declaration: declarationSubmissionSchema.shape.declarations.element,
+    declarationHash: hash,
+    declarationDigest: hash,
+    proof: z
+      .object({ commit: commitHash, sourceDigest: hash, passed: z.literal(true), verification: z.unknown() })
+      .strict(),
+    references: z.unknown().optional(),
+  })
+  .strict();
+
 /** Persisted records retain provenance; they are never fresh proof acceptance. */
 export function validateDeclarationArtifact(value: unknown): DeclarationArtifact {
-  const object = z
-    .object({
-      schema: z.literal('theorem-os.declaration-artifact.v1'),
-      id: hash,
-      runId: z.string().min(1),
-      problemReceiptDigest: hash,
-      environmentDigest: hash,
-      declaration: declarationSubmissionSchema.shape.declarations.element,
-      declarationHash: hash,
-      declarationDigest: hash,
-      proof: z
-        .object({ commit: commitHash, sourceDigest: hash, passed: z.literal(true), verification: z.unknown() })
-        .strict(),
-      references: z.unknown().optional(),
-    })
-    .strict()
-    .parse(value) as DeclarationArtifact;
+  const object = declarationArtifactSchema.parse(value) as DeclarationArtifact;
   if (
     artifactId(object) !== object.id ||
     object.declarationDigest !== declarationIdentity(object.declaration, object.declarationHash)
@@ -410,6 +411,7 @@ export function writeDeclarationArtifacts(
 }
 
 type DeclarationCheckInput = {
+  continuation?: boolean;
   state: DeclarationArtifactIdentity;
   worktree: string;
   commit: string;
@@ -601,6 +603,7 @@ async function checkArtifacts(
           prepareLocalDependencies: checkHelperInDraft || problem.kind === 'lean-eval',
           ...(checkHelperInDraft ? { checkDeclarationsInDraft: true } : {}),
           collectDeclarationReferences: true,
+          ...(input.continuation && { continuationDeclarations: true }),
         },
       ).catch(error => {
         if (error instanceof Error && error.message === 'math_declaration_artifact_declaration_missing')

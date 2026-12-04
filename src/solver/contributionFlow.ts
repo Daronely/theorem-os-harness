@@ -1,3 +1,4 @@
+import { nativeProcess } from '../math/nativeProcess';
 import type { SolverRunState } from './archive';
 import type { TaskProof } from './cooperativeProof';
 import type { ProofCheck } from './modules/evidence';
@@ -200,13 +201,24 @@ const trackedEvents = new Set([
 /** Pure host report. Saved records never restore process-local proof trust or grant acceptance. */
 export function buildResearchContributionFlow(state: SolverRunState, journal?: ContributionJournal) {
   const archive = state.cooperation,
-    tasks = archive?.tasks ?? [],
-    deliveries = archive?.deliveries ?? [];
+    tasks = archive?.tasks ?? [];
   const continuation = buildProofContinuation(tasks, {
     groups: archive?.groups,
     environmentDigest: state.environmentDigest,
     proofRoutes: archive?.proofRoutes,
   });
+  if (nativeProcess) return nativeProcess.buildContributionFlow(state, journal, continuation) as SourceContributionFlow;
+  return sourceContributionFlow(state, journal, continuation);
+}
+
+function sourceContributionFlow(
+  state: SolverRunState,
+  journal: ContributionJournal | undefined,
+  continuation: ReturnType<typeof buildProofContinuation>,
+) {
+  const archive = state.cooperation,
+    tasks = archive?.tasks ?? [],
+    deliveries = archive?.deliveries ?? [];
   const unresolved: { event: string; evidence: ContributionEvidence; reason: string }[] = [];
   const used = new Set<number>();
   const events = (journal?.runBinding === 'matched' ? journal.events : [])
@@ -624,7 +636,8 @@ export function buildResearchContributionFlow(state: SolverRunState, journal?: C
   };
 }
 
-export type ResearchContributionFlow = ReturnType<typeof buildResearchContributionFlow>;
+type SourceContributionFlow = ReturnType<typeof sourceContributionFlow>;
+export type ResearchContributionFlow = SourceContributionFlow;
 
 /** Reported executions in presentation order: obligations first, then sources, once per exact assignment identity. */
 export function contributionExecutionAttempts(flow: ResearchContributionFlow): readonly Attempt[] {

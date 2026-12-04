@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -120,7 +121,7 @@ const splitConfigurationSchema = z.discriminatedUnion('method', [
     .strict(),
 ]);
 type SplitConfiguration = z.infer<typeof splitConfigurationSchema>;
-const indexSchema = z
+export const indexSchema = z
   .object({
     schema: z.literal('theorem-os.formalization-review-index.v1'),
     cases: z
@@ -129,7 +130,7 @@ const indexSchema = z
       .max(maximumRows),
   })
   .strict();
-const bundleSchema = z
+export const bundleSchema = z
   .object({
     schema: z.literal('theorem-os.formalization-evaluation-bundle.v1'),
     createdAt: z.string().datetime(),
@@ -146,7 +147,7 @@ const bundleSchema = z
   .strict();
 export type FormalizationEvaluationBundle = z.infer<typeof bundleSchema>;
 
-const prepareOptionsSchema = z
+export const prepareOptionsSchema = z
   .object({
     directory: z.string().min(1),
     inputFile: z.string().min(1),
@@ -328,6 +329,11 @@ function prepareCases(
 
 /** Purely local preparation. Only the review/ subtree is intended to be shared with a reviewer. */
 export function prepareFormalizationEvaluation(options: PrepareFormalizationEvaluationOptions) {
+  return nativeProcess
+    ? nativeProcess.prepareFormalEvaluation(options, repositoryRoot)
+    : prepareEvaluationLegacy(options);
+}
+export function prepareEvaluationLegacy(options: PrepareFormalizationEvaluationOptions) {
   const input = prepareOptionsSchema.parse(options),
     directory = externalDirectory(input.directory);
   if (fs.existsSync(directory)) throw new Error('formalization_eval_directory_exists');
@@ -401,7 +407,13 @@ export function prepareFormalizationEvaluation(options: PrepareFormalizationEval
   };
 }
 
-export function readFormalizationEvaluationBundle(directoryValue: string) {
+export function readFormalizationEvaluationBundle(directory: string): ReturnType<typeof readEvaluationLegacy> {
+  if (!nativeProcess) return readEvaluationLegacy(directory);
+  const saved = nativeProcess.readFormalEvaluation(directory, repositoryRoot);
+  // Preserve the source row order of the host's Map independently of JSON object key ordering.
+  return { ...saved, inputs: new Map(saved.bundle.cases.map(item => [item.caseId, saved.inputs[item.caseId]!])) };
+}
+export function readEvaluationLegacy(directoryValue: string) {
   const directory = externalDirectory(directoryValue);
   const read = (relative: string, limit: number) => {
     const file = path.join(directory, relative);
@@ -576,6 +588,11 @@ function metrics(cases: CaseMetadata[], decisions: Map<string, FormalizationEval
 
 /** Scores saved records only. It does not run a reviewer, Lean, a provider, or the proof solver. */
 export function scoreFormalizationEvaluation(directory: string, decisionsFile: string) {
+  return nativeProcess
+    ? nativeProcess.scoreFormalEvaluation(directory, repositoryRoot, decisionsFile)
+    : scoreEvaluationLegacy(directory, decisionsFile);
+}
+export function scoreEvaluationLegacy(directory: string, decisionsFile: string) {
   const prepared = readFormalizationEvaluationBundle(directory);
   decisionsFile = path.resolve(decisionsFile);
   assertMathCanonicalPath(decisionsFile);

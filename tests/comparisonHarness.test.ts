@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { expectNativeComparison } from './helpers/historicalReportNative';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -137,7 +138,9 @@ describe('portable comparison harnesses', () => {
             : { ...base, M1: { ...base.M1, version: base.M1.version + ':' + harness + ':v1' } };
         expect(job.methodDigest).toBe(solverMethodDigest(modules, coordination));
       }
-      expect(comparisonReport(directory, plan)).toMatchObject({
+      const report = comparisonReport(directory, plan);
+      expectNativeComparison(directory, report);
+      expect(report).toMatchObject({
         agentHarness: plan.agentHarness,
         comparisonKind: 'research-strategy',
         guidanceComparison: { commonGuidanceFrozen: true, strategyIsolation: true },
@@ -220,7 +223,9 @@ describe('portable comparison harnesses', () => {
       const modules = { ...base, M1: { ...base.M1, version: base.M1.version + ':cli:v1' } };
       expect(job.methodDigest).toBe(solverMethodDigest(modules, 'cooperative'));
     }
-    expect(comparisonReport(directory, plan).comparisonKind).toBe('module-plan');
+    const report = comparisonReport(directory, plan);
+    expectNativeComparison(directory, report);
+    expect(report.comparisonKind).toBe('module-plan');
   });
 
   it('rejects unsupported native Skill loading and changes to prepared backend flags', async () => {

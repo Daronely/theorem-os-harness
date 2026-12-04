@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -166,6 +167,8 @@ export function recoverMathSnapshot(options: {
   output: string;
   sourceRepository?: string;
 }): SnapshotRecovery {
+  if (nativeProcess)
+    return nativeProcess.recoverMathSnapshot(options.snapshot, options.output, process.env, options.sourceRepository);
   const { root, manifest, files, state: archived } = snapshotFiles(options.snapshot);
   const output = newCanonicalPath(options.output);
   if (fs.existsSync(output)) throw new Error('math_recovery_output_exists');
@@ -384,16 +387,8 @@ export function recoverMathSnapshot(options: {
   return report;
 }
 
-/** Recheck formerly passed helpers, including tasks damaged by historical cancellation. No model sessions. */
-export async function recheckMathSnapshot(
-  output: string,
-  options: {
-    env: NodeJS.ProcessEnv;
-    signal: AbortSignal;
-    timeoutMs?: number;
-    onProgress?: (taskIds: string[]) => void;
-  },
-) {
+function openRecoveredSnapshot(output: string) {
+  if (nativeProcess) return nativeProcess.openRecoveredSnapshot(output, process.env);
   const directory = fs.realpathSync(output),
     reportFile = path.join(directory, 'recovery.json');
   const report = JSON.parse(fs.readFileSync(reportFile, 'utf8')) as SnapshotRecovery;
@@ -447,6 +442,75 @@ export async function recheckMathSnapshot(
     )
   )
     throw new Error('math_recovery_canonical_changed');
+  return { reportFile, worktree, report, state };
+}
+
+export type RecoveryCheckBatch = { requests: TaskProofRequest[]; progress: boolean };
+
+type RecoveryCheckOptions = {
+  env: NodeJS.ProcessEnv;
+  signal: AbortSignal;
+  timeoutMs?: number;
+  onProgress?: (taskIds: string[]) => void;
+};
+
+async function recheckWithNativeScheduler(
+  scheduler: InstanceType<NonNullable<typeof nativeProcess>['RecoveryRecheck']>,
+  options: RecoveryCheckOptions,
+) {
+  const { problem, worktree, canonicalCommit, environmentDigest } = scheduler.context();
+  // Keep the original verifier result objects for callers that hold the live receipt.
+  const verified = new Map<string, TaskProof>();
+  const proofKey = (proof: TaskProof) => canonicalMathJson(proof);
+  try {
+    for (;;) {
+      options.signal.throwIfAborted();
+      let batch = scheduler.nextBatch();
+      if (!batch) break;
+      while (batch) {
+        const { requests, progress } = batch;
+        let proofs: TaskProof[];
+        try {
+          if (progress) options.onProgress?.(requests.map(item => item.task.id));
+          proofs = await checkTaskProofs(
+            problem,
+            worktree,
+            canonicalCommit,
+            requests,
+            options.env,
+            options.signal,
+            options.timeoutMs ?? 180_000,
+            environmentDigest,
+          );
+        } catch (error) {
+          options.signal.throwIfAborted();
+          batch = scheduler.rejected(error instanceof Error ? error.message : 'math_recovery_check_failed');
+          continue;
+        }
+        options.signal.throwIfAborted();
+        for (const proof of proofs) verified.set(proofKey(proof), proof);
+        batch = scheduler.checked(
+          JSON.stringify(proofs.map(proof => ({ proof, attributed: isAttributedTaskProof(proof) }))),
+        );
+      }
+    }
+  } catch (error) {
+    scheduler.interrupt();
+    throw error;
+  }
+  const result = scheduler.result();
+  for (const node of result.state.cooperation!.tasks) {
+    if (node.integratedCheck) {
+      node.integratedCheck = verified.get(proofKey(node.integratedCheck)) ?? node.integratedCheck;
+    }
+  }
+  return result;
+}
+
+/** Recheck formerly passed helpers, including tasks damaged by historical cancellation. No model sessions. */
+export async function recheckMathSnapshot(output: string, options: RecoveryCheckOptions) {
+  const opened = openRecoveredSnapshot(output);
+  const { reportFile, worktree, report, state } = opened;
   // Lake caches/build products were excluded on the original host, outside the filtered export.
   const exclude = path.resolve(worktree, git(worktree, ['rev-parse', '--git-path', 'info/exclude']));
   const rule = `/${state.problem.projectRelative}/.lake/`;
@@ -454,6 +518,8 @@ export async function recheckMathSnapshot(
   const packages = resolveMathematicsLakePackagesCache(path.join(worktree, state.problem.projectRelative), options.env);
   if (!packages) throw new Error('math_lake_packages_unavailable');
   bindLeanPackages(path.join(worktree, state.problem.projectRelative), packages);
+  if (nativeProcess)
+    return recheckWithNativeScheduler(new nativeProcess.RecoveryRecheck(opened, process.env, options.env), options);
   state.environmentDigest = mathDigest(canonicalMathJson(projectMathematicsRuntimeEnvironment(options.env)));
   state.phase = 'checking';
   report.verification = 'checking';

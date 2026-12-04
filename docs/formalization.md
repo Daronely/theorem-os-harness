@@ -176,7 +176,7 @@ bun run math formalize --phase inspect --directory /tmp/theorem-os-formalization
 
 An approved proof task returns the artifact directory, `workspaceRoot`, `receiptFile`, `taskFile`, and `runArguments` for the proof solver. The artifact preserves `original.txt`, `Statement.lean` and `evidence.json`. Identity checks cover the original, source, targets, environment and review. Pass the returned `runArguments` to `bun run math run`, adding team capacity, initial route approval or budget options as needed. Solving still requires independent Lean acceptance.
 
-For proof tasks, `report` writes a compiled direct run or an independently reviewed run as one offline comparison page. Direct reports show the original, Lean statement and compiler status, mark semantic review as not performed, and omit absent backtranslation and review sections. It calls no model and needs `bun run build:web` first:
+For proof tasks, `report` writes a compiled direct run or an independently reviewed run as one offline comparison page. Direct reports show the original, Lean statement and compiler status, mark semantic review as not performed, and omit absent backtranslation and review sections. The command calls no model. The installed Linux CLI includes a self-contained report with links to Lean source lines. In a source checkout, run `bun run build:web` first to use the interactive report.
 
 ```sh
 bun run math formalize --phase report --directory /tmp/theorem-os-formalization-bounded --output /absolute/path/comparison.html

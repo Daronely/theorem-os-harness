@@ -65,6 +65,16 @@ describe('type query projection identity', () => {
     expect(changed.files[0].source).toContain('trivial');
   });
 
+  it('erases overlapping draft declarations at the saved UTF-16 offsets', () => {
+    const options = input();
+    options.context = 'original';
+    options.files[1].source =
+      'theorem original : True := by\n  theorem nested : True := by exact 𝕏𝕏𝕏𝕏\n  trivial\nend Foo\n-- 𝕃1234567890abcdefghijklmnop\n';
+    expect(leanTypeDiagnosticProjection(options).files[1].source).toBe(
+      'theorem original : True := by sorry\n- 𝕃1234567890abcdefghijklmnop\n',
+    );
+  });
+
   it.each([
     'definition',
     'theorem-type',
@@ -632,4 +642,12 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
       }),
     ).rejects.toThrow('math_type_diagnostics_source_changed');
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

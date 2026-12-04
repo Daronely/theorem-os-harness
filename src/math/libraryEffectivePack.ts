@@ -1,8 +1,10 @@
+import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import { mathConstructionImports } from './mathConstructionSources';
 import { mathDigest } from './mathRuntimeIo';
 import { libraryPackDigest, parseLibraryPack, type LibraryPack } from './libraryPacks';
 import {
+  nativeReleaseArtifacts,
   canonicalLibraryJson,
   libraryReleaseEnvironmentSchema,
   libraryUnicodeCompare,
@@ -65,6 +67,7 @@ export function resolveEffectiveLibraryPack(
   artifacts: LibraryReleaseArtifacts,
   policyInput: unknown,
 ): EffectiveLibraryPack {
+  if (nativeProcess) return nativeProcess.effectiveHostRelease(nativeReleaseArtifacts(artifacts), policyInput);
   const parsed = libraryTaskPolicySchema.parse(policyInput);
   const selection =
     parsed.selection.mode === 'mapped'

@@ -6,3 +6,4 @@ coverage/
 .state/
 *.runtime/
 .taste-skill/
+/target/

@@ -1,13 +1,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { proofReuseEnvironment } from '../src/solver/proofReuse';
 import {
   prepareMathProofEnvironment,
   resolveMathProofEnvironment,
   MATH_PROOF_ENVIRONMENT_ENV,
 } from '../src/math/mathProofEnvironment';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const override = '.lake/package-overrides.json';
 const configure = (project: string) => {

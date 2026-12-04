@@ -240,6 +240,7 @@ it('names the bundled Agent commands instead of the application when the shell c
   expect(bundled).toContain("bun '/opt/agent-tools/math.mjs' check-lean --workspace");
   expect(bundled).toContain("bun '/opt/agent-tools/math.mjs' check-finite --json");
   expect(bundled).not.toContain('/opt/app');
+  expect(instructions('/opt/agent-tools/math.native')).toContain("run '/opt/agent-tools/math.native' check-lean");
 });
 
 it.each(['cooperative', 'independent'] as const)(

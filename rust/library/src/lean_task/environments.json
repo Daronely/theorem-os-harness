@@ -1,0 +1,157 @@
+[
+  {
+    "id": "standard",
+    "dependencyDigest": "7cd199b8744418ab314e29c99b9c0432a06de3564bdfcc7e1b95a9be383e01a9",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "files": {
+      "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
+      "lakefile.toml": "d65f2427a813634bded121cc556ee6c6056858fcfe110c3f56d3b8d323e14345",
+      "lake-manifest.json": "c3041571bfd352e9c15c563cf38d833ae97b4a73e715b17c0fc738f2efea999e"
+    }
+  },
+  {
+    "id": "mathlib",
+    "dependencyDigest": "c7d5cf55e182a082cd42869ec94656a48032afee154a2bdac4ec8553e738afb5",
+    "toolchain": "leanprover/lean4:v4.36.0",
+    "mathlibRevision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
+    "files": {
+      "lean-toolchain": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a",
+      "lakefile.toml": "cdfc75b8008bd12f186c8279c2db54874012036340a3028063439d12729216a5",
+      "lake-manifest.json": "97eade9ea997288ca4ff306c5089096abfcb1572bc34c0060a6e9b380e2c38fa"
+    }
+  },
+  {
+    "id": "mathlib-4.8",
+    "dependencyDigest": "e1f82ec58d5f6efe17c8b527cec12b932cceb3837705ccc17bb7aefb9ae97514",
+    "toolchain": "leanprover/lean4:v4.8.0",
+    "mathlibRevision": "b5eba595428809e96f3ed113bc7ba776c5f801ac",
+    "files": {
+      "lean-toolchain": "61561b06f5587e027815fac8f59bf6ca160dfbf3f7372fc6297664acfd85b8c0",
+      "lakefile.toml": "823d07db74ba9dc9fbde97a84d1ef21ecfded1f72d48067d6858d6b35be1d47c",
+      "lake-manifest.json": "4a2a863ecac87fdfce6f85e7bc12056235d77bcbe195702adc8386bdab00e062"
+    }
+  },
+  {
+    "id": "openai-math",
+    "dependencyDigest": "13885dacf3f162feab001e999f6372c116222d4b30ee896f4f0e43bd04549e2b",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "mathlibRevision": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+    "files": {
+      "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
+      "lakefile.toml": "5626031b96b817d4ed6b2615ac3ebddeb0f1856208d6363bddea8b64cfe6e6b6",
+      "lake-manifest.json": "56b918a082b3903ef9071b7a550747f47221eceaece153c346310cfe38408829"
+    }
+  },
+  {
+    "id": "openai-math-cartier-reviewed-v1",
+    "dependencyDigest": "a8cdd8e06146d3a9695fd194f25aa8aeafc72d6ac7b6f819eb2769185b267cc7",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "mathlibRevision": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+    "files": {
+      "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
+      "lakefile.toml": "1d6e289328a20a51520e356338415d513fcf3af771a1b7c906eb951ecbf8bf4b",
+      "lake-manifest.json": "56b918a082b3903ef9071b7a550747f47221eceaece153c346310cfe38408829",
+      "OAI/AlgebraicGeometry/CartierSections/ChartCompletion.lean": "cd5ab4b977be67e7f6726b14c7c63a2adaa5c12c80636b86d026905494d324ce",
+      "OAI/AlgebraicGeometry/CartierSections/ChartRetraction.lean": "341066936c7dbb1fb1a85d285039db24de1c1380ff6cd71533c2159c45f9ebfa",
+      "OAI/AlgebraicGeometry/CartierSections/ClosedCharts.lean": "f77c79ba517df2051cde521b4a873128c0e5cde7d93d66cd81d3f6507c2e7d28",
+      "OAI/AlgebraicGeometry/CartierSections/ConeTopology.lean": "ad2fe07a0c6b698be1ed1050cdac914eb1d289af807cf6ef011187def9abdc43",
+      "OAI/AlgebraicGeometry/CartierSections/ExpansionValuation.lean": "70341cf246a0491148fb2c6f25f300eaaff27656cb89e44af674b21b07c89a43",
+      "OAI/AlgebraicGeometry/CartierSections/FieldRetraction.lean": "f5876a3015bd47a08735dcc50d8f4219c88706303bfca0c244cb12a14fad3b31",
+      "OAI/AlgebraicGeometry/CartierSections/FieldTopology.lean": "3a7efb432aa2da78ae19ec3cc2153399080b2e7a93643174d9128c62e5a33a85",
+      "OAI/AlgebraicGeometry/CartierSections/FormalValuation.lean": "1a1cfacb8e9fa2e60321d9303252f79f4d900a3954d4ac91db572d84e9cf619d",
+      "OAI/AlgebraicGeometry/CartierSections/FractionValuation.lean": "6185d5645073eabbe99a48577f700bb1a4b57dc5e36510f854cfe2d0edeff551",
+      "OAI/AlgebraicGeometry/CartierSections/InfinitesimalCharts.lean": "4db085e588fc29325562ef44b8aff172ff18ae641c62c9be7861ce140d77c8ac",
+      "OAI/AlgebraicGeometry/CartierSections/PolynomialValuation.lean": "0277ef0b5444948e581ae8605c11214e1f9204f0bda3c28b3e58d9043592e33b",
+      "OAI/AlgebraicGeometry/CartierSections/Weights.lean": "8bb6abc631899789bb0b8af044752653e7c240fa1f000f7db242e2684f089bb3"
+    }
+  },
+  {
+    "id": "openai-math-character-reviewed-v1",
+    "dependencyDigest": "776e5201fa24ba3dba47f84d50336a9c3426372bd58f711b923b94219c4b632d",
+    "toolchain": "leanprover/lean4:v4.34.1",
+    "mathlibRevision": "d13f23b723b8a846827a245b89c10fc7d3f11612",
+    "files": {
+      "lean-toolchain": "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b",
+      "lakefile.toml": "4d10708d086bba27777fdcc3e32a4409c24c70f11e5ba9f1f5a0ea1fa2ea52f6",
+      "lake-manifest.json": "56b918a082b3903ef9071b7a550747f47221eceaece153c346310cfe38408829",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/AtomicFrames.lean": "c18e42ad63992b03784a72eb5d116891f91c20a9e6cd83e16bd727d38dec6b17",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/AtomicGallery.lean": "83b06889c39882e36f9f2bba052ab4fc5e6417122d483b9a1ac9c187ae8c7437",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/BoundaryEnumeration.lean": "6c8de419da0e3eb6a5c55f89628d081b80cb989bff2225c20d72ed25785b749f",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/BoundarySurgery.lean": "cacb010e82dd811b216bb72aaaf76ebd4efe2b0a1cb30a151a1eda66fee2d17d",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/DoubledStrips.lean": "02b2a07bf24fa256f8de4e4c2d5017a6af04b10b391669e741a8d3e339f48b39",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/FreshGallery.lean": "03bc6dc8412236efb81ab1fb7555f3ff4e2a2b02c9904b256a12b4328b48d02d",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/GraftCircuits.lean": "b257bf1fc75bf0d4c42624391d4b9dc8ec54016b0f108d9d8490cef61d3c530f",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/GraftValues.lean": "0f423745f885d9665ff35d8d4b66951369d69b6f470cd347219a53e21165391e",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/Grafting.lean": "50d3fdaa1ffb7fddc4220578ea2644eb220d9166ee449e8171ae82b9411d20a8",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/MarkedDiagram.lean": "3191c4bbd5348c802eabe3c3c7b3ca01c7c3926d80aae5af85dcf45b7109b843",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/PortSurgery.lean": "f8457fca8ea3fe538b37ee8193385b729a75e5243454d7d65751f34d5ec71bed",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/RefinedDiagram.lean": "968d5a68cf0487fd29a48b074a4ba8b3fd9a0a3feab0b8f277cafba844907006",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/StripFacets.lean": "83ff80de6bf61e89abfd8ffc618e7227b9d10eb4d707a225cf59a33029c0ecc9",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Cutting/StripForest.lean": "97ff940793081084281700fbea546e6d749c7b95b488b0b9527e8ec490a82178",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BandCut.lean": "ebe9d957cc8a91f223a3fe09b66cff4aa6df869e7424fbee6aa366dbc2ce8618",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BandCutTopology.lean": "be87cf0c88a2c31353d0caff8654294451d8d8d29ae78d1422b63f470d3bffca",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BandCycles.lean": "398444074f4e7593382eb8a36840f450ab5294a9c4e439b51fda29d22b0c8cde",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BandIncidence.lean": "dd7d2c5925d600305a367ee020f08708322c25fd2f0e283a6a7a2896c4f04203",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BoundaryBands.lean": "695a05daf5bd698f836d8cae8cc056f7624df70a8d9863e33adb08df05106ad2",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BoundaryCycles.lean": "c7dc483155d5f61ca1c7bab6c6e4997e2ec90f080d6ec40e4df030e3126f0bf4",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BoundaryFrames.lean": "7e2548494bc5cc1e3a93ea90abe2c456c81175eeb6abcaa286a7b0376e0deb77",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/BoundaryReordering.lean": "0890150d3f08276bd70dd81559fe7cabd22c982e1b1dc9efcebb5979c2f76f87",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/ComplementaryPatches.lean": "9a4296f8f0da290eeb43e492c3a09572a5932ee8f093f2804e9d144f3ed1daf9",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/CornerGauge.lean": "0c18bfd3693e4b2c5fb40f2b542a1de619de808252c2f0dbe2c3f527cc28ec0c",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/CutCircleIndex.lean": "fd1bba37345bcc08c5d42c412604c656a134c6a89194be77eabb9cb8480d0c37",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/DiskGauge.lean": "df63a0038156c23043007bdd52691214122a063909e6ac6ebf3ed8ca311e10e0",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/FlagGalleries.lean": "074f36a1e6824e12ac4eb5899c29a37bdb56a1b94ffdaf886edf7a895645efc7",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/Flags.lean": "0a5412a7d8bf468799a766580cd66647e299bb94b0f8ffc62ed15db3d0542fcb",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/GeneratorGauge.lean": "bd702283534cde3f405705e7767cfa767c040c9a12692a685226d8e4a0ed4d8a",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/Incidence.lean": "2fffa90d905943cea29115230b87fcdd93b2aaac3a33137265ad192e03a3a48a",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/MatrixExpressions.lean": "ca37156a02617cfb605ca20f2743adb40dc5a094fef4a1d9890e87ccf7eb7d3f",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/MatrixPresentation.lean": "d108c8d57e24295c8000ba6162e762a94ba86725b9a005d9058e4586505c2081",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/PatchCycles.lean": "9d1fe36c82a24db570b509412a6fb925c96cf38f61a290cad0e573266de00255",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/PortPatches.lean": "7fc965a6b2cd6ee4202f888980c28570fa34aea1e429438efd7042e549270295",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/RoutedFamilies.lean": "14cd1bab885fc0d6863b342445170b6d08ca9472697f7aaef39463bb2c2d6e5f",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/SplitFlags.lean": "e850306aae38bb29a2b5b894c2114f23b065eb80982f59a7f4294e8e0cf6d4f2",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/SurfacePresentation.lean": "1030f673451af317691dec29b2ae4a8eb9e6c242e8723966dfccd5124497c5db",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/SurfaceSurgery.lean": "3b73867f4099c938af3970ad6048c1d75a7c43ba59d84c33cca70bcb840c4b22",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/VertexFrames.lean": "c7815746c9b3e76ccbaab66c637ad58619f848131339c2f913ef17448dda2ae4",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Foundation/VertexGauge.lean": "d8841ea315aa4ac972f7fea8f22cf9ca8c3c18a6d57ffea2e037544135025971",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/AtomicFlags.lean": "0ffacc11715e24abff00fe2e27b40aacb0b1c6ca10620ea96025271093fe30de",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/BandBases.lean": "b0acd4e240c053747a46a1967b453db85eb96d38dadd847c19d1053307f6c684",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/BandGauges.lean": "a459e8469de543859fd373fed747cad0ec2d63117cbe3187cada9f9893e4b40c",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/CutFrames.lean": "6b23f5a126a70c69c61ab57ee205d963d2b95a7bea50a5df485b65b01b77e463",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/Endpoints.lean": "b101181228f53dfeb10fba4c1308c0760ee5d27eff90612487f76b7f83fc3f3b",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/GradeMaps.lean": "ae2e9a8e490bc740d0e2907ff8be7cce1a6a6a02b356aafe3cae0562edecc4df",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/Graded.lean": "5a6a4b4913f7fdc5147d8eaf6e7dd53bfeeac313425fcb5ad78bf423ac12211c",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/MarkedFrames.lean": "fdd053185deaac30577ce93f4b4a47e90775bd6351b571bcb13708807f6c6df7",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/Mirror.lean": "ce08de497540c1b014334b01a74a1cb50666e0383ce13f5c7bf8e36b4e274a25",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Frames/NamedSeams.lean": "2c14619c012b0164533e13b64ca39c3beaa1e5fb0e487519553cd0b91320283f",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/BoundaryWords.lean": "b78b5c5ca2aa12591c2d0d1ca83b16a27fe33c991da8eb1767cc1b571a5662c1",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/CutWords.lean": "a231f656d6958d2a0c658acfdf8454fda45b7d2569cd58c7362dc66f4d75a47c",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/Handles.lean": "24bcebe3c1e5173e9f4d47e47991bf65805affb10abdebd8c3f0034aea5647ed",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/InverseSolution.lean": "43e3d88790df824f986f23cdbd3efd858b1c490f1ad8bec440374b6d69dd96de",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/MarkedSurface.lean": "daee1598370ce162cbb52ed6bf8184592f9dc0accd1016e0bca56e4ae33a5c79",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/ProducedDiagram.lean": "5eac5b9103bec2d0f642d5bf56817afcab427bae742ef9b05962fae6a4c8329b",
+      "OAI/AlgebraicGeometry/CharacterVarieties/Seams/ProducedEquations.lean": "2812714a68c122afd3cb5055bf256a61c797ebcfa90e9f211dd2e020604eb418"
+    }
+  },
+  {
+    "id": "standard",
+    "dependencyDigest": "8967318f7399ba5ef210a638ccdb0c4b056eb41c80fc871632f34a479500eff2",
+    "toolchain": "leanprover/lean4:v4.33.0",
+    "files": {
+      "lean-toolchain": "302cd63c54178885b89e669f33b38f12f4dd7ae7e5cac537b3203e3768d8fb2b",
+      "lakefile.toml": "d65f2427a813634bded121cc556ee6c6056858fcfe110c3f56d3b8d323e14345",
+      "lake-manifest.json": "c3041571bfd352e9c15c563cf38d833ae97b4a73e715b17c0fc738f2efea999e"
+    }
+  },
+  {
+    "id": "mathlib",
+    "dependencyDigest": "c3ba186edb3024032ca0d87fa85b0eaa4f62c5d71588936132acebc12625c7db",
+    "toolchain": "leanprover/lean4:v4.33.0",
+    "mathlibRevision": "db584cd6d46c92f209a44c0f1c829460d327499d",
+    "files": {
+      "lean-toolchain": "302cd63c54178885b89e669f33b38f12f4dd7ae7e5cac537b3203e3768d8fb2b",
+      "lakefile.toml": "08c98f777674a14e561cc32fb4458d02304acaaf02de7023bdf2fb655dcd229b",
+      "lake-manifest.json": "6e789c16bb3f0c78aadd25ac7dab99501aa6e375da6a5793cb29a76b683bb905"
+    }
+  }
+]

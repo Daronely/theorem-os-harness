@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathProblemStatementPayloads, type MathProblemContract } from '../src/math/contracts';
@@ -38,7 +38,7 @@ function rejected(request: MathematicsVerifierBatchRequest, names = request.item
   });
 }
 
-function fixture(options: { separateProjections?: boolean } = {}) {
+function fixture(options: { separateProjections?: boolean; nativeLean?: boolean } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'math-recovery-test-')));
   roots.push(root);
   const source = path.join(root, 'source'),
@@ -52,9 +52,35 @@ function fixture(options: { separateProjections?: boolean } = {}) {
     'Challenge.lean': original,
     'config.json': '{"theorem_names":["original"]}\n',
     'holes.json': '{"id":"fixture","holes":[{"name":"original"}]}\n',
-    'lean-toolchain': 'leanprover/lean4:v4.31.0\n',
+    'lean-toolchain': `leanprover/lean4:v${options.nativeLean ? (process.env.THEOREMOS_TEST_LEAN_VERSION ?? '4.36.0') : '4.31.0'}\n`,
     'lakefile.toml': 'name = "fixture"\n[[lean_lib]]\nname = "Submission"\n',
   };
+  if (options.nativeLean) {
+    const packages = path.join(root, 'packages');
+    const dependency = path.join(packages, 'fixturedep');
+    fs.mkdirSync(path.join(dependency, '.git'), { recursive: true });
+    const pin = 'f'.repeat(40);
+    fs.writeFileSync(path.join(dependency, '.git/HEAD'), pin + '\n');
+    fs.writeFileSync(path.join(dependency, 'lakefile.toml'), 'name = "fixturedep"\n');
+    trusted['lake-manifest.json'] =
+      JSON.stringify({
+        version: '1.1.0',
+        packagesDir: '.lake/packages',
+        name: 'fixture',
+        packages: [
+          {
+            name: 'fixturedep',
+            type: 'git',
+            url: 'https://example.invalid/fixturedep',
+            rev: pin,
+            inherited: false,
+            configFile: 'lakefile.toml',
+            manifestFile: 'lake-manifest.json',
+          },
+        ],
+      }) + '\n';
+    trusted['lakefile.toml'] += '\n[[require]]\nname = "fixturedep"\ngit = "https://example.invalid/fixturedep"\n';
+  }
   for (const [file, contents] of Object.entries(trusted)) fs.writeFileSync(path.join(project, file), contents);
   fs.writeFileSync(path.join(project, 'Submission.lean'), original);
   // These are journal bytes, not fast-import instructions or protected files.
@@ -122,10 +148,11 @@ function fixture(options: { separateProjections?: boolean } = {}) {
     }),
   );
   const problem = readSolverProblem(source, receiptFile);
+  const helperKeyword = options.nativeLean ? 'theorem' : 'lemma';
   const canonicalSource = original.replace(
     'theorem original',
-    'lemma first_helper : True := by trivial\n' +
-      `lemma second_helper : True := by ${options.separateProjections ? 'sorry' : 'trivial'}\ntheorem original`,
+    `${helperKeyword} first_helper : True := by trivial\n` +
+      `${helperKeyword} second_helper : True := by ${options.separateProjections ? 'sorry' : 'trivial'}\ntheorem original`,
   );
   fs.writeFileSync(path.join(project, 'Submission.lean'), canonicalSource);
   git(source, ['add', '--', `${projectRelative}/Submission.lean`]);
@@ -227,6 +254,13 @@ function fixture(options: { separateProjections?: boolean } = {}) {
   included.push('state.json');
   put('task.md', 'The earlier task text.\n');
   put('task-continuation.md', 'Continue the existing proof.\n');
+  const sourceFiles = [
+    'Submission.lean',
+    'Challenge.lean',
+    'lakefile.toml',
+    'lean-toolchain',
+    ...(options.nativeLean ? ['lake-manifest.json'] : []),
+  ];
   const exported = execFileSync('git', [
     '-C',
     source,
@@ -235,19 +269,17 @@ function fixture(options: { separateProjections?: boolean } = {}) {
     '--show-original-ids',
     '--',
     'RESEARCH.md',
-    ...['Submission.lean', 'Challenge.lean', 'lakefile.toml', 'lean-toolchain'].map(
-      file => `${projectRelative}/${file}`,
-    ),
+    ...sourceFiles.map(file => `${projectRelative}/${file}`),
   ]);
   put('history.fast-export.gz', gzipSync(exported));
   const draft = Buffer.from(
     canonicalSource.replace(
-      'lemma first_helper : True := by trivial',
-      'lemma first_helper : True := by\r\n  -- unfinished λ draft\r\n  sorry',
+      `${helperKeyword} first_helper : True := by trivial`,
+      `${helperKeyword} first_helper : True := by\r\n  -- unfinished λ draft\r\n  sorry`,
     ),
   );
   for (const id of ['solver', 'researcher-1']) {
-    for (const file of ['Submission.lean', 'Challenge.lean', 'lakefile.toml', 'lean-toolchain'])
+    for (const file of sourceFiles)
       put(
         `workers/${id}/${projectRelative}/${file}`,
         file === 'Submission.lean' ? (id === 'solver' ? Buffer.from(canonicalSource) : draft) : trusted[file],
@@ -271,7 +303,7 @@ function fixture(options: { separateProjections?: boolean } = {}) {
     );
   writeManifest();
   host.packages = path.join(root, 'packages');
-  fs.mkdirSync(host.packages);
+  fs.mkdirSync(host.packages, { recursive: true });
   return {
     root,
     source,
@@ -359,6 +391,124 @@ describe('snapshot recovery', () => {
     );
     expect(report.workerSourceErrors).toEqual({});
   });
+
+  it('rejects a filtered history that modifies files outside the frozen problem before creating output', () => {
+    const f = fixture();
+    const history = path.join(f.snapshot, 'history.fast-export.gz');
+    fs.writeFileSync(history, gzipSync('commit refs/heads/main\nmark :1\nM 100644 :2 unrelated.lean\n'));
+    f.writeManifest();
+    expect(f.recover).toThrow('math_recovery_export_outside_ownership');
+    expect(fs.existsSync(f.output)).toBe(false);
+  });
+
+  it.runIf(process.env.THEOREMOS_TEST_CLI)('restores a separate workspace through the native CLI', () => {
+    const f = fixture();
+    const stdout = execFileSync(
+      process.env.THEOREMOS_TEST_CLI!,
+      ['recover', '--snapshot', f.snapshot, '--output', f.output, '--source-repo', f.source],
+      { encoding: 'utf8' },
+    );
+    const result = JSON.parse(stdout);
+    expect(result.candidates).toBe(2);
+    expect(readSolverRunState(result.stateFile).phase).toBe('prepared');
+    expect(fs.readFileSync(path.join(f.output, 'workers/researcher-1', f.projectRelative, 'Submission.lean'))).toEqual(
+      f.draft,
+    );
+  });
+
+  it.runIf(process.env.THEOREMOS_TEST_CLI && process.env.THEOREMOS_TEST_RECOVERY_LEAN === '1').each([false, true])(
+    'rechecks in the native CLI with a pinned Lean sandbox (unfinished helper: %s)',
+    separateProjections => {
+      const f = fixture({ separateProjections, nativeLean: true });
+      const report = f.recover();
+      const env = {
+        ...process.env,
+        TMPDIR: f.root,
+        DEEPSCIENTIST_MATH_ENV_FILE: path.join(f.root, 'absent.env'),
+        DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap',
+      };
+      const checked = spawnSync(
+        process.env.THEOREMOS_TEST_CLI!,
+        ['recover', '--recheck', f.output, '--packages', path.join(f.root, 'packages')],
+        { encoding: 'utf8', env, timeout: 45_000 },
+      );
+      const state = readSolverRunState(report.stateFile);
+      const [first, second] = state.cooperation!.tasks;
+      const receipt = first.integratedCheck?.verification.results[0];
+      expect(
+        first,
+        [first.feedback, checked.stderr, receipt?.stderrPreview, receipt?.stdoutPreview].filter(Boolean).join('\n'),
+      ).toMatchObject({
+        status: 'integrated',
+        integratedCheck: { passed: true, verification: { status: 'kernel_verified' } },
+      });
+      expect(second.status, second.feedback).toBe(separateProjections ? 'blocked' : 'integrated');
+      expect(checked.status, checked.stderr).toBe(separateProjections ? 2 : 0);
+      expect(state.cooperation!.recheck).toMatchObject({ total: 2, completed: 2 });
+      expect(state.check).toBeUndefined();
+      const result = first.integratedCheck!.verification.results[0]!;
+      expect(result.elaboratedDeclarationType).toContain('first_helper');
+      expect(result.axioms).toEqual([]);
+      expect(result.declarationReferences).toEqual({ statement: [], proof: [] });
+      expect(git(report.workspace, ['rev-parse', `refs/math/${report.runId}/evidence/${result.targetCommit}`])).toBe(
+        result.targetCommit,
+      );
+    },
+    60_000,
+  );
+
+  it.runIf(process.env.THEOREMOS_TEST_CLI && process.env.THEOREMOS_TEST_RECOVERY_LEAN === '1')(
+    'records a native CLI interruption after saving the first distinct projection',
+    async () => {
+      const f = fixture({ separateProjections: true, nativeLean: true });
+      const report = f.recover();
+      const child = spawn(
+        process.env.THEOREMOS_TEST_CLI!,
+        ['recover', '--recheck', f.output, '--packages', path.join(f.root, 'packages')],
+        {
+          env: {
+            ...process.env,
+            TMPDIR: f.root,
+            DEEPSCIENTIST_MATH_ENV_FILE: path.join(f.root, 'absent.env'),
+            DEEPSCIENTIST_MATH_SANDBOX_BACKEND: 'bwrap',
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+      let stderr = '';
+      let buffered = '';
+      let interrupted = false;
+      child.stderr.setEncoding('utf8').on('data', (data: string) => (stderr += data));
+      child.stdout.setEncoding('utf8').on('data', (data: string) => {
+        buffered += data;
+        let newline: number;
+        while ((newline = buffered.indexOf('\n')) >= 0) {
+          const line = buffered.slice(0, newline);
+          buffered = buffered.slice(newline + 1);
+          if (!interrupted && line.includes('"tasks":["second"]')) {
+            interrupted = true;
+            child.kill('SIGTERM');
+          }
+        }
+      });
+      const timer = setTimeout(() => child.kill('SIGTERM'), 40_000);
+      const code = await new Promise<number | null>((resolve, reject) => {
+        child.once('error', reject);
+        child.once('close', resolve);
+      }).finally(() => clearTimeout(timer));
+      expect(interrupted, stderr).toBe(true);
+      expect(code, stderr).toBe(1);
+      expect(JSON.parse(fs.readFileSync(path.join(f.output, 'recovery.json'), 'utf8'))).toMatchObject({
+        verification: 'interrupted',
+        evidence: 'fresh-helper-receipts',
+      });
+      const state = readSolverRunState(report.stateFile);
+      expect(state.cooperation!.recheck).toMatchObject({ total: 2, completed: 1, taskId: 'second' });
+      expect(state.cooperation!.tasks[0]).toMatchObject({ status: 'integrated', integratedCheck: { passed: true } });
+      expect(state.cooperation!.tasks[1]).toMatchObject({ status: 'pending' });
+    },
+    60_000,
+  );
 
   it('rejects changed snapshot bytes before importing history', () => {
     const f = fixture();
@@ -801,4 +951,12 @@ describe('snapshot recovery', () => {
       expect(node.integratedCheck).toBeUndefined();
     }
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

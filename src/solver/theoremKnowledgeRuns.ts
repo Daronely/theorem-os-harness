@@ -1,7 +1,8 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { mathGitBytes } from '../math/mathGit';
-import { leanNameWithoutRoot, parseLeanDeclarationType } from '../math/leanSyntax';
+import { leanNameWithoutRoot } from '../math/leanSyntax';
+import { parseLeanDeclarationType } from '../math/leanDeclarationType';
 import { canonicalMathJson, mathDigest, readMathText } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath } from '../math/paths';
 import { readSolverRunState, type SolverRunState } from './archive';

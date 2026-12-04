@@ -1,0 +1,14 @@
+#!/bin/sh
+# Package managers may link this file into a separate bin directory.
+entry=$0
+case $entry in /*) ;; *) entry=$PWD/$entry ;; esac
+while [ -L "$entry" ]; do
+  target=$(command -p readlink "$entry") || exit 1
+  case $target in /*) entry=$target ;; *) entry=${entry%/*}/$target ;; esac
+done
+bindir=${entry%/*}
+native=$bindir/../target/release/theorem-os
+if [ -x "$native" ]; then
+  exec "$native" __package "$bindir/math.ts" "$@"
+fi
+exec bun "$bindir/math.ts" "$@"

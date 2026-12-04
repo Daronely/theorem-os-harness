@@ -9,7 +9,6 @@ import * as problemApi from '../src/solver/problem';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 import { temporaryDirectory } from './helpers/files';
 import { newestLeanBinary } from './helpers/lean';
-import * as taskProjection from '../src/solver/taskProjection';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -126,18 +125,19 @@ describe('source dependency observations', () => {
     ].join('\n');
     const f = fixture(source),
       task = f.task('Fixture.goal');
-    const compact = createTaskSourceProjector(f.problem, f.receipt.workspaceRoot, f.commit, { compact: true });
-    const render = vi.spyOn(taskProjection, 'compactTaskSources');
-    try {
-      expect(compact.dependencyHints(task, [])).toEqual(f.project.dependencyHints(task, []));
-      expect(compact.dependencyHints(task, []).map(hint => hint.root.name)).toEqual(['Fixture.premise']);
-      expect(render).not.toHaveBeenCalled();
-      const checked = compact(task, ['Fixture.premise']);
-      expect(render).toHaveBeenCalledOnce();
-      expect(checked.get('Submission.lean')).toContain('theorem goal');
-    } finally {
-      render.mockRestore();
-    }
+    const preserved = vi.fn(() => []);
+    const compact = createTaskSourceProjector(f.problem, f.receipt.workspaceRoot, f.commit, {
+      compact: true,
+      get preserved() {
+        return preserved();
+      },
+    });
+    expect(compact.dependencyHints(task, [])).toEqual(f.project.dependencyHints(task, []));
+    expect(compact.dependencyHints(task, []).map(hint => hint.root.name)).toEqual(['Fixture.premise']);
+    expect(preserved).not.toHaveBeenCalled();
+    const checked = compact(task, ['Fixture.premise']);
+    expect(preserved).toHaveBeenCalled();
+    expect(checked.get('Submission.lean')).toContain('theorem goal');
   });
 
   it('keeps conditional type references and retained-input changes separate in one snapshot', () => {
@@ -1214,4 +1214,12 @@ describe.skipIf(!newestLeanBinary())('opened namespace dependency projection', (
     expect(f.project.dependencyHints(task, [])).toEqual([]);
     leanCheck(f, projected, 'goal');
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

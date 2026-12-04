@@ -1,5 +1,7 @@
+import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
-import { leanLookupReference, maskLeanCommentsAndStrings, parseLeanDeclarationType } from '../math/leanSyntax';
+import { leanLookupReference, maskLeanCommentsAndStrings } from '../math/leanSyntax';
+import { parseLeanDeclarationType } from '../math/leanDeclarationType';
 import {
   knowledgeGoalSurfaceShape,
   knowledgeResidualViews,
@@ -826,6 +828,17 @@ export function searchTheoremKnowledgeRequests(
     requests,
     (query, goal) => validateQuery(query, { ...options, goal }),
     () => {
+      if (nativeProcess && !options.displayGrouping && !options.resultGrouping) {
+        const metadata = {
+          entries: base.entries,
+          evidence: base.evidence,
+          ...(base.contexts ? { contexts: base.contexts } : {}),
+        };
+        const packets = nativeProcess.searchArchivedKnowledge(metadata, requests, options);
+        const byQuery = new Map(requests.map((r, i) => [canonicalMathJson([r.query, r.goal ?? '']), packets[i]!]));
+        return (query, goal): ReturnType<typeof searchPrepared> =>
+          JSON.parse(byQuery.get(canonicalMathJson([query, goal ?? '']))!);
+      }
       const relevant = new Set<string>(),
         goalSurfaces = new Map<string, string | undefined>();
       for (const request of requests) {

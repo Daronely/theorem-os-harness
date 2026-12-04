@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeProcess } from './nativeProcess';
 import {
   formalizationReferenceResultSchema as legacyResultSchema,
   formalizationReferenceInputSchema as legacyInputSchema,
@@ -90,7 +91,7 @@ const expressionSnapshot = z
     universes: z.array(z.string().min(1)),
   })
   .strict();
-const transformation = z
+export const transformation = z
   .object({
     ruleId: z.enum([
       'group-conjugacy-exists',
@@ -118,7 +119,7 @@ const transformation = z
     proof: z.object({ forward: z.string().min(1).max(300000), backward: z.string().min(1).max(300000) }).strict(),
   })
   .strict();
-const transformationV6 = transformation
+export const transformationV6 = transformation
   .extend({
     ruleId: z.enum([
       'group-conjugacy-exists',
@@ -496,6 +497,17 @@ function querySource(input: FormalizationReferenceInput, legacyV2 = false): stri
 
 /** Deterministic host files are also rebuilt when validating persisted evidence. */
 export function formalizationReferenceFiles(input: FormalizationReferenceInput): Record<string, string> {
+  if (nativeProcess) {
+    const parsed = formalizationReferenceInputSchema.parse(input);
+    const version = parsed.purpose === 'task-fidelity-v2' ? 6 : 4;
+    return Object.fromEntries(
+      nativeProcess.formalizationReferenceFiles(
+        parsed,
+        version,
+        getLeanTaskEnvironment(parsed.environment).dependencyDigest,
+      ),
+    );
+  }
   return referenceFiles(input, false);
 }
 
@@ -506,6 +518,9 @@ export function formalizationIdentityReferenceFiles(
 ): Record<string, string> {
   input = formalizationReferenceInputSchema.parse(input);
   if (input.purpose !== 'task-fidelity-v2') throw new Error('formalization_identity_purpose_unsupported');
+  if (nativeProcess && environment === recordedLeanTaskEnvironment(input.environment, environment.dependencyDigest)) {
+    return Object.fromEntries(nativeProcess.formalizationReferenceFiles(input, 7, environment.dependencyDigest));
+  }
   const files = referenceFiles(input, false, environment);
   return { ...files, [FORMALIZATION_REFERENCE_QUERY]: identityQuerySource(input) };
 }
@@ -604,7 +619,7 @@ function identityQuerySource(input: FormalizationReferenceInput): string {
 
 // Old v5 receipts keep their exact host program, including its baseline refusal.
 // Never reinterpret frozen evidence using the newer identity rule.
-function referenceFiles(
+export function referenceFiles(
   input: FormalizationReferenceInput,
   legacyV2: boolean,
   environment: LeanTaskEnvironmentConfig = getLeanTaskEnvironment(input.environment),
@@ -659,6 +674,7 @@ export function assertFormalizationReferenceResult(
   environmentDigest?: string,
 ): asserts value is FormalizationReferenceResult {
   input = formalizationReferenceInputSchema.parse(input);
+  if (nativeProcess) return nativeProcess.validateFormalizationReference(input, value, environmentDigest);
   const parsed = formalizationReferenceResultSchema.parse(value);
   const strictIdentity = parsed.schema === 'theoremos.formalization-reference.v7';
   if (

@@ -1,3 +1,5 @@
+import './helpers/nativeReferenceAddon';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -572,3 +574,48 @@ describe('semantic-review output admission', () => {
     expect(() => assertFormalizationSemanticReview(input, { ...valid, inputDigest: '0'.repeat(64) })).toThrow();
   });
 });
+
+it.skipIf(!process.env.THEOREMOS_TEST_REVIEW_CLI)(
+  'resumes between the source host and standalone Rust with the same attempts and receipts',
+  async () => {
+    for (const nativeFirst of [false, true]) {
+      const f = fixture(2);
+      const args = [
+        'evaluate-formalization',
+        '--phase',
+        'review',
+        '--directory',
+        f.bundleDirectory,
+        '--run-directory',
+        f.runDirectory,
+        '--execution',
+        'replay',
+        '--environment',
+        'standard',
+        '--replay',
+        f.replayFile,
+      ];
+      const native = () =>
+        JSON.parse(
+          execFileSync(process.env.THEOREMOS_TEST_REVIEW_CLI!, args, { env: { PATH: f.base }, encoding: 'utf8' }),
+        );
+      const source = () => runFormalizationReview(f.bundleDirectory, f.runDirectory, f.config);
+      const first = nativeFirst ? native() : await source();
+      const stateFile = path.join(f.runDirectory, 'state.json');
+      const state = read(stateFile);
+      const receipts = { ...state.receipts };
+      // Simulate a stop after receipt publication and before the state checkpoint.
+      state.receipts = {};
+      write(stateFile, state);
+      const resumed = nativeFirst ? await source() : native();
+      expect(resumed).toEqual(first);
+      expect(read(stateFile).receipts).toEqual(receipts);
+      expect(read(stateFile).attempts).toHaveLength(2);
+      const file = firstOutput(f.runDirectory);
+      fs.chmodSync(file, 0o600);
+      fs.appendFileSync(file, ' ');
+      fs.chmodSync(file, 0o400);
+      expect(native).toThrow();
+    }
+  },
+);

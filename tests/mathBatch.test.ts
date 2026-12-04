@@ -3,7 +3,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runMathBatch } from '../scripts/mathematics/runMathBatch';
+import { runMathBatch as sourceBatch } from '../scripts/mathematics/runMathBatch';
+
+// Run the same scheduling, persistence and cancellation fixtures against the release CLI.
+const native = process.env.THEOREMOS_TEST_CLI;
+const runMathBatch = (args: string[]) => {
+  if (!native) return sourceBatch(args);
+  return new Promise<number>((resolve, reject) => {
+    const child = spawn(native, ['batch', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let diagnostic = '';
+    child.stderr.setEncoding('utf8').on('data', chunk => (diagnostic += chunk));
+    child.once('error', reject);
+    child.once('close', code => (diagnostic ? reject(new Error(diagnostic.trim())) : resolve(code ?? 1)));
+  });
+};
 
 const roots: string[] = [];
 const temp = () => {
@@ -202,9 +215,9 @@ describe('independent problem batches', () => {
       b = fixture(root, 'b');
     const output = path.join(root, 'batch.json');
     const child = spawn(
-      'bun',
+      native ?? 'bun',
       [
-        path.resolve('bin/math.ts'),
+        ...(native ? [] : [path.resolve('bin/math.ts')]),
         'batch',
         '--launch',
         a.launch,

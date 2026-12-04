@@ -17,7 +17,7 @@ const { diagnostics, packages, prepare, dispose, readiness } = vi.hoisted(() => 
 }));
 vi.mock('../src/math/leanDiagnostics', async original => ({
   ...(await original<typeof import('../src/math/leanDiagnostics')>()),
-  runLeanDiagnostics: diagnostics,
+  runFormalizationDiagnostics: diagnostics,
 }));
 vi.mock('../src/math/verifier', async original => ({
   ...(await original<typeof import('../src/math/verifier')>()),
@@ -379,4 +379,12 @@ describe('formalization declaration elaboration', () => {
     await expect(compile()).rejects.toThrow('fresh directory');
     expect(diagnostics).not.toHaveBeenCalled();
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

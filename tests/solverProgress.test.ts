@@ -1,10 +1,22 @@
+import { checkedContinuation } from './helpers/inspectionMarkdownNative';
+import { checkedSnapshot } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
-import { buildProofContinuation, createRecordedTaskSettlement, recordedTaskProofStatus } from '../src/solver/progress';
+import {
+  buildProofContinuation as referencebuildProofContinuation,
+  createRecordedTaskSettlement,
+  recordedTaskProofStatus,
+} from '../src/solver/progress';
 import { markTaskAcceptance, taskVersion, type TaskRecord } from '../src/solver/tasks';
 import type { ProofRoute } from '../src/solver/proofRoutes';
 import { originalGoalTaskFocus, readyResearchTasks } from '../src/solver/modules/search';
-import { captureObligationSnapshot, diffObligationProgress } from '../src/solver/obligationProgress';
+import {
+  captureObligationSnapshot as referencecaptureObligationSnapshot,
+  diffObligationProgress,
+} from '../src/solver/obligationProgress';
 import { integratedProof } from './helpers/taskProof';
+
+const buildProofContinuation = checkedContinuation(referencebuildProofContinuation);
+const captureObligationSnapshot = checkedSnapshot(referencecaptureObligationSnapshot);
 
 function node(id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord {
   return {

@@ -1,5 +1,6 @@
 import { StringDecoder } from 'node:string_decoder';
 import { limitMathOutput, MATH_PROCESS_OUTPUT_LIMIT } from './mathProcess';
+import { nativeProcess } from './nativeProcess';
 import type { LeanDiagnosticMessage } from './leanTypes';
 
 const position = (value: unknown): value is number =>
@@ -31,6 +32,7 @@ function rawMessages(output: string, unlocated: string[]): LeanDiagnosticMessage
 
 /** Read Lean's --json messages, retaining unsupported output as raw fallback. */
 export function parseLeanDiagnosticOutput(output: string) {
+  if (nativeProcess) return nativeProcess.parseLeanDiagnosticOutput(output);
   const messages: LeanDiagnosticMessage[] = [],
     raw: string[] = [],
     unlocated: string[] = [];

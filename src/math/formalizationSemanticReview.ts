@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeProcess } from './nativeProcess';
 import type { FormalizationTranslation } from './formalization';
 import {
   getLeanTaskEnvironment,
@@ -216,6 +217,16 @@ export function structuredSemanticReviewValidator(input: StructuredReviewInput) 
 }
 
 export function assertStructuredSemanticReview(input: StructuredReviewInput, value: unknown): StructuredSemanticReview {
+  if (nativeProcess) {
+    try {
+      return nativeProcess.evaluationStructuredOutput(input, value);
+    } catch (cause) {
+      // Keep Zod's field-specific shape diagnostics for model correction turns.
+      if (cause instanceof Error && cause.message.startsWith('formalization_eval_invalid:'))
+        structuredSemanticReviewValidator(input).parse(value);
+      throw cause;
+    }
+  }
   const review: StructuredSemanticReview = structuredSemanticReviewValidator(input).parse(value);
   if (review.caseId !== input.caseId || review.inputDigest !== structuredReviewDigest(input))
     throw new Error('formalization_review_output_identity_mismatch');
@@ -276,6 +287,7 @@ export function resolveStructuredReviews(primary: StructuredSemanticReview, rech
 
 /** All approvals are required; a rejection needs agreement on a concrete mismatch aspect. */
 export function resolveStructuredReviewPanel(reviews: readonly StructuredSemanticReview[]) {
+  if (nativeProcess) return nativeProcess.evaluationReviewAgreement(reviews);
   if (!reviews.length) throw new Error('formalization_review_panel_empty');
   const primary = reviews[0]!;
   const aspectDisagreements = structuredReviewAspects.filter(aspect =>

@@ -1,18 +1,51 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readHuggingMathBundle } from '../src/math/huggingMathBundle';
 import { writeHubSessionProfile } from '../src/math/huggingMathClient';
 import {
-  applyHuggingMathImport,
-  previewHuggingMathImport,
-  readbackHuggingMathImport,
+  applyHuggingMathImport as sourceApply,
+  previewHuggingMathImport as sourcePreview,
+  readbackHuggingMathImport as sourceRecord,
   readHuggingMathImport,
 } from '../src/math/huggingMathImports';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { temporaryDirectory } from './helpers/files';
 
+const native = process.env.THEOREMOS_TEST_BINARY;
+const execute = promisify(execFile);
+async function cli(args: string[], journal: string) {
+  await execute(native!, ['hub', ...args], {
+    env: { ...process.env, PATH: '', NO_PROXY: '127.0.0.1,localhost' },
+    timeout: 15000,
+  });
+  return readHuggingMathImport(journal);
+}
+const previewHuggingMathImport = native
+  ? (o: Parameters<typeof sourcePreview>[0]) =>
+      cli(
+        [
+          'preview',
+          '--bundle',
+          o.bundleFile,
+          '--profile',
+          o.profileFile,
+          '--output',
+          o.outputFile,
+          ...(o.owner ? ['--owner', o.owner] : []),
+        ],
+        o.outputFile,
+      )
+  : sourcePreview;
+const applyHuggingMathImport = native
+  ? (file: string, profile: string) => cli(['apply', '--import', file, '--profile', profile], file)
+  : sourceApply;
+const readbackHuggingMathImport = native
+  ? (file: string, profile: string) => cli(['record', '--import', file, '--profile', profile], file)
+  : sourceRecord;
 const planDigest = 'a'.repeat(64);
 const result = { outcome: 'create', record_id: 'record-1', problem: 'problem-1', replayed: false };
 type Seen = { url: string; method: string; body: string };
