@@ -150,8 +150,7 @@ describe('bounded local Lean diagnostics', () => {
     expect(result.phases.map(phase => phase.cached)).toEqual(cached);
     expect(run).toHaveBeenCalledTimes(cached.filter(value => !value).length);
     for (const output of [result.stdout, result.stderr]) {
-      expect(output).toBe(warning + '\n' + json);
-      expect(JSON.parse(output.split('\n').at(-1)!)).toEqual(message);
+      expect(output).toBe(warning + '\ninfo: ' + message.data);
       expect(parseLeanReferences(output, 'KNOWLEDGE_REFERENCES_0:', ['ChallengeDeps.lean', 'Submission.lean'])).toEqual(
         { statement: [], proof: [] },
       );
