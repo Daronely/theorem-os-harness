@@ -1,10 +1,6 @@
 import { expect, it } from 'vitest';
 import { compileTaskContext, frozenSourceContext, type TaskContextInput } from '../src/solver/contextCompiler';
 import type { CooperationState } from '../src/solver/cooperationShared';
-import { buildResearchContext } from '../src/solver/modules/context';
-import { cooperativeWorkContract } from '../src/solver/modules/contracts';
-import type { ResearchWorker } from '../src/solver/modules/organization';
-import type { SolverRunState } from '../src/solver/archive';
 import type { SolverProblem } from '../src/solver/problem';
 import type { ProofRoute } from '../src/solver/proofRoutes';
 import { contextTaskConsumers, taskConsumerInterfaces, taskConsumerProjection } from '../src/solver/taskConsumers';
@@ -66,20 +62,6 @@ const inputFor = (active: TaskRecord, cooperation: CooperationState): TaskContex
   maxOptionalContextBytes: 0,
   frozenContexts: frozenContexts(),
 });
-const stateFor = (cooperation: CooperationState) =>
-  ({ environmentDigest: 'environment', problem, cooperation }) as SolverRunState;
-const researchContext = (cooperation: CooperationState, assignment: CooperativeAction) =>
-  buildResearchContext(problem, stateFor(cooperation), {
-    root: '/runtime',
-    worktree: '/proof',
-    environment: {},
-    taskText: 'Prove the original target.',
-    retrievalRoot: '/library',
-    assignment,
-    frozenContexts: frozenContexts(),
-  });
-const lead: ResearchWorker = { id: 'solver', role: 'lead', worktree: '/proof', ownedFiles: ['Submission.lean'] };
-const researcher: ResearchWorker = { ...lead, id: 'researcher', role: 'researcher' };
 const consumerRows = (message: string): Array<Record<string, any>> => {
   for (const line of message.split('\n')) {
     try {
@@ -261,29 +243,6 @@ it('rejects a stale consumer contract before dispatch instead of showing an unbo
   );
 });
 
-it('uses the same global-only route consumer for the work contract and mathematical focus packet', () => {
-  const active = node('closing'),
-    target = goal('original_goal');
-  const route: ProofRoute = {
-    id: 'original_route',
-    targetTaskId: target.task.id,
-    prerequisiteTaskIds: [],
-    closingTaskId: active.task.id,
-  };
-  const consumerInterfaces = taskConsumerProjection(active.task, [active, target], [route]);
-  const cooperation: CooperationState = { tasks: [active], consumerInterfaces };
-  const action = actionFor(active);
-  expect(cooperativeWorkContract(action, cooperation.tasks, cooperation).plannedConsumers).toEqual([target.task.id]);
-  const context = researchContext(cooperation, action);
-  const focus = JSON.parse(
-    context.message.split('Original-goal focus (advisory, not proof acceptance):\n')[1].split('\n\n')[0],
-  );
-
-  expect(context.workContract?.plannedConsumers).toEqual([target.task.id]);
-  expect(focus.plannedConsumers).toEqual([target.task.id]);
-  expect(consumerRows(context.message)[0].id).toBe(target.task.id);
-});
-
 it('rejects a valid consumer projection reused for another same-group assignment', () => {
   const earlier = node('earlier_helper'),
     current = node('current_helper');
@@ -293,9 +252,6 @@ it('rejects a valid consumer projection reused for another same-group assignment
   const cooperation: CooperationState = { tasks: [current, currentConsumer], consumerInterfaces };
 
   expect(() => compileTaskContext(inputFor(current, cooperation))).toThrow(
-    `math_context_stale_required:consumer-assignment:${current.task.id}`,
-  );
-  expect(() => cooperativeWorkContract(actionFor(current), cooperation.tasks, cooperation)).toThrow(
     `math_context_stale_required:consumer-assignment:${current.task.id}`,
   );
 });
@@ -348,9 +304,6 @@ it('preserves correctly bound consumer interfaces after JSON serialization and r
     },
   ]);
   expect(context.manifest.requiredTaskIds).toEqual([active.task.id]);
-  expect(cooperativeWorkContract(actionFor(active), cooperation.tasks, cooperation).plannedConsumers).toEqual([
-    consumer.task.id,
-  ]);
 });
 
 it('does not import a saved task projection into a fixed candidate review action', () => {

@@ -80,13 +80,7 @@ export type WebHarness = 'codex' | 'claude-code' | 'opencode' | 'cli';
 export type WebProvider = { id: string; name: string; baseUrl: string; harness?: WebHarness; efforts?: WebEffort[] };
 /** Operator-owned launch settings. Public provider responses omit these fields. */
 export type WebWorkerProvider = WebProvider & {
-  execution?: {
-    executable?: string;
-    cli?: Record<string, unknown>;
-    files?: Record<string, string>;
-    apiKeyEnvironment?: string;
-    baseUrlEnvironment?: string;
-  };
+  execution?: { executable?: string };
 };
 export type WebEnvironmentOption = {
   id: WebEnvironment;

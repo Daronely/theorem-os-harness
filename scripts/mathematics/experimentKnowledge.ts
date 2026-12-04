@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { copyKnowledgeSnapshot, readKnowledgeCatalog } from '../../src/solver/theoremKnowledgeStore';
+import { readKnowledgeCatalog } from '../../src/solver/theoremKnowledgeStore';
 import { inspectScopedLeanDeclarations } from '../../src/math/leanSource';
 
 export const experimentKnowledgeSchema = z
@@ -13,26 +13,6 @@ export const experimentKnowledgeSchema = z
   })
   .strict();
 export type ExperimentKnowledge = z.infer<typeof experimentKnowledgeSchema>;
-
-export function experimentKnowledgeMode(flags: ReadonlyMap<string, string>): ExperimentKnowledge['mode'] {
-  const mode = flags.get('knowledge-mode') ?? 'transfer';
-  if (mode !== 'transfer' && mode !== 'recovery') throw new Error('invalid --knowledge-mode');
-  if (flags.has('knowledge-mode') && !flags.has('knowledge-base'))
-    throw new Error('--knowledge-mode requires --knowledge-base');
-  return mode;
-}
-
-/** Every attempt uses these saved bytes, including the catalog's content-addressed sources. */
-export function freezeExperimentKnowledge(
-  directory: string,
-  sourceFile: string,
-  mode: ExperimentKnowledge['mode'],
-): ExperimentKnowledge {
-  const knowledge = readKnowledgeCatalog(sourceFile),
-    file = path.join(directory, 'knowledge', 'catalog.json');
-  copyKnowledgeSnapshot(knowledge, sourceFile, file);
-  return { file, digest: knowledge.digest, format: knowledge.format, mode };
-}
 
 /** A transfer comparison must not silently become recovery from the target's own archive. */
 export function assertExperimentKnowledge(

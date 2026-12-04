@@ -78,13 +78,7 @@ import { readMathAgentSkill } from '../runtime/agentSkills';
 import { prepareResearchSkill, researchSkillIdentity } from './researchSkill';
 import { prepareWorkerProject } from './workerProject';
 import { prepareSolverRuntimeEnvironment } from './environment';
-import {
-  assertResearchHarnessCurrent,
-  bindResearchHarness,
-  researchHarness,
-  researchHarnessEnvironment,
-} from '../runtime/researchHarness';
-import { readCliConfiguration } from '../runtime/cliConfiguration';
+import { assertResearchHarnessCurrent, bindResearchHarness, requireCodexHarness } from '../runtime/researchHarness';
 import { planMathAgentSession } from '../runtime/agentSessionPlan';
 import { SingleSolverProofHandoff } from './singleSolverProofHandoff';
 import { assertAgentTeamProcessesStopped } from './agentTeam';
@@ -120,15 +114,11 @@ export async function runSolver(
   root: string,
   customModules?: RuntimeSolverModules,
   hostSignal?: AbortSignal,
-  entryPoint: 'internal' | 'cli' | 'historical-component' = 'internal',
+  entryPoint: 'internal' | 'cli' = 'internal',
   owner?: { drive: ResearchDriver; lockDescriptor: number; conclude: typeof concludeRun },
 ): Promise<number> {
   const values = parseRunOptions(args, entryPoint);
   if (values.help) {
-    if (entryPoint === 'historical-component') {
-      console.log('Run host scheduling experiments with their pinned historical TheoremOS revision.');
-      return 0;
-    }
     console.log(
       `Usage: theorem-os run --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--receipt-file FILE] [--resume] [--agent-team N | --workers 1] [--plan-approval] [--model MODEL --effort LEVEL] [--max-run-seconds N --max-turns N --max-turn-seconds N] [--max-total-tokens N] [--prepare-timeout-seconds N] [--proof-timeout-seconds N] [--evaluator-command CMD --evaluator-timeout-seconds N] [--proof-environment-cache-dir DIR] [--startup-only] [--check-statement]\nUse 0 for --prepare-timeout-seconds, --max-run-seconds, --max-turns, --max-turn-seconds, --proof-timeout-seconds or --evaluator-timeout-seconds to disable that limit. All time, turn and token limits default to 0 (unlimited). With an explicit proof-check timeout, an expired check saves a resumable checkpoint and the identical candidate gets more time on its next check.\n--max-total-tokens defaults to 0 (unlimited). A finite value stops new model turns after provider-reported consumption reaches it; in-flight turns finish and may exceed it. Resume retains cumulative usage and the saved allowance unless explicitly changed.`,
     );
@@ -161,10 +151,7 @@ export async function runSolver(
       '--plan-approval lets the native Lead publish an initial route for approval. Use inspect to read it and edit --approve-plan VERSION to approve it. Waiting pauses the solving clock.',
     );
     console.log(
-      '--harness codex|claude-code|opencode|cli selects the agent for the pinned proof workflow. The additional harnesses run a single researcher and require Linux bubblewrap, an explicit --model and a dedicated --harness-profile DIR. --harness-executable overrides the native binary. Resume retains the frozen backend and session plan.',
-    );
-    console.log(
-      '--harness cli runs any configured headless command using DEDICATED_PROFILE/cli.json: argv, stdin/file/argument input, text/JSON/JSONL output, optional exact native session resume and usage fields. Use --harness-profile DIR and an explicit --model; --harness-executable optionally overrides the configured executable. CLIs without reasoning control require explicit --effort none. Commands without native resume receive full context on every turn and continue from saved sources/notes. Missing or partial usage blocks further finite-budget dispatches. See docs/generic-cli.md.',
+      'Use --codex FILE or --harness-executable FILE to select a Codex binary. Resume retains the frozen launch settings.',
     );
     console.log(
       'Codex Lead delegates and communicates with native tools. theoremos_team handles route approval, saved-result lookup and checked proof handoffs. Configured limits are shared. Reproduce host scheduling experiments with their pinned historical revision.',
@@ -197,31 +184,16 @@ export async function runSolver(
       : values;
   const options = resolveRunStrategy(strategyValues, savedConfiguration, specified('model'), Boolean(customModules));
   values.model = options.model;
-  const { coordination, researchMode, skillLoading, commonLoading, delegationMode, maxAgents } = options;
+  const { coordination, researchMode, skillLoading, delegationMode, maxAgents } = options;
   const skillMode = researchMode === 'skill';
-  const harness = researchHarness(options.harness);
   const configured = configuredRuntimeModules(values.method!, values.scheduler!);
-  const baseModules = values['module-plan']
+  const modules = values['module-plan']
     ? configurableRuntimeModules(
         researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan,
         coordination,
         1,
       )
     : (customModules ?? configured);
-  const modules: RuntimeSolverModules =
-    harness.id === 'codex'
-      ? baseModules
-      : {
-          ...baseModules,
-          M1: {
-            ...baseModules.M1,
-            version: baseModules.M1.version + ':' + harness.id + ':v1',
-            open:
-              customModules && customModules.M1.open !== directRuntimeModules.M1.open
-                ? customModules.M1.open
-                : harness.open,
-          },
-        };
   const required = (key: keyof typeof values): string => {
     const value = values[key];
     if (typeof value !== 'string' || !value.trim()) throw new Error(`--${key} is required`);
@@ -287,7 +259,10 @@ export async function runSolver(
     const execute = async (): Promise<number> => {
       const signal = lease.signal;
       const resumedState = values.resume ? readSolverRunState(stateFile) : undefined;
-      if (resumedState) assertActiveResearchState(resumedState);
+      if (resumedState) {
+        assertActiveResearchState(resumedState);
+        requireCodexHarness(resumedState.agentHarness?.id ?? 'codex');
+      }
       const buildFile = fs.realpathSync(required('build-manifest'));
       const bundleRoot = path.join(root, 'out', 'main');
       readMathBuildManifest(buildFile, root, bundleRoot);
@@ -325,23 +300,17 @@ export async function runSolver(
       let continuation: ContinuationSnapshot | undefined;
       const worktree = path.join(directory, 'worktree');
       const profileArgument = values['harness-profile'] ?? savedConfiguration?.agentHarness?.profile;
-      if (harness.id !== 'codex' && !profileArgument)
-        throw new Error('--harness-profile is required for --harness ' + harness.id);
       const profile = profileArgument
         ? fs.realpathSync(profileArgument)
         : process.env.CODEX_HOME || path.join(os.homedir(), '.config/deepscientist/math-sol-codex');
-      const cli = harness.id === 'cli' ? readCliConfiguration(profile) : undefined;
-      const codexWestlake = harness.id === 'codex' ? selectedWestlakeProfile(profile) : undefined;
+      const codexWestlake = selectedWestlakeProfile(profile);
       // Historical runs keep the transport frozen by their existing checkpoint.
       const nativeTeamRun =
         delegationMode === 'team' && (!values.resume || resumedState?.agentTeam?.transport === 'native-agent-control');
       const westlakeTeamError =
         WESTLAKE_NATIVE_TEAM_UNSUPPORTED + ': select a native-compatible Codex profile such as the Responses gateway.';
       if (!values.resume && codexWestlake && nativeTeamRun) throw new Error(westlakeTeamError);
-      const sourceEnvironment = { ...process.env };
-      // Explicit CLI-only inputs, including unusually named credentials, never enter host Lean.
-      for (const key of cli?.inheritEnvironment ?? []) delete sourceEnvironment[key];
-      const preparedEnvironment = prepareSolverRuntimeEnvironment(sourceEnvironment);
+      const preparedEnvironment = prepareSolverRuntimeEnvironment(process.env);
       let { environment: env, corpusFile, corpusBytes, corpus } = preparedEnvironment;
       const { mathTools } = preparedEnvironment;
       const executable =
@@ -350,29 +319,14 @@ export async function runSolver(
         savedConfiguration?.agentHarness?.executable ??
         (nativeTeamRun
           ? process.env.THEOREMOS_CODEX_BACKEND_EXECUTABLE || path.join(root, 'out/codex-backend/codex')
-          : (cli?.executable ??
-            (harness.id === 'codex'
-              ? process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE || 'codex'
-              : harness.id === 'claude-code'
-                ? 'claude'
-                : 'opencode')));
-      // Historical Codex checkpoints retain their existing binding; explicit new flags opt into full launch identity.
+          : process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE || 'codex');
       const pinHarness =
-        harness.id !== 'codex' ||
         specified('harness-executable') ||
         specified('harness-profile') ||
         Boolean(savedConfiguration?.agentHarness) ||
         nativeTeamRun;
-      const agentHarness = pinHarness
-        ? bindResearchHarness(harness.id, executable, profile, process.env, values.model)
-        : undefined;
-      const harnessEnvironment =
-        harness.id === 'codex'
-          ? undefined
-          : researchHarnessEnvironment(harness.id, process.env, { profile, model: values.model! });
-      const assertHarnessCurrent = agentHarness
-        ? () => assertResearchHarnessCurrent(agentHarness, harnessEnvironment ?? {}, values.model)
-        : undefined;
+      const agentHarness = pinHarness ? bindResearchHarness('codex', executable, profile) : undefined;
+      const assertHarnessCurrent = agentHarness ? () => assertResearchHarnessCurrent(agentHarness) : undefined;
       const sub2apiProfile =
         modules.M1.open === directRuntimeModules.M1.open ? selectedSub2apiProfile(profile) : undefined;
       const westlakeProfile = modules.M1.open === directRuntimeModules.M1.open ? codexWestlake : undefined;
@@ -387,15 +341,9 @@ export async function runSolver(
             values['receipt-file'] || path.join(workspace, 'active-problem.json'),
           )
         : undefined;
-      if (cli && !cli.efforts.includes(resumedState && !effortSpecified ? resumedState.effort : values.effort!))
-        throw new Error('math_cli_effort_unsupported');
       const skillFile = path.join(root, 'skills/theoremos-research/SKILL.md');
       const loadedSkill = skillMode ? readMathAgentSkill(skillFile, skillLoading as 'native' | 'file') : undefined;
       const researchSkill = loadedSkill && researchSkillIdentity(loadedSkill);
-      const commonSkill = commonLoading
-        ? (loadedSkill ?? readMathAgentSkill(skillFile, commonLoading as 'native' | 'file'))
-        : undefined;
-      const commonResearchSkill = commonSkill && researchSkillIdentity(commonSkill);
       const savedTeam = resumedState?.researchDelegation;
       const requestedProfiles =
         values['skill-preferred-profiles']?.split(',') ??
@@ -421,21 +369,12 @@ export async function runSolver(
           : undefined;
       const compactSoloResearch = resumedState
         ? resumedState.compactSoloResearch
-        : publicRun &&
-          skillMode &&
-          harness.id === 'codex' &&
-          !delegationMode &&
-          !commonSkill &&
-          !specified('skill-loading');
-      const sessionSkill = compactSoloResearch ? undefined : (loadedSkill ?? commonSkill);
-      const plannedSession = planMathAgentSession(
-        harness.id,
-        {
-          ...(sessionSkill ? { skills: [sessionSkill] } : {}),
-          completedOutput: new SingleSolverProofHandoff(problem, worktree, () => {}).output,
-        },
-        cli,
-      );
+        : publicRun && skillMode && !delegationMode && !specified('skill-loading');
+      const sessionSkill = compactSoloResearch ? undefined : loadedSkill;
+      const plannedSession = planMathAgentSession({
+        ...(sessionSkill ? { skills: [sessionSkill] } : {}),
+        completedOutput: new SingleSolverProofHandoff(problem, worktree, () => {}).output,
+      });
       const identity = {
         taskDigest: mathDigest(task),
         buildDigest: mathDigest(fs.readFileSync(buildFile)),
@@ -528,7 +467,7 @@ export async function runSolver(
       let sourceFeedback: string | undefined;
       let leadSkill: WorkerAccess['researchSkill'];
       const prepareSkill = (worktree: string) => {
-        const expected = state.researchSkill ?? state.commonResearchSkill;
+        const expected = state.researchSkill;
         return expected && prepareResearchSkill(root, worktree, expected, state.problem);
       };
       if (values.resume) {
@@ -547,7 +486,6 @@ export async function runSolver(
           agentHarness,
           researchMode,
           researchSkill,
-          commonResearchSkill,
           researchDelegation,
           plannedSession,
           coordination,
@@ -614,14 +552,12 @@ export async function runSolver(
           ...(skillMode &&
           !values['no-original-tactics'] &&
           !delegationMode &&
-          !commonResearchSkill &&
           !continuation &&
           !continuationSourceRun &&
           !customModules &&
           !values['module-plan']
             ? { originalTacticsEnabled: true as const }
             : {}),
-          ...(commonResearchSkill ? { commonResearchSkill } : {}),
           ...(researchDelegation ? { researchDelegation } : {}),
           ...(nativeTeamRun
             ? {
@@ -891,11 +827,8 @@ export async function runSolver(
         return {
           environment: resolveMathematicsRuntimeEnvironment(environment),
           corpusFile: workerCorpus,
-          ...(harnessEnvironment ? { harnessEnvironment } : {}),
           ...(assertHarnessCurrent ? { assertHarnessCurrent } : {}),
-          ...(cli ? { nativeContinuity: cli.session.mode !== 'fresh' } : {}),
           ...(pinnedSkill ? { researchSkill: pinnedSkill } : {}),
-          ...(state.commonResearchSkill && pinnedSkill ? { commonResearchSkill: pinnedSkill } : {}),
           retrievalRoot: corpus?.projectSubdirectory ? workerRoot : workerProject,
           ...(mathTools ? { mathTools } : {}),
           ...(installedLibrary ? { installedLibrary } : {}),

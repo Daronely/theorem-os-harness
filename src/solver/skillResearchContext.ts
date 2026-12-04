@@ -109,7 +109,7 @@ export function prepareSkillResearchContext(
   } else if (state.knowledgeDigest) throw new Error('math_knowledge_identity_missing');
   const delegation = state.researchDelegation;
   const team = delegation?.mode === 'team';
-  const soloWorkspace = state.researchSkillWorkflow === 'full' && !team && !state.commonResearchSkill;
+  const soloWorkspace = state.researchSkillWorkflow === 'full' && !team;
   const { help, leanCheckCommand } = buildResearchToolGuide(
     problem,
     access,

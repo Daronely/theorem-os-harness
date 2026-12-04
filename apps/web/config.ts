@@ -11,7 +11,6 @@ import {
 } from './shared';
 import { allowlistFile, normalizeEmail, type WebAuthConfig, type WebSignupMode } from './auth';
 import { webQuotaDefaults, type WebQuotaLimits } from './quota';
-import { cliConfigurationSchema } from '../../src/runtime/cliConfiguration';
 import { researchExamples } from './problemExamples';
 import { webTaskEnvironment, webTaskEnvironmentName, webTaskEnvironmentDescription } from './environment';
 
@@ -20,64 +19,13 @@ const providerSchema = z
     id: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
     name: z.string().trim().min(1).max(80),
     baseUrl: z.string().url().max(512),
-    harness: z.enum(['codex', 'claude-code', 'opencode', 'cli']).optional(),
+    harness: z.literal('codex').optional(),
     execution: z
-      .object({
-        executable: z.string().min(1).max(4096).optional(),
-        cli: cliConfigurationSchema.optional(),
-        files: z
-          .record(z.string().min(1).max(4096), z.string().max(256 * 1024))
-          .refine(files => Object.keys(files).length <= 64)
-          .optional(),
-        apiKeyEnvironment: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,63}$/u)
-          .optional(),
-        baseUrlEnvironment: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,63}$/u)
-          .optional(),
-      })
+      .object({ executable: z.string().min(1).max(4096).optional() })
       .strict()
       .optional(),
   })
-  .strict()
-  .superRefine((provider, ctx) => {
-    if (
-      provider.harness === 'cli'
-        ? !provider.execution?.cli
-        : provider.execution?.cli ||
-          provider.execution?.files ||
-          provider.execution?.apiKeyEnvironment ||
-          provider.execution?.baseUrlEnvironment
-    )
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'CLI launch configuration requires a CLI provider.' });
-    const research = provider.execution?.cli?.researchProvider;
-    if (
-      provider.execution?.cli &&
-      (research?.apiKeyEnvironment !== (provider.execution.apiKeyEnvironment ?? 'OPENAI_API_KEY') ||
-        research.baseUrlEnvironment !== (provider.execution.baseUrlEnvironment ?? 'OPENAI_BASE_URL'))
-    )
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'CLI providers must declare researchProvider for their key and base URL variables.',
-      });
-    for (const name of Object.keys(provider.execution?.files ?? {}))
-      if (
-        path.isAbsolute(name) ||
-        name.split(/[\\/]/u).some(part => !part || part === '..' || part === '.') ||
-        name === 'cli.json'
-      )
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: 'CLI configuration file paths must be relative ordinary files.',
-        });
-    for (const name of [provider.execution?.apiKeyEnvironment, provider.execution?.baseUrlEnvironment].filter(Boolean))
-      if (
-        /^(?:HOME|PATH|TMPDIR|TMP|TEMP|ELAN_HOME|LAKE_HOME|LEAN_.+|XDG_.+|DEEPSCIENTIST_.+|THEOREMOS_.+)$/u.test(name!)
-      )
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Runtime environment names are reserved.' });
-  });
+  .strict();
 
 export type WebConfig = {
   host: string;

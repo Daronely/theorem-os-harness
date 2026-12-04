@@ -84,7 +84,7 @@ Lead 先根据原题、定义和已有发现判断可行的数学路线，再提
 - 每次解析都从族任务重新派生成员：带 `familyMember` 标记的旧成员被丢弃，区间缩小时族任务里失效的成员 id 被移除。`ID_cN` 形式的 id 全部保留给成员，Lead 用这种 id 写任务报 `math_plan_family_member_edited`；改区间、状态或依赖只能改族任务。成员目标文字不含成员总数，扩大 `hi` 时未变区间的成员版本不变。
 - RESEARCH.md 中同步的已接受图和计划补丁基都折叠掉成员，Lead 只看到族任务；`COOPERATION.json` 仍列出全部成员。goal-path 复核里，恢复暂停成员的答案改写为恢复族任务；成员不产生机械 connect，也不作为 assume 的消费者。
 
-族任务派发时，类型预检不等待它自己的成员在源码中出现（族类型不提及成员）。预检 elaborated 后，M2 的可选 `assembleFamily` 在模型派发前写出族证明：`fun i hlo hhi => …`，按 `i < bound` 平衡二分，每个叶子是 `NAME_cK i 下界 上界`，下界用 `Nat.not_lt.mp`。写入方式同 tactic battery（填补 sorry 或插在预检锚点前，在一次性 checkout 中提交），这一步不运行 Lean。候选随后走普通任务检查：条件族把派发时的全部 lemma 输入（含已证成员）绑定为显式假设，通过即以 `conditional` 发布；成员全部集成后，宿主按现有条件证明流程复用并无条件复检合并版本。检查失败或候选无法放置时照常派发模型。同一族版本、依赖和环境在一个进程内只装配一次，不消耗模型 turn 或 attempts；`task_family_assembly` 事件记录结果、`assumedInputs`、commit 与 receipt。显式 `conditional:false` 的族要等全部成员集成后才开工。成员上下文提示只证自己的区间。用 `familyAssemblyProof` 生成的 256 个成员加族证明，在 Lean 4.35.0-rc3（仅 core，成员为项证明）中单文件编译约 0.5 秒、峰值约 512 MiB，`#print axioms` 报告不依赖任何公理。
+旧档案中的 `task_family_assembly` 对应当时宿主生成的候选证明。若需重现，请使用该实验的固定版本。
 
 有限 Boolean 推断可先用 `theorem-os check-finite --input FILE` 或 `--json JSON` 复算。输入是 `theorem-os.finite-boolean-cnf.v1` 的变量、固定赋值和 CNF 子句；输出绑定规范数据与原始输入摘要，保留完整赋值计数、满足数及有界 witness。超过公开枚举规模限制时返回 unsupported，不能报告矛盾；没有新增墙钟截止。结果仅针对输入约束，仍是 advisory，须连同精确数据进入研究证据，不能代替 Lean 或 S3。`examples/finite/old-b1-nine-constraints.json` 重放旧九行约束，在 256 种赋值中得到 5 个满足染色；它只否定该组约束的旧矛盾推断，不否定几何构型或原题。
 

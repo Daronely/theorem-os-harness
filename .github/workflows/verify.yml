@@ -17,88 +17,6 @@ permissions:
   contents: read
 
 jobs:
-  verify-rust:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.0
-      - name: Prepare namespace sandboxes for native process tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bubblewrap
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-      - run: rustup toolchain install 1.95.0 --profile minimal --component clippy --component rustfmt
-      - run: cargo +1.95.0 fmt --all --check
-      - run: cargo +1.95.0 clippy --locked --workspace --all-targets -- -D warnings
-      - run: bun install --frozen-lockfile
-      - run: THEOREMOS_TEST_BUN_PARITY=1 cargo +1.95.0 test --locked --workspace --all-targets
-      - run: cargo +1.95.0 test --locked --test declarations -- --ignored
-      - run: cargo +1.95.0 build --locked --release --bins
-      - run: cargo +1.95.0 build --locked --release -p theoremos-process
-      - run: cargo +1.95.0 build --locked --release -p theoremos-web
-      - run: THEOREMOS_WEB_STATIC_ADDON="$PWD/target/release/libtheoremos_web.so" bunx vitest run tests/webStaticFiles.test.ts tests/webServer.test.ts tests/webCommunity.test.ts
-      - run: THEOREMOS_WEB_DOCKER_HOST="$PWD/target/release/theoremos-web-docker" bunx vitest run tests/webRunner.test.ts tests/webFormalizationWorker.test.ts tests/webFormalizationAuditWorker.test.ts tests/webPaperRunner.test.ts
-      - run: bun scripts/test-native-web.ts
-      - run: bun scripts/test-native-informalize.ts
-      - run: bun scripts/test-native-doctor.ts
-      - run: bun scripts/test-native-build.ts
-      - run: THEOREMOS_WEB_ASSETS_BIN="$PWD/target/release/theoremos-web-assets" bun run build:web
-      - run: THEOREMOS_TEST_INFORMALIZE_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalization.test.ts tests/informalizeCli.test.ts tests/webExplanation.test.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/formalizationEvaluation.test.ts tests/formalizationAdjudication.test.ts tests/formalizeCli.test.ts tests/formalizationElaboration.test.ts tests/nativeFormalizationCompiler.test.ts tests/directFormalizationWorkflow.test.ts tests/directFormalizationEvidence.test.ts
-      - run: THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" bunx vitest run tests/mathBatch.test.ts
-      - run: bun scripts/test-native-run-options.ts
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/formalizationSource.test.ts tests/formalizationAudit.test.ts tests/formalizationReviewIsolation.test.ts
-      - run: bun scripts/test-native-process.ts
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/responseUsageObserver.test.ts tests/formalizationRelay.test.ts tests/researchCredentialRelay.test.ts tests/codexIsolatedChild.test.ts
-      - run: bun scripts/test-native-archive.ts
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/evaluatorExecution.test.ts tests/solverBatchAttribution.test.ts tests/leanDiagnosticCapture.test.ts tests/leanToolchainNative.test.ts tests/leanSource.test.ts tests/sourceContextComments.test.ts tests/verifierToolIdentity.test.ts tests/leanLocalDependencies.test.ts tests/leanModuleBuild.test.ts tests/mathProofLease.test.ts tests/leanDiagnostics.test.ts tests/mathRuntimeEnvironment.test.ts tests/mathRetrievalCorpus.test.ts tests/mathProofEnvironment.test.ts tests/mathProofEnvironmentSeed.test.ts tests/verifierSealedEnvironmentCache.test.ts tests/proofReuseEnvironment.test.ts
-      - run: bun scripts/generate-native-archive-schema.ts --check
-      - run: bun scripts/test-native-task-bootstrap.ts
-      - run: THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/inspection.test.ts tests/storedRunInspection.test.ts tests/contributionFlow.test.ts tests/solverProgress.test.ts tests/obligationProgress.test.ts tests/recovery.test.ts tests/singleContinuationSeed.test.ts
-      - run: bun scripts/test-native-edit.ts
-      - run: bun scripts/test-native-library.ts
-      - run: bun scripts/test-native-library-catalog.ts
-      - run: bun scripts/test-native-library-pack.ts
-      - run: bun scripts/test-native-knowledge.ts
-      - run: bun scripts/test-native-knowledge-pages.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/autoLibrary.test.ts tests/autoLibraryHost.test.ts tests/autoLibraryUsage.test.ts tests/autoLibraryDemand.test.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" bunx vitest run tests/theoremKnowledgeAuthorization.test.ts tests/theoremKnowledgeRuns.test.ts tests/theoremKnowledgeFindings.test.ts tests/theoremKnowledgeEnrichment.test.ts
-      - run: bun scripts/generate-native-direct-instructions.ts --check
-      - run: bun scripts/generate-native-knowledge-schema.ts --check
-      - run: bun scripts/generate-native-task-environments.ts --check
-      - run: bun scripts/generate-native-knowledge-collectors.ts --check
-      - run: bun scripts/generate-native-formalization-queries.ts --check
-      - run: bun scripts/generate-native-evaluation-review-contracts.ts --check
-      - run: bun scripts/generate-native-informalization-protocol.ts --check
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" THEOREMOS_TEST_REVIEW_CLI="$PWD/target/release/theorem-os" bunx vitest run --maxWorkers=3 tests/formalizationReview.test.ts tests/formalizationReviewCli.test.ts tests/formalizationReviewV2.test.ts tests/formalizationReviewV2Runner.test.ts
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/directFormalizationEvidence.test.ts tests/formalizationCompiledCandidate.test.ts tests/formalizationWorkflow.test.ts tests/formalizationRetrievalWorkflow.test.ts tests/formalizationLibrarySymbolsWorkflow.test.ts tests/formalizationFidelityWorkflow.test.ts
-      - run: cargo +1.95.0 test --locked -p theoremos-solver --test direct_context -- --ignored
-      - run: bun scripts/test-native-lean-eval.ts
-      - name: Compare both pinned public Lean-Eval bootstrap revisions
-        run: |
-          git init -q "$RUNNER_TEMP/lean-eval-objects"
-          git -C "$RUNNER_TEMP/lean-eval-objects" fetch --depth=1 https://github.com/leanprover/lean-eval.git 38361be884302c7edce1908c4aef8296eb2cb27e 4ae7061fe4b0b70dcb7fe24fdee067b68636226b
-          bun scripts/test-native-eval-bootstrap.ts "$RUNNER_TEMP/lean-eval-objects"
-      - run: THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/leanTask.test.ts tests/leanEvalBootstrap.test.ts tests/leanEvalBenchmark.test.ts tests/libraryEffectivePack.test.ts tests/libraryHostConfig.test.ts tests/libraryPacks.test.ts tests/libraryLegacyBinding.test.ts tests/leanProbeSnapshot.test.ts
-      - run: bun scripts/test-native-health.ts
-      - run: bun scripts/test-native-lean-source.ts
-      - run: bun scripts/test-native-retrieval.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" bunx vitest run tests/huggingMathBundle.test.ts tests/huggingMathImports.test.ts tests/huggingMathClient.test.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" bunx vitest run tests/firstProofCli.test.ts tests/firstProofAutomation.test.ts tests/firstProof.test.ts
-      - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" bunx vitest run tests/comparisonReportSnapshot.test.ts tests/putnamSample.test.ts tests/moduleExperiment.test.ts tests/comparisonHarness.test.ts tests/comparisonSkillBaseline.test.ts tests/comparisonLeanTask.test.ts
-      - run: bun scripts/test-native-plan.ts
-      - run: bun scripts/test-native-continuation.ts
-      - run: THEOREMOS_TEST_AGENT_BINARY="$PWD/target/release/theorem-os-agent" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/agentTools.test.ts
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -249,49 +167,22 @@ jobs:
           jq -e '.status == "evaluated_passed" and .source == "preset-replay" and .modelInvoked == false and .official == false' "$replay/summary.json"
       - name: Verify solver timeout, recovery, projection and acceptance without models
         run: bun run test:solver-reliability
-      - name: Resume native research after process death at each saved checkpoint
+      - name: Verify recovery, proof checking and Codex team handoffs without models
         if: matrix.lean == '4.36.0'
         run: |
-          elan toolchain install leanprover/lean4:v4.33.0
-          rustup toolchain install 1.95.0 --profile minimal
-          cargo +1.95.0 build --release --locked -p theoremos-process
-          ELAN_TOOLCHAIN=leanprover/lean4:v4.33.0 THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/skillProcessRecovery.test.ts
-      - name: Replay the native solver with Lean and external evaluator outcomes
-        if: matrix.lean == '4.36.0'
-        run: |
-          cargo +1.95.0 build --release --locked --bin theorem-os --bin theorem-os-agent
-          THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" THEOREMOS_TEST_REFERENCE_LEAN=1 bunx vitest run tests/formalizationAudit.test.ts -t "fixed local relay"
-          THEOREMOS_TEST_REFERENCE_LEAN=1 THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalizationLean.test.ts
-          bun scripts/test-native-check-lean.ts
-          bun scripts/generate-native-tutorial-contract.ts --check
-          bun scripts/test-native-auto-library.ts --online
-          bun scripts/test-native-https-role.ts
-          bun scripts/test-native-informalize.ts --online
-          bun scripts/test-native-formalize.ts
-          bun scripts/test-native-formalization-review.ts
-          THEOREMOS_TEST_RECOVERY_LEAN=1 THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/recovery.test.ts
-          sudo apt-get install --yes --no-install-recommends squashfuse squashfs-tools fuse3
-          cargo +1.95.0 test --locked -p theorem-os --test sealed_image -- --ignored
-          THEOREMOS_TEST_SEED_LEAN=1 THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/singleContinuationSeed.test.ts
-          bun scripts/test-native-startup.ts
-          THEOREMOS_TEST_PARENT_NET_NS="$(readlink /proc/self/ns/net)" bwrap --unshare-net --bind / / --dev-bind /dev /dev --proc /proc --chdir "$PWD" "$(command -v bun)" scripts/test-native-sub2api.ts
-          THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/agentTeamWorkspace.test.ts tests/agentTeamNativeControl.test.ts tests/agentTeamNativeLifecycle.test.ts tests/agentTeamSourceRecovery.test.ts
-          THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/projectionDependencyReview.test.ts tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/exactSourceIntegration.test.ts tests/leanDeclarationIdentity.test.ts tests/agentTeamProof.test.ts
-          THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run --maxWorkers=3 tests/projectionNotation.test.ts tests/taskSourceConditionalContext.test.ts tests/taskSourceImplicitInstances.test.ts tests/taskConditionalUniverses.test.ts tests/conditionalProjectionElaborator.test.ts tests/taskSourceNotationHints.test.ts tests/taskSourceNotationContext.test.ts tests/taskSourceMacroProjection.test.ts
-          bun scripts/test-native-solver.ts
-          bun scripts/test-native-team.ts --installed
-          THEOREMOS_TEST_PARENT_NET_NS="$(readlink /proc/self/ns/net)" bwrap --unshare-net --bind / / --dev-bind /dev /dev --proc /proc --chdir "$PWD" "$(command -v bun)" scripts/test-native-team.ts --sub2api
-          THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/solver.test.ts tests/solverSourceRecovery.test.ts
-          cargo +1.95.0 test --locked -p theorem-os --test statement -- --ignored
-          cargo +1.95.0 test --locked -p theoremos-solver --test proof -- --ignored
+          THEOREMOS_TEST_REFERENCE_LEAN=1 bunx vitest run tests/informalizationLean.test.ts
+          THEOREMOS_TEST_RECOVERY_LEAN=1 bunx vitest run tests/recovery.test.ts
+          THEOREMOS_TEST_SEED_LEAN=1 bunx vitest run tests/singleContinuationSeed.test.ts
+          bunx vitest run tests/agentTeamWorkspace.test.ts tests/agentTeamNativeControl.test.ts tests/agentTeamNativeLifecycle.test.ts tests/agentTeamSourceRecovery.test.ts
+          bunx vitest run tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/exactSourceIntegration.test.ts tests/leanDeclarationIdentity.test.ts tests/agentTeamProof.test.ts tests/solverSourceRecovery.test.ts
       - name: Verify dependency snapshots and receipt cache bindings
         run: bunx vitest run --maxWorkers=4 tests/verifierSealedEnvironmentCache.test.ts tests/mathProofEnvironment.test.ts tests/leanProbeSnapshot.test.ts
       - name: Verify sealed roles, native team sessions and historical inspection without models
         if: matrix.lean == '4.36.0'
-        run: THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/codexSessionAgentControl.test.ts
+        run: bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/codexSessionAgentControl.test.ts
       - name: Verify projected proof contracts and retained source contexts
         run: bunx vitest run --maxWorkers=4 tests/taskTypeContract.test.ts tests/projectionNotation.test.ts tests/taskSourceImplicitInstances.test.ts tests/taskSourceMacroProjection.test.ts tests/taskSourceNotationHints.test.ts tests/taskSourceNotationContext.test.ts
       - name: Verify search tools, failure reuse and completed research delivery
         run: bunx vitest run --maxWorkers=4 tests/declarationSearch.test.ts tests/continuationSearch.test.ts tests/tacticBatteryFailureCache.test.ts tests/codexCompletedResponse.test.ts
       - name: Verify definition contracts, conditional publication and research continuation
-        run: bunx vitest run --maxWorkers=4 tests/conditionalProjectionElaborator.test.ts tests/customSolverModules.test.ts tests/definitionContractChecks.test.ts tests/nextCheckNegativeDecisions.test.ts tests/planResearchConnections.test.ts tests/planningEvidence.test.ts tests/solver.test.ts tests/taskConditionalUniverses.test.ts tests/taskSourceConditionalContext.test.ts tests/webModuleIdentity.test.ts
+        run: bunx vitest run --maxWorkers=4 tests/conditionalProjectionElaborator.test.ts tests/customSolverModules.test.ts tests/definitionContractChecks.test.ts tests/nextCheckNegativeDecisions.test.ts tests/planResearchConnections.test.ts tests/solver.test.ts tests/taskConditionalUniverses.test.ts tests/taskSourceConditionalContext.test.ts tests/webModuleIdentity.test.ts

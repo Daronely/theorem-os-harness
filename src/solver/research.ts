@@ -20,7 +20,7 @@ import { LeanEnvironmentHealthCheckError } from '../runtime/leanHealthCheck';
 import { rememberSolverFailure, solverSourceFeedback } from './feedback';
 import type { RuntimeSolverModules } from './modules/runtime';
 import { solverProofIsCurrent, type ProofCheck } from './modules/evidence';
-import { compactedResearchDispatch, finalizeResearchDispatch, type ContextBundle } from './modules/context';
+import { finalizeResearchDispatch, type ContextBundle } from './modules/context';
 import type { KnowledgeContextSnapshot } from './knowledgeContext';
 import type { ResearchOperation } from './modules/value';
 import { type ResearchCandidate } from './modules/execution';
@@ -70,12 +70,9 @@ export type WorkerAccess = {
   corpusFile?: string;
   retrievalRoot: string;
   /** Execution-only credentials are never projected into host Lean or saved environment records. */
-  harnessEnvironment?: NodeJS.ProcessEnv;
   assertHarnessCurrent?: () => void;
   /** Commands with no native conversation must receive the full original task on every invocation. */
-  nativeContinuity?: boolean;
   researchSkill?: MathAgentSkill;
-  commonResearchSkill?: MathAgentSkill;
   continuation?: ContinuationSnapshot;
   mathTools?: MathTools;
   assertKnowledgeCurrent?: () => void;
@@ -122,7 +119,7 @@ export async function runResearchLead(input: {
   assertAgentTeamProcessesStopped(state);
   const skillMode = state.researchMode === 'skill';
   const fullSkillWorkflow = skillMode && state.researchSkillWorkflow === 'full';
-  const sessionSkill = state.compactSoloResearch ? undefined : (access.commonResearchSkill ?? access.researchSkill);
+  const sessionSkill = state.compactSoloResearch ? undefined : access.researchSkill;
   const nativePlanReview =
     state.planApproval &&
     state.researchDelegation?.mode === 'team' &&
@@ -149,9 +146,9 @@ export async function runResearchLead(input: {
   )
     throw new Error('math_research_freeze_identity_changed');
   if (state.researchDelegation && !skillMode) throw new Error('math_native_delegation_requires_skill');
-  if (skillMode || state.commonResearchSkill) {
-    const skill = access.commonResearchSkill ?? access.researchSkill;
-    const identity = state.commonResearchSkill ?? state.researchSkill;
+  if (skillMode) {
+    const skill = access.researchSkill;
+    const identity = state.researchSkill;
     if (!skill || !identity || skill.digest !== identity.digest || skill.loading !== identity.loading)
       throw new Error('math_research_skill_changed');
     pinSolverResearchSkill(state.problem, worker.worktree, skill);
@@ -371,7 +368,7 @@ export async function runResearchLead(input: {
         ...(team ? { teamRole: { id: 'lead', role: 'lead' as const } } : {}),
       };
       const currentContext =
-        skillMode && !fullSkillWorkflow && !access.commonResearchSkill
+        skillMode && !fullSkillWorkflow
           ? buildSkillResearchContext(state.problem, state, { ...contextAccess, researchSkill: access.researchSkill! })
           : modules.M4.build(state.problem, state, contextAccess);
       materializeResearchToolHelp(currentContext, worker.worktree);
@@ -658,7 +655,7 @@ export async function runResearchLead(input: {
             ]),
           }),
         ),
-        fresh: access.nativeContinuity === false || !research.threadId,
+        fresh: !research.threadId,
       };
       if (turnContext.fresh && research.contextOverflow?.failedFreshContextDigests.includes(turnContext.digest))
         throw new Error('math_model_context_capacity_blocked');
@@ -747,7 +744,6 @@ export async function runResearchLead(input: {
               workspace,
               environment: {
                 ...access.environment,
-                ...access.harnessEnvironment,
                 DEEPSCIENTIST_MATH_WORKER_ID: worker.id,
                 DEEPSCIENTIST_MATH_WORKER_WORKTREE: workspace,
               },
@@ -1160,7 +1156,6 @@ export async function runResearchLead(input: {
       const currentContext = context(repair, feedbackCheck, feedbackFailures);
       const responsibility = skillMode ? mathDigest(currentContext.instructions) : undefined;
       const sameResponsibility =
-        access.nativeContinuity !== false &&
         responsibility !== undefined &&
         dispatched?.responsibility === responsibility &&
         Boolean(research.threadId) &&
@@ -1173,14 +1168,7 @@ export async function runResearchLead(input: {
         !currentCheckpointNotesDigest()
           ? contextCheckpointInstruction
           : undefined;
-      const compacted =
-        sameResponsibility && dispatched?.compaction === 'completed'
-          ? compactedResearchDispatch(currentContext, { checkpointInstruction })
-          : undefined;
-      Object.assign(
-        currentContext,
-        compacted ?? finalizeResearchDispatch(currentContext, { continuation, checkpointInstruction }),
-      );
+      Object.assign(currentContext, finalizeResearchDispatch(currentContext, { continuation, checkpointInstruction }));
       if (team?.reviewPlan && !deliveredApprovedPlan) {
         const approval = state.cooperation?.planApproval;
         currentContext.message =
@@ -1208,7 +1196,7 @@ export async function runResearchLead(input: {
               dispatched =
                 responsibility === undefined ? undefined : { responsibility, threadId: turnSession.threadId };
               emit('context_dispatched', {
-                mode: compacted ? 'compacted' : continuation ? 'continuation' : 'full',
+                mode: continuation ? 'continuation' : 'full',
                 threadId: turnSession.threadId,
                 messageBytes: Buffer.byteLength(currentContext.message),
                 messageDigest: mathDigest(currentContext.message),
@@ -1458,7 +1446,6 @@ export async function runResearchLead(input: {
       if (
         (!skillMode || fullSkillWorkflow) &&
         !team &&
-        !access.commonResearchSkill &&
         !research.turns &&
         access.installedLibrary &&
         modules.M2.applyLibrary &&

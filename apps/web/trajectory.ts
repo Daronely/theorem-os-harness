@@ -18,7 +18,7 @@ import type { WebEvent } from './shared';
 export const trajectorySchema = 'theorem-os.web-trajectory.v1';
 
 /** Events that mark a mathematical step; heartbeats, context bookkeeping and module notices stay in the activity log. */
-import trajectoryConfig from '../../rust/web/trajectory.json';
+import trajectoryConfig from './trajectory.json';
 export const trajectoryEventTypes = new Set(trajectoryConfig.events);
 export const trajectoryLimits = trajectoryConfig.limits;
 const textLimits = { guidance: 2_000, headline: 160 } as const;

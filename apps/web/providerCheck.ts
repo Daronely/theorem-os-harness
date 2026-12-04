@@ -10,19 +10,12 @@ export class WebProviderCheckError extends Error {
 }
 /** Lists models only. It never submits a prompt, follows a redirect, or returns an upstream error body. */
 export async function checkWebProvider(provider: WebProvider, apiKey: string, model: string) {
-  if (provider.harness === 'cli')
-    return { status: 'unknown' as const, message: '此服务通过配置的 CLI 调用；本次没有调用模型，连接将在执行时验证。' };
-  const anthropic = provider.harness === 'claude-code';
-  const protocol = anthropic ? 'Messages API' : 'Responses API';
+  if (provider.harness && provider.harness !== 'codex')
+    throw new WebProviderCheckError(400, '此版本只支持 Codex 执行器。');
   let response: Response;
   try {
-    const endpoint = anthropic
-      ? provider.baseUrl.replace(/\/v1\/?$/u, '').replace(/\/$/u, '') + '/v1/models'
-      : provider.baseUrl.replace(/\/$/u, '') + '/models';
-    response = await fetch(endpoint, {
-      headers: anthropic
-        ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', Accept: 'application/json' }
-        : { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+    response = await fetch(provider.baseUrl.replace(/\/$/u, '') + '/models', {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
@@ -38,7 +31,7 @@ export async function checkWebProvider(provider: WebProvider, apiKey: string, mo
     if (response.status === 429) throw new WebProviderCheckError(429, '模型服务暂时限流，请稍后再检查。');
     return {
       status: 'unknown' as const,
-      message: `服务未提供可查询的模型列表；Key、模型与 ${protocol} 兼容性将在发送时验证。`,
+      message: `服务未提供可查询的模型列表；Key、模型与 Responses API 兼容性将在发送时验证。`,
     };
   }
   const body = (await response.json().catch(() => undefined)) as { data?: { id?: string }[] } | undefined;
@@ -49,6 +42,6 @@ export async function checkWebProvider(provider: WebProvider, apiKey: string, mo
     };
   return {
     status: 'available' as const,
-    message: `Key 可访问模型列表，所选模型在列表中。本次没有调用模型；实际发送仍需服务支持 ${protocol}。`,
+    message: `Key 可访问模型列表，所选模型在列表中。本次没有调用模型；实际发送仍需服务支持 Responses API。`,
   };
 }

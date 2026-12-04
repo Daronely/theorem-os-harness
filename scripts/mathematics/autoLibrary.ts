@@ -258,7 +258,7 @@ export async function autoLibrary(argv: string[], nativeHost?: string): Promise<
   ]);
   if (flags.has('help')) {
     console.log(
-      'Usage: theorem-os auto-library --phase prepare|demand|run|inspect|pack|usage|replay [options]\n' +
+      'Usage: theorem-os auto-library --phase prepare|demand|run|inspect|pack|usage [options]\n' +
         'prepare (offline): --directory DIR --challenge-id ID --challenge-file Challenge.lean --pool DIR --build-manifest FILE\n' +
         '  [--task-file FILE] [--environment mathlib|standard|mathlib-4.8|openai-math] [--base-pack PACK.json] (the hand library after its exclusions)\n' +
         '  [--demand-file FILE] (a frozen source-bound gap from the demand phase)\n' +
@@ -277,7 +277,6 @@ export async function autoLibrary(argv: string[], nativeHost?: string): Promise<
         '  the pack a challenge installs: the hand pack plus pool modules whose requirements and environment match.\n' +
         'usage (offline): --pool DIR --run RESULT.json|state.json [--live true]\n' +
         "  report pool modules the run's solution imports; --live true also inspects current worker sources.\n" +
-        'replay --directory NEW_DIR (offline): preset planner and solver outputs checked with real Lean v4.36.0; no model calls.\n' +
         'Host-configured Auto requires autoLibraryDirectory; pack also requires --challenge-id ID --workspace NEW_DIR.\n' +
         'Pool modules must match the base binding and every visible source digest; legacy records cannot enter a configured build.',
     );
@@ -324,36 +323,7 @@ export async function autoLibrary(argv: string[], nativeHost?: string): Promise<
       ...(live === 'true' ? autoLibraryLiveUsage(input) : autoLibraryRunUsage(input)),
     };
   } else if (phase === 'replay') {
-    const native = nativeHost ?? path.join(root, 'target/release/theorem-os');
-    const args = [
-      '__package',
-      path.join(root, 'bin/math.ts'),
-      'auto-library',
-      '--phase',
-      'replay',
-      '--directory',
-      externalPath(required(flags, 'directory')),
-    ];
-    const { spawnSync } = await import('node:child_process');
-    const child = fs.existsSync(native)
-      ? spawnSync(native, args, { stdio: 'inherit' })
-      : spawnSync(
-          'cargo',
-          [
-            'run',
-            '--quiet',
-            '--locked',
-            '--manifest-path',
-            path.join(root, 'Cargo.toml'),
-            '--bin',
-            'theorem-os',
-            '--',
-            ...args,
-          ],
-          { stdio: 'inherit' },
-        );
-    if (child.error) throw child.error;
-    return child.status ?? 1;
+    throw new Error('Use the migration/rust branch and the original build to replay a Rust library run.');
   } else {
     const directory = externalPath(required(flags, 'directory'));
     readAutoLibraryRequest(directory);

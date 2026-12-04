@@ -10,8 +10,7 @@ import {
   frozenSourceContext,
   type TaskContextInput,
 } from '../src/solver/contextCompiler';
-import { buildResearchContext, finalizeResearchDispatch } from '../src/solver/modules/context';
-import { cooperativeWorkContract } from '../src/solver/modules/contracts';
+import { buildResearchContext } from '../src/solver/modules/context';
 import {
   hasTaskAcceptance,
   markTaskAcceptance,
@@ -28,7 +27,6 @@ import type { TaskProof } from '../src/solver/cooperativeProof';
 import type { DeliveryRecord } from '../src/solver/deliveries';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { buildProofContinuation } from '../src/solver/progress';
-import { createCapacityExploration } from '../src/solver/capacityExploration';
 import { localExample, leadWorker, peerWorker, solverState } from './helpers/solver';
 
 const baseCommit = 'a'.repeat(40),
@@ -521,145 +519,6 @@ it('keeps a thousand proposals from one delivery bounded with zero optional allo
   expect(context.manifest.mandatoryBytes).toBeLessThan(32 * 1024);
   expect(context.message).not.toContain(proposals[999].theoremName);
   expect(cooperation).toEqual(before);
-});
-
-it('dispatches one explicit work contract while retaining exact proof inputs and host acceptance', () => {
-  const task = lemma('typed_bridge'),
-    state = { environmentDigest: 'environment', cooperation: { tasks: [node(task)] } } as SolverRunState;
-  const context = buildResearchContext(problem, state, {
-    root: '/runtime',
-    worktree: '/proof',
-    environment: {},
-    taskText: 'Prove the original target',
-    retrievalRoot: '/library',
-    assignment: assign(task),
-    frozenContexts: input([]).frozenContexts,
-  });
-  expect(context.workContract).toMatchObject({
-    stage: 'formal-proof',
-    owner: 'proof-worker',
-    output: 'saved-exact-typed-declaration',
-    consumer: 'M2-then-canonical-integration',
-    acceptance: 'independent-exact-source-check',
-    input: { taskId: task.id, taskDigest: taskVersion(task) },
-  });
-  expect(context.manifest?.included).toContainEqual(expect.objectContaining({ id: 'work-contract', required: true }));
-  expect(context.message).toContain(JSON.stringify(task.type));
-  expect(cooperativeWorkContract({ kind: 'assemble', seedCommit: proofCommit }, [node(task)])).toMatchObject({
-    stage: 'integration',
-    owner: 'host',
-    output: 'fixed-original-proof-check',
-    sourcePolicy: 'read-only',
-    acceptance: 'independent-exact-source-check',
-    input: { seedCommit: proofCommit },
-  });
-});
-
-it('keeps executable parallel-work guidance mandatory for Lead decisions', () => {
-  const state = { environmentDigest: 'environment', cooperation: { tasks: [node(lemma('bridge'))] } } as SolverRunState;
-  const context = buildResearchContext(problem, state, {
-    root: '/runtime',
-    worktree: '/proof',
-    environment: {},
-    taskText: 'Prove the original target',
-    retrievalRoot: '/library',
-    assignment: { kind: 'lead', seedCommit: baseCommit, planVersion: 'v1', planNonce: 'dispatch' },
-    frozenContexts: input([]).frozenContexts,
-    maxOptionalContextBytes: 0,
-  });
-  expect(context.workContract).toMatchObject({
-    stage: 'route-planning',
-    output: 'validated-task-graph',
-    acceptance: 'host-plan-validation',
-  });
-  expect(context.workContract).not.toHaveProperty('deliveryGuidance');
-  expect(context.instructions).toContain('Delegate unresolved library or mathematical searches as research tasks');
-  expect(context.continuationMessage).not.toContain(
-    'Delegate unresolved library or mathematical searches as research tasks',
-  );
-  expect(context.message).toContain(JSON.stringify(context.workContract));
-  expect(context.continuationMessage).toContain(JSON.stringify(context.workContract));
-  expect(context.manifest).toMatchObject({ maxOptionalBytes: 0, optionalBytes: 0 });
-  expect(context.manifest!.included).toContainEqual(expect.objectContaining({ id: 'work-contract', required: true }));
-});
-
-it.each(['research', 'sketch', 'capacity-exploration'] as const)(
-  'keeps prompt typed-proposal handoff available to %s without granting proof acceptance or source access',
-  kind => {
-    const target = node(lemma('target'));
-    const question: CooperativeTask = {
-      id: 'question',
-      kind: kind === 'sketch' ? 'sketch' : 'research',
-      objective: 'Find the smallest useful typed step and its application',
-      dependsOn: [],
-      revision: 0,
-    };
-    const assigned =
-      kind === 'capacity-exploration'
-        ? createCapacityExploration(
-            target,
-            { id: 'researcher' },
-            [target],
-            { environmentDigest: 'environment', problemReceiptDigest: problem.receiptDigest },
-            'interface',
-          )
-        : node(question);
-    const tasks = kind === 'capacity-exploration' ? [target, assigned] : [assigned];
-    const state = { environmentDigest: 'environment', cooperation: { tasks } } as SolverRunState;
-    const context = buildResearchContext(problem, state, {
-      root: '/runtime',
-      worktree: '/proof',
-      environment: {},
-      taskText: 'Prove the original target',
-      retrievalRoot: '/library',
-      assignment: assign(assigned.task),
-      frozenContexts: input([]).frozenContexts,
-      maxOptionalContextBytes: 0,
-    });
-    expect(context.workContract).toMatchObject({
-      stage: kind === 'capacity-exploration' ? kind : 'investigation',
-      acceptance: 'advisory-only',
-      sourcePolicy: 'read-only',
-    });
-    expect(context.workContract).not.toHaveProperty('deliveryGuidance');
-    expect(context.instructions).toContain('lemmaRequests');
-    expect(context.continuationMessage).not.toContain('For a substantive finding or unresolved gap');
-    expect(context.message).toContain(JSON.stringify(context.workContract));
-    expect(context.continuationMessage).toContain(JSON.stringify(context.workContract));
-    expect(context.manifest).toMatchObject({ maxOptionalBytes: 0, optionalBytes: 0 });
-    expect(context.manifest!.included).toContainEqual(expect.objectContaining({ id: 'work-contract', required: true }));
-    expect(assigned).toMatchObject({ status: 'pending', attempts: 0 });
-    expect(assigned).not.toHaveProperty('proof');
-  },
-);
-
-it('keeps a goal worker on its assigned proof when unrelated seed goals are unfinished', () => {
-  const task: CooperativeTask = {
-    id: 'goal',
-    kind: 'goal',
-    objective: 'Prove the original target',
-    proofPath: 'Submission.lean',
-    theoremName: 'Original.target',
-    dependsOn: [],
-    revision: 0,
-  };
-  const state = { environmentDigest: 'environment', cooperation: { tasks: [node(task)] } } as SolverRunState;
-  const context = buildResearchContext(problem, state, {
-    root: '/runtime',
-    worktree: '/proof',
-    environment: {},
-    taskText: 'Prove the original target',
-    retrievalRoot: '/library',
-    assignment: assign(task),
-    frozenContexts: input([]).frozenContexts,
-  });
-  expect(context.instructions).toContain('Prove only the original declaration named in the current assignment.');
-  expect(context.instructions).toContain('including existing sorry placeholders');
-  expect(context.instructions).toContain('do not prove or rewrite them to make the whole file pass');
-  expect(context.instructions).toContain('checks the full candidate after integration');
-  expect(context.instructions).not.toContain(
-    'Check the complete saved target file and its local imports before delivery',
-  );
 });
 
 it('rejects mismatched mandatory dependency and proof evidence versions', () => {
@@ -1896,38 +1755,6 @@ it('preserves policy and execution status in consumer and optional off-closure t
   expect(helper).toMatchObject({ status: 'pending' });
   expect(consumer).toMatchObject({ status: 'running', task: { status: 'paused' } });
   expect(optional).toMatchObject({ status: 'blocked', task: { status: 'stopped' } });
-});
-
-it('names valid plan policies and separate execution states in full and warm Lead dispatches', () => {
-  const helper: TaskRecord = { ...node({ ...lemma('running_helper'), status: 'paused' }), status: 'running' },
-    goal = originalGoal([helper.task.id]),
-    records = [helper, goal];
-  const context = buildResearchContext(problem, { cooperation: { tasks: records } } as unknown as SolverRunState, {
-    root: '/runtime',
-    worktree: '/proof',
-    environment: {},
-    taskText: 'Prove the original target',
-    retrievalRoot: '/library',
-    assignment: { ...lead, planVersion: 'current-plan' },
-    frozenContexts: input([]).frozenContexts,
-    maxOptionalContextBytes: 0,
-  });
-  for (const continuation of [false, true]) {
-    const dispatch = finalizeResearchDispatch(context, { continuation });
-    expect(dispatch.instructions).toContain(
-      'Plan task.status may be active, paused or stopped; omission means active.',
-    );
-    expect(dispatch.instructions).toContain('Never copy executionStatus values into a plan task.status');
-    expect(dispatch.manifest!.optionalBytes).toBe(0);
-    if (continuation) {
-      expect(dispatch.message).toContain('running_helper lemma status=paused executionStatus=running');
-      expect(dispatch.message).toContain('original_goal goal status=active executionStatus=pending');
-    } else
-      expect(compiledGraph(dispatch.message).find(row => row.id === helper.task.id)).toMatchObject({
-        status: 'paused',
-        executionStatus: 'running',
-      });
-  }
 });
 
 it('keeps the original-goal closure exact and indexes unrelated unfinished work and checked implementation helpers', () => {

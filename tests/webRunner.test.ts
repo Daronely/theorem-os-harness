@@ -22,24 +22,6 @@ import {
 function candidateCheckDocker(reply: { severity?: string; wrongMarker?: boolean; plain?: boolean; exitCode: number }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-target-query-'));
   fs.writeFileSync(path.join(root, 'reply.json'), JSON.stringify(reply));
-  if (process.env.THEOREMOS_WEB_DOCKER_HOST) {
-    fs.writeFileSync(
-      path.join(root, 'lean'),
-      `#!${process.execPath}
-const fs=require('node:fs'),path=require('node:path'), args=process.argv.slice(2),root=__dirname;
-fs.appendFileSync(path.join(root,'lean-calls.jsonl'),JSON.stringify(['lean',...args])+'\\n');
-const file=args.at(-1);
-if (!/^TheoremOSCandidateCheck[a-f0-9]{32}[.]lean$/.test(file)) process.exit(0);
-const reply=JSON.parse(fs.readFileSync(path.join(root,'reply.json'),'utf8'));
-const marker=fs.readFileSync(file,'utf8').match(/THEOREMOS_CANDIDATE_TARGET_[a-f0-9]{32}/)?.[0];
-if(!marker) process.exit(97);
-const data=reply.wrongMarker ? marker+'_wrong' : marker;
-console.log(reply.plain ? data : JSON.stringify({severity:reply.severity,data,pos:{line:1,column:0}}));
-process.exitCode=reply.exitCode;
-`,
-      { mode: 0o700 },
-    );
-  }
   fs.writeFileSync(
     path.join(root, 'docker'),
     `#!${process.execPath}
@@ -53,12 +35,6 @@ async function main() {
   fs.appendFileSync(path.join(root, 'inputs.jsonl'), input + '\\n');
   const directory = path.join(root, 'check'); fs.mkdirSync(directory, { recursive: true });
   const create=JSON.parse(fs.readFileSync(path.join(root,'create.json'),'utf8'));
-  if (create[create.indexOf('--entrypoint')+1] === '/usr/local/libexec/theoremos-web-check') {
-    const checker=path.join(path.dirname(process.env.THEOREMOS_WEB_DOCKER_HOST),'theoremos-web-check');
-    const run=require('node:child_process').spawnSync(checker,create.slice(-2),{cwd:directory,input,stdio:['pipe','inherit','inherit']});
-    process.exitCode=run.status ?? 97;
-    return;
-  }
   const script = create.at(-1), prefix = "exec bun -e '";
   const start = script.indexOf(prefix);
   if (start < 0 || !script.endsWith("'")) throw new Error('fixture_compile_script_missing');
@@ -985,12 +961,7 @@ if (args[0] === 'start') process.stdin.on('data', () => {}).on('end', () => proc
       const mounts = create.flatMap((arg, index) => (arg === '--tmpfs' ? [create[index + 1]!.split(':')[0]] : []));
       expect(mounts).toEqual(['/tmp', ...webPrivateImagePaths]);
       expect(create).toContain('--network=none');
-      if (process.env.THEOREMOS_WEB_DOCKER_HOST) {
-        expect(create[create.indexOf('--entrypoint') + 1]).toBe('/usr/local/libexec/theoremos-web-check');
-        expect(create[create.indexOf('--workdir') + 1]).toBe('/tmp');
-        expect(create.slice(-2)).toEqual([environment, 'single']);
-      } else
-        expect(create.at(-1)!.includes('/opt/theoremos-library/.lake/build/lib/lean')).toBe(environment === 'mathlib');
+      expect(create.at(-1)!.includes('/opt/theoremos-library/.lake/build/lib/lean')).toBe(environment === 'mathlib');
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(root, { recursive: true, force: true });

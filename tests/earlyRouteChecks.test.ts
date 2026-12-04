@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  assignSharedResearchTask,
-  independentFeasibilityWorker,
-  type ResearchWorker,
-} from '../src/solver/modules/organization';
-import {
-  continuationResearchTasks,
-  criticalPathResearchTasks,
-  goalsFirstResearchTasks,
-  readyResearchTasks,
-  taskCanStart,
-} from '../src/solver/modules/search';
+import { readyResearchTasks, taskCanStart } from '../src/solver/modules/search';
 import { isFeasibilityReview, taskVersion, type RouteRecord, type TaskRecord } from '../src/solver/tasks';
 
 const node = (id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord => ({
@@ -40,12 +29,6 @@ const group = (id = 'main'): RouteRecord => ({
   group: { id, objective: `Investigate ${id}.`, status: 'active', revision: 0 },
   turns: 0,
 });
-const worker = (id: string, role: ResearchWorker['role'] = 'researcher'): ResearchWorker => ({
-  id,
-  role,
-  worktree: `/fixture/${id}`,
-  ownedFiles: ['Submission.lean'],
-});
 const assignTo = (record: TaskRecord, workerId: string) => {
   record.assignment = {
     taskId: record.task.id,
@@ -54,12 +37,6 @@ const assignTo = (record: TaskRecord, workerId: string) => {
     seedCommit: 'fixture-seed',
   };
 };
-const schedulers = [
-  ['plan', readyResearchTasks],
-  ['goals-first', goalsFirstResearchTasks],
-  ['critical-path', criticalPathResearchTasks],
-  ['continuation', continuationResearchTasks],
-] as const;
 it('recognizes only advisory feasibility tasks and preserves the reserved final-candidate review identity', () => {
   for (const kind of ['research', 'sketch'] as const) {
     const review = node('route_check', kind);
@@ -72,36 +49,7 @@ it('recognizes only advisory feasibility tasks and preserves the reserved final-
   expect(isFeasibilityReview(node('ordinary_investigation', 'research').task)).toBe(false);
 });
 
-describe.each(schedulers)('%s early route selection', (_name, schedule) => {
-  it.each(['feasibility', 'conditional'] as const)(
-    'preserves a first %s check when only one proof slot remains',
-    kind => {
-      const busy = worker('busy'),
-        available = worker('available'),
-        running = node('running');
-      running.status = 'running';
-      assignTo(running, busy.id);
-      const premise = node('premise'),
-        bridge = conditional('bridge', 'lemma', ['premise']);
-      const original = node('original', 'goal', ['running', 'bridge']);
-      original.task = { ...original.task, conditional: false };
-      const check = kind === 'feasibility' ? feasibility('route_check', ['original']) : bridge;
-      const tasks = [
-        running,
-        premise,
-        bridge,
-        original,
-        ...(check === bridge ? [] : [check]),
-        node('independent', 'research'),
-      ];
-      const ready = schedule(tasks),
-        before = structuredClone(tasks);
-      expect(ready[0]).toBe(check);
-      expect(assignSharedResearchTask(ready, available, [busy, available], undefined, tasks)).toBe(check);
-      expect(tasks).toEqual(before);
-    },
-  );
-
+describe('early route selection', () => {
   it.each(['pending', 'blocked'] as const)('investigates a consumer before its %s premise has a proof', status => {
     const premise = node('premise');
     premise.status = status;
@@ -110,7 +58,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const review = feasibility('consumer_feasibility', ['consumer']);
     const tasks = [premise, consumer, review],
       before = structuredClone(tasks);
-    const ready = schedule(tasks);
+    const ready = readyResearchTasks(tasks);
     expect(ready[0]).toBe(review);
     expect(ready).not.toContain(consumer);
     expect(taskCanStart(review.task, tasks)).toBe(true);
@@ -124,32 +72,11 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const premise = node('premise'),
       consumer = conditional('consumer', 'goal', ['premise']);
     const tasks = [premise, consumer];
-    expect(schedule(tasks)[0]).toBe(consumer);
+    expect(readyResearchTasks(tasks)[0]).toBe(consumer);
     expect(premise.status).toBe('pending');
     expect(consumer.proof).toBeUndefined();
     expect(consumer.integratedCheck).toBeUndefined();
   });
-
-  it.each([undefined, true])(
-    'offers a first current-contract consumer check with conditional=%s despite earlier lifetime attempts',
-    flag => {
-      const premise = node('premise'),
-        consumer = node('consumer', 'goal', ['premise']);
-      if (flag !== undefined) consumer.task = { ...consumer.task, conditional: flag };
-      consumer.attempts = 9;
-      const tasks = [premise, consumer],
-        before = structuredClone(tasks),
-        available = worker('available');
-      const ready = schedule(tasks);
-      expect(ready[0]).toBe(consumer);
-      expect(taskCanStart(consumer.task, tasks)).toBe(true);
-      expect(assignSharedResearchTask(ready, available, [available], undefined, tasks)).toBe(consumer);
-      expect(tasks).toEqual(before);
-      expect(consumer.assignment).toBeUndefined();
-      expect(consumer.proof).toBeUndefined();
-      expect(consumer.integratedCheck).toBeUndefined();
-    },
-  );
 
   it('checks an OR closing lemma conditionally without dispatching the original goal before its route is proved', () => {
     const premise = node('premise'),
@@ -159,7 +86,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
       { id: 'candidate_route', targetTaskId: 'original', prerequisiteTaskIds: ['premise'], closingTaskId: 'closing' },
     ];
     const tasks = [premise, original, closing],
-      ready = schedule(tasks);
+      ready = readyResearchTasks(tasks);
     expect(ready[0]).toBe(closing);
     expect(ready).not.toContain(original);
     expect(taskCanStart(original.task, tasks)).toBe(false);
@@ -172,7 +99,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
       bridge = conditional('bridge', 'lemma', ['premise']);
     const original = node('original', 'goal', ['bridge']);
     original.task = { ...original.task, conditional: false };
-    const ready = schedule([premise, original, bridge]);
+    const ready = readyResearchTasks([premise, original, bridge]);
     expect(ready[0]).toBe(bridge);
     expect(ready).not.toContain(original);
     expect(premise.integratedCheck).toBeUndefined();
@@ -183,7 +110,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const original = node('original', 'goal'),
       premise = node('premise');
     const unused = conditional('unused', 'lemma', ['premise']);
-    const ready = schedule([original, premise, unused]);
+    const ready = readyResearchTasks([original, premise, unused]);
     expect(ready[0]).toBe(original);
     expect(ready).toContain(unused);
   });
@@ -192,7 +119,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const premise = node('premise'),
       consumer = conditional('consumer', 'goal', ['premise']);
     const review = feasibility('route_check', ['consumer']);
-    expect(schedule([premise, consumer, review])[0]).toBe(review);
+    expect(readyResearchTasks([premise, consumer, review])[0]).toBe(review);
   });
 
   it('does not give an already assigned consumer or attempted feasibility review another early priority', () => {
@@ -203,7 +130,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     assignTo(consumer, 'route_checker');
     const review = feasibility('route_check', ['consumer']);
     review.attempts = 1;
-    const ready = schedule([original, premise, consumer, review]);
+    const ready = readyResearchTasks([original, premise, consumer, review]);
     expect(ready[0]).not.toBe(consumer);
     expect(ready[0]).not.toBe(review);
     expect(ready).toContain(consumer);
@@ -214,7 +141,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const helper = node('ordinary_helper');
     const first = feasibility('first_check', ['ordinary_helper']);
     const second = feasibility('second_check', ['ordinary_helper']);
-    expect(schedule([helper, first, second])).toEqual([first, helper, second]);
+    expect(readyResearchTasks([helper, first, second])).toEqual([first, helper, second]);
   });
 
   it.each(['feasibility', 'conditional'] as const)(
@@ -227,7 +154,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
           : conditional('running_check', 'lemma', []);
       running.status = 'running';
       const queued = feasibility('queued_check', ['ordinary_original']);
-      const ready = schedule([original, running, queued]);
+      const ready = readyResearchTasks([original, running, queued]);
       expect(ready[0]).toBe(original);
       expect(ready).toContain(queued);
       expect(ready).not.toContain(running);
@@ -261,7 +188,7 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
         main.group = { ...main.group, maxConcurrent: 1 };
         main.busy = 1;
       }
-      const ready = schedule([ordinary, premise, review], [main, group('safe')]);
+      const ready = readyResearchTasks([ordinary, premise, review], [main, group('safe')]);
       expect(ready, control).toEqual([ordinary]);
     }
   });
@@ -275,97 +202,9 @@ describe.each(schedulers)('%s early route selection', (_name, schedule) => {
     const reserved = feasibility('independent_candidate_review', ['original']);
     const early = feasibility('early_review', ['original']);
     const tasks = [premise, original, final, reserved, early],
-      ready = schedule(tasks);
+      ready = readyResearchTasks(tasks);
     expect(ready).toEqual([early]);
     expect(taskCanStart(final.task, tasks)).toBe(false);
     expect(taskCanStart(reserved.task, tasks)).toBe(false);
-  });
-});
-
-describe('shared independent feasibility assignment', () => {
-  it.each(['assignment', 'owner', 'engineer'] as const)(
-    'excludes an author recorded through %s even outside the ready list',
-    origin => {
-      const author = worker('author'),
-        checker = worker('checker', 'engineer'),
-        lead = worker('lead', 'lead');
-      const source = node('source', origin === 'engineer' ? 'goal' : 'lemma');
-      source.status = 'running';
-      const main = group();
-      if (origin === 'assignment') assignTo(source, author.id);
-      if (origin === 'owner') source.task = { ...source.task, ownerId: author.id };
-      if (origin === 'engineer') main.group = { ...main.group, engineerId: author.id };
-      const review = feasibility('route_check', ['source']),
-        tasks = [source, review];
-      expect(independentFeasibilityWorker(review, author, tasks, [main])).toBe(false);
-      expect(independentFeasibilityWorker(review, checker, tasks, [main])).toBe(true);
-      expect(independentFeasibilityWorker(review, lead, tasks, [main])).toBe(false);
-      expect(assignSharedResearchTask([review], author, [lead, author, checker], [main], tasks)).toBeUndefined();
-      expect(assignSharedResearchTask([review], checker, [lead, author, checker], [main], tasks)).toBe(review);
-      expect(assignSharedResearchTask([review], lead, [lead, author, checker], [main], tasks)).toBeUndefined();
-    },
-  );
-
-  it('excludes authors of every directly reviewed input without banning unrelated proof authors', () => {
-    const firstAuthor = worker('first_author'),
-      secondAuthor = worker('second_author');
-    const checker = worker('checker'),
-      first = node('first'),
-      second = node('second'),
-      unrelated = node('unrelated');
-    assignTo(first, firstAuthor.id);
-    second.task = { ...second.task, ownerId: secondAuthor.id };
-    assignTo(unrelated, checker.id);
-    const review = feasibility('route_check', ['first', 'second']),
-      tasks = [first, second, unrelated, review];
-    const live = [firstAuthor, secondAuthor, checker];
-    expect(assignSharedResearchTask([review], firstAuthor, live, undefined, tasks)).toBeUndefined();
-    expect(assignSharedResearchTask([review], secondAuthor, live, undefined, tasks)).toBeUndefined();
-    expect(assignSharedResearchTask([review], checker, live, undefined, tasks)).toBe(review);
-  });
-
-  it.each(['owner', 'assignment'] as const)(
-    "preserves the feasibility task's own %s pin while enforcing independence",
-    pin => {
-      const author = worker('author'),
-        checker = worker('checker'),
-        other = worker('other');
-      const source = node('source');
-      assignTo(source, author.id);
-      const review = feasibility('route_check', ['source']);
-      if (pin === 'owner') review.task = { ...review.task, ownerId: checker.id };
-      else assignTo(review, checker.id);
-      const tasks = [source, review],
-        live = [author, checker, other];
-      expect(assignSharedResearchTask([review], author, live, undefined, tasks)).toBeUndefined();
-      expect(assignSharedResearchTask([review], other, live, undefined, tasks)).toBeUndefined();
-      expect(assignSharedResearchTask([review], checker, live, undefined, tasks)).toBe(review);
-      if (pin === 'owner') review.task = { ...review.task, ownerId: author.id };
-      else assignTo(review, author.id);
-      expect(assignSharedResearchTask([review], author, live, undefined, tasks)).toBeUndefined();
-      expect(assignSharedResearchTask([review], checker, live, undefined, tasks)).toBeUndefined();
-    },
-  );
-
-  it('leaves an unassignable review pending while its only author continues ordinary proof work', () => {
-    const author = worker('author'),
-      lead = worker('lead', 'lead'),
-      source = node('source');
-    assignTo(source, author.id);
-    const review = feasibility('route_check', ['source']),
-      proof = node('ordinary_proof');
-    const tasks = [source, review, proof],
-      live = [lead, author];
-    expect(assignSharedResearchTask([review], author, live, undefined, tasks)).toBeUndefined();
-    expect(assignSharedResearchTask([review], lead, live, undefined, tasks)).toBeUndefined();
-    expect(assignSharedResearchTask([review, proof], author, live, undefined, tasks)).toBe(proof);
-    expect(review.status).toBe('pending');
-    expect(review.assignment).toBeUndefined();
-  });
-
-  it('keeps the optional full-graph argument backward compatible for ordinary task assignment', () => {
-    const researcher = worker('researcher'),
-      proof = node('proof');
-    expect(assignSharedResearchTask([proof], researcher, [researcher])).toBe(proof);
   });
 });

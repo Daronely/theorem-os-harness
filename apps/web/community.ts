@@ -36,8 +36,8 @@ type Activity = CommunityActivity;
 type Profile = { handle: string; createdAt: string; tokenDigest?: string; tokenCreatedAt?: string };
 type Claim = { owner: string; claimedAt: string; expiresAt: string };
 
-export { default as communityLimits } from '../../rust/web/community-limits.json';
-import communityLimits from '../../rust/web/community-limits.json';
+export { default as communityLimits } from './community-limits.json';
+import communityLimits from './community-limits.json';
 export const communityTokenPattern = /^tosc_[a-f0-9]{64}$/u;
 const fail = (status: number, text: string): never => {
   throw new WebStorageError(status, text);

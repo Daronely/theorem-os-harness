@@ -10,7 +10,6 @@ import { PANTOGRAPH_DIGEST_ENV, PANTOGRAPH_MANIFEST_ENV } from '../../src/math/p
 import { mathDigest, readMathJson, readMathText } from '../../src/math/mathRuntimeIo';
 import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
 import { isMathPathWithin } from '../../src/math/paths';
-import { researchHarness } from '../../src/runtime/researchHarness';
 import { sub2apiModelCatalog } from '../../src/runtime/sub2api';
 import { configurableRuntimeModules, type RuntimeSolverModules } from '../../src/solver/modules/runtime';
 import { solverModuleConfiguration } from '../../src/solver/modules/moduleIdentity';
@@ -36,15 +35,7 @@ import { runWebLibraryResearch } from './libraryResearch';
 import { retiredWebRunInputError, webResearchArguments } from './researchMode';
 import { webProofMessageSink } from './proofJournal';
 import { createWebHostDisconnectWatchdog, webWorkerShutdownMs } from './workerDisconnect';
-import {
-  bindWebWorkerProfile,
-  pinWebWorkerSession,
-  prepareWebNativeProfile,
-  webHarnessEnvironment,
-  webHarnessExecutable,
-  webHarnessModel,
-  webProviderHarness,
-} from './harness';
+import { webHarnessResearchError } from './harness';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 type WebWorkerState = {
@@ -266,7 +257,7 @@ export function writeWebContinuation(
  * Agent shells in this container cannot read the application or its build state; they run the bundled commands from
  * scripts/build-agent-tools.ts instead, which the image installs here.
  */
-export const webAgentToolsDefault = '/opt/theoremos-agent-tools/math.native';
+export const webAgentToolsDefault = '/opt/theoremos-agent-tools/math.mjs';
 export const webPantographManifest = '/opt/theoremos-pantograph/manifest.json';
 
 /** Pass only the frozen knowledge projection to the solver, outside all member worktrees. */
@@ -306,6 +297,8 @@ export function webSolverModules(
   },
   isolation?: WebAgentIsolation,
 ): RuntimeSolverModules {
+  const harnessError = webHarnessResearchError(request.provider, request.input);
+  if (harnessError) throw new Error(harnessError);
   const base = configurableRuntimeModules(request.input.modulePlan, request.input.coordination, request.input.workers);
   const identity = webByokModuleIdentity(solverModuleConfiguration(base));
   let sessions = 0;
@@ -353,65 +346,59 @@ export function webSolverModules(
           const action = sanitizeAgentItem(phase, { ...item, id }, context!);
           if (typeof id === 'string') stream!.write(phase, id, action, incremental);
         };
-        const harness = researchHarness(webProviderHarness(request.provider));
-        const binding = harness.id === 'codex' ? undefined : bindWebWorkerProfile(options, request.provider);
-        return harness
-          .open({
-            ...options,
-            ...(binding ? { profile: binding.profile } : {}),
-            ...(isolation ? { hiddenRoots: [...(options.hiddenRoots ?? []), ...isolation.hiddenRoots] } : {}),
-            ...(isolation && options.leanHealthCheck
-              ? {
-                  leanHealthCheck: {
-                    executable: isNativeToolBundle(isolation.tools)
-                      ? isolation.tools
-                      : options.leanHealthCheck.executable,
-                    arguments: [
-                      ...(isNativeToolBundle(isolation.tools) ? [] : [isolation.tools]),
-                      'check-lean',
-                      ...options.leanHealthCheck.arguments.slice(1),
-                    ],
-                  },
-                }
-              : {}),
-            environment: { ...options.environment, ...webHarnessEnvironment(request.provider, request.input.apiKey) },
-            ...(context
-              ? {
-                  onItem: (phase, item) => show(phase, item),
-                  onItemUpdate: (item, context) => {
-                    options.onItemUpdate?.(item, context);
-                    show('started', item, true);
-                  },
-                }
-              : {}),
-          })
-          .then(opened => {
-            if (binding) pinWebWorkerSession(opened, binding);
-            if (!stream) return opened;
-            const run = opened.run,
-              interrupt = opened.interrupt,
-              close = opened.close;
-            opened.run = async (...args) => {
-              stream.reset();
-              if (options.signal?.aborted) stream.stop();
-              args[0] += `\n\n${webProofProgressInstructions}`;
-              try {
-                return await run(...args);
-              } finally {
-                stream.stop();
+        return base.M1.open({
+          ...options,
+          ...(isolation ? { hiddenRoots: [...(options.hiddenRoots ?? []), ...isolation.hiddenRoots] } : {}),
+          ...(isolation && options.leanHealthCheck
+            ? {
+                leanHealthCheck: {
+                  executable: isNativeToolBundle(isolation.tools)
+                    ? isolation.tools
+                    : options.leanHealthCheck.executable,
+                  arguments: [
+                    ...(isNativeToolBundle(isolation.tools) ? [] : [isolation.tools]),
+                    'check-lean',
+                    ...options.leanHealthCheck.arguments.slice(1),
+                  ],
+                },
               }
-            };
-            opened.interrupt = async () => {
+            : {}),
+          environment: { ...options.environment, THEOREMOS_PROVIDER_API_KEY: request.input.apiKey },
+          ...(context
+            ? {
+                onItem: (phase, item) => show(phase, item),
+                onItemUpdate: (item, context) => {
+                  options.onItemUpdate?.(item, context);
+                  show('started', item, true);
+                },
+              }
+            : {}),
+        }).then(opened => {
+          if (!stream) return opened;
+          const run = opened.run,
+            interrupt = opened.interrupt,
+            close = opened.close;
+          opened.run = async (...args) => {
+            stream.reset();
+            if (options.signal?.aborted) stream.stop();
+            args[0] += `\n\n${webProofProgressInstructions}`;
+            try {
+              return await run(...args);
+            } finally {
               stream.stop();
-              await interrupt();
-            };
-            opened.close = async () => {
-              stream.stop();
-              options.signal?.removeEventListener('abort', stream.stop);
-              await close();
-            };
-            return opened;
-          });
+            }
+          };
+          opened.interrupt = async () => {
+            stream.stop();
+            await interrupt();
+          };
+          opened.close = async () => {
+            stream.stop();
+            options.signal?.removeEventListener('abort', stream.stop);
+            await close();
+          };
+          return opened;
+        });
       },
     },
   };
@@ -468,18 +455,22 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     process.exitCode = 1;
     return;
   }
+  const harnessError = webHarnessResearchError(request.provider, request.input);
+  if (harnessError) {
+    send({ type: 'error', message: harnessError });
+    process.exitCode = 1;
+    return;
+  }
   const workspaceRoot = process.env.THEOREMOS_WORKER_ROOT || '/work';
   const directory = fs.mkdtempSync(path.join(workspaceRoot, 'run-'));
   let output = path.join(directory, 'result.json');
   writeWebActiveRun({ webRunId: request.id, directory, output }, path.join(workspaceRoot, 'active-run.json'));
   let bridge = createWebWorkerBridge({ webRunId: request.id, directory, output, apiKey: key, onMessage: send });
-  const harness = webProviderHarness(request.provider);
-  const profile = path.join(directory, harness === 'codex' ? 'codex' : 'harness');
-  if (harness === 'codex') prepareWebProviderProfile(profile, request);
-  else prepareWebNativeProfile(profile, request.provider, request.input);
+  const profile = path.join(directory, 'codex');
+  prepareWebProviderProfile(profile, request);
   fs.mkdirSync(process.env.HOME || '/work/home', { recursive: true, mode: 0o700 });
   // Each container owns this profile. No machine profile or authentication file is read.
-  if (harness === 'codex') process.env.CODEX_HOME = profile;
+  process.env.CODEX_HOME = profile;
   process.env.DEEPSCIENTIST_MATH_ENV_FILE = path.join(directory, 'math.env');
   fs.writeFileSync(process.env.DEEPSCIENTIST_MATH_ENV_FILE, '', { mode: 0o400, flag: 'wx' });
   const originalLog = console.log;
@@ -522,7 +513,7 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
   };
   console.error = () => {};
   try {
-    const researchArguments = webResearchArguments(request.input, request.provider);
+    const researchArguments = webResearchArguments(request.input);
     const environment = getLeanTaskEnvironment(request.input.environment ?? 'standard');
     configureWebProofSearchEnvironment(environment.id);
     const receipt = prepareWebProblem(directory, request);
@@ -621,7 +612,7 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
             '--build-manifest',
             buildIndex.buildManifestRef,
             '--model',
-            webHarnessModel(request.provider, request.input.model),
+            request.input.model,
             '--effort',
             request.input.effort,
             '--no-explanations',
@@ -632,15 +623,8 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
             ...expertCardArguments,
             ...(request.input.nativeTeamCapacity
               ? ['--harness-profile', profile]
-              : harness !== 'codex' || request.provider.execution?.executable
-                ? [
-                    '--harness',
-                    harness,
-                    '--harness-profile',
-                    profile,
-                    '--harness-executable',
-                    webHarnessExecutable(request.provider),
-                  ]
+              : request.provider.execution?.executable
+                ? ['--harness-profile', profile, '--harness-executable', request.provider.execution.executable]
                 : []),
             ...(round.planApproval ? ['--plan-approval'] : []),
             ...(knowledgeFile ? ['--knowledge-base', knowledgeFile] : []),

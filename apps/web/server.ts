@@ -1,10 +1,9 @@
 import { nativeWeb } from './nativeWeb';
-import { publicWebProvider, webProviderHarness, webHarnessResearchError } from './harness';
+import { publicWebProvider, webHarnessResearchError } from './harness';
 import {
   nativeTeamCapacitySchema,
   nativeTeamPreferencesSchema,
   webAgentTeamPreset,
-  webDefaultSkillLoading,
   retiredWebRunInputError,
   webPortfolioSecondsSchema,
   webResearchModeError,
@@ -316,13 +315,13 @@ const paperRequest = paperQuery
 const explanationEffort = (effort: WebEffort): 'low' | 'high' | 'max' =>
   effort === 'low' ? 'low' : effort === 'medium' || effort === 'high' ? 'high' : 'max';
 const gatewayProvider = (provider: WebProvider | undefined) => {
-  if (provider?.id !== SUB2API_PROVIDER.id || webProviderHarness(provider) !== 'codex') return false;
+  if (provider?.id !== SUB2API_PROVIDER.id || (provider.harness && provider.harness !== 'codex')) return false;
   const url = new URL(provider.baseUrl);
   return url.protocol === 'http:' && url.pathname.replace(/\/$/u, '') === '/v1';
 };
 const formalizationProvider = (provider: WebProvider | undefined) =>
   !!provider &&
-  webProviderHarness(provider) === 'codex' &&
+  (!provider.harness || provider.harness === 'codex') &&
   (gatewayProvider(provider) ||
     (provider.id !== SUB2API_PROVIDER.id && new URL(provider.baseUrl).protocol === 'https:'));
 const providerModel = (provider: WebProvider) =>
@@ -1130,12 +1129,7 @@ export function createWebService(
     const requestId = bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined);
     // Confirmed statements retain their exact artifact bytes; ordinary Lean drafts keep the existing normalization.
     if (!submitted.formalizationId) submitted.source = submitted.source.trim();
-    const codex = webProviderHarness(provider) === 'codex';
-    if (!codex) {
-      submitted.researchMode ??= 'skill';
-      submitted.skillLoading ??= 'file';
-    }
-    if (submitted.researchMode === 'skill') submitted.skillLoading ??= webDefaultSkillLoading(provider);
+    if (submitted.researchMode === 'skill') submitted.skillLoading ??= 'native';
     if (!submitted.planApproval) delete submitted.planApproval;
     // Retry the exact submitted identity before considering migration defaults or runtime capabilities.
     const creationInput = submitted as WebRunInput;
@@ -1161,9 +1155,9 @@ export function createWebService(
     if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
     const harnessError = webHarnessResearchError(provider, creationInput);
     if (harnessError) throw new HttpError(400, harnessError);
-    const researchModeError = webResearchModeError(creationInput, provider);
+    const researchModeError = webResearchModeError(creationInput);
     if (researchModeError) throw new HttpError(400, researchModeError);
-    const teamEligible = codex && submitted.researchMode !== 'legacy' && !submitted.modulePlan;
+    const teamEligible = submitted.researchMode !== 'legacy' && !submitted.modulePlan;
     if (submitted.planApproval && !teamEligible) throw new HttpError(400, '先审计划需要 Codex 原生团队。');
     // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
     const apiKey = typed || heldKey(session, provider);
@@ -2512,7 +2506,7 @@ export function createWebService(
             }
             return;
           }
-          const providers = providersFor(session).filter(provider => webProviderHarness(provider) === 'codex');
+          const providers = providersFor(session).filter(provider => !provider.harness || provider.harness === 'codex');
           const defaultProvider =
             providers.find(provider => provider.id === job?.providerId) ??
             providers.find(provider => provider.id === run.providerId) ??

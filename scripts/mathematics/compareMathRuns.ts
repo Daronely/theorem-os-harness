@@ -1,29 +1,15 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseFlags, required } from './arguments';
-import {
-  bootstrapImo2026Problem,
-  IMO2026_SUPPORTED_PROBLEMS,
-  IMO2026_SOURCE_COMMIT,
-} from '../../src/math/imo2026Adapter';
-import {
-  bootstrapPutnamBenchProblem,
-  readPutnamBenchProblem,
-  PUTNAM_BENCH_SOURCE_COMMIT,
-  PUTNAM_BENCH_REPOSITORY_URL,
-} from '../../src/math/putnamBench';
+import { IMO2026_SUPPORTED_PROBLEMS, IMO2026_SOURCE_COMMIT } from '../../src/math/imo2026Adapter';
+import { PUTNAM_BENCH_SOURCE_COMMIT, PUTNAM_BENCH_REPOSITORY_URL } from '../../src/math/putnamBench';
 import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
-import { bootstrapLeanTask, LEAN_TASK_SOURCE_MAX_BYTES } from '../../src/math/leanTask';
-import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
+import { LEAN_TASK_SOURCE_MAX_BYTES } from '../../src/math/leanTask';
 import { mathDigest, canonicalMathJson, readMathText, writeMathJsonDurable } from '../../src/math/mathRuntimeIo';
-import { prepareSolverRuntimeEnvironment } from '../../src/solver/environment';
-import { readSolverProblem } from '../../src/solver/problem';
 import { readRunInspection, runInspectionSnapshot } from '../../src/solver/inspection';
-import { runMathBatch } from './runMathBatch';
-import { configuredSolverModules, solverMethodDigest, type SolverModules } from '../../src/solver/modules';
+import { solverMethodDigest, type SolverModules } from '../../src/solver/modules';
 import { configurableSolverModules } from '../../src/solver/modules/custom';
 import {
   moduleExperimentSchema,
@@ -41,69 +27,43 @@ import {
   DEEPSEEK_PROVIDER,
   deepSeekProfileDigest,
   expectedDeepSeekProfileDigest,
-  prepareDeepSeekProfile,
-  validateDeepSeekModel,
   selectedDeepSeekProfile,
 } from '../../src/runtime/deepseek';
 import {
   WESTLAKE_PROVIDER,
   westlakeProfileDigest,
   expectedWestlakeProfileDigest,
-  prepareWestlakeProfile,
-  validateWestlakeModel,
   selectedWestlakeProfile,
 } from '../../src/runtime/westlake';
 import {
   SUB2API_PROVIDER,
   sub2apiProfileDigest,
   expectedSub2apiProfileDigest,
-  prepareSub2apiProfile,
-  validateSub2apiModel,
   selectedSub2apiProfile,
 } from '../../src/runtime/sub2api';
-import {
-  assertExperimentKnowledge,
-  experimentKnowledgeMode,
-  freezeExperimentKnowledge,
-  type ExperimentKnowledge,
-} from './experimentKnowledge';
-import { readMathAgentSkill } from '../../src/runtime/codexSkills';
-import { researchSkillIdentity, type ResearchSkillIdentity } from '../../src/solver/researchSkill';
-import {
-  assertResearchHarnessCurrent,
-  bindResearchHarness,
-  projectResearchHarnessProfile,
-  researchHarness,
-  type ResearchHarnessIdentity,
-} from '../../src/runtime/researchHarness';
-import { readCliConfiguration } from '../../src/runtime/cliConfiguration';
+import { assertExperimentKnowledge, type ExperimentKnowledge } from './experimentKnowledge';
+import type { ResearchSkillIdentity } from '../../src/solver/researchSkill';
+import type { ResearchHarnessIdentity } from '../../src/runtime/researchHarness';
 
 const providerProfiles = {
   deepseek: {
     metadata: DEEPSEEK_PROVIDER,
-    validate: validateDeepSeekModel,
-    prepare: prepareDeepSeekProfile,
     digest: deepSeekProfileDigest,
     expectedDigest: expectedDeepSeekProfileDigest,
   },
   westlake: {
     metadata: WESTLAKE_PROVIDER,
-    validate: validateWestlakeModel,
-    prepare: prepareWestlakeProfile,
     digest: westlakeProfileDigest,
     expectedDigest: expectedWestlakeProfileDigest,
   },
   sub2api: {
     metadata: SUB2API_PROVIDER,
-    validate: validateSub2apiModel,
-    prepare: prepareSub2apiProfile,
     digest: sub2apiProfileDigest,
     expectedDigest: expectedSub2apiProfileDigest,
   },
 };
 type PreparedProvider = keyof typeof providerProfiles;
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const arms = ['single', 'independent', 'cooperative'] as const;
 const skillArms = ['skill', 'independent', 'cooperative'] as const;
 type Job = {
@@ -170,9 +130,6 @@ type Plan = {
   jobs: Job[];
 };
 const json = (file: string) => JSON.parse(readMathText(file));
-const writeNew = (file: string, value: unknown) =>
-  fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-const environmentDigest = () => prepareSolverRuntimeEnvironment().environmentDigest;
 
 function harnessMethodDigest(
   modules: SolverModules,
@@ -186,7 +143,7 @@ function harnessMethodDigest(
   return solverMethodDigest(selected, coordination);
 }
 
-function assertSkillBaseline(plan: Plan, checkFiles: boolean): void {
+function assertSkillBaseline(plan: Plan): void {
   const skill = plan.skillBaseline;
   if (plan.commonResearchSkill && canonicalMathJson(plan.commonResearchSkill) !== canonicalMathJson(skill ?? null))
     throw new Error('comparison_common_guidance_identity_mismatch');
@@ -200,13 +157,6 @@ function assertSkillBaseline(plan: Plan, checkFiles: boolean): void {
     throw new Error('comparison_common_provider_identity_missing');
   if (plan.commonProviderProfile && (!plan.commonResearchSkill || plan.configuration.provider))
     throw new Error('comparison_common_provider_identity_mismatch');
-  if (
-    plan.commonProviderProfile &&
-    checkFiles &&
-    canonicalMathJson(currentProviderProfile(plan.commonProviderProfile.profile)) !==
-      canonicalMathJson(plan.commonProviderProfile)
-  )
-    throw new Error('comparison_common_provider_changed');
   if (!skill) {
     if (plan.jobs.some(job => job.researchSkill)) throw new Error('comparison_skill_identity_mismatch');
     return;
@@ -233,16 +183,9 @@ function assertSkillBaseline(plan: Plan, checkFiles: boolean): void {
     )
   )
     throw new Error('comparison_skill_plan_identity_mismatch');
-  if (
-    checkFiles &&
-    canonicalMathJson(
-      researchSkillIdentity(readMathAgentSkill(path.join(root, 'skills/theoremos-research/SKILL.md'), skill.loading)),
-    ) !== canonicalMathJson(skill)
-  )
-    throw new Error('comparison_skill_changed');
 }
 
-function assertComparisonHarnesses(plan: Plan, checkFiles: boolean): void {
+function assertComparisonHarnesses(plan: Plan): void {
   if (!plan.agentHarness) {
     if (plan.jobs.some(job => job.agentHarness)) throw new Error('comparison_harness_identity_mismatch');
     return;
@@ -250,7 +193,6 @@ function assertComparisonHarnesses(plan: Plan, checkFiles: boolean): void {
   if (plan.configuration.provider || plan.commonProviderProfile)
     throw new Error('comparison_harness_provider_conflict');
   const expected = plan.agentHarness;
-  if (checkFiles) assertResearchHarnessCurrent(expected, process.env, plan.configuration.model);
   for (const job of plan.jobs) {
     if (
       !job.agentHarness ||
@@ -258,13 +200,10 @@ function assertComparisonHarnesses(plan: Plan, checkFiles: boolean): void {
       job.agentHarness.profile !== path.join(path.dirname(job.launch), 'harness')
     )
       throw new Error('comparison_harness_identity_mismatch');
-    if (checkFiles) assertResearchHarnessCurrent(job.agentHarness, process.env, plan.configuration.model);
   }
 }
 
-function currentProviderProfile(
-  profile = process.env.CODEX_HOME || path.join(os.homedir(), '.config/deepscientist/math-sol-codex'),
-) {
+function currentProviderProfile(profile: string) {
   const selected =
     selectedDeepSeekProfile(profile) ?? selectedSub2apiProfile(profile) ?? selectedWestlakeProfile(profile);
   if (!selected) throw new Error('comparison_common_provider_unverified');
@@ -344,7 +283,7 @@ function experimentDefinitions(plan: Plan) {
   return { experiment, variants };
 }
 
-function assertProviderProfiles(plan: Plan, checkFiles: boolean): void {
+function assertProviderProfiles(plan: Plan): void {
   if (!plan.configuration.provider) return;
   const provider = Object.hasOwn(providerProfiles, plan.configuration.provider)
     ? providerProfiles[plan.configuration.provider]
@@ -359,8 +298,6 @@ function assertProviderProfiles(plan: Plan, checkFiles: boolean): void {
         provider.expectedDigest(job.codexProfile, plan.configuration.model, plan.configuration.effort)
     )
       throw new Error('comparison_provider_profile_identity_mismatch');
-    if (checkFiles && provider.digest(job.codexProfile) !== job.codexProfileDigest)
-      throw new Error('comparison_provider_profile_changed');
   }
 }
 
@@ -501,8 +438,8 @@ function observedRunUsage(state: SolverRunState) {
 export function comparisonReport(directory: string, plan: Plan) {
   assertDataset(plan);
   assertLeanTaskSnapshot(directory, plan);
-  assertSkillBaseline(plan, false);
-  assertComparisonHarnesses(plan, false);
+  assertSkillBaseline(plan);
+  assertComparisonHarnesses(plan);
   const knowledge = assertExperimentKnowledge(
     directory,
     plan.knowledge,
@@ -510,7 +447,7 @@ export function comparisonReport(directory: string, plan: Plan) {
     plan.knowledgeTargetNames ?? [plan.problem],
   );
   const { experiment, variants } = experimentDefinitions(plan) ?? {};
-  assertProviderProfiles(plan, false);
+  assertProviderProfiles(plan);
   const batchFile = path.join(directory, 'batch.json');
   const batch = fs.existsSync(batchFile) ? json(batchFile) : undefined;
   const rows = plan.jobs.map(job => {
@@ -870,7 +807,7 @@ export function writeComparisonReport(file: string, report: unknown) {
   writeMathJsonDurable(file, report);
 }
 
-export async function compareMathRuns(argv: string[], historicalReportsOnly = false): Promise<number> {
+export async function compareMathRuns(argv: string[]): Promise<number> {
   const flags = parseFlags(argv, [
     'phase',
     'directory',
@@ -903,411 +840,52 @@ export async function compareMathRuns(argv: string[], historicalReportsOnly = fa
     'harness-executable',
   ]);
   if (flags.has('help')) {
-    if (historicalReportsOnly) {
-      console.log(
-        'Usage: theorem-os compare --phase report|check-report --directory DIR\n' +
-          'Prepare and execute legacy comparisons from their pinned historical TheoremOS revision.',
-      );
-      return 0;
-    }
     console.log(
-      'Usage: theorem-os compare --phase prepare|run|report|check-report --directory DIR\n' +
-        'prepare also requires --problem ID --task-file FILE --build-manifest FILE\n' +
-        '--dataset imo2026|putnambench requires --repo PINNED_REPO (default: imo2026).\n' +
-        '--dataset lean-task requires --source-file FILE; freezes its bytes in the standard Lean environment.\n' +
-        'Optional: --repetitions 1 --workers 4 --model deepseek-flash --effort high --method direct --scheduler plan|critical-path|continuation\n' +
-        `          --workers accepts 2..${MAX_RESEARCH_WORKERS}; default 4\n` +
-        '          --max-turns 200 --max-run-seconds 1800 --max-turn-seconds 180 --max-total-tokens 0 --evaluator-timeout-seconds 1800\n' +
-        '          --proof-environment-cache-dir HOST_PRIVATE_DIR\n' +
-        '          --knowledge-base FILE [--knowledge-mode transfer|recovery] (frozen snapshot; default transfer rejects recorded target material)\n' +
-        '          --skill-baseline native|file (replace the single arm with the pinned skill mode; requires scheduler plan and no module experiment)\n' +
-        '          --common-research-skill native|file (all arms use one pinned skill and common mathematical guidance; implies the skill baseline)\n' +
-        `          --module-experiment FILE (compare module plans with 3 to ${MAX_RESEARCH_WORKERS} cooperative workers instead of coordination arms)\n` +
-        '          --provider profile|sub2api|deepseek|westlake (private per-attempt profiles; Sub2API deepseek-flash/high)\n' +
-        '          --harness codex|claude-code|opencode|cli --harness-profile CONFIG_TEMPLATE --harness-executable COMMAND\n' +
-        '          Explicit harnesses use a fresh configuration-only profile per attempt; sessions and credential stores are not copied. Supply --model and compatible Skill loading.\n' +
-        'prepare never invokes a model. run executes every planned attempt sequentially. Every arm receives the same token allowance.\n' +
-        '--skill-baseline alone compares system modes with different guidance; --common-research-skill freezes guidance and compares host policies and protocols.\n' +
-        'Prepared identities alone are not provider execution evidence or evidence of a speedup.\n' +
-        'check-report reads a saved report and its current observations without rewriting files; older unbound reports have unknown freshness.\n' +
-        'Use 0 to disable a limit. All solving and evaluator limits may be zero for an unlimited experiment.\n' +
-        '--max-turns caps dispatches. Token caps use provider reports, allow in-flight overrun, and do not guarantee equal cost.',
+      'Usage: theorem-os compare --phase report|check-report --directory DIR\n' +
+        'Prepare and execute legacy comparisons from their pinned historical TheoremOS revision.',
     );
     return 0;
   }
   const phase = required(flags, 'phase');
   if (!['prepare', 'run', 'report', 'check-report'].includes(phase)) throw new Error('invalid --phase');
-  if (historicalReportsOnly && (phase === 'prepare' || phase === 'run'))
+  if (phase === 'prepare' || phase === 'run')
     throw new Error('Prepare and execute legacy comparisons from their pinned historical TheoremOS revision.');
   const directory = path.resolve(required(flags, 'directory'));
   const planFile = path.join(directory, 'comparison.json');
-  for (const name of ['harness', 'harness-profile', 'harness-executable'])
-    if (phase !== 'prepare' && flags.has(name))
-      throw new Error(`--${name} is frozen during prepare; run and report use comparison.json`);
-  if (phase !== 'prepare' && flags.has('module-experiment'))
-    throw new Error('--module-experiment is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('skill-baseline'))
-    throw new Error('--skill-baseline is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('common-research-skill'))
-    throw new Error('--common-research-skill is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('provider'))
-    throw new Error('--provider is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('dataset'))
-    throw new Error('--dataset is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('source-file'))
-    throw new Error('--source-file is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && flags.has('evaluator-timeout-seconds'))
-    throw new Error('--evaluator-timeout-seconds is frozen during prepare; run and report use comparison.json');
-  if (phase !== 'prepare' && (flags.has('knowledge-base') || flags.has('knowledge-mode')))
+  for (const name of [
+    'harness',
+    'harness-profile',
+    'harness-executable',
+    'module-experiment',
+    'skill-baseline',
+    'common-research-skill',
+    'provider',
+    'dataset',
+    'source-file',
+    'evaluator-timeout-seconds',
+  ])
+    if (flags.has(name)) throw new Error(`--${name} is frozen during prepare; run and report use comparison.json`);
+  if (flags.has('knowledge-base') || flags.has('knowledge-mode'))
     throw new Error(
       '--knowledge-base and --knowledge-mode are frozen during prepare; run and report use comparison.json',
     );
-  if (phase === 'prepare') {
-    const knowledgeMode = experimentKnowledgeMode(flags);
-    const number = (key: string, fallback: number, allowZero = false) => {
-      const value = Number(flags.get(key) ?? fallback);
-      if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1)) throw new Error(`invalid --${key}`);
-      return value;
-    };
-    const repetitions = number('repetitions', 1),
-      workers = number('workers', 4);
-    if (workers < 2 || workers > MAX_RESEARCH_WORKERS)
-      throw new Error(`--workers must be an integer from 2 to ${MAX_RESEARCH_WORKERS}`);
-    const method = flags.get('method') ?? 'direct',
-      scheduler = flags.get('scheduler') ?? 'plan';
-    if (method !== 'direct' || !['plan', 'critical-path', 'continuation'].includes(scheduler))
-      throw new Error('invalid method or scheduler');
-    const commonLoading = flags.get('common-research-skill');
-    if (commonLoading !== undefined && !['native', 'file'].includes(commonLoading))
-      throw new Error('invalid --common-research-skill');
-    if (commonLoading && flags.has('skill-baseline') && flags.get('skill-baseline') !== commonLoading)
-      throw new Error('--common-research-skill must match --skill-baseline');
-    const skillLoading = flags.get('skill-baseline') ?? commonLoading;
-    if (skillLoading !== undefined && !['native', 'file'].includes(skillLoading))
-      throw new Error('invalid --skill-baseline');
-    if (skillLoading && (scheduler !== 'plan' || flags.has('module-experiment')))
-      throw new Error('--skill-baseline requires --scheduler plan and no --module-experiment');
-    const skillBaseline = skillLoading
-      ? researchSkillIdentity(
-          readMathAgentSkill(path.join(root, 'skills/theoremos-research/SKILL.md'), skillLoading as 'native' | 'file'),
-        )
-      : undefined;
-    const experiment = flags.has('module-experiment')
-      ? moduleExperimentSchema.parse(json(required(flags, 'module-experiment')))
-      : undefined;
-    if (experiment && (scheduler !== 'plan' || workers < 3))
-      throw new Error(
-        `module experiments require --scheduler plan and 3 to ${MAX_RESEARCH_WORKERS} cooperative workers`,
-      );
-    const variants = experiment ? describeModuleExperiment(experiment, workers) : undefined;
-    const provider = flags.get('provider') ?? 'profile';
-    if (provider !== 'profile' && !Object.hasOwn(providerProfiles, provider)) throw new Error('invalid --provider');
-    const preparedProvider = provider === 'profile' ? undefined : (provider as PreparedProvider);
-    const profileApi = preparedProvider ? providerProfiles[preparedProvider] : undefined;
-    const explicitHarness = ['harness', 'harness-profile', 'harness-executable'].some(name => flags.has(name));
-    const selectedHarness = explicitHarness ? researchHarness(flags.get('harness') ?? 'codex') : undefined;
-    if (selectedHarness && preparedProvider) throw new Error('comparison_harness_provider_conflict');
-    if (selectedHarness && !flags.has('model')) throw new Error('--model is required for an explicit --harness');
-    if (selectedHarness && !flags.has('harness-profile'))
-      throw new Error('--harness-profile is required for an explicit --harness');
-    if (selectedHarness && !selectedHarness.nativeSkills && skillBaseline?.loading === 'native')
-      throw new Error('math_harness_native_skill_loading_unsupported');
-    const commonProviderProfile =
-      commonLoading && !profileApi && !selectedHarness ? currentProviderProfile() : undefined;
-    const model = flags.get('model') ?? profileApi?.metadata.defaultModel ?? 'deepseek-flash';
-    const effort = flags.get('effort') ?? profileApi?.metadata.defaultEffort ?? 'high';
-    const template = selectedHarness ? fs.realpathSync(required(flags, 'harness-profile')) : undefined;
-    const cli = selectedHarness?.id === 'cli' ? readCliConfiguration(template!) : undefined;
-    if (cli && !cli.efforts.includes(effort)) throw new Error('math_cli_effort_unsupported');
-    const agentHarness = selectedHarness
-      ? bindResearchHarness(
-          selectedHarness.id,
-          flags.get('harness-executable') ??
-            cli?.executable ??
-            (selectedHarness.id === 'codex' ? 'codex' : selectedHarness.id === 'claude-code' ? 'claude' : 'opencode'),
-          template!,
-          process.env,
-          model,
-        )
-      : undefined;
-    profileApi?.validate(model, effort);
-    const configuration: Plan['configuration'] = {
-      model,
-      effort,
-      method,
-      scheduler,
-      ...(preparedProvider ? { provider: preparedProvider } : {}),
-      workers,
-      repetitions,
-      maxTurns: number('max-turns', 200, true),
-      maxRunSeconds: number('max-run-seconds', 1800, true),
-      maxTurnSeconds: number('max-turn-seconds', 180, true),
-      maxTotalTokens: number('max-total-tokens', 0, true),
-      evaluatorTimeoutSeconds: number('evaluator-timeout-seconds', 1800, true),
-    };
-    const problem = required(flags, 'problem');
-    const dataset = flags.get('dataset') ?? 'imo2026';
-    if (dataset !== 'imo2026' && dataset !== 'putnambench' && dataset !== 'lean-task')
-      throw new Error('invalid --dataset');
-    if (dataset !== 'lean-task' && flags.has('source-file'))
-      throw new Error('--source-file requires --dataset lean-task');
-    if (dataset === 'lean-task' && flags.has('repo')) throw new Error('--repo does not apply to --dataset lean-task');
-    const repositoryRoot = dataset === 'lean-task' ? undefined : fs.realpathSync(required(flags, 'repo'));
-    const source =
-      dataset === 'lean-task' ? readMathText(required(flags, 'source-file'), LEAN_TASK_SOURCE_MAX_BYTES) : undefined;
-    const leanEnvironment = source === undefined ? undefined : getLeanTaskEnvironment('standard');
-    const putnam = dataset === 'putnambench' ? readPutnamBenchProblem(repositoryRoot!, problem) : undefined;
-    if (
-      dataset === 'imo2026' &&
-      !IMO2026_SUPPORTED_PROBLEMS.includes(problem as (typeof IMO2026_SUPPORTED_PROBLEMS)[number])
-    )
-      throw new Error('unsupported IMO problem');
-    const putnamEnvironment = putnam ? getLeanTaskEnvironment('mathlib') : undefined;
-    const build = fs.realpathSync(required(flags, 'build-manifest'));
-    const proofCache = flags.has('proof-environment-cache-dir')
-      ? path.resolve(required(flags, 'proof-environment-cache-dir'))
-      : undefined;
-    readMathBuildManifest(build, root, path.join(root, 'out/main'));
-    const task = readMathText(required(flags, 'task-file'));
-    if (!task.trim()) throw new Error('empty task');
-    fs.mkdirSync(path.dirname(directory), { recursive: true });
-    const canonical = path.join(fs.realpathSync(path.dirname(directory)), path.basename(directory));
-    for (const source of [root, ...(repositoryRoot ? [repositoryRoot] : [])])
-      if (canonical === source || canonical.startsWith(source + path.sep))
-        throw new Error('comparison directory must be outside source checkouts');
-    fs.mkdirSync(directory, { mode: 0o700 });
-    const knowledge = flags.has('knowledge-base')
-      ? freezeExperimentKnowledge(directory, required(flags, 'knowledge-base'), knowledgeMode)
-      : undefined;
-    assertExperimentKnowledge(directory, knowledge, problem, [problem]);
-    const taskFile = path.join(directory, 'task.md');
-    fs.writeFileSync(taskFile, task, { flag: 'wx', mode: 0o400 });
-    if (source !== undefined)
-      fs.writeFileSync(path.join(directory, 'source.lean'), source, { flag: 'wx', mode: 0o400 });
-    const plan: Plan = {
-      schema: 'deepscientist.math.comparison.v1',
-      problem,
-      dataset,
-      sourceCommit:
-        source !== undefined ? mathDigest(source) : putnam ? PUTNAM_BENCH_SOURCE_COMMIT : IMO2026_SOURCE_COMMIT,
-      ...(source !== undefined
-        ? ({
-            sourceCommitKind: 'input-sha256',
-            leanTask: {
-              sourceRelativePath: 'source.lean',
-              sourceSha256: mathDigest(source),
-              environment: 'standard',
-              toolchain: leanEnvironment!.toolchain,
-              environmentDigest: leanEnvironment!.dependencyDigest,
-            },
-          } as const)
-        : {}),
-      ...(putnam
-        ? {
-            sourceProblem: {
-              repositoryUrl: PUTNAM_BENCH_REPOSITORY_URL,
-              sourceRelativePath: putnam.sourceRelativePath,
-              sourceSha256: putnam.sourceSha256,
-              toolchain: putnamEnvironment!.toolchain,
-              mathlibRevision: putnamEnvironment!.mathlibRevision!,
-              environmentDigest: putnamEnvironment!.dependencyDigest,
-            },
-          }
-        : {}),
-      taskDigest: mathDigest(task),
-      buildDigest: mathDigest(fs.readFileSync(build)),
-      environmentDigest: environmentDigest(),
-      configuration,
-      ...(knowledge ? { knowledge } : {}),
-      ...(skillBaseline ? { skillBaseline } : {}),
-      ...(commonLoading ? { commonResearchSkill: skillBaseline } : {}),
-      ...(commonProviderProfile ? { commonProviderProfile } : {}),
-      ...(agentHarness ? { agentHarness } : {}),
-      ...(experiment ? { moduleExperiment: experiment } : {}),
-      jobs: [],
-    };
-    for (const item of comparisonOrder(
-      repetitions,
-      variants?.map(variant => variant.id) ?? (skillBaseline ? skillArms : undefined),
-    )) {
-      const jobRoot = path.join(directory, `${item.repetition}-${item.arm}`);
-      fs.mkdirSync(jobRoot, { mode: 0o700 });
-      const workspace = path.join(jobRoot, 'workspace'),
-        output = path.join(jobRoot, 'result.json');
-      if (source !== undefined) bootstrapLeanTask(workspace, { source, task, environment: 'standard' });
-      else if (putnam)
-        bootstrapPutnamBenchProblem({ repositoryRoot: repositoryRoot!, problemId: problem, workspaceRoot: workspace });
-      else
-        await bootstrapImo2026Problem({
-          repositoryRoot: repositoryRoot!,
-          problemId: problem as (typeof IMO2026_SUPPORTED_PROBLEMS)[number],
-          workspaceRoot: workspace,
-        });
-      const receipt = readSolverProblem(workspace, path.join(workspace, 'active-problem.json'));
-      if (knowledge && !plan.knowledgeTargetNames) {
-        plan.knowledgeTargetNames = [
-          ...new Set([problem, ...(receipt.targets?.map(target => target.theoremName) ?? [])]),
-        ];
-        assertExperimentKnowledge(directory, knowledge, problem, plan.knowledgeTargetNames);
-      }
-      const variant = variants?.find(variant => variant.id === item.arm);
-      const modulePlan = variant ? path.join(jobRoot, 'module-plan.json') : undefined;
-      if (modulePlan) {
-        writeNew(modulePlan, variant!.plan);
-        fs.chmodSync(modulePlan, 0o400);
-      }
-      const codexProfile = profileApi ? path.join(jobRoot, 'codex') : undefined;
-      const codexProfileDigest = codexProfile ? profileApi!.prepare(codexProfile, model, effort) : undefined;
-      const jobHarness =
-        agentHarness && projectResearchHarnessProfile(agentHarness, path.join(jobRoot, 'harness'), process.env, model);
-      const coordination = experiment || item.arm === 'cooperative' ? 'cooperative' : 'independent';
-      const researchSkill = item.arm === 'skill' ? skillBaseline : undefined;
-      const launch = path.join(jobRoot, 'launch.json');
-      writeNew(launch, {
-        cwd: root,
-        ...(codexProfile
-          ? { codexHome: codexProfile }
-          : commonProviderProfile
-            ? { codexHome: commonProviderProfile.profile }
-            : {}),
-        ...(researchSkill ? { researchSkill } : {}),
-        ...(plan.commonResearchSkill ? { commonResearchSkill: plan.commonResearchSkill } : {}),
-        ...(process.env.DEEPSCIENTIST_MATH_ENV_FILE
-          ? { envFile: path.resolve(process.env.DEEPSCIENTIST_MATH_ENV_FILE) }
-          : {}),
-        args: [
-          process.execPath,
-          path.join(root, 'bin/math.ts'),
-          'run',
-          '--workspace',
-          workspace,
-          '--task-file',
-          taskFile,
-          '--output',
-          output,
-          '--build-manifest',
-          build,
-          '--model',
-          configuration.model,
-          '--effort',
-          configuration.effort,
-          ...(jobHarness
-            ? [
-                '--harness',
-                jobHarness.id,
-                '--harness-profile',
-                jobHarness.profile,
-                '--harness-executable',
-                jobHarness.executable,
-                ...(!researchSkill ? ['--research-mode', 'legacy'] : []),
-              ]
-            : []),
-          '--method',
-          method,
-          '--scheduler',
-          scheduler,
-          '--workers',
-          String(!experiment && ['single', 'skill'].includes(item.arm) ? 1 : workers),
-          '--coordination',
-          coordination,
-          ...(modulePlan ? ['--module-plan', modulePlan] : []),
-          ...(researchSkill ? ['--research-mode', 'skill', '--skill-loading', researchSkill.loading] : []),
-          ...(plan.commonResearchSkill ? ['--common-research-skill', plan.commonResearchSkill.loading] : []),
-          '--max-turns',
-          String(configuration.maxTurns),
-          '--max-run-seconds',
-          String(configuration.maxRunSeconds),
-          '--max-turn-seconds',
-          String(configuration.maxTurnSeconds),
-          '--max-total-tokens',
-          String(configuration.maxTotalTokens),
-          '--evaluator-timeout-seconds',
-          String(configuration.evaluatorTimeoutSeconds),
-          ...(knowledge ? ['--knowledge-base', knowledge.file] : []),
-          ...(proofCache ? ['--proof-environment-cache-dir', proofCache] : []),
-        ],
-      });
-      plan.jobs.push({
-        ...item,
-        launch,
-        launchDigest: mathDigest(fs.readFileSync(launch)),
-        output,
-        receiptDigest: receipt.receiptDigest,
-        methodDigest: harnessMethodDigest(
-          variant
-            ? configurableSolverModules(variant.plan, coordination, workers)
-            : configuredSolverModules(method, scheduler),
-          coordination,
-          jobHarness,
-        ),
-        ...(jobHarness ? { agentHarness: jobHarness } : {}),
-        ...(modulePlan ? { modulePlan, modulePlanDigest: mathDigest(fs.readFileSync(modulePlan)) } : {}),
-        ...(researchSkill ? { researchSkill } : {}),
-        ...(plan.commonResearchSkill ? { commonResearchSkill: plan.commonResearchSkill } : {}),
-        ...(codexProfile ? { codexProfile, codexProfileDigest } : {}),
-      });
-    }
-    writeNew(planFile, plan);
-    console.log(JSON.stringify({ planFile, jobs: plan.jobs.length, status: 'prepared', invokesModel: false }));
-    return 0;
-  }
   const plan = json(planFile) as Plan;
   if (plan.schema !== 'deepscientist.math.comparison.v1' || !Array.isArray(plan.jobs) || !plan.jobs.length)
     throw new Error('invalid comparison plan');
-  assertDataset(plan);
-  assertLeanTaskSnapshot(directory, plan);
-  assertSkillBaseline(plan, phase === 'run');
-  assertComparisonHarnesses(plan, phase === 'run');
-  experimentDefinitions(plan);
-  assertExperimentKnowledge(directory, plan.knowledge, plan.problem, plan.knowledgeTargetNames ?? [plan.problem]);
   if (phase === 'check-report') {
     const reportFile = path.join(directory, 'report.json');
     console.log(JSON.stringify({ reportFile, ...comparisonReportFreshness(directory, plan, json(reportFile)) }));
     return 0;
   }
-  let code = 0;
-  if (phase === 'run') {
-    assertProviderProfiles(plan, true);
-    if (environmentDigest() !== plan.environmentDigest) throw new Error('comparison_environment_changed');
-    if (mathDigest(readMathText(path.join(directory, 'task.md'))) !== plan.taskDigest)
-      throw new Error('comparison_task_changed');
-    for (const job of plan.jobs) {
-      if (mathDigest(fs.readFileSync(job.launch)) !== job.launchDigest) throw new Error('comparison_launch_changed');
-      if (job.modulePlan && mathDigest(fs.readFileSync(job.modulePlan)) !== job.modulePlanDigest)
-        throw new Error('comparison_module_plan_changed');
-      if (plan.dataset === 'putnambench' || plan.dataset === 'lean-task') {
-        const workspace = path.join(path.dirname(job.launch), 'workspace');
-        const receipt = readSolverProblem(workspace, path.join(workspace, 'active-problem.json'));
-        if (
-          receipt.receiptDigest !== job.receiptDigest ||
-          receipt.kind !== 'lean-task' ||
-          mathDigest(receipt.contract.formalStatement) !==
-            (plan.leanTask?.sourceSha256 ?? plan.sourceProblem!.sourceSha256)
-        )
-          throw new Error(
-            plan.dataset === 'lean-task'
-              ? 'comparison_lean_task_source_identity_mismatch'
-              : 'comparison_putnam_source_identity_mismatch',
-          );
-      }
-    }
-    code = await runMathBatch([
-      ...plan.jobs.flatMap(job => ['--launch', job.launch]),
-      '--concurrency',
-      '1',
-      '--output',
-      path.join(directory, 'batch.json'),
-    ]);
-  }
   const reportFile = path.join(directory, 'report.json');
   const report = comparisonReport(directory, plan);
   writeComparisonReport(reportFile, report);
   console.log(JSON.stringify({ reportFile, totals: report.totals }));
-  return code;
+  return 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  compareMathRuns(process.argv.slice(2), true).then(
+  compareMathRuns(process.argv.slice(2)).then(
     code => {
       process.exitCode = code;
     },

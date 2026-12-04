@@ -5,7 +5,7 @@ import {
 } from '../src/solver/definitionContractChecks';
 import { bindCheckOutcome, currentNextCheck, nextCheckContextText, visibleNextChecks } from '../src/solver/nextChecks';
 import { nextCheckRecordSchema } from '../src/solver/nextCheckContract';
-import { continuationResearchTasks, taskCanStart } from '../src/solver/modules/search';
+import { taskCanStart } from '../src/solver/modules/search';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 
 const identity = { problemReceiptDigest: 'problem', environmentDigest: 'environment' };
@@ -68,7 +68,6 @@ describe('early shared definition checks', () => {
     expect(visibleNextChecks(view, proposal.node.task)).toEqual([proposal.record]);
     expect(nextCheckContextText(view.nextChecks, proposal.node.task.id)).toContain('definition-contract');
     expect(taskCanStart(proposal.node.task, view.tasks, view.groups)).toBe(true);
-    expect(continuationResearchTasks(view.tasks, view.groups)[0].task.id).toBe(proposal.node.task.id);
     const assignment = {
       taskId: proposal.node.task.id,
       taskDigest: taskVersion(proposal.node.task),

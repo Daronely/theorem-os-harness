@@ -20,7 +20,6 @@ import {
 import { buildResearchContext } from '../src/solver/modules/context';
 import type { NextCheckRecord } from '../src/solver/nextCheckContract';
 import { captureObligationSnapshot } from '../src/solver/obligationProgress';
-import { leadPlanningEvidence, leadPlanningEvidenceText } from '../src/solver/planningEvidence';
 import {
   leadPlanDeliveryFile,
   markTaskAcceptance,

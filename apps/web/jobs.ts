@@ -1,6 +1,6 @@
 import { queueCounts } from './queueCounts';
 import { nativeWeb } from './nativeWeb';
-import { webProviderExecutionDigest, webProviderHarness, webHarnessResearchError } from './harness';
+import { webProviderExecutionDigest, webHarnessResearchError } from './harness';
 import crypto from 'node:crypto';
 import type { WebConfig } from './config';
 import type { WebRunner } from './runner';
@@ -15,7 +15,7 @@ import type {
   WorkerInput,
   WorkerMessage,
 } from './shared';
-import { webResearchModeError, webDefaultSkillLoading } from './researchMode';
+import { webResearchModeError } from './researchMode';
 import { normalizeWebTeamPreferences } from './nativeTeamProfiles';
 import { personalExpertCardsDigest } from '../../src/solver/personalExperts';
 import { isProgressEvent, parseWebFailure, webAgentActionLimits, webLimits, webRunEventLimit } from './shared';
@@ -163,11 +163,7 @@ export class WebJobs {
     };
   }
   private creation(input: WebRunInput, provider: WebWorkerProvider, requestId: string): WebCreation {
-    const normalized =
-      webProviderHarness(provider) === 'codex'
-        ? input
-        : { ...input, researchMode: input.researchMode ?? 'skill', skillLoading: input.skillLoading ?? 'file' };
-    const { apiKey: _key, ...visible } = normalized;
+    const { apiKey: _key, ...visible } = input;
     const providerIdentity = {
       id: provider.id,
       baseUrl: provider.baseUrl,
@@ -228,11 +224,9 @@ export class WebJobs {
     creationInput: WebRunInput = input,
   ): WebRun {
     input = normalizeWebTeamPreferences(input);
-    if (webProviderHarness(provider) !== 'codex')
-      input = { ...input, researchMode: input.researchMode ?? 'skill', skillLoading: input.skillLoading ?? 'file' };
-    else if (input.nativeTeamCapacity !== undefined && input.researchMode === undefined)
+    if (input.nativeTeamCapacity !== undefined && input.researchMode === undefined)
       input = { ...input, researchMode: 'skill' };
-    const modeError = webResearchModeError(input, provider);
+    const modeError = webResearchModeError(input);
     const harnessError = webHarnessResearchError(provider, input);
     if (harnessError) throw new WebStorageError(400, harnessError);
     if (modeError) throw new WebStorageError(400, modeError);
@@ -277,7 +271,7 @@ export class WebJobs {
     };
     if (researchConfiguration && !input.nativeTeamCapacity)
       pinnedInput.modulePlan = structuredClone(researchConfiguration.modulePlan);
-    if (input.researchMode === 'skill') pinnedInput.skillLoading ??= webDefaultSkillLoading(provider);
+    if (input.researchMode === 'skill') pinnedInput.skillLoading ??= 'native';
     if (knowledgeDigest) pinnedInput.knowledgeDigest = knowledgeDigest;
     else delete pinnedInput.knowledgeDigest;
     const { apiKey, knowledgeDigest: _selectedKnowledgeDigest, ...visible } = pinnedInput;
@@ -315,16 +309,11 @@ export class WebJobs {
       );
     if (researchConfiguration) run.researchConfiguration = structuredClone(researchConfiguration);
     if (provider.harness || provider.execution) {
-      run.harness = webProviderHarness(provider);
+      run.harness = 'codex';
       run.harnessConfigurationDigest = webProviderExecutionDigest(provider);
     }
     if (input.researchMode !== 'skill' || input.workers > 1 || input.modulePlan)
-      run.moduleConfiguration = freezeModuleConfiguration(
-        run.modulePlan,
-        run.coordination,
-        run.workers,
-        provider.harness,
-      );
+      run.moduleConfiguration = freezeModuleConfiguration(run.modulePlan, run.coordination, run.workers);
     const creation = requestId
       ? this.creation(normalizeWebTeamPreferences(creationInput), provider, requestId)
       : undefined;

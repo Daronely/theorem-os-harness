@@ -247,7 +247,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     );
     fs.writeFileSync(configFile, config);
     const environment = { PATH: process.env.PATH, FIXTURE_API_KEY: 'fixture-only' };
-    const identity = bindResearchHarness('codex', options.executable, profile, environment, options.model);
+    const identity = bindResearchHarness('codex', options.executable, profile, environment);
     const opened = await Promise.allSettled(
       workspaces.map(workspace =>
         createCodexMathSession({
@@ -276,7 +276,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       expect(launches).toHaveLength(2);
       for (const { params } of launches) expect(params.config.model_catalog_json).toBe(catalog);
       expect(fs.readFileSync(configFile)).toEqual(config);
-      expect(() => assertResearchHarnessCurrent(identity, environment, options.model)).not.toThrow();
+      expect(() => assertResearchHarnessCurrent(identity, environment)).not.toThrow();
     } finally {
       await Promise.all(opened.flatMap(result => (result.status === 'fulfilled' ? [result.value.close()] : [])));
     }

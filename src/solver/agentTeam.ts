@@ -855,7 +855,6 @@ export class AgentResearchTeam {
       threadId: worker.threadId,
       environment: {
         ...access.environment,
-        ...access.harnessEnvironment,
         DEEPSCIENTIST_MATH_WORKER_ID: worker.id,
         DEEPSCIENTIST_MATH_WORKER_WORKTREE: worker.worktree,
       },
@@ -1559,7 +1558,6 @@ export class AgentResearchTeam {
         threadId: worker.threadId,
         environment: {
           ...access.environment,
-          ...access.harnessEnvironment,
           DEEPSCIENTIST_MATH_WORKER_ID: worker.id,
           DEEPSCIENTIST_MATH_WORKER_WORKTREE: worker.worktree,
         },

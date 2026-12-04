@@ -3,8 +3,6 @@ import type { SolverProblem } from '../src/solver/problem';
 import { describeProofRoutes, type ProofRoute } from '../src/solver/proofRoutes';
 import { recordRouteBlockers, refreshRouteBlockers, type RouteBlocker } from '../src/solver/routeControl';
 import {
-  continuationResearchTasks,
-  criticalPathResearchTasks,
   plannedTaskDependencyIds,
   readyResearchTasks,
   researchCanAdvance,
@@ -103,22 +101,6 @@ describe('alternative route scheduling', () => {
       },
     ];
     expect(readyResearchTasks([current, input, helper, goal, unused], groups)).toEqual([current, helper]);
-  });
-
-  it('follows checked input evidence on a later branch and recomputes priority after its version changes', () => {
-    const { a, b, c, closeA, closeB, goal, tasks } = fixture();
-    closeA.task = { ...closeA.task, conditional: false };
-    closeB.task = { ...closeB.task, conditional: false };
-    checked(b);
-    expect(selectedTaskRoute(goal, tasks)?.id).toBe('b_route');
-    expect(readyResearchTasks(tasks)).toEqual([c, a]);
-    expect(continuationResearchTasks(tasks)).toEqual([c, a]);
-    expect(taskCanStart(goal.task, tasks)).toBe(false);
-    b.task = { ...b.task, type: 'False', revision: 1 };
-    expect(selectedTaskRoute(goal, tasks)?.id).toBe('a_route');
-    expect(continuationResearchTasks(tasks)).toEqual([a, c]);
-    expect(goal.status).toBe('pending');
-    expect(goal.integratedCheck).toBeUndefined();
   });
 
   it('reorders an unready pending branch by evidence while preserving an active assignment', () => {
@@ -297,18 +279,6 @@ describe('alternative route scheduling', () => {
     expect(readyResearchTasks(tasks)).not.toContain(goal);
     goal.parkedRoutes = { a_route: ['a-local-obstruction'] };
     expect(selectedTaskRoute(goal, tasks)?.id).toBe('a_route');
-  });
-
-  it('keeps route inputs on the original proof path in critical-path and continuation scheduling', () => {
-    const { a, b, c, closeB, goal, tasks } = fixture(),
-      unrelated = node('unrelated');
-    closeB.task = { ...closeB.task, conditional: false };
-    a.status = 'blocked';
-    expect(criticalPathResearchTasks([unrelated, ...tasks]).slice(0, 2)).toEqual([b, c]);
-    checked(b);
-    checked(c);
-    checked(closeB, [b, c]);
-    expect(continuationResearchTasks([unrelated, ...tasks])[0]).toBe(goal);
   });
 
   it('parks one selected OR branch while allowing a fresh B route to dispatch the same original goal', () => {

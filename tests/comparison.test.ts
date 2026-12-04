@@ -8,14 +8,8 @@ import {
   comparisonReport,
   comparisonTotals,
 } from '../scripts/mathematics/compareMathRuns';
-import * as imoAdapter from '../src/math/imo2026Adapter';
-import * as buildManifest from '../src/math/mathBuildManifest';
-import * as solverProblem from '../src/solver/problem';
 import { configuredSolverModules, directSolverModules, solverMethodDigest } from '../src/solver/modules';
-import { goalsFirstResearchTasks, readyResearchTasks } from '../src/solver/modules/search';
-import { researchWorkers } from '../src/solver/modules/organization';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
-import type { RouteRecord, TaskRecord } from '../src/solver/tasks';
 import { readSolverRunState } from '../src/solver/archive';
 
 const directories: string[] = [];
@@ -38,125 +32,6 @@ const planIdentity = {
 };
 
 describe('configured research comparisons', () => {
-  const node = (id: string, kind: 'lemma' | 'goal', dependsOn: string[] = [], status?: 'paused'): TaskRecord => ({
-    task: { id, kind, objective: id, dependsOn, revision: 0, status },
-    status: 'pending',
-    attempts: 0,
-  });
-
-  it('keeps the goals-first example ordering behind dependency and pause gates', () => {
-    const tasks = [
-      node('helper', 'lemma'),
-      node('blocked-goal', 'goal', ['helper']),
-      node('ready-goal', 'goal'),
-      node('paused', 'goal', [], 'paused'),
-    ];
-    expect(readyResearchTasks(tasks).map(node => node.task.id)).toEqual(['ready-goal', 'helper']);
-    expect(goalsFirstResearchTasks(tasks).map(node => node.task.id)).toEqual(['ready-goal', 'helper']);
-    expect(configuredSolverModules('direct', 'plan')).toBe(directSolverModules);
-    expect(() => configuredSolverModules('direct', 'typo')).toThrow('invalid --scheduler');
-    expect(() => configuredSolverModules('direct', 'goals-first')).toThrow('invalid --scheduler');
-    expect(() => configuredSolverModules('lemma', 'plan')).toThrow('invalid --method');
-  });
-
-  it('prioritizes unfinished goal dependency depth, then distinct goal coverage, with stable ties', () => {
-    const tasks = [
-      node('unneeded', 'lemma'),
-      node('ready-goal', 'goal'),
-      node('short', 'lemma'),
-      node('shared', 'lemma'),
-      node('deep', 'lemma'),
-      node('tie', 'lemma'),
-      node('short-goal', 'goal', ['short', 'tie']),
-      node('shared-goal-1', 'goal', ['shared']),
-      node('shared-goal-2', 'goal', ['shared']),
-      node('middle', 'lemma', ['deep']),
-      node('long-goal', 'goal', ['middle']),
-    ];
-    const modules = configuredSolverModules('direct', 'critical-path');
-    expect(modules.M3.ready(tasks).map(record => record.task.id)).toEqual([
-      'deep',
-      'shared',
-      'short',
-      'tie',
-      'ready-goal',
-      'unneeded',
-    ]);
-    tasks.find(record => record.task.id === 'long-goal')!.status = 'integrated';
-    const paused = tasks.find(record => record.task.id === 'shared-goal-2')!;
-    paused.task = { ...paused.task, status: 'paused' };
-    expect(modules.M3.ready(tasks).map(record => record.task.id)).toEqual([
-      'short',
-      'shared',
-      'tie',
-      'ready-goal',
-      'unneeded',
-      'deep',
-    ]);
-  });
-
-  it('retains route readiness gates and does not prioritize paths through inactive work', () => {
-    const tasks = [
-      node('unneeded', 'lemma'),
-      node('stopped-path', 'lemma'),
-      node('active', 'lemma'),
-      node('paused-middle', 'lemma', ['stopped-path'], 'paused'),
-      node('paused-goal', 'goal', ['paused-middle']),
-      node('active-goal', 'goal', ['active']),
-      node('full-route', 'goal'),
-      node('spent-route', 'goal'),
-    ];
-    tasks[6].task = { ...tasks[6].task, groupId: 'full' };
-    tasks[7].task = { ...tasks[7].task, groupId: 'spent' };
-    const groups: RouteRecord[] = [
-      { group: { id: 'main', objective: 'main', status: 'active', revision: 0 }, turns: 0 },
-      { group: { id: 'full', objective: 'full', status: 'active', revision: 0, maxConcurrent: 1 }, turns: 0, busy: 1 },
-      { group: { id: 'spent', objective: 'spent', status: 'active', revision: 0, maxTurns: 1 }, turns: 1 },
-    ];
-    expect(
-      configuredSolverModules('direct', 'critical-path')
-        .M3.ready(tasks, groups)
-        .map(record => record.task.id),
-    ).toEqual(['active', 'unneeded', 'stopped-path']);
-  });
-
-  it('shares ranked work across proof roles while preserving explicit and resumed ownership', () => {
-    const modules = configuredSolverModules('direct', 'critical-path');
-    const workers = researchWorkers('/worktree', [], 4),
-      engineer = workers.at(-1)!,
-      researcher = workers[1];
-    const helper = node('helper', 'lemma'),
-      goal = node('goal', 'goal');
-    expect(modules.M5.assign([helper, goal], engineer, workers)).toBe(helper);
-    expect(modules.M5.assign([goal, helper], researcher, workers)).toBe(goal);
-    expect(modules.M5.assign([helper], workers[0], workers)).toBeUndefined();
-    expect(modules.M5.assign([helper], { ...researcher, role: 'reviewer' }, workers)).toBeUndefined();
-    helper.task = { ...helper.task, ownerId: researcher.id };
-    expect(modules.M5.assign([helper], engineer, workers)).toBeUndefined();
-    helper.task = { ...helper.task, ownerId: undefined };
-    helper.assignment = { taskId: 'helper', taskDigest: 'digest', workerId: researcher.id, seedCommit: 'seed' };
-    expect(modules.M5.assign([helper], engineer, workers)).toBeUndefined();
-    expect(modules.M5.assign([helper], researcher, workers)).toBe(helper);
-    const groups: RouteRecord[] = [
-      { group: { id: 'main', objective: 'main', status: 'active', revision: 0, engineerId: engineer.id }, turns: 0 },
-    ];
-    expect(modules.M5.assign([goal], researcher, workers, groups)).toBeUndefined();
-    expect(modules.M5.assign([goal], engineer, workers, groups)).toBe(goal);
-  });
-
-  it('binds critical-path search and assignment versions', () => {
-    const base = configuredSolverModules('direct', 'plan'),
-      modules = configuredSolverModules('direct', 'critical-path');
-    for (const module of ['M1', 'M2', 'M4']) expect(modules[module]).toBe(base[module]);
-    expect(modules.M3.select).toBe(base.M3.select);
-    expect(modules.M5.workers).toBe(base.M5.workers);
-    expect(modules.M5.reviewer).toBe(base.M5.reviewer);
-    const digests = ['plan', 'continuation', 'critical-path'].map(scheduler =>
-      solverMethodDigest(configuredSolverModules('direct', scheduler), 'cooperative'),
-    );
-    expect(new Set(digests).size).toBe(3);
-  });
-
   it('preserves historical default module hashes and distinguishes the new configurations', () => {
     const previous = mathDigest(
       canonicalMathJson({
@@ -198,107 +73,11 @@ describe('configured research comparisons', () => {
     expect(totals[2]).toMatchObject({ planned: 0, acceptanceRate: null });
   });
 
-  it.each([undefined, '1000', '0'])(
-    'prepares all three arms with the shared token allowance %s without running a model',
-    async allowance => {
-      const directory = temporary('math-comparison-prepare-');
-      const repository = path.join(directory, 'repo');
-      fs.mkdirSync(repository);
-      const task = path.join(directory, 'task.md');
-      fs.writeFileSync(task, 'Prove the frozen public target.');
-      const manifest = path.join(directory, 'build.json');
-      fs.writeFileSync(manifest, '{}');
-      vi.spyOn(buildManifest, 'readMathBuildManifest').mockReturnValue({} as never);
-      const bootstrap = vi.spyOn(imoAdapter, 'bootstrapImo2026Problem').mockResolvedValue({} as never);
-      vi.spyOn(solverProblem, 'readSolverProblem').mockReturnValue({ receiptDigest: 'receipt' } as never);
-      vi.spyOn(console, 'log').mockImplementation(() => {});
-      const output = path.join(directory, 'comparison');
-      expect(
-        await compareMathRuns([
-          '--phase',
-          'prepare',
-          '--directory',
-          output,
-          '--repo',
-          repository,
-          '--problem',
-          imoAdapter.IMO2026_SUPPORTED_PROBLEMS[0],
-          '--task-file',
-          task,
-          '--build-manifest',
-          manifest,
-          '--scheduler',
-          'continuation',
-          ...(allowance
-            ? [
-                '--max-total-tokens',
-                allowance,
-                '--max-turns',
-                '0',
-                '--max-run-seconds',
-                '0',
-                '--max-turn-seconds',
-                '0',
-                '--evaluator-timeout-seconds',
-                '0',
-              ]
-            : []),
-        ]),
-      ).toBe(0);
-      const plan = JSON.parse(fs.readFileSync(path.join(output, 'comparison.json'), 'utf8'));
-      expect(plan.configuration).toMatchObject({
-        scheduler: 'continuation',
-        maxTotalTokens: Number(allowance ?? 0),
-        maxTurns: allowance ? 0 : 200,
-        maxRunSeconds: allowance ? 0 : 1800,
-        maxTurnSeconds: allowance ? 0 : 180,
-        evaluatorTimeoutSeconds: allowance ? 0 : 1800,
-      });
-      expect(bootstrap).toHaveBeenCalledTimes(3);
-      for (const job of plan.jobs) {
-        const launch = JSON.parse(fs.readFileSync(job.launch, 'utf8'));
-        expect(launch.args[launch.args.indexOf('--max-total-tokens') + 1]).toBe(allowance ?? '0');
-        expect(launch.args[launch.args.indexOf('--scheduler') + 1]).toBe('continuation');
-        expect(launch.args[launch.args.indexOf('--evaluator-timeout-seconds') + 1]).toBe(allowance ? '0' : '1800');
-        expect(job.methodDigest).toBe(
-          solverMethodDigest(
-            configuredSolverModules('direct', 'continuation'),
-            job.arm === 'cooperative' ? 'cooperative' : 'independent',
-          ),
-        );
-      }
-    },
-  );
-
   it('rejects changing the frozen evaluator allowance after preparation', async () => {
     await expect(
-      compareMathRuns(['--phase', 'run', '--directory', '/unused-comparison', '--evaluator-timeout-seconds', '0']),
+      compareMathRuns(['--phase', 'report', '--directory', '/unused-comparison', '--evaluator-timeout-seconds', '0']),
     ).rejects.toThrow('evaluator-timeout-seconds is frozen during prepare');
   });
-
-  it.each(['-1', '1.5', 'NaN', '9007199254740992'])(
-    'rejects invalid token allowance %s before preparing sources',
-    async allowance => {
-      await expect(
-        compareMathRuns(['--phase', 'prepare', '--directory', '/unused-comparison', `--max-total-tokens=${allowance}`]),
-      ).rejects.toThrow('invalid --max-total-tokens');
-    },
-  );
-
-  it.each(['-1', '1.5', 'NaN', '9007199254740992'])(
-    'rejects invalid evaluator allowance %s before preparing sources',
-    async allowance => {
-      await expect(
-        compareMathRuns([
-          '--phase',
-          'prepare',
-          '--directory',
-          '/unused-comparison',
-          `--evaluator-timeout-seconds=${allowance}`,
-        ]),
-      ).rejects.toThrow('invalid --evaluator-timeout-seconds');
-    },
-  );
 
   it.each(['provider-observed-dispatch-limit', 'provider-observed-upstream-request-limit'] as const)(
     'preserves %s overrun and rejects a changed or absent finite allowance',

@@ -17,7 +17,6 @@ import {
   renderRunInspection as sourceMarkdown,
 } from '../src/solver/inspection';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';
-import { queueRunEdit } from '../src/solver/humanEdit';
 import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import { researchFailureCategory } from '../src/solver/modules/search';
@@ -1245,103 +1244,5 @@ describe('run inspection', () => {
       JSON.stringify({ schema: 'deepscientist.math.run.v2', runId: 'other', stateFile: f.stateFile }),
     );
     expect(invoke(f.run).stderr).toContain('math_inspect_result_identity_mismatch');
-  });
-});
-
-describe('human plan edits', () => {
-  it('validates and queues through the host log without changing the checkpoint', async () => {
-    const f = fixture(),
-      before = fs.readFileSync(f.stateFile);
-    const plan = { ...exportRunPlan(f.state), id: 'pause-goal' };
-    plan.tasks[0] = { ...plan.tasks[0], status: 'paused' };
-    expect(await queueRunEdit(f.run, plan, true)).toMatchObject({ status: 'validated' });
-    const log = path.join(path.dirname(f.stateFile), 'edits.jsonl');
-    expect(fs.existsSync(log)).toBe(false);
-    expect(await queueRunEdit(f.run, plan)).toMatchObject({ status: 'queued' });
-    expect(JSON.parse(fs.readFileSync(log, 'utf8')).tasks[0].status).toBe('paused');
-    expect(await queueRunEdit(f.run, plan)).toMatchObject({ status: 'already_queued' });
-    expect(fs.readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(1);
-    expect(fs.readFileSync(f.stateFile)).toEqual(before);
-    await expect(queueRunEdit(f.run, { ...plan, tasks: [{ ...plan.tasks[0], status: 'active' }] })).rejects.toThrow(
-      'id_conflict',
-    );
-  });
-
-  it('finds queued edits and appends new ones past malformed complete records', async () => {
-    const f = fixture(),
-      plan = { ...exportRunPlan(f.state), id: 'first-edit' };
-    const log = path.join(path.dirname(f.stateFile), 'edits.jsonl');
-    await queueRunEdit(f.run, plan);
-    const existing = Buffer.concat([Buffer.from('{broken\nnull\n'), fs.readFileSync(log), Buffer.from([0xff, 0x0a])]);
-    fs.writeFileSync(log, existing);
-
-    expect(await queueRunEdit(f.run, plan)).toMatchObject({ status: 'already_queued' });
-    await expect(queueRunEdit(f.run, { ...plan, baseVersion: 'old' })).rejects.toThrow('id_conflict');
-    expect(fs.readFileSync(log)).toEqual(existing);
-    expect(await queueRunEdit(f.run, { ...plan, id: 'second-edit' })).toMatchObject({ status: 'queued' });
-    const saved = fs.readFileSync(log);
-    expect(saved.subarray(0, existing.length)).toEqual(existing);
-    expect(JSON.parse(saved.subarray(existing.length).toString('utf8')).id).toBe('second-edit');
-  });
-
-  it('rejects stale versions, cyclic plans and missing original goals before appending', async () => {
-    const f = fixture(),
-      plan = exportRunPlan(f.state);
-    await expect(queueRunEdit(f.run, { ...plan, baseVersion: 'old' })).rejects.toThrow('version_conflict');
-    await expect(queueRunEdit(f.run, { ...plan, tasks: [{ ...plan.tasks[0], dependsOn: ['goal'] }] })).rejects.toThrow(
-      'dependency_cycle',
-    );
-    await expect(
-      queueRunEdit(f.run, { ...plan, tasks: [{ id: 'research', kind: 'research', objective: 'Explore' }] }),
-    ).rejects.toThrow('incomplete_original_coverage');
-    await expect(queueRunEdit(f.run, { ...plan, tasks: [{ ...plan.tasks[0], ownerId: 'solver' }] })).rejects.toThrow(
-      'owner_unavailable',
-    );
-    expect(fs.existsSync(path.join(path.dirname(f.stateFile), 'edits.jsonl'))).toBe(false);
-  });
-
-  it('rejects malformed new helper types before writing an edit and permits a legacy contract repair', async () => {
-    const f = fixture(),
-      plan = exportRunPlan(f.state),
-      before = fs.readFileSync(f.stateFile);
-    const helper = {
-      id: 'bridge',
-      kind: 'lemma' as const,
-      objective: 'Prove a reusable bridge.',
-      theoremName: 'Original.bridge',
-      proofPath: 'Submission.lean',
-      dependsOn: [],
-      revision: 0,
-      type: 'theorem Original.bridge : True',
-    };
-    await expect(queueRunEdit(f.run, { ...plan, tasks: [...plan.tasks, helper] })).rejects.toThrow(
-      'math_plan_invalid_helper_type',
-    );
-    expect(fs.existsSync(path.join(path.dirname(f.stateFile), 'edits.jsonl'))).toBe(false);
-    expect(fs.readFileSync(f.stateFile)).toEqual(before);
-    f.state.cooperation!.tasks.push({ task: helper, status: 'pending', attempts: 0 });
-    writeSolverRunState(f.stateFile, f.state);
-    const repair = exportRunPlan(f.state);
-    repair.tasks[1] = { ...repair.tasks[1], type: 'True' };
-    expect(await queueRunEdit(f.run, repair, true)).toMatchObject({ status: 'validated' });
-    expect(readSolverRunState(f.stateFile).cooperation!.tasks[1].task.type).toBe(helper.type);
-  });
-
-  it('rejects linked or partially written logs instead of appending to them', async () => {
-    const f = fixture(),
-      log = path.join(path.dirname(f.stateFile), 'edits.jsonl');
-    const other = path.join(f.root, 'other');
-    fs.writeFileSync(other, 'outside');
-    fs.symlinkSync(other, log);
-    await expect(queueRunEdit(f.run, exportRunPlan(f.state))).rejects.toThrow();
-    expect(fs.readFileSync(other, 'utf8')).toBe('outside');
-    fs.unlinkSync(log);
-    const plan = { ...exportRunPlan(f.state), id: 'already-queued' };
-    await queueRunEdit(f.run, plan);
-    fs.appendFileSync(log, '{"id":');
-    const partial = fs.readFileSync(log);
-    await expect(queueRunEdit(f.run, plan)).rejects.toThrow('incomplete_log');
-    await expect(queueRunEdit(f.run, { ...plan, id: 'new-edit' })).rejects.toThrow('incomplete_log');
-    expect(fs.readFileSync(log)).toEqual(partial);
   });
 });

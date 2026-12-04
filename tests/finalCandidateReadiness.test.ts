@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  criticalPathResearchTasks,
-  goalsFirstResearchTasks,
-  readyResearchTasks,
-  taskCanStart,
-} from '../src/solver/modules/search';
+import { readyResearchTasks, taskCanStart } from '../src/solver/modules/search';
 import {
   isFinalCandidateReview,
   markTaskAcceptance,
@@ -64,8 +59,7 @@ describe('candidate review is reserved for the fixed Reviewer', () => {
     const tasks = [goal, review];
     expect(isFinalCandidateReview(review.task)).toBe(true);
     expect(taskCanStart(review.task, tasks)).toBe(false);
-    for (const select of [readyResearchTasks, criticalPathResearchTasks, goalsFirstResearchTasks])
-      expect(select(tasks)).not.toContain(review);
+    expect(readyResearchTasks(tasks)).not.toContain(review);
   });
 
   it('keeps mathematical feasibility research available before its proof dependencies', () => {

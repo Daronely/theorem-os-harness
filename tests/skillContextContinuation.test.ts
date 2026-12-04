@@ -14,7 +14,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(common: boolean) {
+function fixture() {
   const base = localExample('skill-context-continuation-');
   roots.push(base.directory);
   const projected = path.join(base.workspace, '.agents/skills/theoremos-research');
@@ -27,7 +27,6 @@ function fixture(common: boolean) {
     phase: 'prepared',
     researchMode: 'skill',
     researchSkill: researchSkillIdentity(skill),
-    ...(common ? { commonResearchSkill: researchSkillIdentity(skill) } : {}),
   });
   const taskText = 'Frozen task contract: prove every original target with exactly its original assumptions.';
   const access = {
@@ -37,19 +36,16 @@ function fixture(common: boolean) {
     taskText,
     retrievalRoot: base.workspace,
     researchSkill: skill,
-    ...(common ? { commonResearchSkill: skill } : {}),
   };
   const build = (feedback?: string, maxContextBytes?: number): ContextBundle => {
     const current = { ...access, sourceFeedback: feedback, maxContextBytes };
-    return common
-      ? buildResearchContext(base.problem, state, current)
-      : buildSkillResearchContext(base.problem, state, current);
+    return buildSkillResearchContext(base.problem, state, current);
   };
   return { ...base, state, taskText, access, build };
 }
 
 it('gives a solo proof writer editable paths and a check that both work from its starting directory', () => {
-  const f = fixture(false);
+  const f = fixture();
   f.state.researchSkillWorkflow = 'full';
   const { instructions } = buildResearchContext(f.problem, f.state, f.access);
   for (const file of f.problem.ownedFiles) {
@@ -64,7 +60,7 @@ it('gives a solo proof writer editable paths and a check that both work from its
 it.each([buildSkillResearchContext, buildResearchContext])(
   'avoids resending an identical informal statement while retaining a distinct task instruction',
   build => {
-    const f = fixture(false);
+    const f = fixture();
     f.state.researchSkillWorkflow = 'full';
     const informal = f.problem.contract.informalStatement;
     const duplicate = finalizeResearchDispatch(build(f.problem, f.state, { ...f.access, taskText: informal }));
@@ -76,7 +72,7 @@ it.each([buildSkillResearchContext, buildResearchContext])(
 );
 
 it('shows standard-library tactic availability only for a solo solver with a standard Lean task receipt', () => {
-  const f = fixture(false);
+  const f = fixture();
   f.state.researchSkillWorkflow = 'full';
   const instructions = (leanTaskEnvironment?: 'standard' | 'mathlib') =>
     buildResearchContext({ ...f.problem, kind: 'lean-task', leanTaskEnvironment }, f.state, f.access).instructions;
@@ -88,7 +84,7 @@ it('shows standard-library tactic availability only for a solo solver with a sta
 });
 
 it('gives both native roles their own Lean command and keeps the complete tool catalog in worktree help', () => {
-  const f = fixture(false),
+  const f = fixture(),
     peer = peerWorker(f, 'analyst'),
     message = 'Find a concrete input for the inference.';
   const sourceCommit = f.problem.baseCommit;
@@ -154,7 +150,7 @@ it('gives both native roles their own Lean command and keeps the complete tool c
 });
 
 it('retains source research and failure feedback on native continuation with a saved coordination presentation', () => {
-  const f = fixture(false);
+  const f = fixture();
   f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
   f.state.agentTeam = {
     schema: 'theorem-os.agent-team.v1',
@@ -216,7 +212,7 @@ it('retains source research and failure feedback on native continuation with a s
 });
 
 it('compiles the current child assignment and inbox inside both full and continuation context budgets', () => {
-  const f = fixture(false),
+  const f = fixture(),
     sourceCommit = 'a'.repeat(40),
     deliveryBaseCommit = 'b'.repeat(40);
   const objective = 'Profiles: D041, prover\n研究当前不等式并独立验证假设；明确报告反例或可复用的 Lean 声明。';
@@ -320,12 +316,9 @@ it('compiles the current child assignment and inbox inside both full and continu
   ).toThrow('math_context_mandatory_overflow');
 });
 
-describe.each([
-  { common: false, mode: 'standalone skill' },
-  { common: true, mode: 'shared-guidance skill' },
-])('$mode same-thread context', ({ common }) => {
+describe('same-thread Skill context', () => {
   it('refreshes execution time on continuation and retains it as required context', () => {
-    const f = fixture(common);
+    const f = fixture();
     f.state.researchSkillWorkflow = 'full';
     f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
     let remainingRunMs = 1_200_000;
@@ -375,7 +368,7 @@ describe.each([
   });
 
   it('sends the full frozen problem initially and current feedback without repeating it on continuation', () => {
-    const f = fixture(common);
+    const f = fixture();
     fs.writeFileSync(
       path.join(f.workspace, '.scratch/declaration-feedback.json'),
       JSON.stringify({ status: 'rejected' }),
@@ -402,7 +395,7 @@ describe.each([
     if (evidenceRoot) {
       fs.mkdirSync(evidenceRoot, { recursive: true });
       fs.writeFileSync(
-        path.join(evidenceRoot, common ? 'common-context.json' : 'standalone-context.json'),
+        path.join(evidenceRoot, 'standalone-context.json'),
         JSON.stringify(
           {
             schema: 'theoremos.skill-context-measurement.v1',
@@ -422,7 +415,7 @@ describe.each([
   });
 
   it('accounts for the actual continuation and checkpoint under the existing context limit', () => {
-    const f = fixture(common),
+    const f = fixture(),
       checkpointInstruction = 'Save the current exact unresolved inference before returning.';
     const context = f.build();
     const full = finalizeResearchDispatch(context);
@@ -444,7 +437,7 @@ describe.each([
   });
 
   it('delivers team state and messages in both restart and continuation contexts', () => {
-    const f = fixture(common);
+    const f = fixture();
     f.state.researchSkillWorkflow = 'full';
     f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
     f.state.agentTeam = {

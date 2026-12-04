@@ -342,11 +342,11 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
   });
   it('selects only an operator-configured native harness and omits private launch configuration from HTTP records', async () => {
     const provider = {
-      id: 'claude',
-      name: 'Native Claude',
-      baseUrl: 'https://anthropic.example.test/v1',
-      harness: 'claude-code' as const,
-      execution: { executable: '/opt/private-bin/claude' },
+      id: 'codex-test',
+      name: 'Operator Codex',
+      baseUrl: 'https://models.example.test/v1',
+      harness: 'codex' as const,
+      execution: { executable: '/opt/private-bin/codex' },
     };
     config.providers.push(provider);
     const client = await session();
@@ -359,16 +359,17 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
     const submitted = {
       ...input(),
       providerId: provider.id,
-      model: 'claude-fixture',
+      model: 'codex-fixture',
       effort: 'high',
       workers: 1,
       coordination: 'independent',
       requestId: 'native-http',
+      researchMode: 'skill',
     };
     const response = await request('/api/runs', client, { body: submitted });
     expect(response.status).toBe(201);
     const created = (await response.json()).run;
-    expect(created).toMatchObject({ harness: 'claude-code', researchMode: 'skill', skillLoading: 'file', workers: 1 });
+    expect(created).toMatchObject({ harness: 'codex', researchMode: 'skill', skillLoading: 'native', workers: 1 });
     expect(created.harnessConfigurationDigest).toMatch(/^[a-f0-9]{64}$/u);
     expect(JSON.stringify(created)).not.toContain(provider.execution.executable);
     expect((await request('/api/runs', client, { body: submitted })).status).toBe(200);
@@ -378,58 +379,6 @@ describe('web HTTP boundary with disposable local servers and no model calls', (
           body: { ...submitted, requestId: 'browser-command', execution: { executable: '/untrusted/command' } },
         })
       ).status,
-    ).toBe(400);
-    expect(
-      (
-        await request('/api/runs', client, {
-          body: { ...submitted, requestId: 'unsupported-native-loading', skillLoading: 'native' },
-        })
-      ).status,
-    ).toBe(400);
-    const formalizations = await request('/api/formalizations', client);
-    expect(
-      (await formalizations.json()).generation.providers.some((item: { id: string }) => item.id === provider.id),
-    ).toBe(false);
-  });
-
-  it('accepts no-effort execution only for an operator CLI that declares it', async () => {
-    config.providers.push({
-      id: 'generic-cli',
-      name: 'Generic CLI',
-      baseUrl: 'https://models.example.test/v1',
-      harness: 'cli',
-      execution: {
-        cli: {
-          schema: 'theorem-os.cli-harness.v1',
-          executable: '/opt/operator-cli',
-          args: ['--model', '{model}'],
-          inheritEnvironment: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
-          researchProvider: {
-            wireApi: 'chat-completions',
-            apiKeyEnvironment: 'OPENAI_API_KEY',
-            baseUrlEnvironment: 'OPENAI_BASE_URL',
-          },
-          efforts: ['none'],
-          output: { format: 'text' },
-        },
-      },
-    });
-    const client = await session();
-    expect(client.session.providers.find(item => item.id === 'generic-cli')?.efforts).toEqual(['none']);
-    const submitted = { ...input(), providerId: 'generic-cli', effort: 'none', requestId: 'generic-no-effort' };
-    const response = await request('/api/runs', client, { body: submitted });
-    expect(response.status).toBe(201);
-    expect((await response.json()).run).toMatchObject({ harness: 'cli', effort: 'none' });
-    expect(
-      (
-        await request('/api/runs', client, {
-          body: { ...submitted, effort: 'high', requestId: 'generic-unsupported-effort' },
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (await request('/api/runs', client, { body: { ...input(), effort: 'none', requestId: 'codex-no-effort' } }))
-        .status,
     ).toBe(400);
   });
 

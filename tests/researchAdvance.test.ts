@@ -5,7 +5,7 @@ import {
   researchCanAdvance,
   taskDependenciesReady,
 } from '../src/solver/modules/search';
-import { assignSharedResearchTask, type ResearchWorker } from '../src/solver/modules/organization';
+import { type ResearchWorker } from '../src/solver/modules/organization';
 import { type RouteRecord, type TaskRecord } from '../src/solver/tasks';
 
 const node = (
@@ -150,20 +150,6 @@ describe('future research advancement', () => {
     expect(researchCanAdvance(tasks, undefined, new Set(['researcher']))).toBe(true);
   });
 
-  it('does not promise progress on a goal whose pinned engineer has stopped', () => {
-    const goal = node('goal', 'goal'),
-      route = group();
-    route.group = { ...route.group, engineerId: 'engineer' };
-    const researcher: ResearchWorker = { id: 'researcher', role: 'researcher', worktree: '/unused', ownedFiles: [] };
-    const ready = readyResearchTasks([goal], [route]);
-    expect(ready).toEqual([goal]);
-    expect(assignSharedResearchTask(ready, researcher, [researcher], [route])).toBeUndefined();
-    expect(researchCanAdvance([goal], [route], new Set([researcher.id]))).toBe(false);
-    expect(researchCanAdvance([goal], [route], new Set([researcher.id, 'engineer']))).toBe(true);
-    expect(goal.task.ownerId).toBeUndefined();
-    expect(route.group.engineerId).toBe('engineer');
-  });
-
   it.each(['owner', 'assignment'] as const)('rejects conflicting live %s and engineer pins', ownership => {
     const goal = node('goal', 'goal'),
       route = group();
@@ -178,18 +164,6 @@ describe('future research advancement', () => {
       investigation = node('investigation', 'research');
     route.group = { ...route.group, engineerId: 'offline' };
     expect(researchCanAdvance([investigation], [route], new Set(['researcher']))).toBe(true);
-  });
-
-  it('uses the assignment policy to distinguish live role slots from proof workers', () => {
-    const goal = node('goal', 'goal');
-    const lead: ResearchWorker = { id: 'lead', role: 'lead', worktree: '/unused', ownedFiles: [] };
-    const researcher: ResearchWorker = { ...lead, id: 'researcher', role: 'researcher' };
-    const canAdvance = (workers: readonly ResearchWorker[]) =>
-      researchCanAdvance([goal], undefined, new Set(workers.map(worker => worker.id)), candidate =>
-        workers.some(worker => assignSharedResearchTask([candidate], worker, workers) === candidate),
-      );
-    expect(canAdvance([lead])).toBe(false);
-    expect(canAdvance([lead, researcher])).toBe(true);
   });
 
   it('can consume a saved conditional proof without assigning its former producer again', () => {

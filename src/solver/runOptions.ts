@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util';
 import { canonicalMathJson } from '../math/mathRuntimeIo';
+import { requireCodexHarness } from '../runtime/researchHarness';
 import { nativeProcess } from '../math/nativeProcess';
 import type { SolverRunState } from './archive';
 import { legacyCollaborationRetired } from './researchRetirement';
@@ -65,8 +66,9 @@ export function parseRunOptions(args: string[], entryPoint: string): RunValues {
   if (nativeProcess) return nativeProcess.parseSolverOptions(args, entryPoint);
   const values = raw(args);
   if (values.help) return values;
+  requireCodexHarness(values.harness ?? 'codex');
   if (
-    entryPoint === 'historical-component' ||
+    values['common-research-skill'] !== undefined ||
     values['portfolio-exploration'] ||
     values['portfolio-seconds'] !== undefined
   )
@@ -78,14 +80,12 @@ export function parseRunOptions(args: string[], entryPoint: string): RunValues {
       values['skill-delegation'] === 'read-only' ||
       (values.coordination !== undefined && values.coordination !== 'independent') ||
       values['module-plan'] ||
-      values.scheduler !== 'plan' ||
-      (values['common-research-skill'] && values.workers !== '1')
+      values.scheduler !== 'plan'
     )
       throw new Error(
         'math_native_team_required: use --agent-team N for collaboration or your pinned historical revision for host scheduling experiments.',
       );
-    const codex = (values.harness ?? 'codex') === 'codex';
-    if (codex && values.workers === undefined && values['research-mode'] !== 'legacy' && !values['skill-delegation'])
+    if (values.workers === undefined && values['research-mode'] !== 'legacy' && !values['skill-delegation'])
       values['agent-team'] ??= values['skill-max-agents'] ?? String(DEFAULT_TEAM_AGENTS);
   }
   if (values['agent-team'] !== undefined) {
@@ -107,7 +107,6 @@ export type Strategy = {
   coordination: 'independent' | 'cooperative';
   researchMode: string;
   skillLoading: string;
-  commonLoading?: string;
   delegationMode?: string;
   maxAgents: number;
 };
@@ -126,7 +125,7 @@ export function resolveRunStrategy(
         model: savedConfiguration.model,
         researchMode: savedConfiguration.researchMode,
         researchSkill: { loading: savedConfiguration.researchSkill?.loading },
-        commonResearchSkill: { loading: savedConfiguration.commonResearchSkill?.loading },
+        commonResearchSkill: savedConfiguration.commonResearchSkill,
         researchDelegation: {
           mode: savedConfiguration.researchDelegation?.mode,
           maxAgents: savedConfiguration.researchDelegation?.maxAgents,
@@ -137,6 +136,7 @@ export function resolveRunStrategy(
       customModules,
     );
   if (
+    savedConfiguration?.commonResearchSkill ||
     values['skill-delegation'] === 'read-only' ||
     Number(values.workers) > 1 ||
     (!values.resume && values.coordination === 'cooperative' && !values['skill-delegation'])
@@ -145,27 +145,17 @@ export function resolveRunStrategy(
   if (values.workers !== undefined && values.workers !== '1') throw new Error('invalid --workers');
   const coordination =
     values.coordination ?? (savedConfiguration ? (savedConfiguration.coordination ?? 'cooperative') : 'independent');
-  const harness = values.harness ?? savedConfiguration?.agentHarness?.id ?? 'codex';
-  if (!['codex', 'claude-code', 'opencode', 'cli'].includes(harness)) throw new Error('invalid --harness');
-  if (harness !== 'codex' && values.codex) throw new Error('--codex requires --harness codex');
+  requireCodexHarness(savedConfiguration?.agentHarness?.id ?? 'codex');
+  requireCodexHarness(values.harness ?? 'codex');
   if (values.codex && values['harness-executable'] && values.codex !== values['harness-executable'])
     throw new Error('conflicting --codex and --harness-executable');
-  if (harness !== 'codex' && !modelSpecified && !savedConfiguration)
-    throw new Error('--model is required for --harness ' + harness);
   const model = savedConfiguration && !modelSpecified ? savedConfiguration.model : values.model!;
-  const researchMode =
-    values['research-mode'] ?? savedConfiguration?.researchMode ?? (harness === 'codex' ? 'legacy' : 'skill');
+  const researchMode = values['research-mode'] ?? savedConfiguration?.researchMode ?? 'legacy';
   if (!['legacy', 'skill'].includes(researchMode)) throw new Error('invalid --research-mode');
   const skillMode = researchMode === 'skill';
-  const skillLoading =
-    values['skill-loading'] ?? savedConfiguration?.researchSkill?.loading ?? (harness === 'codex' ? 'native' : 'file');
+  const skillLoading = values['skill-loading'] ?? savedConfiguration?.researchSkill?.loading ?? 'native';
   if (!['native', 'file'].includes(skillLoading) || (!skillMode && values['skill-loading']))
     throw new Error('invalid --skill-loading');
-  if (!(harness === 'codex') && skillLoading === 'native')
-    throw new Error('math_harness_native_skill_loading_unsupported');
-  const commonLoading = values['common-research-skill'] ?? savedConfiguration?.commonResearchSkill?.loading;
-  if (commonLoading && (!['native', 'file'].includes(commonLoading) || (skillMode && commonLoading !== skillLoading)))
-    throw new Error('invalid --common-research-skill');
   const delegationMode = values['skill-delegation'] ?? savedConfiguration?.researchDelegation?.mode;
   if ((delegationMode && (!skillMode || delegationMode !== 'team')) || (values['skill-max-agents'] && !delegationMode))
     throw new Error('invalid --skill-delegation');
@@ -177,7 +167,6 @@ export function resolveRunStrategy(
     (!Number.isSafeInteger(maxAgents) || maxAgents < MIN_TEAM_AGENTS || maxAgents > MAX_TEAM_AGENTS)
   )
     throw new Error('invalid --skill-max-agents');
-  if (delegationMode === 'team' && harness !== 'codex') throw new Error('math_team_requires_codex_dynamic_tools');
   if (values['skill-preferred-profiles'] !== undefined && delegationMode !== 'team')
     throw new Error('invalid --skill-preferred-profiles: requires --skill-delegation team');
   if (values['skill-expert-cards-file'] !== undefined && delegationMode !== 'team')
@@ -203,11 +192,10 @@ export function resolveRunStrategy(
     throw new Error('--module-plan requires --scheduler plan and no injected modules');
   return {
     coordination,
-    harness,
+    harness: 'codex',
     model,
     researchMode,
     skillLoading,
-    commonLoading,
     delegationMode,
     maxAgents,
   };
@@ -261,7 +249,6 @@ type FrozenInput = {
   agentHarness?: unknown;
   researchMode: string;
   researchSkill?: unknown;
-  commonResearchSkill?: unknown;
   researchDelegation?: unknown;
   plannedSession: unknown;
   hostLibrary: boolean;
@@ -284,7 +271,6 @@ export function frozenRunConfiguration(state: SolverRunState, input: FrozenInput
     agentHarness: state.agentHarness,
     researchMode: state.researchMode ?? 'legacy',
     researchSkill: state.researchSkill,
-    commonResearchSkill: state.commonResearchSkill,
     researchDelegation: state.researchDelegation,
     plannedSession: state.agentSessionPlan,
     continuation: Boolean(state.continuationDigest),
@@ -304,7 +290,6 @@ export function frozenRunConfiguration(state: SolverRunState, input: FrozenInput
   if (
     saved.researchMode !== input.researchMode ||
     !equal(saved.researchSkill, input.researchSkill) ||
-    !equal(saved.commonResearchSkill, input.commonResearchSkill) ||
     !equal(saved.researchDelegation, input.researchDelegation)
   )
     throw new Error('math_resume_research_strategy_changed');

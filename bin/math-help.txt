@@ -3,8 +3,7 @@ theorem-os <command> [arguments]
   build                Freeze mathematical sources and build the solver
   doctor               Check local tools, login and sandbox permissions
   example              Replay or solve a small Lean tutorial without Mathlib
-  component            Create and check a Rust search-order component
-  run                  Run or resume an isolated mathematics proof (optional --portfolio-exploration)
+  run                  Run or resume an isolated mathematics proof
   batch                Run prepared problems concurrently in separate processes
   bootstrap-lean-task  Prepare a workspace from a Lean source and task description
   bootstrap-imo        Prepare an IMO2026 proof workspace

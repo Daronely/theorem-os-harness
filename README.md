@@ -1,6 +1,6 @@
 # TheoremOS
 
-The first Rust release focuses on the Linux CLI. It runs single agents and live teams, resumes saved runs, mounts manually selected Lean library packs, and checks proofs independently with Lean. The browser workbench is deferred. See the [Rust CLI quick start](docs/rust-migration.md).
+The Rust CLI and its build instructions are maintained on the [migration/rust branch](https://github.com/HuggingMath/theorem-os-harness/tree/migration/rust).
 
 English · [简体中文](README.zh-CN.md)
 
@@ -18,20 +18,20 @@ TheoremOS is a Lean 4 research workbench from [WestlakeNLP, Westlake University]
 
 ## Quick start
 
-Run a proof check without a model key or Mathlib. The Rust example needs Linux, Rust 1.95 or later, Git, Bubblewrap with user namespaces enabled, and Elan.
+Run a proof check without a model key or Mathlib. On Linux, install Bun, Git, Bubblewrap with user namespaces enabled, and Elan.
 
 ```bash
-cargo build --locked --release -p theorem-os --bins
+bun install --frozen-lockfile
 elan toolchain install leanprover/lean4:v4.36.0
-./target/release/theorem-os doctor --lean-only
+bun run math doctor --lean-only
 
 # Choose a new directory outside the checkout.
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
-./target/release/theorem-os example replay --dir "$THEOREMOS_REPLAY"
-./target/release/theorem-os inspect --run "$THEOREMOS_REPLAY/result.json"
+bun run math example replay --dir "$THEOREMOS_REPLAY"
+bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`. The example supplies both candidates (`modelInvoked: false`). To run an agent or a team on your own problem, follow the [Rust CLI guide](docs/rust-migration.md).
+Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` and passes both goals. A successful replay reports `evaluated_passed` and `official: false`. The example supplies both candidates (`modelInvoked: false`). To run an agent or a team on your own problem, follow the [CLI guide](docs/usage.md).
 
 ## Find your way around
 

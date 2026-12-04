@@ -155,21 +155,3 @@ export function familyParent(tasks: readonly CooperativeTask[], id: string): Coo
       Number(id.slice(task.id.length + 2)) < familyRanges(task.family).length,
   );
 }
-
-/**
- * The family proof term: a balanced split on `i < bound` dispatching each index to its member. Member names are
- * written exactly as their task theorem names so a conditional check can bind unproved members by name.
- */
-export function familyAssemblyProof(theoremName: string, family: TaskFamily): string {
-  const ranges = familyRanges(family);
-  const split = (start: number, end: number, lower: string, upper: string, depth: number): string => {
-    if (end - start === 1) return `${familyMemberName(theoremName, start)} i ${lower} ${upper}`;
-    const middle = Math.floor((start + end) / 2),
-      hypothesis = `h${depth}`;
-    return (
-      `(if ${hypothesis} : i < ${ranges[middle]!.lo} then ${split(start, middle, lower, hypothesis, depth + 1)} ` +
-      `else ${split(middle, end, `(Nat.not_lt.mp ${hypothesis})`, upper, depth + 1)})`
-    );
-  };
-  return `fun i hlo hhi => ${split(0, ranges.length, 'hlo', 'hhi', 0)}`;
-}

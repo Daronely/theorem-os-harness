@@ -1,37 +1,18 @@
 #!/usr/bin/env bun
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { parseFlags, required } from './arguments';
 import {
-  compareMathRuns,
   comparisonReport,
   comparisonReportFreshness,
   comparisonTotals,
   writeComparisonReport,
 } from './compareMathRuns';
-import {
-  DEFAULT_PUTNAM_SAMPLE_SEED,
-  PUTNAM_BENCH_REPOSITORY_URL,
-  PUTNAM_BENCH_SOURCE_COMMIT,
-  readPutnamBenchCatalog,
-  samplePutnamBench,
-} from '../../src/math/putnamBench';
-import {
-  canonicalMathJson,
-  mathDigest,
-  readMathJson,
-  readMathText,
-  writeMathJsonDurable,
-} from '../../src/math/mathRuntimeIo';
+import { PUTNAM_BENCH_REPOSITORY_URL, PUTNAM_BENCH_SOURCE_COMMIT } from '../../src/math/putnamBench';
+import { canonicalMathJson, mathDigest, readMathJson, readMathText } from '../../src/math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths';
-import {
-  assertExperimentKnowledge,
-  experimentKnowledgeMode,
-  experimentKnowledgeSchema,
-  freezeExperimentKnowledge,
-} from './experimentKnowledge';
+import { assertExperimentKnowledge, experimentKnowledgeSchema } from './experimentKnowledge';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const hash = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -98,155 +79,24 @@ const prepareOptions = [
 ];
 type ComparisonPlan = Parameters<typeof comparisonReport>[1];
 
-export async function samplePutnamRuns(argv: string[], historicalReportsOnly = false): Promise<number> {
+export async function samplePutnamRuns(argv: string[]): Promise<number> {
   const flags = parseFlags(argv, ['phase', 'directory', ...prepareOptions]);
   if (flags.has('help')) {
-    if (historicalReportsOnly) {
-      console.log(
-        'Usage: theorem-os sample-putnam --phase report|check-report --directory DIR\n' +
-          'Prepare legacy samples from their pinned historical TheoremOS revision.',
-      );
-      return 0;
-    }
     console.log(
-      'Usage: theorem-os sample-putnam --phase prepare|report|check-report --directory DIR\n' +
-        'prepare requires --repo PUTNAM_REPO --build-manifest FILE; defaults to 3 proof-only problems, a fixed sampling seed, ' +
-        'sub2api deepseek-flash/max and the four module plans.\n' +
-        '--count 1..20 --seed TEXT customize the reproducible sample. Budgets apply per problem and variant.\n' +
-        '--knowledge-base FILE [--knowledge-mode transfer|recovery] freezes one shared catalog; transfer rejects recorded target material.\n' +
-        'All phases are offline and never call a model. check-report reads report freshness without writing files. Individual comparison.json files retain the explicit run entry.',
+      'Usage: theorem-os sample-putnam --phase report|check-report --directory DIR\n' +
+        'Prepare legacy samples from their pinned historical TheoremOS revision.',
     );
     return 0;
   }
   const phase = required(flags, 'phase');
   if (!['prepare', 'report', 'check-report'].includes(phase))
     throw new Error('sample-putnam supports only --phase prepare, report or check-report');
-  if (historicalReportsOnly && phase === 'prepare')
+  if (phase === 'prepare')
     throw new Error('Prepare legacy PutnamBench comparisons from their pinned historical TheoremOS revision.');
   const directory = path.resolve(required(flags, 'directory'));
   assertMathCanonicalPath(directory);
   if (isMathPathWithin(root, directory)) throw new Error('Keep PutnamBench experiments outside the source checkout.');
   const sampleFile = path.join(directory, 'sample.json');
-  if (phase === 'prepare') {
-    const knowledgeMode = experimentKnowledgeMode(flags);
-    if (fs.existsSync(directory)) throw new Error('PutnamBench sample directory already exists; use a new directory.');
-    const count = Number(flags.get('count') ?? 3),
-      seed = flags.get('seed') ?? DEFAULT_PUTNAM_SAMPLE_SEED;
-    if (!Number.isSafeInteger(count) || count < 1 || count > 20) throw new Error('invalid --count (expected 1..20)');
-    if (!seed.trim() || seed.length > 128) throw new Error('invalid --seed');
-    const repository = fs.realpathSync(required(flags, 'repo'));
-    if (isMathPathWithin(repository, directory))
-      throw new Error('Keep PutnamBench experiments outside the dataset checkout.');
-    const catalog = readPutnamBenchCatalog(repository);
-    const selection = samplePutnamBench(catalog, count, seed);
-    const manifest = fs.realpathSync(required(flags, 'build-manifest'));
-    const moduleFile = path.resolve(
-      flags.get('module-experiment') ?? path.join(root, 'examples/components/module-experiment.json'),
-    );
-    const taskFile = path.join(root, 'examples/putnambench/experiment-task.md');
-    const defaults: Record<string, string> = {
-      provider: 'sub2api',
-      workers: '4',
-      repetitions: '1',
-      'max-turns': '20',
-      'max-run-seconds': '600',
-      'max-turn-seconds': '180',
-      'max-total-tokens': '30000',
-    };
-    const forwarded = [
-      'provider',
-      'model',
-      'effort',
-      'workers',
-      'repetitions',
-      'max-turns',
-      'max-run-seconds',
-      'max-turn-seconds',
-      'max-total-tokens',
-      'evaluator-timeout-seconds',
-      'proof-environment-cache-dir',
-    ].flatMap(key => {
-      const value = flags.get(key) ?? defaults[key];
-      return value === undefined ? [] : [`--${key}`, value];
-    });
-    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const knowledge = flags.has('knowledge-base')
-      ? freezeExperimentKnowledge(directory, required(flags, 'knowledge-base'), knowledgeMode)
-      : undefined;
-    if (knowledge) forwarded.push('--knowledge-base', knowledge.file, '--knowledge-mode', knowledge.mode);
-    const plans: ComparisonPlan[] = [];
-    const problems = [];
-    for (const problem of selection.problems) {
-      const comparisonDirectory = path.join(directory, problem.id);
-      await compareMathRuns([
-        '--phase',
-        'prepare',
-        '--dataset',
-        'putnambench',
-        '--repo',
-        repository,
-        '--problem',
-        problem.id,
-        '--directory',
-        comparisonDirectory,
-        '--build-manifest',
-        manifest,
-        '--module-experiment',
-        moduleFile,
-        '--task-file',
-        taskFile,
-        ...forwarded,
-      ]);
-      const planFile = path.join(comparisonDirectory, 'comparison.json');
-      const planText = readMathText(planFile);
-      plans.push(JSON.parse(planText) as ComparisonPlan);
-      problems.push({
-        id: problem.id,
-        sourceRelativePath: problem.sourceRelativePath,
-        sourceSha256: problem.sourceSha256,
-        theoremNames: problem.theoremNames,
-        comparisonDirectory,
-        comparisonDigest: mathDigest(planText),
-      });
-    }
-    const first = plans[0];
-    const value = manifestSchema.parse({
-      schema: 'theorem-os.putnambench-sample.v1',
-      repositoryUrl: PUTNAM_BENCH_REPOSITORY_URL,
-      sourceCommit: PUTNAM_BENCH_SOURCE_COMMIT,
-      selection: {
-        algorithm: selection.algorithm,
-        seed: selection.seed,
-        count: selection.count,
-        poolDigest: selection.poolDigest,
-        eligibleCount: selection.eligibleCount,
-      },
-      environment: {
-        toolchain: catalog.toolchain,
-        mathlibRevision: catalog.mathlibRevision,
-        digest: catalog.environmentDigest,
-      },
-      excludedCounts: catalog.excludedCounts,
-      configuration: first.configuration,
-      buildDigest: first.buildDigest,
-      runtimeEnvironmentDigest: first.environmentDigest,
-      ...(knowledge ? { knowledge } : {}),
-      moduleExperimentDigest: mathDigest(canonicalMathJson(first.moduleExperiment)),
-      problems,
-    });
-    writeMathJsonDurable(sampleFile, value);
-    fs.chmodSync(sampleFile, 0o400);
-    console.log(
-      JSON.stringify({
-        sampleFile,
-        problems: problems.map(problem => problem.id),
-        jobs: plans.reduce((sum, plan) => sum + plan.jobs.length, 0),
-        status: 'prepared',
-        invokesModel: false,
-      }),
-    );
-    return 0;
-  }
   if (prepareOptions.some(key => flags.has(key)))
     throw new Error('Sample options are frozen; report only accepts --directory.');
   const sample = manifestSchema.parse(readMathJson(sampleFile));
@@ -369,7 +219,7 @@ export async function samplePutnamRuns(argv: string[], historicalReportsOnly = f
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  samplePutnamRuns(process.argv.slice(2), true)
+  samplePutnamRuns(process.argv.slice(2))
     .then(code => {
       process.exitCode = code;
     })

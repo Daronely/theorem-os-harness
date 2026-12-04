@@ -9,11 +9,8 @@ import * as solver from '../src/solver/run';
 import { configurableSolverModules } from '../src/solver/modules/custom';
 import { defaultResearchModulePlan } from '../src/solver/modules/policy';
 import { MAX_RESEARCH_WORKERS } from '../src/solver/modules/organization';
-import { compareMathRuns, comparisonReport } from '../scripts/mathematics/compareMathRuns';
 import { describeModuleExperiment, moduleExperimentSchema } from '../scripts/mathematics/moduleExperiment';
 import * as buildManifest from '../src/math/mathBuildManifest';
-import * as imoAdapter from '../src/math/imo2026Adapter';
-import * as solverProblem from '../src/solver/problem';
 import * as mathProcess from '../src/math/mathProcess';
 import * as localExample from '../src/math/localExample';
 import { runExample } from '../scripts/mathematics/runExample';
@@ -224,85 +221,5 @@ describe('tutorial model budget', () => {
     const directory = path.join(temporary(), 'case');
     await expect(runExample(['prepare', '--dir', directory, `${flag}=${value}`])).rejects.toThrow(`invalid ${flag}`);
     expect(fs.existsSync(directory)).toBe(false);
-  });
-});
-
-describe('comparison capacity and frozen launches', () => {
-  it.each([undefined, 8])(
-    'prepares and reports module experiments with %s workers without model calls',
-    async workers => {
-      const directory = temporary(),
-        repository = path.join(directory, 'repo');
-      fs.mkdirSync(repository);
-      const task = path.join(directory, 'task.md'),
-        manifest = path.join(directory, 'build.json');
-      fs.writeFileSync(task, 'Prove every original target.');
-      fs.writeFileSync(manifest, '{}');
-      vi.spyOn(buildManifest, 'readMathBuildManifest').mockReturnValue({} as never);
-      const bootstrap = vi.spyOn(imoAdapter, 'bootstrapImo2026Problem').mockResolvedValue({} as never);
-      vi.spyOn(solverProblem, 'readSolverProblem').mockReturnValue({ receiptDigest: 'fixture-receipt' } as never);
-      vi.spyOn(console, 'log').mockImplementation(() => {});
-      const output = path.join(directory, 'comparison');
-      expect(
-        await compareMathRuns([
-          '--phase',
-          'prepare',
-          '--directory',
-          output,
-          '--repo',
-          repository,
-          '--problem',
-          imoAdapter.IMO2026_SUPPORTED_PROBLEMS[0],
-          '--task-file',
-          task,
-          '--build-manifest',
-          manifest,
-          '--module-experiment',
-          experimentFile,
-          '--max-turns',
-          '0',
-          '--max-run-seconds',
-          '0',
-          '--max-turn-seconds',
-          '0',
-          '--max-total-tokens',
-          '0',
-          '--evaluator-timeout-seconds',
-          '0',
-          ...(workers ? ['--workers', String(workers)] : []),
-        ]),
-      ).toBe(0);
-      const plan = read(path.join(output, 'comparison.json'));
-      expect(plan.configuration).toMatchObject({
-        workers: workers ?? 4,
-        maxTurns: 0,
-        maxRunSeconds: 0,
-        maxTurnSeconds: 0,
-        maxTotalTokens: 0,
-        evaluatorTimeoutSeconds: 0,
-      });
-      expect(bootstrap).toHaveBeenCalledTimes(plan.jobs.length);
-      for (const job of plan.jobs) {
-        const launch = read(job.launch);
-        expect(launch.args[launch.args.indexOf('--workers') + 1]).toBe(String(workers ?? 4));
-        for (const name of [
-          'max-turns',
-          'max-run-seconds',
-          'max-turn-seconds',
-          'max-total-tokens',
-          'evaluator-timeout-seconds',
-        ])
-          expect(launch.args[launch.args.indexOf(`--${name}`) + 1]).toBe('0');
-      }
-      const report = comparisonReport(output, plan);
-      expect(report.runs).toHaveLength(plan.jobs.length);
-      expect(report.runs.every(run => run.status === 'missing')).toBe(true);
-    },
-  );
-
-  it.each(['1', '9'])('rejects out-of-range comparison capacity %s before preparing sources', async workers => {
-    await expect(
-      compareMathRuns(['--phase', 'prepare', '--directory', '/unused-comparison', '--workers', workers]),
-    ).rejects.toThrow('--workers must be an integer from 2 to 8');
   });
 });

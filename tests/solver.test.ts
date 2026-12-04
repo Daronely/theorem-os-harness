@@ -25,7 +25,6 @@ import {
 } from '../src/solver/problem';
 import { ownedSourceDeclarations } from '../src/solver/declarationIndex';
 import { checkProjectedDeclarations, checkSolverProof } from '../src/solver/modules/evidence';
-import { assessTaskResponsibility } from '../src/solver/modules/organization';
 import { directSolverModules } from '../src/solver/modules';
 import { configurableSolverModules } from '../src/solver/modules/custom';
 import { runSolver } from '../src/solver/run';
@@ -83,7 +82,6 @@ import { bootstrapLeanTask, leanTaskId } from '../src/math/leanTask';
 import { writeLibraryHostFixture } from './helpers/libraryHostFixture';
 import { prepareLibraryKnowledge } from '../src/solver/theoremKnowledgeLibrary';
 import { planApprovalLog } from '../src/solver/planApproval';
-import { workflowHarnessFixture } from './helpers/workflowHarnessFixture';
 
 const host = vi.hoisted(() => ({
   verify: vi.fn(),
@@ -424,54 +422,48 @@ describe('isolated solver and host acceptance', () => {
     });
   });
 
-  it.each(['codex', 'claude-code', 'opencode', 'cli'] as const)(
-    'keeps the selected %s binding for automatic explanations and accepted-run resume',
-    async id => {
-      let flags: string[];
-      if (id === 'codex') {
-        const profile = path.join(directory, 'codex-profile');
-        fs.mkdirSync(profile);
-        fs.writeFileSync(path.join(profile, 'config.toml'), 'model="fixture"\n');
-        const executable = path.join(directory, 'codex');
-        fs.symlinkSync('/usr/bin/true', executable);
-        flags = [
-          '--harness',
-          id,
-          '--harness-profile',
-          profile,
-          '--harness-executable',
-          executable,
-          '--model',
-          'fixture',
-        ];
-      } else flags = workflowHarnessFixture(directory, id).flags;
-      const modules = {
-        ...directSolverModules,
-        M1: { ...directSolverModules.M1, open: async (options: MathAgentOptions) => host.createSession(options) },
-      };
-      const selected = [...args, ...flags, '--research-mode', 'legacy'];
-      expect(await runSolver(selected, directory, modules)).toBe(0);
-      const binding = readSolverRunState(`${output}.runtime/state.json`).agentHarness!;
-      expect(binding.id).toBe(id);
-      expect(host.explain).toHaveBeenCalledOnce();
-      expect(host.explain.mock.calls[0][0].writer).toMatchObject({
-        model: id === 'opencode' ? 'fixture/model' : 'fixture',
-        effort: 'high',
-        profile: binding.profile,
-        executable: binding.executable,
-        agentHarness: binding,
-      });
-      host.createSession.mockClear();
-      host.explain.mockClear();
-      expect(await runSolver([...selected, '--resume'], directory, modules)).toBe(0);
-      expect(host.createSession).not.toHaveBeenCalled();
-      expect(host.explain.mock.calls[0][0].writer).toMatchObject({
-        profile: binding.profile,
-        executable: binding.executable,
-        agentHarness: binding,
-      });
-    },
-  );
+  it('keeps the Codex binding for automatic explanations and accepted-run resume', async () => {
+    const profile = path.join(directory, 'codex-profile');
+    fs.mkdirSync(profile);
+    fs.writeFileSync(path.join(profile, 'config.toml'), 'model="fixture"\n');
+    const executable = path.join(directory, 'codex');
+    fs.symlinkSync('/usr/bin/true', executable);
+    const flags = [
+      '--harness',
+      'codex',
+      '--harness-profile',
+      profile,
+      '--harness-executable',
+      executable,
+      '--model',
+      'fixture',
+    ];
+    const modules = {
+      ...directSolverModules,
+      M1: { ...directSolverModules.M1, open: async (options: MathAgentOptions) => host.createSession(options) },
+    };
+    const selected = [...args, ...flags, '--research-mode', 'legacy'];
+    expect(await runSolver(selected, directory, modules)).toBe(0);
+    const binding = readSolverRunState(`${output}.runtime/state.json`).agentHarness!;
+    expect(binding.id).toBe('codex');
+    expect(host.explain).toHaveBeenCalledOnce();
+    expect(host.explain.mock.calls[0][0].writer).toMatchObject({
+      model: 'fixture',
+      effort: 'high',
+      profile: binding.profile,
+      executable: binding.executable,
+      agentHarness: binding,
+    });
+    host.createSession.mockClear();
+    host.explain.mockClear();
+    expect(await runSolver([...selected, '--resume'], directory, modules)).toBe(0);
+    expect(host.createSession).not.toHaveBeenCalled();
+    expect(host.explain.mock.calls[0][0].writer).toMatchObject({
+      profile: binding.profile,
+      executable: binding.executable,
+      agentHarness: binding,
+    });
+  });
 
   it('keeps proof acceptance when explanation generation fails and resumes only explanation work', async () => {
     host.explain.mockRejectedValueOnce(new Error('provider fixture failure'));

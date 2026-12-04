@@ -1,6 +1,6 @@
 # TheoremOS
 
-Rust 首版面向 Linux 命令行，支持单人求解、在线组队、Lean 独立验收、续跑和手动选用库包。浏览器工作台后置。参见 [Rust CLI 快速开始](docs/rust-migration.md)。
+Rust CLI 的实现和构建说明保存在 [migration/rust 分支](https://github.com/HuggingMath/theorem-os-harness/tree/migration/rust)。
 
 [English](README.md) · 简体中文
 
@@ -16,20 +16,20 @@ TheoremOS 是[西湖大学 WestlakeNLP 实验室](https://westlakenlp.com/)开�
 
 ## 快速开始
 
-先在本机验证一个小证明。这个例子不需要模型密钥，也不下载 Mathlib。需要 Linux、Rust 1.95 或更新版本、Git、能创建用户命名空间的 Bubblewrap，以及 Elan。
+先在本机验证一个小证明。这个例子不需要模型密钥，也不下载 Mathlib。需要 Linux、Bun、Git、能创建用户命名空间的 Bubblewrap，以及 Elan。
 
 ```bash
-cargo build --locked --release -p theorem-os --bins
+bun install --frozen-lockfile
 elan toolchain install leanprover/lean4:v4.36.0
-./target/release/theorem-os doctor --lean-only
+bun run math doctor --lean-only
 
 # 选择仓库外尚未使用的目录。
 export THEOREMOS_REPLAY="$PWD/../theorem-os-runs/first-replay"
-./target/release/theorem-os example replay --dir "$THEOREMOS_REPLAY"
-./target/release/theorem-os inspect --run "$THEOREMOS_REPLAY/result.json"
+bun run math example replay --dir "$THEOREMOS_REPLAY"
+bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 ```
 
-第一次尝试在 `0 + n = n` 处被 Lean 拒绝。第二次用 `Nat.zero_add` 修复，两个目标都通过。成功时状态为 `evaluated_passed`，本地验收标为 `official: false`。两次候选都由示例提供（`modelInvoked: false`）。要把自己的题交给单个 Agent 或研究团队，接着看 [Rust CLI 指南](docs/rust-migration.md)。
+第一次尝试在 `0 + n = n` 处被 Lean 拒绝。第二次用 `Nat.zero_add` 修复，两个目标都通过。成功时状态为 `evaluated_passed`，本地验收标为 `official: false`。两次候选都由示例提供（`modelInvoked: false`）。要把自己的题交给单个 Agent 或研究团队，接着看 [CLI 指南](docs/usage.md)。
 
 ## 按任务找入口
 

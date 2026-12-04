@@ -261,9 +261,7 @@ export async function runFormalizationAudit(
       128 * 1024
       ? view
       : undefined;
-  const cliHandoff =
-    config.agentHarness?.id === 'cli' ||
-    ((config.agentHarness?.id ?? 'codex') === 'codex' && !usesNativeWorkflowOutput(config, 'model', 'native-schema'));
+  const cliHandoff = !usesNativeWorkflowOutput(config, 'model', 'native-schema');
   const handoffFile = path.join(workspace, 'AUDIT-REVIEW.json');
   const submissionInstructions = cliHandoff
     ? formalizationAuditInstructions

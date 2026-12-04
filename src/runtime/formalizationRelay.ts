@@ -261,29 +261,6 @@ export type FormalizationRelay = Readonly<{
   close: () => Promise<void>;
 }>;
 
-/** Trusted native dialect policy. Authentication, transport, redaction and settlement
- * remain in this relay; adapters only select a frozen endpoint and inline protocol. */
-export type NativeRelayProtocol = Readonly<{
-  endpoint: string;
-  envKey: string;
-  wireApi: FormalizationRelayReceipt['wireApi'];
-  route: string;
-  routes?: readonly string[];
-  authHeader?: 'x-api-key';
-  upstreamAuthHeader?: 'authorization' | 'x-api-key';
-  headers?: Readonly<Record<string, string>>;
-  /** Upstream endpoint per admitted route; unlisted routes use `endpoint`. */
-  routeEndpoints?: Readonly<Record<string, string>>;
-  /** Lower-case request headers copied upstream after validation; never credentials or transport headers. */
-  forwardHeaders?: readonly string[];
-  /** Return bounded, redacted JSON provider errors so the native client keeps its own diagnostics. */
-  forwardUpstreamErrors?: boolean;
-  /** Request body cap; long native research conversations exceed the 8 MiB host-role default. */
-  maxRequestBytes?: number;
-  admit: (body: Record<string, unknown>, route: string) => Record<string, unknown>;
-  observe: (streaming: boolean) => ReturnType<typeof responseUsageObserver>;
-}>;
-
 function readProfile(directory: string, model: string, loopback: boolean): Profile {
   try {
     if (!path.isAbsolute(directory)) throw new Error();
@@ -381,22 +358,20 @@ function errorResponse(response: ServerResponse, status: number, code: string): 
   response.end(JSON.stringify({ error: { type: 'formalization_relay_error', code, message: code } }));
 }
 
-async function readRequest(
-  request: IncomingMessage,
-  limit = MAX_REQUEST_BYTES,
-): Promise<{ body: Record<string, unknown>; json: string }> {
+async function readRequest(request: IncomingMessage): Promise<{ body: Record<string, unknown>; json: string }> {
   if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
     throw new RelayError(415, 'expected_json_request');
   if (request.headers['content-encoding'] && request.headers['content-encoding'] !== 'identity')
     throw new RelayError(415, 'unsupported_content_encoding');
   const length = request.headers['content-length'];
-  if (length && (!/^\d+$/u.test(length) || Number(length) > limit)) throw new RelayError(413, 'request_too_large');
+  if (length && (!/^\d+$/u.test(length) || Number(length) > MAX_REQUEST_BYTES))
+    throw new RelayError(413, 'request_too_large');
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of request) {
     const buffer = Buffer.from(chunk);
     bytes += buffer.length;
-    if (bytes > limit) throw new RelayError(413, 'request_too_large');
+    if (bytes > MAX_REQUEST_BYTES) throw new RelayError(413, 'request_too_large');
     chunks.push(buffer);
   }
   try {
@@ -432,69 +407,6 @@ function redactor(secret: string) {
   };
 }
 
-const FORWARDABLE_HEADER = /^(?:anthropic-(?:version|beta)|openai-beta)$/u;
-const MAX_FORWARDED_ERROR_BYTES = 64 * 1024;
-
-function forwardedHeaders(request: IncomingMessage, names: readonly string[] = []): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const name of names) {
-    if (!FORWARDABLE_HEADER.test(name)) throw new RelayError(500, 'relay_header_policy_invalid');
-    const value = request.headers[name];
-    if (value === undefined) continue;
-    if (typeof value !== 'string' || value.length > 4096 || !/^[\x20-\x7e]*$/u.test(value))
-      throw new RelayError(400, 'invalid_forwarded_header');
-    headers[name] = value;
-  }
-  return headers;
-}
-
-/** Forward one bounded JSON error body; anything else falls back to the relay's own error. */
-async function forwardUpstreamError(
-  upstream: Response,
-  response: ServerResponse,
-  status: number,
-  key: string,
-  signal: AbortSignal,
-): Promise<boolean> {
-  const contentType = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-  if (contentType !== 'application/json' || !upstream.body) return false;
-  const reader = upstream.body.getReader(),
-    chunks: Uint8Array[] = [];
-  let bytes = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      signal.throwIfAborted();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > MAX_FORWARDED_ERROR_BYTES) return false;
-      chunks.push(chunk.value);
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-  }
-  const filter = redactor(key),
-    body = Buffer.concat([...filter(Buffer.concat(chunks)), ...filter(undefined)]);
-  try {
-    JSON.parse(body.toString('utf8'));
-  } catch {
-    return false;
-  }
-  if (response.destroyed || response.headersSent) return true;
-  const retry = ['retry-after', 'retry-after-ms', 'x-should-retry'].flatMap(name => {
-    const value = upstream.headers.get(name);
-    return value && value.length <= 64 && /^[\x20-\x7e]*$/u.test(value) ? [[name, value]] : [];
-  });
-  response.writeHead(status, {
-    ...Object.fromEntries(retry),
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store',
-    Connection: 'close',
-  });
-  response.end(body);
-  return true;
-}
-
 /**
  * Host-only credential relay for one isolated formalization role. It exposes a Unix HTTP
  * socket, never arbitrary networking. The trusted sandbox helper must set Host to httpHost.
@@ -513,26 +425,22 @@ export async function startFormalizationRelay(input: {
   upstreamIdleTimeoutMs?: number;
   requestGate?: ModelRequestGate;
   onUsageIncomplete?: () => void;
-  native?: NativeRelayProtocol;
 }): Promise<FormalizationRelay> {
   const loopback = input.transport === 'loopback-http';
-  const profile: Profile = input.native
-    ? { providerId: 'web_provider', endpoint: input.native.endpoint, envKey: input.native.envKey }
-    : readProfile(input.profile, input.model, loopback);
+  const profile = readProfile(input.profile, input.model, loopback);
   const fetchUpstream: RelayFetch =
     profile.providerId === 'sub2api' && nativeProcess
       ? sub2apiHttp(Number(new URL(ENDPOINT).port))
       : (endpoint, init) => globalThis.fetch(endpoint, init);
-  const efforts = input.native
-    ? ['none', 'low', 'medium', 'high', 'xhigh', 'max']
-    : loopback && profile.providerId === 'web_provider'
+  const efforts =
+    loopback && profile.providerId === 'web_provider'
       ? ['low', 'medium', 'high', 'xhigh', 'max']
       : ['low', 'high', 'max'];
   if (!efforts.includes(input.effort)) throw new Error('formalization_relay_effort_invalid');
   if (input.timeoutMs !== undefined && (!Number.isSafeInteger(input.timeoutMs) || input.timeoutMs <= 0))
     throw new Error('formalization_relay_timeout_invalid');
   const idleMs = input.upstreamIdleTimeoutMs;
-  if (idleMs !== undefined && (input.native || !Number.isSafeInteger(idleMs) || idleMs <= 0 || idleMs > 2_147_483_647))
+  if (idleMs !== undefined && (!Number.isSafeInteger(idleMs) || idleMs <= 0 || idleMs > 2_147_483_647))
     throw new Error('formalization_relay_idle_timeout_invalid');
   input.signal?.throwIfAborted();
   const socketPath = !loopback && input.socketPath ? path.resolve(input.socketPath) : undefined;
@@ -624,11 +532,7 @@ export async function startFormalizationRelay(input: {
   };
   const handle = async (request: IncomingMessage, response: ServerResponse) => {
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    const auth = Buffer.from(
-      input.native?.authHeader === 'x-api-key'
-        ? 'Bearer ' + (request.headers['x-api-key'] ?? '')
-        : (request.headers.authorization ?? ''),
-    );
+    const auth = Buffer.from(request.headers.authorization ?? '');
     const sensitive = new Set([
       'host',
       'authorization',
@@ -651,9 +555,7 @@ export async function startFormalizationRelay(input: {
       return errorResponse(response, 403, 'invalid_relay_host');
     if (auth.length !== expectedAuth.length || !timingSafeEqual(auth, expectedAuth))
       return errorResponse(response, 401, 'invalid_relay_authorization');
-    const route = input.native?.route ?? ROUTE;
-    if (!(input.native?.routes ?? [route]).includes(request.url ?? ''))
-      return errorResponse(response, 404, 'unknown_relay_route');
+    if (request.url !== ROUTE) return errorResponse(response, 404, 'unknown_relay_route');
     if (request.method !== 'POST') return errorResponse(response, 405, 'unsupported_relay_method');
     if (closed || active.size >= MAX_ACTIVE_REQUESTS) return errorResponse(response, 429, 'relay_unavailable');
     const controller = new AbortController();
@@ -685,10 +587,9 @@ export async function startFormalizationRelay(input: {
       idleTimer.unref();
     };
     try {
-      const requestBody = await readRequest(request, input.native?.maxRequestBytes);
-      let body = requestBody.body;
-      if (input.native) body = input.native.admit(body, request.url!);
-      else if (nativeProcess) admitNativeResponsesJson(requestBody.json, input.model, input.effort, input.outputSchema);
+      const requestBody = await readRequest(request);
+      const body = requestBody.body;
+      if (nativeProcess) admitNativeResponsesJson(requestBody.json, input.model, input.effort, input.outputSchema);
       else admitResponsesRequest(body, input.model, input.effort, input.outputSchema);
       controller.signal.throwIfAborted();
       const key = await loadCredential();
@@ -697,7 +598,7 @@ export async function startFormalizationRelay(input: {
       const nativeThread = nativeRequestThread(body, request);
       admission = input.requestGate?.({
         requestId: randomUUID(),
-        source: input.native ? 'native-model-relay' : 'responses-relay',
+        source: 'responses-relay',
         ...(nativeThread ? { threadId: nativeThread } : {}),
       });
       if (admission?.allowed === false) throw new RelayError(403, admission.reason);
@@ -709,11 +610,7 @@ export async function startFormalizationRelay(input: {
         signal: controller.signal,
         timeout: false,
         headers: {
-          ...forwardedHeaders(request, input.native?.forwardHeaders),
-          ...((input.native?.upstreamAuthHeader ?? input.native?.authHeader) === 'x-api-key'
-            ? { 'x-api-key': key }
-            : { Authorization: 'Bearer ' + key }),
-          ...input.native?.headers,
+          Authorization: 'Bearer ' + key,
           'Content-Type': 'application/json',
           Accept: body.stream === true ? 'text/event-stream' : 'application/json',
         },
@@ -721,19 +618,11 @@ export async function startFormalizationRelay(input: {
       };
       upstreamAttempted = true;
       renewIdleTimeout();
-      const upstream = await fetchUpstream(
-        input.native?.routeEndpoints?.[request.url!] ?? profile.endpoint,
-        upstreamInit,
-      );
+      const upstream = await fetchUpstream(profile.endpoint, upstreamInit);
       controller.signal.throwIfAborted();
       if (!upstream.ok) {
         failure = 'upstream-http-error';
         const status = upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
-        if (
-          input.native?.forwardUpstreamErrors &&
-          (await forwardUpstreamError(upstream, response, status, key, controller.signal))
-        )
-          return;
         void upstream.body?.cancel().catch(() => {});
         throw new RelayError(status, 'upstream_request_failed');
       }
@@ -749,7 +638,7 @@ export async function startFormalizationRelay(input: {
       response.writeHead(200, { 'Content-Type': contentType!, 'Cache-Control': 'no-store', Connection: 'close' });
       response.flushHeaders();
       const streaming = contentType === 'text/event-stream';
-      observer = input.native ? input.native.observe(streaming) : responseUsageObserver(streaming, renewIdleTimeout);
+      observer = responseUsageObserver(streaming, renewIdleTimeout);
       const filter = redactor(key);
       reader = upstream.body.getReader();
       while (true) {
@@ -869,11 +758,11 @@ export async function startFormalizationRelay(input: {
     ...(loopback ? { baseUrl: 'http://' + httpHost + '/v1' } : {}),
     apiKey,
     httpHost,
-    route: input.native?.route ?? ROUTE,
+    route: ROUTE,
     receipt: {
       schema: 'theoremos.formalization-relay.v1',
       providerId: profile.providerId,
-      wireApi: input.native?.wireApi ?? 'responses',
+      wireApi: 'responses',
       endpoint: profile.endpoint,
       model: input.model,
       effort: input.effort,

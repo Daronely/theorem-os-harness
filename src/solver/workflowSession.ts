@@ -1,15 +1,15 @@
 import path from 'node:path';
 import type { AgentHarnessIdentity } from '../math/agentHarnessIdentity';
 import type { FormalizationModelConfiguration } from '../math/formalizationWorkflow';
-import type { ResearchHarnessIdentity } from '../runtime/researchHarness';
 import type { MathAgentOptions, MathAgentSession } from '../runtime/agentSession';
 import { planMathAgentSession } from '../runtime/agentSessionPlan';
-import { assertResearchHarnessCurrent, researchHarness, researchHarnessEnvironment } from '../runtime/researchHarness';
-import { readCliConfiguration } from '../runtime/cliConfiguration';
+import { assertResearchHarnessCurrent, requireCodexHarness } from '../runtime/researchHarness';
+import { createCodexMathSession } from '../runtime/codexSession';
 
 type Configuration = FormalizationModelConfiguration;
 
 function assertBinding(config: Configuration): void {
+  requireCodexHarness(config.agentHarness?.id ?? 'codex');
   if (
     config.agentHarness &&
     (config.executable !== config.agentHarness.executable ||
@@ -25,11 +25,7 @@ export function assertWorkflowSessionSupported(
 ): void {
   if (!config.agentHarness) return;
   assertBinding(config);
-  planMathAgentSession(
-    config.agentHarness.id,
-    { readIsolation },
-    config.agentHarness.id === 'cli' ? readCliConfiguration(config.profile) : undefined,
-  );
+  planMathAgentSession({ readIsolation });
 }
 
 /** The existing profile digest is unchanged when a historical request has no explicit harness binding. */
@@ -40,18 +36,8 @@ export function workflowProfileFiles<T>(
 ): T | { agentHarness: AgentHarnessIdentity; files?: T } {
   if (!config.agentHarness) return legacy();
   assertBinding(config);
-  assertResearchHarnessCurrent(
-    config.agentHarness as ResearchHarnessIdentity,
-    {
-      ...environment,
-      ...researchHarnessEnvironment(config.agentHarness.id, process.env, {
-        profile: config.profile,
-        model: config.model,
-      }),
-    },
-    config.model,
-  );
-  return { agentHarness: config.agentHarness, ...(config.agentHarness.id === 'codex' ? { files: legacy() } : {}) };
+  assertResearchHarnessCurrent(config.agentHarness, environment);
+  return { agentHarness: config.agentHarness, files: legacy() };
 }
 
 /** A production harness is selected here, rather than being mislabeled as an injected preset session. */
@@ -71,23 +57,11 @@ export async function openWorkflowSession(
     if (config.agentHarness) throw new Error('math_workflow_harness_injection_conflict');
     return injected(options);
   }
-  const id = config.agentHarness?.id ?? 'codex';
-  const environment = config.agentHarness
-    ? {
-        ...options.environment,
-        ...researchHarnessEnvironment(id, process.env, { profile: config.profile, model: config.model }),
-      }
-    : options.environment;
   const current = () => {
-    if (config.agentHarness)
-      assertResearchHarnessCurrent(
-        config.agentHarness as ResearchHarnessIdentity,
-        environment ?? process.env,
-        config.model,
-      );
+    if (config.agentHarness) assertResearchHarnessCurrent(config.agentHarness, options.environment);
   };
   current();
-  const session = await researchHarness(id).open({ ...options, environment });
+  const session = await createCodexMathSession(options);
   if (!config.agentHarness) return session;
   const run = session.run,
     close = session.close;

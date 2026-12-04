@@ -353,72 +353,6 @@ function prioritizeEarlyRouteChecks(
   return [...consuming, check, ...ready.filter(node => node !== check && !consuming.includes(node))];
 }
 
-/** Historical goals-first ordering that preserves the readiness gates. */
-export function goalsFirstResearchTasks(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]): TaskRecord[] {
-  return prioritizeEarlyRouteChecks(
-    readyResearchTasks(tasks, groups).toSorted(
-      (a, b) => Number(b.task.kind === 'goal') - Number(a.task.kind === 'goal'),
-    ),
-    tasks,
-    groups,
-  );
-}
-
-/** Unit-cost dependency depth is a scheduling heuristic, not a proof-time estimate. */
-export function criticalPathResearchTasks(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]): TaskRecord[] {
-  const unfinished = new Map(
-    tasks
-      .filter(
-        node =>
-          !['integrated', 'completed'].includes(node.status) &&
-          !isFinalCandidateReview(node.task) &&
-          (node.task.status ?? 'active') === 'active' &&
-          (!groups || groupOpen(groups.find(record => record.group.id === taskGroup(node.task)))),
-      )
-      .map(node => [node.task.id, node]),
-  );
-  const consumers = new Map<string, string[]>();
-  for (const node of unfinished.values())
-    for (const id of [
-      ...node.task.dependsOn,
-      ...(node.alternativeRoutes?.flatMap(route => [...route.prerequisiteTaskIds, route.closingTaskId]) ?? []),
-    ]) {
-      const list = consumers.get(id) ?? [];
-      list.push(node.task.id);
-      consumers.set(id, list);
-    }
-  type Priority = { depth: number; goals: Set<string> };
-  const priorities = new Map<string, Priority>();
-  const priority = (id: string): Priority => {
-    const cached = priorities.get(id);
-    if (cached) return cached;
-    const node = unfinished.get(id);
-    const result: Priority = {
-      depth: node?.task.kind === 'goal' ? 1 : 0,
-      goals: new Set(node?.task.kind === 'goal' ? [id] : []),
-    };
-    priorities.set(id, result);
-    if (node)
-      for (const consumer of consumers.get(id) ?? []) {
-        const next = priority(consumer);
-        if (next.depth) result.depth = Math.max(result.depth, next.depth + 1);
-        for (const goal of next.goals) result.goals.add(goal);
-      }
-    return result;
-  };
-  const ready = readyResearchTasks(tasks, groups);
-  for (const node of ready) priority(node.task.id);
-  return prioritizeEarlyRouteChecks(
-    ready.toSorted((a, b) => {
-      const left = priority(a.task.id),
-        right = priority(b.task.id);
-      return right.depth - left.depth || right.goals.size - left.goals.size;
-    }),
-    tasks,
-    groups,
-  );
-}
-
 type GoalTaskFocus = Readonly<{
   proofPath: ReadonlySet<string>;
   frontier: ReadonlySet<string>;
@@ -586,50 +520,6 @@ export function originalGoalFrontierSnapshot(focus: OriginalGoalTaskFocus) {
     taskIds,
     preferredTaskIds,
   };
-}
-
-/** Reconnect checked helpers to unfinished original goals; ranks are facts, not success estimates. */
-export function continuationResearchTasks(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]): TaskRecord[] {
-  const nodes = new Map(tasks.map(node => [node.task.id, node]));
-  const focus = originalGoalTaskFocus(tasks, groups);
-  const preferred = focus.preferred,
-    priority = createProofRoutePriority(tasks, { groups });
-  const ready = criticalPathResearchTasks(tasks, groups),
-    readiness = taskReadiness(tasks, groups);
-  const unconditional = (node: TaskRecord) =>
-    ['goal', 'lemma'].includes(node.task.kind) && readiness.dependenciesReady(node.task);
-  const continuing = new Set(
-    ready
-      .filter(
-        node =>
-          focus.proofPath.has(node.task.id) &&
-          unconditional(node) &&
-          plannedTaskDependencyIds(node, tasks).some(id => checkedUnconditionally(nodes.get(id))),
-      )
-      .map(node => node.task.id),
-  );
-  const rank = (node: TaskRecord) =>
-    node.task.kind === 'goal' && unconditional(node)
-      ? 6
-      : continuing.has(node.task.id)
-        ? 5
-        : preferred.proofPath.has(node.task.id) && unconditional(node)
-          ? 4
-          : preferred.support.has(node.task.id) && unconditional(node)
-            ? 3
-            : preferred.targetedResearch.has(node.task.id)
-              ? 2
-              : focus.proofPath.has(node.task.id) || focus.targetedResearch.has(node.task.id)
-                ? 1
-                : 0;
-  const ranked = ready.toSorted(
-    (a, b) =>
-      rank(b) - rank(a) ||
-      Number(continuing.has(b.task.id)) - Number(continuing.has(a.task.id)) ||
-      Number(b.task.kind === 'goal') - Number(a.task.kind === 'goal') ||
-      priority.compareTasks(a, b),
-  );
-  return prioritizeEarlyRouteChecks(ranked, tasks, groups);
 }
 
 /** Candidate roots may be scoped; their prerequisites still use the complete task graph. */

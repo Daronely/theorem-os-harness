@@ -4,8 +4,6 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { createConnection } from 'node:net';
-import { text } from 'node:stream/consumers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse as parseToml } from 'smol-toml';
 import { prepareFormalizationSandbox, type FormalizationSandbox } from '../src/runtime/formalizationSandbox';
@@ -739,56 +737,19 @@ print('synthetic relay passed')`,
       },
     );
 
-    it.skipIf(!nativeRoleCli)(
-      'bridges the Rust role control socket and forwards SIGTERM and the child exit status',
-      async () => {
-        useNativeRoleLauncher();
-        const f = fixture();
-        const sandbox = await prepare(f, {
-          runtime: {
-            harness: 'cli',
-            executable: nativePython,
-            command: '/opt/role/python',
-            profileFiles: {},
-            environment: {},
-            relay: {
-              endpoint: 'http://fixture.invalid/v1/responses',
-              envKey: 'FIXTURE_KEY',
-              route: '/v1/responses',
-              wireApi: 'responses',
-            },
-            controlPort: 18989,
-          },
-        });
-        const role = run(
-          sandbox,
-          `import os, signal, socket, sys, time
+    it.skipIf(!nativeRoleCli)('forwards SIGTERM and the exit status of the Codex role', async () => {
+      useNativeRoleLauncher();
+      const sandbox = await prepare(fixture());
+      const role = await run(
+        sandbox,
+        `import os, signal, sys
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(37))
-with socket.socket() as listener:
-    listener.bind(('127.0.0.1', 18989))
-    listener.listen()
-    open('/workspace/control-ready', 'w').close()
-    conn, _ = listener.accept()
-    with conn, conn.makefile('rb') as reader:
-        assert reader.read() == b'fixture-request'
-        conn.sendall(b'fixture-response')
-while not os.path.exists('/workspace/control-delivered'):
-    time.sleep(0.01)
 os.kill(os.getppid(), signal.SIGTERM)
 signal.pause()`,
-        );
-        await vi.waitFor(() => expect(fs.existsSync(path.join(f.workspace, 'control-ready'))).toBe(true), {
-          timeout: 4000,
-        });
-        expect(fs.statSync(sandbox.controlSocket!).mode & 0o777).toBe(0o600);
-        const control = createConnection(sandbox.controlSocket!);
-        control.end('fixture-request');
-        expect(await text(control)).toBe('fixture-response');
-        fs.writeFileSync(path.join(f.workspace, 'control-delivered'), '');
-        expect(await role).toMatchObject({ status: 37, stderr: '' });
-        expect(observed).toEqual([]);
-      },
-    );
+      );
+      expect(role).toMatchObject({ status: 37, stderr: '' });
+      expect(observed).toEqual([]);
+    });
 
     it('isolates HTTPS BYOK roles without exposing the upstream key, host profile or a Sub2API model catalog', async () => {
       const relay = mocks.relay.getMockImplementation()!;

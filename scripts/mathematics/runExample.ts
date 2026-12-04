@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { bootstrapLocalExample, LOCAL_EXAMPLE_FAILED_PROOF, LOCAL_EXAMPLE_PROOF } from '../../src/math/localExample';
 import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
@@ -11,7 +11,6 @@ import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths'
 import { runSolver } from '../../src/solver/run';
 import { directSolverModules, type SolverModules } from '../../src/solver/modules';
 import type { MathAgentOptions, MathAgentSession } from '../../src/runtime/codexSession';
-import { componentPaths } from '../../src/solver/componentTemplate';
 import { MAX_RESEARCH_WORKERS } from '../../src/solver/modules/organization';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -67,7 +66,8 @@ async function prepare(
   console.log(`Prepared: ${directory}\nLean project: ${receipt.projectRoot}`);
 }
 
-export function replayModules(base: SolverModules = directSolverModules): SolverModules {
+export function replayModules(): SolverModules {
+  const base = directSolverModules;
   let attempt = 0;
   return {
     ...base,
@@ -143,19 +143,13 @@ export async function runExample(argsFromCli: string[]): Promise<number> {
     throw new Error(`--workers must be an integer from 1 to ${MAX_RESEARCH_WORKERS}.`);
   if (action === 'replay' && (workers !== 1 || values.model || values.effort || values.codex))
     throw new Error('Replay uses preset candidates with one worker; prepare a separate case for model runs.');
-  if (values.component) {
-    const file = componentPaths(root, values.component).source;
-    assertMathCanonicalPath(file);
-    fs.accessSync(file, fs.constants.R_OK);
-  }
-  if (action === 'prepare' && (workers > 1 || values.component))
+  if (values.component || (action === 'prepare' && workers > 1))
     throw new Error(
       'Prepare cooperative or custom-component examples from their pinned historical TheoremOS revision.',
     );
   if (action === 'prepare' || action === 'replay')
     await prepare(directory, {
       mode: action === 'replay' ? 'replay' : 'model',
-      component: values.component,
       workers,
       model: values.model || 'deepseek-flash',
       effort: values.effort || 'high',
@@ -208,18 +202,13 @@ export async function runExample(argsFromCli: string[]): Promise<number> {
     args.push('--startup-only');
     if (fs.existsSync(`${output}.runtime/state.json`)) args.push('--resume');
   } else if (action === 'resume') args.push('--resume');
-  if (config.mode === 'model' && !args.includes('--resume') && (config.workers > 1 || config.component))
-    throw new Error('Start this prepared example from its pinned historical TheoremOS revision.');
-  const custom = config.component
-    ? ((await import(pathToFileURL(componentPaths(root, config.component).source).href)).modules as SolverModules)
-    : undefined;
-  if (config.component && typeof custom?.M3?.ready !== 'function')
-    throw new Error('The component must export modules with M3.ready.');
+  if (config.workers > 1 || config.component)
+    throw new Error('Use this prepared example from its pinned historical TheoremOS revision.');
   const stateFile = `${output}.runtime/state.json`;
   const previousTurns = fs.existsSync(stateFile) ? (readMathJson(stateFile) as { turns: number }).turns : 0;
   const previousResult = fs.existsSync(output) ? fs.readFileSync(output, 'utf8') : undefined;
   if (config.mode === 'replay' || config.noExplanations) args.push('--no-explanations');
-  const code = await runSolver(args, root, config.mode === 'replay' ? replayModules(custom) : custom);
+  const code = await runSolver(args, root, config.mode === 'replay' ? replayModules() : undefined);
   if (code !== 0 && previousResult !== undefined && fs.readFileSync(output, 'utf8') === previousResult) {
     console.error('Run rejected or stopped without a new result; the previous result has been preserved.');
     return code;
@@ -229,7 +218,6 @@ export async function runExample(argsFromCli: string[]): Promise<number> {
   const example = {
     source: config.mode === 'replay' ? 'preset-replay' : 'model',
     modelInvoked: config.mode === 'model' && turns > previousTurns,
-    component: config.component,
   };
   if (result) writeMathJsonDurable(output, { ...result, example });
   writeMathJsonDurable(path.join(directory, 'summary.json'), {

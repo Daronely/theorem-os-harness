@@ -1,7 +1,7 @@
 import { createCodexMathSession } from '../../runtime/codexSession';
 import { checkTaskProof } from '../cooperativeProof';
 import { prepareLibraryApplication } from '../libraryApplication';
-import { assembleFamilyTask, closeTaskByTactics } from '../tacticBattery';
+import { closeTaskByTactics } from '../tacticBattery';
 import { buildResearchContext, buildStatementReviewContext } from './context';
 import { checkSolverProof } from './evidence';
 import { executeResearch } from './execution';
@@ -24,7 +24,6 @@ export const directRuntimeModules = {
     check: checkSolverProof,
     checkTask: checkTaskProof,
     closeTask: closeTaskByTactics,
-    assembleFamily: assembleFamilyTask,
     applyLibrary: prepareLibraryApplication,
   },
   M3: { version: versions.M3!, select: selectResearchAction, retry: planResearchRetry },
