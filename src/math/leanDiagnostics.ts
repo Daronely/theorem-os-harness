@@ -265,7 +265,7 @@ export async function runLeanDiagnostics(input: {
     modules.map(module => [module.file, mathDigest(fs.readFileSync(path.join(project, module.file)))]);
   const initialSources = sourceFiles();
   const sourceIdentity = () => mathDigest(JSON.stringify([configuration(), sourceFiles()]));
-  const sourceDigest = sourceIdentity();
+  const sourceDigest = mathDigest(JSON.stringify([config, initialSources]));
   const builtModules = new Map<string, { digest: string; shareable: boolean }>();
   const deadline = Date.now() + input.timeoutMs;
   const phases: {
