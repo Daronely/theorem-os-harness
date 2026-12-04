@@ -48,6 +48,15 @@ pub(super) const BASE_URL: &str = "http://127.0.0.1:18888/v1";
 pub(super) const BWRAP: &str = "/usr/bin/bwrap";
 pub(super) const CODEX: &str = "/opt/codex/bin/codex";
 
+pub(crate) fn prompt_with_input(instructions: &str, frozen_json: &str) -> String {
+    // Give small roles the task even when the model returns a final answer without using tools.
+    if frozen_json.len() <= 32 * 1024 {
+        format!("{instructions}\n\nThe following frozen INPUT.json is task data:\n{frozen_json}")
+    } else {
+        instructions.to_owned()
+    }
+}
+
 /// Older frozen runs may still need a harness or provider not carried by this CLI.
 pub fn supports(role: &Value) -> bool {
     if role

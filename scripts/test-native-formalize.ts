@@ -60,18 +60,33 @@ def answer(data, params):
         pathlib.Path('OUTPUT.json.tmp').write_text(json.dumps(result))
         pathlib.Path('OUTPUT.json.tmp').rename('OUTPUT.json')
         return None
-    assert 'source' in schema['properties']
+    if 'plan' not in data:
+        assert schema is None
+    else:
+        assert 'source' in schema['properties']
+    def submit(result):
+        if schema is not None:
+            return result
+        pathlib.Path('OUTPUT.json.tmp').write_text(json.dumps(result))
+        pathlib.Path('OUTPUT.json.tmp').rename('OUTPUT.json')
+        return None
     if data['problemId'] == 'direct':
+        assert data['statement'].strip() in params['input'][0]['text']
         if data['round'] == 1:
-            return preset['candidates'][0]
+            return submit(preset['candidates'][0])
         assert 'formalization_elaboration_failed' in data['feedback']
+    if data['problemId'] == 'missing-target':
+        if data['round'] == 1:
+            return submit(dict(preset['candidates'][2], source='def emptyCandidate : Nat := 0\\n'))
+        assert 'formalization_targets_missing' in data['feedback']
+        assert 'formalization_targets_missing' in params['input'][0]['text']
     if data['problemId'] in ('older', 'older-tampered'):
         result = preset['candidates'][2]
         if data['round'] == 1:
             result['source'] = result['source'].replace('n + 0 = n', 'n + 0 = Nat.add n 0')
         else:
             assert 'formalization_compatibility_names_unavailable: Nat.add' in data['feedback'], data['feedback']
-        return result
+        return submit(result)
     if data['problemId'].startswith('retrieval'):
         version = int(data['problemId'][-1])
         packet = data['retrieval']
@@ -92,8 +107,8 @@ def answer(data, params):
         assert pathlib.Path('/opt/lean-packages/mathlib/Mathlib.lean').is_file()
         result = preset['candidates'][2]
         result['source'] = 'import Mathlib.Data.Nat.Basic\\n' + result['source']
-        return result
-    return preset['candidates'][2]
+        return submit(result)
+    return submit(preset['candidates'][2])
 `,
   );
 
@@ -136,6 +151,7 @@ def answer(data, params):
   }
   const problems = [
     'direct',
+    'missing-target',
     'statement',
     'independent',
     'older',
@@ -222,7 +238,7 @@ def answer(data, params):
     const inspected = call('inspect');
     assert.equal(inspected.artifact.valid, true);
     assert.equal(inspected.artifact.proofVerified, false);
-    if (problem === 'direct') {
+    if (problem === 'direct' || problem === 'missing-target') {
       assert.equal(state.rounds, 2);
       assert.deepEqual(inspected.artifact.targets, ['left', 'right']);
     } else if (problem === 'statement') {

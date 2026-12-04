@@ -1,7 +1,7 @@
 //! Durable workflow for planning, checking, proving, and publishing one dependency at a time.
 mod proof;
 use super::{build, edit, pool_operation, replay};
-use crate::role_host::{RoleInput, RoleSession};
+use crate::role_host::{RoleInput, RoleSession, prompt_with_input};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,8 +18,8 @@ use tokio::time::Instant;
 
 type Result<T> = std::result::Result<T, String>;
 const INSTRUCTIONS: &str = include_str!("planner.md");
-const PROMPT: &str = "Choose one useful reusable dependency. Read INPUT.json and OUTPUT.schema.json, then write a schema-valid OUTPUT.json atomically and stop. Do not inspect Mathlib or search the library. State a tractable prerequisite with a concrete use, or submit decision none.";
-const CONTINUE: &str = "Continue the same library-planning decision from the files you already read. Write a schema-valid OUTPUT.json atomically now, or submit decision none if no useful dependency is clear.";
+const PROMPT: &str = "Choose one useful reusable dependency using the frozen INPUT.json. Write the complete decision to OUTPUT.json using OUTPUT.schema.json as directed by ROLE.md. State a tractable prerequisite with a concrete use, or submit decision none.";
+const CONTINUE: &str = "Continue the same library-planning decision and write the complete OUTPUT.json now. Submit decision none if no useful dependency is clear.";
 
 fn string(v: &Value) -> &str {
     v.as_str().unwrap_or_default()
@@ -491,9 +491,7 @@ impl Workflow<'_> {
         });
         self.state["sessions"].as_array_mut().unwrap().push(entry);
         self.save(true)?;
-        let result = self
-            .planner_turns(s, input, &input_text, &dir, &schema)
-            .await;
+        let result = self.planner_turns(s, input, &input_text, &dir).await;
         let record = &mut self.state["sessions"][s];
         if matches!(record["status"].as_str(), Some("opening" | "running")) {
             record["status"] = "failed".into();
@@ -538,10 +536,10 @@ impl Workflow<'_> {
         input: &Value,
         input_text: &str,
         workspace: &Path,
-        schema: &Value,
     ) -> Result<Option<Value>> {
         let role = self.request["planner"].clone();
         let environment = string(&self.request["environment"]);
+        let prompt = prompt_with_input(PROMPT, input_text);
         let mut session = if let Some(preset) = self.preset.as_mut() {
             let thread = format!("preset-planner-{}", preset.opened.len() + 1);
             preset.opened.push(thread.clone());
@@ -554,8 +552,8 @@ impl Workflow<'_> {
                     workspace,
                     environment,
                     instructions: INSTRUCTIONS,
-                    prompt: PROMPT,
-                    output_schema: Some(schema),
+                    prompt: &prompt,
+                    output_schema: None,
                     deadline: self.deadline(),
                 })
                 .await?,
@@ -588,7 +586,7 @@ impl Workflow<'_> {
                 } else {
                     let deadline = self.deadline();
                     let reply = session.as_mut().unwrap().turn(
-                        if turn == 0 { PROMPT } else { CONTINUE }, Some(schema), deadline,
+                        if turn == 0 { &prompt } else { CONTINUE }, None, deadline,
                         |method, notification| {
                             if method == "turn/acknowledged" {
                                 if let Some(turn_id) = notification["turnId"].as_str() {
@@ -639,7 +637,10 @@ impl Workflow<'_> {
             Ok(load(&workspace.join("OUTPUT.json"), 1 << 20).unwrap_or(None))
         }.await;
         if let Some(mut session) = session {
-            let _ = session.stop();
+            let stopped = session.stop();
+            if result.is_ok() {
+                stopped?;
+            }
         }
         result
     }

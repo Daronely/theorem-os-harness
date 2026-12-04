@@ -225,15 +225,16 @@ try {
       path.join(temp, 'peer'),
       `
 def answer(data, params):
-    assert params['outputSchema']['required']
+    assert params.get('outputSchema') is None
     assert data['module'] == 0 and data['round'] == 1
+    assert data['inputDigest'] in params['input'][0]['text']
     output = dict(inputDigest=data['inputDigest'], decision='none',
         reason='The frozen challenge needs no reusable dependency.', name=None,
         summary=None, sources=None, lean=None, target=None, application=None,
         remaining=None, consumerApplication=None)
     pathlib.Path('draft.json').write_text(json.dumps(output))
     pathlib.Path('draft.json').rename('OUTPUT.json')
-    return output
+    return None
 `,
     );
     const online = path.join(temp, 'online');
@@ -282,6 +283,11 @@ def answer(data, params):
     assert.equal(summary.status, 'none');
     assert.equal(summary.plannerTokens, 4);
     assert.equal(summary.modelTurns, 1);
+    const onlineState = JSON.parse(fs.readFileSync(path.join(online, 'state.json'), 'utf8'));
+    const archived = JSON.parse(
+      fs.readFileSync(path.join(online, onlineState.sessions[0].workspace, 'OUTPUT.json'), 'utf8'),
+    );
+    assert.equal(archived.decision, 'none');
     const resumed = invoke('run');
     assert.equal(resumed.status, 0, resumed.stderr);
     assert.deepEqual(JSON.parse(resumed.stdout), summary);

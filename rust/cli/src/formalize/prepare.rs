@@ -256,7 +256,12 @@ pub(super) fn run(f: &Flags, directory: &Path, root: &Path) -> Result<Value> {
     configure_workflow(f, &mut request, &author)?;
     let manifest = io::resolve(Path::new(required(f, "build-manifest")?))?;
     build::verify_solver_manifest(&manifest, root).map_err(|e| e.to_string())?;
-    let base = json!({"schema":"theorem-os.formalization-request.v3","execution":"model","environment":environment,"environmentDigest":env["dependencyDigest"],"statement":statement,"statementSha256":hash(&statement),"problemId":id,"buildManifestRef":manifest,"buildDigest":hash(io::text(&manifest,8_000_000)?),"contextProtocol":f.get("context-protocol").copied().unwrap_or("kernel-v3"),"outputDelivery":if f.contains_key("statement-only"){"file"}else{"native-schema"}});
+    let delivery = if request["reviewMode"] == "direct" {
+        "file"
+    } else {
+        "native-schema"
+    };
+    let base = json!({"schema":"theorem-os.formalization-request.v3","execution":"model","environment":environment,"environmentDigest":env["dependencyDigest"],"statement":statement,"statementSha256":hash(&statement),"problemId":id,"buildManifestRef":manifest,"buildDigest":hash(io::text(&manifest,8_000_000)?),"contextProtocol":f.get("context-protocol").copied().unwrap_or("kernel-v3"),"outputDelivery":delivery});
     request
         .as_object_mut()
         .unwrap()

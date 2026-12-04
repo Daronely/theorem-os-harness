@@ -218,8 +218,9 @@ impl Job<'_> {
         self.check_running()?;
         let environment = self.request["environment"].as_str().unwrap().to_owned();
         let native = self.request["outputDelivery"] == "native-schema";
+        let input_text = canonical_json(input);
         let protocol = Protocol::new(
-            canonical_json(input),
+            input_text.clone(),
             instructions.into(),
             canonical_json(schema),
         );
@@ -288,16 +289,24 @@ impl Job<'_> {
             .timeout("maxTurnSeconds")
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600));
         let mut stop = self.stop.clone();
+        let prompt = if native {
+            "Use the frozen INPUT.json and return your result using the supplied native response schema."
+        } else if role == "generate" {
+            "Use the frozen INPUT.json. In the working directory, use Python json.dumps to serialize the complete result defined by OUTPUT.schema.json, then rename OUTPUT.json.tmp to OUTPUT.json. List the qualified names of the Lean targets you declare in source in coverage. Do not put example code or a placeholder in source. End the turn after writing the file."
+        } else {
+            "Read INPUT.json and write OUTPUT.json as directed in ROLE.md."
+        };
+        let prompt = if role == "generate" {
+            role_host::prompt_with_input(prompt, &input_text)
+        } else {
+            prompt.into()
+        };
         let role_input = RoleInput {
             role: config,
             workspace: &workspace,
             environment: &environment,
             instructions,
-            prompt: if native {
-                "Read INPUT.json and return your result using the supplied native response schema."
-            } else {
-                "Read INPUT.json and write OUTPUT.json as directed in ROLE.md."
-            },
+            prompt: &prompt,
             output_schema: native.then_some(schema),
             deadline: deadline.into(),
         };
@@ -619,6 +628,7 @@ impl Job<'_> {
                             "formalization_semantic_changes_requested",
                             "formalization_semantic_unknown",
                             "formalization_coverage_invalid",
+                            "formalization_targets_missing",
                             "formalization_unsupported_declaration",
                             "formalization_placeholder_outside_proof",
                             "formalization_statement_only_shape",
