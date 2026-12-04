@@ -121,6 +121,55 @@ describe('email login with captcha, allowlist and account-owned records', () => 
     return client;
   }
 
+  it('archives a Lean draft after submission migrates its legacy scheduler', async () => {
+    const alice = await login('alice@example.org');
+    const submitted = {
+      ...input(),
+      environment: 'standard',
+      coordination: 'independent',
+      modulePlan: { scheduler: 'critical-path', context: 'essential', custom: [] },
+    };
+    const { apiKey: _apiKey, ...draft } = submitted;
+    const route = '/api/research/personal/drafts';
+    const saved = await request(route, alice, {
+      requestId: 'save-legacy-plan',
+      expectedRevision: 0,
+      scope: { kind: 'problem', draftKey: 'legacy-plan' },
+      value: {
+        mode: 'lean',
+        draft: { ...draft, templateId: '', maxTurns: '2', maxRunSeconds: '30', workers: '1' },
+      },
+      summary: 'Legacy module plan',
+      deviceId: 'test',
+      deviceName: 'Test',
+      clientUpdatedAt: new Date().toISOString(),
+    });
+    expect(saved.status).toBe(201);
+    const { item } = await saved.json();
+    const response = await request('/api/runs', alice, submitted);
+    expect(response.status).toBe(201);
+    const { run } = await response.json();
+    expect(run.modulePlan.scheduler).toBe('plan');
+    const archived = await request(
+      `${route}/${item.draft.id}`,
+      alice,
+      {
+        requestId: 'archive-legacy-plan',
+        versionId: item.version.id,
+        action: 'submitted',
+        submission: { kind: 'run', id: run.id },
+      },
+      'PATCH',
+    );
+    expect(archived.status).toBe(200);
+    const { item: completed } = await archived.json();
+    expect(completed.version).toMatchObject({
+      status: 'submitted',
+      submission: { id: run.id },
+      value: { draft: { modulePlan: { scheduler: 'critical-path' } } },
+    });
+  });
+
   it('requires email login on a public address and keeps loopback previews anonymous', () => {
     expect(() => readWebConfig({ THEOREMOS_WEB_PUBLIC_URL: 'https://workbench.example' })).toThrow(/SMTP/u);
     expect(() =>

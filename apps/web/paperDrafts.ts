@@ -18,7 +18,6 @@ export class WebPaperDrafts {
     this.storage.interruptPaperDrafts();
   }
 
-  onQueueChange?: () => void;
   queueState() {
     return { running: this.active.size, waiting: [] };
   }
@@ -127,10 +126,8 @@ export class WebPaperDrafts {
       })
       .finally(() => {
         this.active.delete(owner);
-        this.onQueueChange?.();
       });
     this.active.set(owner, { id: job.id, runId: run.id, done, controller });
-    this.onQueueChange?.();
     return job;
   }
 

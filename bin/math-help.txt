@@ -16,7 +16,6 @@ theorem-os <command> [arguments]
   hub                  Export frozen results and import private HuggingMath drafts
   check-lean           Check changed Lean files with bounded diagnostics
   checkpoint           Save the acknowledgment requested by the active host
-  plan-validate        Check a cooperative Lead plan and report field-level issues
   check-finite         Replay finite Boolean constraints and return witnesses
   kernel-certificate   Generate chunked decide +kernel certificate modules
   library-pack         Extract checked run modules or backport upstream files as a frozen library

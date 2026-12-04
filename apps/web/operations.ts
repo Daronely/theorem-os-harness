@@ -4,7 +4,6 @@ import type { WebStorage } from './storage';
 const maintenanceFile = ['operations', 'maintenance.json'];
 /** Shared with the host operations CLI so maintenance does not require impersonating a user's login. */
 export class WebOperations {
-  onMailFailure?: () => void;
   private smtp = 0;
   private lastSmtpFailureAt?: string;
   constructor(
@@ -20,7 +19,6 @@ export class WebOperations {
   mailFailed() {
     this.smtp++;
     this.lastSmtpFailureAt = new Date().toISOString();
-    this.onMailFailure?.();
   }
   failures() {
     return { smtp: this.smtp, ...(this.lastSmtpFailureAt ? { lastSmtpFailureAt: this.lastSmtpFailureAt } : {}) };

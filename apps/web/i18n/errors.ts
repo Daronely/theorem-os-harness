@@ -276,9 +276,6 @@ export const errors: Record<string, string> = {
   '排队中或运行中的任务不能删除，请先取消或等待结束。':
     'A queued or running task cannot be deleted; cancel it or wait for it to finish.',
   '运行尚未结束，且结果尚未生成。': 'The run has not finished and has no result yet.',
-  '接口不存在。': 'Endpoint not found.',
-  '验证码格式无效。': 'Invalid verification code format.',
-  '账号状态已变更，请重新读取。': 'The account status changed. Reload and try again.',
   '知识查询或分页参数无效。': 'Invalid knowledge query or paging parameters.',
   '服务暂时不可用。': 'The service is temporarily unavailable.',
   '服务已重启；保留最后观测与已有证据。本次运行未恢复执行。':

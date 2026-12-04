@@ -1,7 +1,11 @@
 import { parseFlags, required } from './arguments';
 import { seedSingleSolverContinuation } from '../../src/solver/singleContinuationSeed';
 
-export async function continuationSeedCommand(argv: string[], root: string): Promise<number> {
+export async function continuationSeedCommand(
+  argv: string[],
+  root: string,
+  buildScope: 'runtime' | 'source' = 'source',
+): Promise<number> {
   const flags = parseFlags(argv, ['source-run', 'run', 'build-manifest', 'timeout-seconds']);
   if (flags.has('help'))
     console.log(
@@ -19,6 +23,7 @@ export async function continuationSeedCommand(argv: string[], root: string): Pro
         sourceRun: required(flags, 'source-run'),
         run: required(flags, 'run'),
         buildManifest: required(flags, 'build-manifest'),
+        buildScope,
         root,
         signal: controller.signal,
         timeoutMs: timeout === 0 ? Infinity : timeout * 1000,

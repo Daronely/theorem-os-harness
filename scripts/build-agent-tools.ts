@@ -26,6 +26,8 @@ export async function buildAgentTools(
 ): Promise<Metafile> {
   const { native } = options;
   const migrated = new Set(native ? execFileSync(native, ['--list'], { encoding: 'utf8' }).trim().split('\n') : []);
+  // Historical Rust dispatchers still advertise this host scheduling command.
+  migrated.delete('plan-validate');
   const hosted = Object.keys(agentToolCommands).some(name => !migrated.has(name));
   for (const name of migrated)
     if (!Object.hasOwn(agentToolCommands, name)) throw new Error(`Unknown native worker command: ${name}`);

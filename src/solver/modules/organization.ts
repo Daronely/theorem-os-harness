@@ -25,19 +25,3 @@ export function independentFeasibilityWorker(
     return input?.assignment?.workerId !== worker.id && input?.task.ownerId !== worker.id && engineerId !== worker.id;
   });
 }
-
-export function researchWorkers(worktree: string, ownedFiles: readonly string[], count: number): ResearchWorker[] {
-  return Array.from({ length: count }, (_, index) => ({
-    id:
-      index === 0
-        ? 'solver'
-        : index === count - 1
-          ? 'engineer'
-          : index <= 2
-            ? `researcher-${index}`
-            : `prover-${index - 2}`,
-    role: index === 0 ? 'lead' : index === count - 1 ? 'engineer' : index <= 2 ? 'researcher' : 'prover',
-    worktree: index === 0 ? worktree : `${worktree}-${index + 1}`,
-    ownedFiles,
-  }));
-}

@@ -125,6 +125,13 @@ export const autoRequestSchema = z
   .strict();
 export type AutoLibraryRequest = z.infer<typeof autoRequestSchema>;
 
+function assertIndependentProver(prover: AutoLibraryRequest['prover']): void {
+  if (prover.workers !== 1 || prover.coordination !== 'independent')
+    throw new Error(
+      'Automatic library builds require one independent prover. Use the pinned historical revision for legacy builds.',
+    );
+}
+
 /** Freeze one build: the triggering challenge, environment, hand library, pool, models and limits. */
 export function prepareAutoLibraryBuild(
   directoryInput: string,
@@ -134,6 +141,7 @@ export function prepareAutoLibraryBuild(
     'schema' | 'buildId' | 'environmentDigest' | 'basePackDigest' | 'buildDigest' | 'libraryBinding'
   > & { basePack?: LibraryPack },
 ): AutoLibraryRequest {
+  assertIndependentProver(input.prover);
   const directory = path.resolve(directoryInput),
     root = path.resolve(rootInput);
   assertMathCanonicalPath(directory);
@@ -480,8 +488,9 @@ export async function runAutoLibraryBuild(
   assertMathCanonicalPath(directory);
   if (isMathPathWithin(root, directory) || isMathPathWithin(directory, root))
     throw new Error('auto_library_directory_must_be_external');
-  const { request, basePack } = readAutoLibraryRequest(directory),
-    requestDigest = mathDigest(canonicalMathJson(request));
+  const { request, basePack } = readAutoLibraryRequest(directory);
+  assertIndependentProver(request.prover);
+  const requestDigest = mathDigest(canonicalMathJson(request));
   const expectedBuild = { digest: request.buildDigest, mismatch: 'auto_library_build_changed' };
   const assertBuildCurrent = () =>
     readMathBuildManifestDigest(request.buildManifestRef, root, path.join(root, 'out/main'), undefined, 'source', {
@@ -678,7 +687,7 @@ async function build(context: {
         })
       : undefined;
   };
-  const runArgs = (directoryOf: string, phase: 'check' | 'prove' | 'verify', extra: string[]) => [
+  const runArgs = (directoryOf: string, extra: string[]) => [
     '--workspace',
     path.join(directoryOf, 'workspace'),
     '--task-file',
@@ -688,9 +697,9 @@ async function build(context: {
     '--build-manifest',
     request.buildManifestRef,
     '--workers',
-    String(phase === 'verify' ? 1 : request.prover.workers),
+    '1',
     '--coordination',
-    request.prover.coordination,
+    'independent',
     '--model',
     request.prover.model,
     '--effort',
@@ -1059,7 +1068,7 @@ async function build(context: {
     let result = readResult(output);
     if (result?.status !== 'prepared' && result?.reason !== 'math_statement_check_failed') {
       await context.solve(
-        runArgs(proveDirectory, 'check', [
+        runArgs(proveDirectory, [
           '--startup-only',
           '--check-statement',
           '--max-run-seconds',
@@ -1100,7 +1109,7 @@ async function build(context: {
       (tokens === null || tokens > 0)
     ) {
       await context.solve(
-        runArgs(proveDirectory, 'prove', [
+        runArgs(proveDirectory, [
           '--resume',
           '--max-run-seconds',
           String(seconds ?? 0),
@@ -1268,12 +1277,7 @@ async function build(context: {
     let result = readResult(output);
     if (result?.status !== 'prepared' && result?.reason !== 'math_library_pack_failed') {
       await context.solve(
-        runArgs(verifyDirectory, 'verify', [
-          '--startup-only',
-          '--max-run-seconds',
-          '0',
-          ...resumeFlag(verifyDirectory),
-        ]),
+        runArgs(verifyDirectory, ['--startup-only', '--max-run-seconds', '0', ...resumeFlag(verifyDirectory)]),
         { phase: 'verify', module: module.index, round: round.round, name },
       );
       lease.signal.throwIfAborted();
@@ -1320,12 +1324,7 @@ async function build(context: {
             { mode: 0o400 },
           );
           await context.solve(
-            runArgs(consumerDirectory, 'verify', [
-              '--startup-only',
-              '--max-run-seconds',
-              '0',
-              ...resumeFlag(consumerDirectory),
-            ]),
+            runArgs(consumerDirectory, ['--startup-only', '--max-run-seconds', '0', ...resumeFlag(consumerDirectory)]),
             { phase: 'verify', module: module.index, round: round.round, name },
           );
           if (readResult(path.join(consumerDirectory, 'result.json'))?.status !== 'prepared')

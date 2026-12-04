@@ -30,7 +30,7 @@ import { researchSkillIdentity } from '../src/solver/researchSkill';
 const host = vi.hoisted(() => ({ verify: vi.fn(), build: vi.fn() }));
 vi.mock('../src/math/mathBuildManifest', async original => ({
   ...(await original<typeof import('../src/math/mathBuildManifest')>()),
-  readMathBuildManifest: host.build,
+  readMathBuildManifestDigest: host.build,
 }));
 vi.mock('../src/math/verifier', async original => ({
   ...(await original<typeof import('../src/math/verifier')>()),
@@ -267,7 +267,7 @@ function fixture(keyword = 'lemma', localPackages = false, bare = false) {
 }
 
 beforeEach(() => {
-  host.build.mockReset();
+  host.build.mockReset().mockImplementation((file: string) => mathDigest(fs.readFileSync(file)));
   host.verify
     .mockReset()
     .mockImplementation((request: MathematicsVerifierBatchRequest) =>

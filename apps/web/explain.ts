@@ -260,7 +260,6 @@ export class WebExplainer {
   private readonly busy = new Set<string>();
   private readonly asked = new Map<string, number[]>();
   constructor(private readonly timeoutMs = 0) {}
-  onQueueChange?: () => void;
   queueState() {
     return { running: this.busy.size, waiting: [] };
   }
@@ -274,13 +273,11 @@ export class WebExplainer {
     if (this.busy.has(owner)) throw new WebExplainError(429, '上一个问题还在回答，请等它结束或先停止。');
     if (recent.length >= pace.questions) throw new WebExplainError(429, '提问太频繁，请过几分钟再问。');
     this.busy.add(owner);
-    this.onQueueChange?.();
     this.asked.set(owner, [...recent, now]);
     try {
       return await askProvider({ ...call, timeoutMs: this.timeoutMs }, signal);
     } finally {
       this.busy.delete(owner);
-      this.onQueueChange?.();
     }
   }
   prune() {

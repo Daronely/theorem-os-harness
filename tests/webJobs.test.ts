@@ -271,6 +271,16 @@ describe('web job ownership, scheduling and secret lifetime without provider cal
       run = jobs.create('owner', input(), provider);
     await tick();
     const send = runner.calls[0].send;
+    const artifact = {
+      source: 'theorem example : True := by trivial',
+      workerId: 'solver',
+      capturedAt: new Date().toISOString(),
+      status: 'candidate' as const,
+    };
+    send({ type: 'artifact', artifact });
+    expect(run.artifact).toEqual(artifact);
+    send({ type: 'progress', event: 'library_continuation_started', message: 'Library installed' });
+    expect(run.artifact).toBeUndefined();
     send({ type: 'library_restart', previousSolverRunId: 'unobserved-solver', solverRunId: 'solver-next', round: 1 });
     expect(run.solverAttempt).toBeUndefined();
     send({ type: 'observation', observation: observation(run.id, 'solver-next', 1) });

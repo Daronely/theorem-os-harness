@@ -44,9 +44,10 @@ export function webResearchModeError(
     | 'portfolioExploration'
     | 'portfolioSeconds'
   >,
+  canDefaultToNativeTeam = false,
 ): string | undefined {
   if (requestsRetiredPortfolio(input)) return retiredPortfolioMessage;
-  if (input.nativeTeamPreferredProfiles?.length && input.nativeTeamCapacity === undefined)
+  if (input.nativeTeamPreferredProfiles?.length && input.nativeTeamCapacity === undefined && !canDefaultToNativeTeam)
     return '角色偏好仅适用于 Codex 原生团队。';
   if (input.nativeTeamCapacity !== undefined) {
     if (!nativeTeamCapacitySchema.safeParse(input.nativeTeamCapacity).success)

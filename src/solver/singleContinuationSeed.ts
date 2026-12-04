@@ -2,7 +2,7 @@ import { nativeProcess } from '../math/nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { readMathBuildManifest } from '../math/mathBuildManifest';
+import { readMathBuildManifestDigest } from '../math/mathBuildManifest';
 import { bindLeanPackages } from '../math/leanDiagnostics';
 import {
   MATH_PROOF_ENVIRONMENT_ENV,
@@ -631,9 +631,14 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
       throw new Error('math_research_skill_changed');
     pinSolverResearchSkill(state.problem, state.worktree, skill);
     const buildFile = fs.realpathSync(options.buildManifest);
-    readMathBuildManifest(buildFile, options.root, path.join(options.root, 'out', 'main'));
-    if (mathDigest(readMathFile(buildFile).bytes) !== state.buildDigest)
-      throw new Error('math_continuation_seed_build_changed');
+    const buildDigest = readMathBuildManifestDigest(
+      buildFile,
+      options.root,
+      path.join(options.root, 'out', 'main'),
+      undefined,
+      options.buildScope ?? 'source',
+    );
+    if (buildDigest !== state.buildDigest) throw new Error('math_continuation_seed_build_changed');
     let source: SingleSource;
     if (seeded) {
       assertMathCanonicalPath(sourceFile);

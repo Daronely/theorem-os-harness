@@ -234,7 +234,6 @@ export const server: Record<string, string> = {
   有界证明研究: 'Bounded proof research',
   'Lean 局部检查': 'Local Lean checks',
   计划顺序: 'Plan order',
-  关键路径: 'Critical path',
   必要证明上下文: 'Essential proof context',
   角色分工与交付: 'Roles and handoffs',
   完整原题独立验收: 'Independent acceptance of the complete problem',

@@ -476,6 +476,10 @@ describe('isolated solver and host acceptance', () => {
     });
     host.createSession.mockClear();
     host.explain.mockClear();
+    expect(await runSolver([...args, '--resume', '--startup-only'], directory)).toBe(0);
+    expect(host.explain).not.toHaveBeenCalled();
+    expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toEqual(accepted);
+
     expect(await runSolver([...args, '--resume'], directory)).toBe(0);
     expect(host.createSession).not.toHaveBeenCalled();
     expect(host.explain).toHaveBeenCalledOnce();

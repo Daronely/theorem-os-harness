@@ -20,7 +20,6 @@ const commands = [
   'knowledge',
   'library',
   'checkpoint',
-  'plan-validate',
   'search-lean',
 ];
 const fixture = path.resolve('examples/finite/old-b1-nine-constraints.json');
