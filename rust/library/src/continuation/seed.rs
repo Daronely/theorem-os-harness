@@ -155,7 +155,15 @@ pub fn prepared(state: &Value, file: &Path, seeded: bool) -> Result<(), String> 
             .any(|k| !rows(&state[k]).is_empty())
         || state["workerCount"].as_f64().unwrap_or(1.) != 1.
         || state["coordination"] != "independent"
-        || state["researchMode"] != "skill"
+        || (state["researchMode"] != "skill"
+            && (!native_owner(state)
+                || !state["writerProcess"].is_null()
+                || (!state["agentTeam"].is_null()
+                    && (state["agentTeam"]["transport"] != "native-agent-control"
+                        || state["agentTeam"].get("nativeControl").is_some()
+                        || ["workers", "events", "deliveries", "adoptions", "operations"]
+                            .iter()
+                            .any(|key| !rows(&state["agentTeam"][key]).is_empty())))))
         || state["dispatchCounts"]
             .as_object()
             .is_some_and(|o| o.values().any(|v| v.as_f64() != Some(0.)))
@@ -172,6 +180,24 @@ pub fn prepared(state: &Value, file: &Path, seeded: bool) -> Result<(), String> 
         return Err("math_state_directory_not_private".into());
     }
     Ok(())
+}
+
+pub fn native_owner(state: &Value) -> bool {
+    let plan = &state["agentSessionPlan"];
+    state.get("researchMode").is_none()
+        && state.get("researchSkill").is_none()
+        && state["workerCount"] == 1
+        && state["coordination"] == "independent"
+        && matches!(
+            state["problem"]["kind"].as_str(),
+            Some("example" | "lean-task")
+        )
+        && plan["schema"] == "theorem-os.agent-session-plan.v1"
+        && plan["harness"] == "codex"
+        && plan["skillLoading"] == "none"
+        && plan["roleIsolation"] == "run-workspace"
+        && plan["structuredOutput"] == "validated-output-file"
+        && plan["continuation"] == "native-session"
 }
 pub fn capture_identity(
     source: &Value,

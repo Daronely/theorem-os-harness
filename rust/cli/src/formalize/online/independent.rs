@@ -283,38 +283,102 @@ impl Job<'_> {
         evidence["workflow"] = json!({"schema":"theorem-os.formalization-workflow-evidence.v3",
             "plan":plan,"reviews":reviews,"reviewAgreement":"unanimous","distinctModelConfigurations":distinct,
             "profileDigest":self.state["profileDigest"],"selectionPolicy":"first-unanimously-approved"});
+        if let Some(config) = workflow.get("reference") {
+            let reference = self.check_reference(round, config, evidence).await?;
+            evidence["workflow"]["reference"] = reference;
+        }
         Ok(())
     }
 
+    async fn check_reference(
+        &self,
+        round: &Path,
+        config: &Value,
+        evidence: &Value,
+    ) -> Result<Value> {
+        let target_names = |items: &Value, key: &str| {
+            items
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item[key].as_str().unwrap().to_owned())
+                .collect::<HashSet<_>>()
+        };
+        if target_names(&config["pairs"], "candidateTarget")
+            != target_names(&evidence["targets"], "name")
+        {
+            return Err("formalization_reference_target_mapping_invalid".into());
+        }
+        let input = json!({
+            "candidateSource":evidence["candidate"]["source"],
+            "referenceSource":config["source"],
+            "environment":self.request["environment"],
+            "pairs":config["pairs"],
+        });
+        let deadline = after(
+            Instant::now(),
+            config["maxSeconds"].as_u64().unwrap(),
+            Duration::ZERO,
+        );
+        let result = self
+            .comparison(
+                &round.join("reference"),
+                &input,
+                self.deadline.into_iter().chain(deadline).min(),
+                "formalization_reference_timeout",
+            )
+            .await?;
+        if result["status"] != "established" {
+            return Err("formalization_reference_not_established".into());
+        }
+        Ok(result)
+    }
+
     async fn compare(&self, directory: &Path, input: &Value, review: &Value) -> Result<Value> {
-        self.check_running()?;
-        io::canonical(directory)?;
         let contract = &review["fidelity"]["sourceContract"];
         let snapshot = &input["observation"]["snapshot"];
         let request = json!({"candidateSource":snapshot["source"],"referenceSource":contract["source"],
             "environment":snapshot["environment"],"pairs":contract["pairs"],
             "purpose":if review["fidelity"]["policy"]=="task-preserving-v2" {"task-fidelity-v2"} else {"task-fidelity-v1"}});
+        self.comparison(
+            directory,
+            &request,
+            self.timeout("maxCompileSeconds"),
+            "formalization_fidelity_comparison_timeout",
+        )
+        .await
+    }
+
+    async fn comparison(
+        &self,
+        directory: &Path,
+        input: &Value,
+        deadline: Option<Instant>,
+        timeout_error: &str,
+    ) -> Result<Value> {
+        self.check_running()?;
+        io::canonical(directory)?;
+        let environment = self.request["environmentDigest"].as_str();
         let file = directory.join("comparison.json");
         if file.try_exists().map_err(|e| e.to_string())? {
             let saved = inspect_json(&file, 16_000_000)?;
-            reference::validate(&request, &saved, None)?;
+            reference::validate(input, &saved, environment)?;
             return Ok(saved);
         }
         if !directory.try_exists().map_err(|e| e.to_string())? {
             replay::mkdir(directory)?;
         }
         let attempt = directory.join(format!("attempt-{}", id()?));
-        let comparison =
-            reference::compare(&attempt, &request, self.env.clone(), self.cancel.clone());
-        let result = if let Some(deadline) = self.timeout("maxCompileSeconds") {
+        let comparison = reference::compare(&attempt, input, self.env.clone(), self.cancel.clone());
+        let result = if let Some(deadline) = deadline {
             tokio::time::timeout_at(deadline.into(), comparison)
                 .await
-                .map_err(|_| "formalization_fidelity_comparison_timeout")??
+                .map_err(|_| timeout_error)??
         } else {
             comparison.await?
         };
         self.check_running()?;
-        reference::validate(&request, &result, None)?;
+        reference::validate(input, &result, environment)?;
         frozen(&file, &canonical_json(&result))?;
         Ok(result)
     }

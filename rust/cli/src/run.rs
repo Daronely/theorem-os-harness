@@ -22,11 +22,13 @@ trusted package tree. Include the flag again when resuming.
 The native solver verifies completed candidates with Lean. A Rust-only build with the default
 Sub2API profile also generates explanations after acceptance. Use --explanation-language zh|en
 to select the language or --no-explanations to skip this step.
-theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--plan-approval] [--resume]
+theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--plan-approval] [--startup-only] [--resume]
 Run a live Codex team with a manifest from build --native-only. Use --codex FILE
 to select a TheoremOS AgentControl backend. The Lead integrates member findings
 and Lean checks the final proof independently. With --plan-approval, approve the
 saved route with theorem-os edit --run FILE --approve-plan VERSION.
+Use --startup-only to preflight the team without a model turn, then replace it
+with --resume to start solving.
 Full bundles retain the legacy team path.";
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -115,10 +117,17 @@ pub(super) fn native_manifest(args: &[String]) -> bool {
     })
 }
 
+pub(super) fn explicit_team(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--agent-team" || arg.starts_with("--agent-team="))
+}
+
 /// Route explicit offline preflights for prepared projects to the same backend as the tutorial.
 pub fn package_preflight(args: &[String]) -> Option<Result<u8, String>> {
     let values = theoremos_solver::options(args, "cli").ok()?;
-    if values["startup-only"] != true || values["workers"] != "1" {
+    if values["startup-only"] != true
+        || (values["workers"] != "1" && !(explicit_team(args) && native_manifest(args)))
+    {
         return None;
     }
     for key in ["workspace", "output", "task-file", "build-manifest"] {

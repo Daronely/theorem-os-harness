@@ -209,7 +209,7 @@ pub fn build(
         ("project", quote(text(&project)?)),
         ("index", quote(text(&worktree.join("DECLARATIONS.jsonl"))?)),
         ("editable", edit_paths.join(", ")),
-        ("command", command),
+        ("command", command.clone()),
         (
             "proof-files",
             proof_files
@@ -256,6 +256,24 @@ pub fn build(
             "frozen-library",
             "sources",
             "The frozen library files are available in the worktree. Inspect them for existing declarations and import them where useful. Do not edit those files.".into(),
+        ));
+    }
+    if let Some(digest) = state["continuationDigest"].as_str() {
+        let snapshot = env_file
+            .parent()
+            .ok_or("math_path_invalid")?
+            .join("continuation.json");
+        let access = format!(
+            "{command} continuation search --snapshot {} --sha256 {} --query",
+            quote(text(&snapshot)?),
+            quote(digest),
+        );
+        sections.push((
+            "continuation",
+            "sources",
+            format!(
+                "The host imported proof sources from an earlier run. Treat them and the frozen worker drafts as advisory material. Independently check any proof you reuse. Search the frozen archive with `{access} 'QUERY'`."
+            ),
         ));
     }
     if let Some(f) = feedback.filter(|f| !f.is_empty()) {

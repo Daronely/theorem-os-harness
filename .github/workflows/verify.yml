@@ -265,6 +265,7 @@ jobs:
           bun scripts/test-native-check-lean.ts
           bun scripts/generate-native-tutorial-contract.ts --check
           bun scripts/test-native-auto-library.ts --online
+          bun scripts/test-native-https-role.ts
           bun scripts/test-native-informalize.ts --online
           bun scripts/test-native-formalize.ts
           bun scripts/test-native-formalization-review.ts

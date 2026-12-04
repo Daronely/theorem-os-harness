@@ -22,29 +22,39 @@ pub(super) struct Profile {
     provider: String,
     base: String,
     credential: Option<Rc<Credential>>,
+    https_endpoint: Option<url::Url>,
+    https_model: Option<String>,
 }
-pub(super) fn isolated_role_credential(
+const WEB_KEY: &str = "THEOREMOS_PROVIDER_API_KEY";
+pub(crate) struct IsolatedRoleProfile {
+    pub provider: &'static str,
+    pub https_endpoint: Option<url::Url>,
+    pub credential: Rc<Credential>,
+}
+
+pub(crate) fn isolated_role_profile(
     profile: &Path,
     model: &str,
     effort: &str,
-) -> Result<Rc<Credential>> {
-    if !profile.is_absolute()
-        || model != responses_relay::MODEL
-        || !matches!(effort, "low" | "high" | "max")
-    {
+) -> Result<IsolatedRoleProfile> {
+    if !profile.is_absolute() {
         return Err("formalization_relay_profile_unsupported".into());
     }
     let config = theoremos_library::io::text(&profile.join("config.toml"), 128 * 1024)?;
     let document: toml::Table = toml::from_str(&config)?;
+    let invalid = "formalization_relay_profile_unsupported";
+    let provider = match document.get("model_provider").and_then(toml::Value::as_str) {
+        Some("sub2api") => "sub2api",
+        Some("web_provider") => "web_provider",
+        _ => return Err(invalid.into()),
+    };
     let entry = document
         .get("model_providers")
-        .and_then(|v| v.get("sub2api"))
+        .and_then(|v| v.get(provider))
         .and_then(toml::Value::as_table)
-        .ok_or("formalization_relay_profile_unsupported")?;
-    if document.get("model_provider").and_then(toml::Value::as_str) != Some("sub2api")
-        || document.get("model").and_then(toml::Value::as_str) != Some(model)
+        .ok_or(invalid)?;
+    if document.get("model").and_then(toml::Value::as_str) != Some(model)
         || entry.get("wire_api").and_then(toml::Value::as_str) != Some("responses")
-        || entry.get("base_url").and_then(toml::Value::as_str) != Some(responses_relay::UPSTREAM)
         || entry
             .get("requires_openai_auth")
             .and_then(toml::Value::as_bool)
@@ -58,13 +68,57 @@ pub(super) fn isolated_role_credential(
         .iter()
         .any(|key| entry.contains_key(*key))
     {
-        return Err("formalization_relay_profile_unsupported".into());
+        return Err(invalid.into());
     }
-    let host = std::env::vars()
-        .map(|(name, value)| (name, Value::from(value)))
-        .collect();
-    let source = Profile::credential_source(profile, entry, &host)?;
-    Ok(Rc::new(Credential::new(source)))
+    let base = entry
+        .get("base_url")
+        .and_then(toml::Value::as_str)
+        .ok_or(invalid)?;
+    let (https_endpoint, source) = if provider == "sub2api" {
+        if model != responses_relay::MODEL
+            || base != responses_relay::UPSTREAM
+            || !matches!(effort, "low" | "high" | "max")
+        {
+            return Err(invalid.into());
+        }
+        let host = std::env::vars()
+            .map(|(name, value)| (name, Value::from(value)))
+            .collect();
+        (None, Profile::credential_source(profile, entry, &host)?)
+    } else {
+        let mut endpoint = url::Url::parse(base).map_err(|_| invalid)?;
+        if endpoint.scheme() != "https"
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+            || entry.get("env_key").and_then(toml::Value::as_str) != Some(WEB_KEY)
+            || entry.contains_key("auth")
+            || model.is_empty()
+            || model.len() > 128
+            || !model.as_bytes()[0].is_ascii_alphanumeric()
+            || !model
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._:/-".contains(&byte))
+        {
+            return Err(invalid.into());
+        }
+        endpoint
+            .path_segments_mut()
+            .map_err(|_| invalid)?
+            .pop_if_empty()
+            .push("responses");
+        (
+            Some(endpoint),
+            Source::Environment(std::env::var(WEB_KEY).ok()),
+        )
+    };
+    Ok(IsolatedRoleProfile {
+        provider,
+        https_endpoint,
+        credential: Rc::new(Credential::new(source)),
+    })
 }
 
 impl Profile {
@@ -122,7 +176,7 @@ impl Profile {
             .and_then(toml::Value::as_str)
             .ok_or(RESTRICTED)?
             .to_owned();
-        let (bytes, credential) = if provider == "sub2api" {
+        let (bytes, credential, https_endpoint, https_model) = if provider == "sub2api" {
             if doc.get("model").and_then(toml::Value::as_str) != Some(responses_relay::MODEL)
                 || base != responses_relay::UPSTREAM
                 || entry.get("wire_api").and_then(toml::Value::as_str) != Some("responses")
@@ -170,6 +224,30 @@ impl Profile {
             (
                 toml::to_string(&doc)?.into_bytes(),
                 Some(Rc::new(Credential::new(source))),
+                None,
+                None,
+            )
+        } else if provider == "web_provider" && entry.contains_key("env_key") {
+            let model = doc
+                .get("model")
+                .and_then(toml::Value::as_str)
+                .ok_or(RESTRICTED)?;
+            let model = model.to_owned();
+            let profile = isolated_role_profile(dir, &model, "")?;
+            let mut clean = toml::Table::new();
+            clean.insert("name".into(), "TheoremOS Responses relay".into());
+            clean.insert("base_url".into(), base.clone().into());
+            clean.insert("wire_api".into(), "responses".into());
+            clean.insert("env_key".into(), responses_relay::CAPABILITY_ENV.into());
+            doc.insert(
+                "model_providers".into(),
+                toml::Value::Table(toml::Table::from_iter([(provider.clone(), clean.into())])),
+            );
+            (
+                toml::to_string(&doc)?.into_bytes(),
+                Some(profile.credential),
+                profile.https_endpoint,
+                Some(model),
             )
         } else {
             if entry
@@ -178,7 +256,7 @@ impl Profile {
             {
                 return Err(RESTRICTED.into());
             }
-            (bytes, None)
+            (bytes, None, None, None)
         };
         Ok(Self {
             path: dir.join("runtime"),
@@ -186,6 +264,8 @@ impl Profile {
             provider,
             base,
             credential,
+            https_endpoint,
+            https_model,
         })
     }
 
@@ -262,9 +342,13 @@ impl Profile {
     }
 
     pub(super) fn validate_selection(&self, model: &Value, effort: &Value) -> Result<()> {
-        if self.uses_relay()
+        if (self.provider == "sub2api"
             && (model != responses_relay::MODEL
-                || !matches!(effort.as_str(), Some("low" | "high" | "max")))
+                || !matches!(effort.as_str(), Some("low" | "high" | "max"))))
+            || self
+                .https_model
+                .as_deref()
+                .is_some_and(|expected| model != expected)
         {
             return Err(RESTRICTED.into());
         }
@@ -536,24 +620,31 @@ impl Run<'_> {
                 credential,
                 self.state["model"].as_str().unwrap(),
                 self.state["effort"].as_str().unwrap(),
+                self.profile.https_endpoint.clone(),
             )
             .await?;
+            env.remove(WEB_KEY);
             env.insert(responses_relay::CAPABILITY_ENV.into(), relay.token().into());
-            config["model_providers.sub2api.stream_idle_timeout_ms"] = 300_000.into();
-            config["model_providers.sub2api.base_url"] = relay.url().into();
+            let provider_id = &self.profile.provider;
+            config[format!("model_providers.{provider_id}.stream_idle_timeout_ms")] =
+                300_000.into();
+            config[format!("model_providers.{provider_id}.base_url")] = relay.url().into();
             config["features.multi_agent"] = false.into();
             config["features.multi_agent_v2"] = false.into();
             config["features.goals"] = false.into();
             config["web_search"] = "disabled".into();
-            config["shell_environment_policy.exclude"] =
-                json!([responses_relay::CAPABILITY_ENV, "SUB2API_WESTLAKE_API_KEY*"]);
+            config["shell_environment_policy.exclude"] = json!([
+                responses_relay::CAPABILITY_ENV,
+                "SUB2API_WESTLAKE_API_KEY*",
+                WEB_KEY
+            ]);
             let mut profile: toml::Table = toml::from_str(std::str::from_utf8(&profile_bytes)?)?;
             let provider = profile
                 .get_mut("model_providers")
                 .unwrap()
                 .as_table_mut()
                 .unwrap()
-                .get_mut("sub2api")
+                .get_mut(provider_id)
                 .unwrap()
                 .as_table_mut()
                 .unwrap();
@@ -1126,4 +1217,50 @@ fn validated_diagnostic(project: &Path, file: &Path, problem: &Value) -> Option<
         }
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod role_profile_test {
+    use super::*;
+
+    #[test]
+    fn https_profile_pins_endpoint_and_model() {
+        let profile_dir = tempfile::tempdir().unwrap();
+        let write_profile = |url: &str, key: &str| {
+            fs::write(
+                profile_dir.path().join("config.toml"),
+                format!(
+                    "model = \"fixture/model\"\nmodel_provider = \"web_provider\"\n\
+                     [model_providers.web_provider]\nbase_url = \"{url}\"\n\
+                     wire_api = \"responses\"\nenv_key = \"{key}\"\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_profile("https://provider.example/v1/", WEB_KEY);
+        let profile = isolated_role_profile(profile_dir.path(), "fixture/model", "high").unwrap();
+        assert_eq!(
+            profile.https_endpoint.unwrap().as_str(),
+            "https://provider.example/v1/responses"
+        );
+        let profile = Profile::read(profile_dir.path(), &Env::new()).unwrap();
+        assert!(profile.uses_relay());
+        assert!(
+            profile
+                .validate_selection(&json!("another-model"), &json!("high"))
+                .is_err()
+        );
+        assert!(isolated_role_profile(profile_dir.path(), "another-model", "high").is_err());
+        for url in [
+            "http://provider.example/v1",
+            "https://provider.example/v1?route=other",
+            "https://example@provider.example/v1",
+            "https://provider.example/v1#fragment",
+        ] {
+            write_profile(url, WEB_KEY);
+            assert!(isolated_role_profile(profile_dir.path(), "fixture/model", "high").is_err());
+        }
+        write_profile("https://provider.example/v1", "OTHER_SECRET");
+        assert!(isolated_role_profile(profile_dir.path(), "fixture/model", "high").is_err());
+    }
 }

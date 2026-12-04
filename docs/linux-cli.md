@@ -13,6 +13,8 @@ cd theorem-os-x86_64-linux-gnu-*/
 ```
 
 Keep the extracted directory and add its `bin` directory to `PATH` if desired.
+The installed `formalize --phase report` and `informalize --phase report`
+commands export self-contained HTML with Lean source and links to its lines.
 For the offline smoke test, install Git, Bubblewrap and Lean 4.36.0 with Elan,
 then use a fresh directory.
 
@@ -23,6 +25,9 @@ then use a fresh directory.
 Use `./bin/theorem-os example prepare --dir ./tutorial` to prepare a new
 single-agent tutorial. The installed CLI creates a Rust build manifest for the
 tutorial and saves it with the case.
+Add `--agent-team 2` to prepare a team tutorial. Set `--codex` to the team
+backend described below, run `example check --dir ./tutorial` to preflight the
+tutorial, then start from that checkpoint with `example resume --dir ./tutorial`.
 
 Single-agent online runs also need Codex and a provider profile. For teams,
 download `codex-backend-linux-x86_64` from a successful
@@ -45,5 +50,27 @@ Mathlib tasks need the locked packages for their Lean environment. Install
 Bubblewrap and FUSE support (`squashfuse`, `squashfs-tools`, `fuse3` on Ubuntu)
 for the independent verifier. The source revision for each CLI package is in
 `SOURCE` alongside the binaries. See the
-[migration guide](https://github.com/HuggingMath/theorem-os/blob/migration/rust/docs/rust-migration.md)
+[migration guide](https://github.com/HuggingMath/theorem-os/blob/main/docs/rust-migration.md)
 for preparing problems, choosing a provider and resuming runs.
+
+The installed CLI accepts HTTPS Responses profiles for an explicitly configured
+model. Create a Codex profile directory with this `config.toml` and supply the
+provider's bearer token in the host environment as `THEOREMOS_PROVIDER_API_KEY`.
+Set `CODEX_HOME` to the profile or pass `--profile` to commands that accept it.
+Use the configured model name when invoking the CLI.
+
+```toml
+model = "your-model"
+model_provider = "web_provider"
+
+[model_providers.web_provider]
+name = "HTTPS Responses"
+base_url = "https://provider.example/v1"
+wire_api = "responses"
+env_key = "THEOREMOS_PROVIDER_API_KEY"
+```
+
+The host sends requests to the configured HTTPS endpoint and keeps the bearer
+token outside the model worker. Use a Responses service that supports the
+selected reasoning effort and Codex tool calls. Online teams also require a
+model with Codex multi-agent v2 support.

@@ -18,7 +18,7 @@ run: use the frozen request; starts or resumes generation and Lean elaboration, 
 inspect (offline): read a bounded summary and validate the approved artifact; never starts or resumes a run.
 replay (no model): --build-manifest FILE; new directory only, preset tutorial candidate checked by real Lean.
 report (offline): --output FILE.html; the approved statement beside the original problem and what its reviewers matched,
-  as one self-contained page (needs bun run build:web).
+  as one self-contained page.
 All directories must be outside the source repository. Existing requests are never overwritten.
 Direct requests produce compiler-checked v4 artifacts marked semanticReview=not-performed. Legacy reviewed requests remain readable.
 New requests freeze kernel-v3 complete local semantics with bounded imported-library expansion; saved requests retain their context protocol.

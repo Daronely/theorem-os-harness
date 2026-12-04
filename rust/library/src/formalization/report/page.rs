@@ -1,4 +1,6 @@
 //! Inline the built Web report assets so the exported HTML can open offline.
+mod standalone;
+
 use super::{Result, Value};
 use crate::{formal_eval::frozen, io, terms::re};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -99,13 +101,24 @@ fn style(web: &Path) -> Result<String> {
         "<style>{css}</style><style data-theoremos-math-style>{math}</style>"
     ))
 }
-pub fn write(root: &Path, output: &Path, data: &Value) -> Result<(PathBuf, usize)> {
-    write_page(root, output, data, "formalization")
+pub fn write(root: &Path, output: &Path, data: &Value, checkout: bool) -> Result<(PathBuf, usize)> {
+    write_page(root, output, data, "formalization", checkout)
 }
-pub fn write_explanation(root: &Path, output: &Path, data: &Value) -> Result<(PathBuf, usize)> {
-    write_page(root, output, data, "explain")
+pub fn write_explanation(
+    root: &Path,
+    output: &Path,
+    data: &Value,
+    checkout: bool,
+) -> Result<(PathBuf, usize)> {
+    write_page(root, output, data, "explain", checkout)
 }
-fn write_page(root: &Path, output: &Path, data: &Value, page: &str) -> Result<(PathBuf, usize)> {
+fn write_page(
+    root: &Path,
+    output: &Path,
+    data: &Value,
+    page: &str,
+    checkout: bool,
+) -> Result<(PathBuf, usize)> {
     let output = io::resolve(output)?;
     if output.starts_with(root) {
         return Err("Keep report files outside the source repository.".into());
@@ -118,6 +131,18 @@ fn write_page(root: &Path, output: &Path, data: &Value, page: &str) -> Result<(P
     if output.try_exists().map_err(|e| e.to_string())? {
         return Err("static_report_output_exists".into());
     }
+    let html = if checkout {
+        web_page(root, data, page)?
+    } else if page == "explain" {
+        standalone::explanation(data)?
+    } else {
+        standalone::formalization(data)?
+    };
+    frozen(&output, &html)?;
+    Ok((output, html.len()))
+}
+
+fn web_page(root: &Path, data: &Value, page: &str) -> Result<String> {
     let web = root.join("out/web");
     let pages = root.join("out/web-report");
     let bundles = if page == "explain" { &web } else { &pages };
@@ -185,6 +210,5 @@ fn write_page(root: &Path, output: &Path, data: &Value, page: &str) -> Result<(P
             _ => bundle.as_str(),
         },
     );
-    frozen(&output, &html)?;
-    Ok((output, html.len()))
+    Ok(html.into_owned())
 }

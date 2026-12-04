@@ -201,7 +201,8 @@ fn report(directory: &Path, output: &Path, root: &Path) -> Result<Value> {
         return Err("formalization_artifact_request_mismatch".into());
     }
     let data = formalization::report::data(&evidence)?;
-    let (file, bytes) = formalization::report::page::write(root, output, &data)?;
+    let (file, bytes) =
+        formalization::report::page::write(root, output, &data, build::is_checkout(root))?;
     let matches = data["correspondences"].as_array().unwrap();
     Ok(
         json!({"schema":"theorem-os.formalization-cli.v1","phase":"report","directory":directory,"modelInvoked":false,"requestDigest":digest,"output":file,"bytes":bytes,

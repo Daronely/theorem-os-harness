@@ -27,8 +27,7 @@ use tokio::signal::unix::{SignalKind, signal};
 pub(super) fn supports(request: &Value) -> bool {
     (request["reviewMode"] == "direct"
         || request["schema"] == "theorem-os.formalization-request.v3"
-            && request.get("workflow").is_some()
-            && request["workflow"].get("reference").is_none())
+            && request.get("workflow").is_some())
         && request["execution"] == "model"
         && request.get("library").is_none()
         && request.get("falsification").is_none()
@@ -634,6 +633,8 @@ impl Job<'_> {
                             "formalization_statement_only_shape",
                             "formalization_elaboration_failed",
                             "formalization_compatibility_names_unavailable",
+                            "formalization_reference_target_mapping_invalid",
+                            "formalization_reference_not_established",
                         ]
                         .iter()
                         .any(|prefix| message.starts_with(prefix))
@@ -691,7 +692,7 @@ fn record_usage(record: &mut Value, usage: Option<Value>) {
 pub(super) fn execute(directory: &Path, root: &Path) -> Result<(Value, u8)> {
     let request = request::read(directory)?;
     if !supports(&request) {
-        return Err("This formalization request needs the compatibility runtime. Native runs support Codex direct and independent authoring with optional pinned retrieval and older library name checks. Reference files, falsification, and mounted project library packs require the compatibility runtime.".into());
+        return Err("This formalization request needs the compatibility runtime. Native runs support Codex direct and independent authoring with optional reference files, pinned retrieval, and older library name checks. Falsification and mounted project library packs require the compatibility runtime.".into());
     }
     let manifest = Path::new(request["buildManifestRef"].as_str().unwrap());
     let bytes = build::verify_solver_manifest(manifest, root).map_err(|e| e.to_string())?;

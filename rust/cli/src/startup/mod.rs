@@ -92,13 +92,7 @@ fn uuid() -> Result<String> {
         .to_owned())
 }
 
-pub(crate) fn isolated_role_credential(
-    profile: &Path,
-    model: &str,
-    effort: &str,
-) -> Result<std::rc::Rc<theoremos_solver::sub2api_auth::Credential>> {
-    direct::isolated_role_credential(profile, model, effort)
-}
+pub(crate) use direct::isolated_role_profile;
 
 struct Git {
     env: HashMap<String, String>,
@@ -385,7 +379,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     let emit = |event, state: &Value, details| emit_to(auto_replay, event, state, details);
     let v = theoremos_solver::options(args, "cli")?;
     let native_build = crate::run::native_manifest(args);
-    let native_team = solving && v["agent-team"].is_string() && native_build;
+    let native_team = native_build
+        && v["agent-team"].is_string()
+        && (solving || mode == Mode::Startup && crate::run::explicit_team(args));
     for arg in args.iter().filter_map(|s| s.strip_prefix("--")) {
         let key = arg.split('=').next().unwrap();
         if (native_team && matches!(key, "agent-team" | "skill-loading" | "plan-approval"))
@@ -539,6 +535,17 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         Value::Null
     };
     let continuing = solving && resume && saved["turns"].as_u64().is_some_and(|n| n > 0);
+    let continuation_commit = if native_build && resume {
+        let state = saved.clone();
+        let file = state_file.clone();
+        let zero_turn = state["turns"] == 0;
+        tokio::task::spawn_blocking(move || {
+            crate::seed::resume_commit(&state, &file, zero_turn).map_err(|e| e.to_string())
+        })
+        .await??
+    } else {
+        None
+    };
     let finished = continuing
         && saved["phase"] == "finished"
         && saved["check"]["passed"] == true
@@ -828,6 +835,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         let mut comparable = saved.clone();
         let object = comparable.as_object_mut().unwrap();
         object.remove("runId");
+        if continuation_commit.is_some() {
+            object.remove("continuationDigest");
+        }
         // A successful startup-only retry updates the result but does not
         // rewrite the archived failure from the preceding zero-turn attempt.
         if saved["phase"] == "finished"
@@ -867,7 +877,8 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         state = saved.clone();
         state["tokenBudget"] = expected["tokenBudget"].clone();
         let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
-        if git.line(&runtime, &["rev-parse", "HEAD"]).await? != commit
+        let expected_head = continuation_commit.as_deref().unwrap_or(&commit);
+        if git.line(&runtime, &["rev-parse", "HEAD"]).await? != expected_head
             || git
                 .line(&runtime, &["rev-parse", "--abbrev-ref", "HEAD"])
                 .await?
@@ -880,7 +891,11 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         {
             return Err("math_resume_identity_changed".into());
         }
-        validate_seed(&git, &runtime, &reference, &commit, true).await?;
+        if continuation_commit.is_some() {
+            theoremos_lean::constraints::check(&project, &problem).map_err(|e| e.to_string())?;
+        } else {
+            validate_seed(&git, &runtime, &reference, &commit, true).await?;
+        }
     } else {
         if output.try_exists()? || state_file.try_exists()? {
             return Err("math_run_exists_use_resume".into());

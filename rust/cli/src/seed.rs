@@ -16,6 +16,8 @@ use theoremos_library::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "Usage: theorem-os continuation-seed --source-run OLD_RESULT_OR_STATE --run NEW_RESULT_OR_STATE --build-manifest NEW_MANIFEST [--timeout-seconds N]\nInitializes an idle, zero-turn run prepared by the new build, using the same workspace, task and frozen problem receipt. Captures canonical sources, task identities and all worker drafts as advisory continuation material, then creates fresh helper receipts without a model. The source run stays unchanged. Interrupted initialization can be retried with the same arguments. Use 0 to disable the verification timeout.";
+const FROZEN: &str = "continuation-single-source.json";
+const REPORT: &str = "continuation-seed.json";
 
 fn sha(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -23,6 +25,83 @@ fn sha(data: impl AsRef<[u8]>) -> String {
 
 fn json_file(file: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&io::text(file, usize::MAX)?)?)
+}
+
+fn frozen_json(file: &Path) -> Result<Value> {
+    io::canonical(file)?;
+    if fs::symlink_metadata(file)?.mode() & 0o777 != 0o400 {
+        return Err("math_continuation_seed_source_not_frozen".into());
+    }
+    json_file(file)
+}
+
+fn verify_owner(state: &Value, native: bool) -> Result<()> {
+    if native {
+        if !seed::native_owner(state) {
+            return Err("math_continuation_seed_requires_native_prepared_run".into());
+        }
+        Ok(())
+    } else {
+        pinned_skill(state)
+    }
+}
+
+/// On resume, bind the captured source and immutable attachments to this run.
+/// A zero-turn run must also have the exact committed capture installed.
+pub(crate) fn resume_commit(state: &Value, file: &Path, zero_turn: bool) -> Result<Option<String>> {
+    let directory = file.parent().ok_or("math_path_invalid")?;
+    let source_file = directory.join(FROZEN);
+    let report_file = directory.join(REPORT);
+    io::canonical(&source_file)?;
+    if state["continuationDigest"].is_null() && !source_file.try_exists()? {
+        return Ok(None);
+    }
+    if !report_file.try_exists()? {
+        return Err("math_continuation_seed_incomplete".into());
+    }
+    let report = json_file(&report_file)?;
+    if report["stage"] != "complete" {
+        return Err("math_continuation_seed_incomplete".into());
+    }
+    let report = frozen_json(&report_file)?;
+    let source = frozen_json(&source_file)?;
+    let origin = Path::new(
+        source["source"]["stateFile"]
+            .as_str()
+            .ok_or("math_continuation_seed_identity_changed")?,
+    );
+    let digest = state["continuationDigest"]
+        .as_str()
+        .ok_or("math_continuation_seed_identity_changed")?;
+    seed::capture_identity(&source, state, file, origin)?;
+    if report["schema"] != "theorem-os.continuation-seed.v1"
+        || report["sourcesInstalled"] != true
+        || report["stateFile"] != json!(file)
+        || report["runId"] != state["runId"]
+        || report["sourceRunId"] != source["source"]["runId"]
+        || report["sourceStateFile"] != json!(origin)
+        || report["snapshotDigest"] != digest
+        || report["sourceDigest"] != sha(canonical_json(&source))
+    {
+        return Err("math_continuation_seed_identity_changed".into());
+    }
+    let snapshot_path = directory.join("continuation.json");
+    let snapshot = theoremos_library::continuation::load(
+        snapshot_path.to_str().ok_or("math_path_invalid")?,
+        digest,
+    )?;
+    if state["taskDigest"] != snapshot.task_digest
+        || state["problem"]["receiptDigest"] != snapshot.problem_receipt_digest
+    {
+        return Err("math_continuation_seed_identity_changed".into());
+    }
+    let commit = report["canonicalCommit"]
+        .as_str()
+        .ok_or("math_continuation_seed_identity_changed")?;
+    if zero_turn {
+        seed_checkout::check_installed(state, &source, commit)?;
+    }
+    Ok(Some(commit.to_owned()))
 }
 
 fn pinned_skill(state: &Value) -> Result<()> {
@@ -96,25 +175,33 @@ fn pinned_skill(state: &Value) -> Result<()> {
 
 fn install(
     run: &Run,
-    source_file: &Path,
     captured: &Value,
     mut state: Value,
     lease: &Lease,
     seeded: bool,
     timeout: Option<Duration>,
+    native: bool,
 ) -> Result<u8> {
     let directory = run.state.parent().ok_or("math_path_invalid")?;
-    let frozen_file = directory.join("continuation-single-source.json");
-    let report_file = directory.join("continuation-seed.json");
+    let frozen_file = directory.join(FROZEN);
+    let report_file = directory.join(REPORT);
     io::canonical(&report_file)?;
     let previous = if seeded && report_file.try_exists()? {
         json_file(&report_file)?
     } else {
         Value::Null
     };
+    let source_digest = sha(canonical_json(captured));
+    if native && !previous.is_null() && previous["sourceDigest"] != source_digest {
+        return Err("math_continuation_seed_identity_changed".into());
+    }
+    if native && previous["stage"] == "complete" {
+        resume_commit(&state, &run.state, true)?;
+        println!("{previous}");
+        return Ok(0);
+    }
     let previous = previous["canonicalCommit"].as_str();
     seed_checkout::check(&state, previous, seeded)?;
-    let source_digest = sha(canonical_json(captured));
     if !seeded {
         write(&frozen_file, captured, 0o400, lease)?;
     }
@@ -123,7 +210,7 @@ fn install(
         .ok_or("math_continuation_snapshot_invalid")?;
     let mut report = json!({
         "schema":"theorem-os.continuation-seed.v1",
-        "sourceRunId":captured["source"]["runId"],"runId":state["runId"],"sourceStateFile":source_file,
+        "sourceRunId":captured["source"]["runId"],"runId":state["runId"],"sourceStateFile":captured["source"]["stateFile"],
         "stateFile":run.state,"sourceDigest":source_digest,"stage":"frozen",
         "candidates":declarations.iter().map(|d| &d["id"]).collect::<Vec<_>>(),"checked":[],"failed":[],"evidence":"advisory-sources-require-recheck",
     });
@@ -154,7 +241,7 @@ fn install(
             json!({
                 "event":"continuation_seed_installed",
                 "sourceRunId":captured["source"]["runId"],"runId":state["runId"],"candidates":declarations.len(),
-                "snapshotDigest":snapshot["digest"],"researchMode":"skill","acceptance":"not-assessed",
+                "snapshotDigest":snapshot["digest"],"researchMode":if native {"native"} else {"skill"},"acceptance":"not-assessed",
             })
         );
         if !declarations.is_empty() {
@@ -168,7 +255,7 @@ fn install(
                 timeout,
                 || {
                     lease.held()?;
-                    pinned_skill(&state)?;
+                    verify_owner(&state, native)?;
                     seed::prepared(&state, &run.state, true)?;
                     Ok(())
                 },
@@ -204,7 +291,15 @@ fn install(
         }
         seed::prepared(&state, &run.state, true)?;
         report["stage"] = "complete".into();
-        write(&report_file, &report, 0o600, lease)?;
+        write(
+            &report_file,
+            &report,
+            if native { 0o400 } else { 0o600 },
+            lease,
+        )?;
+        if native {
+            return Ok(());
+        }
         state
             .as_object_mut()
             .unwrap()
@@ -251,21 +346,23 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
     run.read_state()?;
     let lease = Lease::acquire(directory, "run.lock")?;
     let state = run.read_state()?;
-    let frozen_file = directory.join("continuation-single-source.json");
+    let frozen_file = directory.join(FROZEN);
     io::canonical(&frozen_file)?;
     let seeded = frozen_file.try_exists()?;
     seed::prepared(&state, &run.state, seeded)?;
-    pinned_skill(&state)?;
-    let root = build::root(None)?;
     let manifest = fs::canonicalize(required(&flags, "build-manifest")?)?;
+    let native = build::is_native_manifest(&manifest);
+    verify_owner(&state, native)?;
+    let root = if native {
+        build::native_root()?
+    } else {
+        build::root(None)?
+    };
     if state["buildDigest"] != sha(build::verify_solver_manifest(&manifest, &root)?) {
         return Err("math_continuation_seed_build_changed".into());
     }
     let source = if seeded {
-        if fs::symlink_metadata(&frozen_file)?.mode() & 0o777 != 0o400 {
-            return Err("math_continuation_seed_source_not_frozen".into());
-        }
-        json_file(&frozen_file)?
+        frozen_json(&frozen_file)?
     } else {
         capture::read(&source_run.state, &run.state, &state)?
     };
@@ -300,16 +397,7 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
     {
         return Err("math_continuation_snapshot_invalid".into());
     }
-    install(
-        &run,
-        &source_run.state,
-        &source,
-        state,
-        &lease,
-        seeded,
-        timeout,
-    )
-    .map(Some)
+    install(&run, &source, state, &lease, seeded, timeout, native).map(Some)
 }
 
 pub fn run(args: &[String]) -> std::result::Result<Option<u8>, String> {

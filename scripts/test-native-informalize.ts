@@ -188,6 +188,78 @@ def answer(data, params):
     console.log(
       'Native explanation compiled Lean, audited two batches and reopened the verified archive without another turn.',
     );
+
+    const installed = path.join(temp, 'installed');
+    const installedBin = path.join(installed, 'bin', 'theorem-os');
+    fs.mkdirSync(path.dirname(installedBin), { recursive: true });
+    fs.copyFileSync(bin, installedBin);
+    const install = (...args: string[]) => {
+      const result = spawnSync(installedBin, args, {
+        cwd: installed,
+        env: {
+          ...process.env,
+          PATH: [path.join(os.homedir(), '.elan/bin'), '/usr/bin', '/bin'].join(':'),
+          DEEPSCIENTIST_MATH_ENV_FILE: path.join(temp, 'empty.math.env'),
+          SUB2API_WESTLAKE_API_KEY: 'local-test-no-network',
+        },
+        encoding: 'utf8',
+        timeout: 120_000,
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      return JSON.parse(result.stdout);
+    };
+    const stateRoot = path.join(temp, 'installed-state');
+    const installedManifest = install('build', '--native-only', '--state-root', stateRoot).buildManifestRef;
+    const singleProof = path.join(temp, 'Standalone.lean');
+    fs.writeFileSync(
+      singleProof,
+      '-- <script>example & unsafe</script>\n' + PROOF_SOURCE.replace('import Lib\n', LIB_SOURCE),
+    );
+    const explanationDir = path.join(temp, 'standalone-explanation');
+    install(
+      'informalize',
+      '--phase',
+      'prepare',
+      '--directory',
+      explanationDir,
+      '--proof-file',
+      singleProof,
+      '--target',
+      'double_add_zero',
+      '--environment',
+      'standard',
+      '--build-manifest',
+      installedManifest,
+      '--codex',
+      peer.executable,
+      '--profile',
+      peer.profile,
+      '--max-units-per-batch',
+      '2',
+    );
+    install('informalize', '--phase', 'run', '--directory', explanationDir);
+    const explanationHtml = path.join(temp, 'proof.html');
+    const exportReport = (command: string, directory: string, output: string) => {
+      const report = install(command, '--phase', 'report', '--directory', directory, '--output', output);
+      assert.equal(report.modelInvoked, false);
+      const html = fs.readFileSync(output, 'utf8');
+      assert.equal(report.bytes, Buffer.byteLength(html));
+      assert.doesNotMatch(html, /<script|\b(?:src|href)="(?!#)/i);
+      assert.equal(fs.statSync(output).mode & 0o777, 0o400);
+      return html;
+    };
+    const explanation = exportReport('informalize', explanationDir, explanationHtml);
+    assert.match(explanation, /Lean proof/);
+    assert.match(explanation, /&lt;script&gt;example &amp; unsafe&lt;\/script&gt;/);
+    assert.match(explanation, /Addition by zero leaves a number unchanged/);
+    assert.match(explanation, /href="#lean-\d+">double_add_zero/);
+    const formalizationDir = path.join(temp, 'standalone-formalization');
+    install('formalize', '--phase', 'replay', '--directory', formalizationDir, '--build-manifest', installedManifest);
+    const formalization = exportReport('formalize', formalizationDir, path.join(temp, 'formalization.html'));
+    assert.match(formalization, /Original statement/);
+    assert.match(formalization, /Lean targets/);
+    assert.match(formalization, /n \+ 0 = n/);
+    console.log('Installed CLI exported self-contained Lean formalization and proof explanation reports.');
   }
 } finally {
   for (const directory of [...roots, temp]) fs.rmSync(directory, { recursive: true, force: true });

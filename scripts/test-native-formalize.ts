@@ -21,11 +21,16 @@ try {
     `
 preset = json.loads(${JSON.stringify(JSON.stringify(preset))})
 def answer(data, params):
+    assert 'goldReference' not in json.dumps([data, params])
     schema = params.get('outputSchema')
     if 'planningRound' in data:
         assert 'taskKind' in schema['properties']
         assert 'retrieval' not in data
         plan = preset['plan']
+        if data['problemId'].startswith('reference'):
+            statement = data['statement']
+            plan['spans'][0].update(text=statement, end=len(statement))
+            plan['conclusions'][0]['mathematics'] = 'For all n : Nat, n = 0 + n.'
         if data['problemId'].startswith('retrieval'):
             plan['objects'][0]['leanType'] = 'Nat UnresolvedFixtureUniverse'
         return plan
@@ -80,6 +85,11 @@ def answer(data, params):
             return submit(dict(preset['candidates'][2], source='def emptyCandidate : Nat := 0\\n'))
         assert 'formalization_targets_missing' in data['feedback']
         assert 'formalization_targets_missing' in params['input'][0]['text']
+    if data['problemId'].startswith('reference'):
+        result = preset['candidates'][2]
+        result['source'] = result['source'].replace('n + 0 = n', 'n = 0 + n')
+        result['coverage'][0]['originalText'] = data['statement']
+        return submit(result)
     if data['problemId'] in ('older', 'older-tampered'):
         result = preset['candidates'][2]
         if data['round'] == 1:
@@ -135,6 +145,14 @@ def answer(data, params):
   const { buildManifestRef } = invoke('build', '--native-only', '--state-root', path.join(temp, 'build'));
   const namesFile = path.join(temp, 'names.txt');
   fs.writeFileSync(namesFile, 'Nat\nEq\n');
+  const referencePairs = path.join(temp, 'reference-pairs.json');
+  fs.writeFileSync(
+    referencePairs,
+    JSON.stringify([
+      { candidateTarget: 'left', referenceTarget: 'goldReferenceLeft' },
+      { candidateTarget: 'right', referenceTarget: 'goldReferenceRight' },
+    ]),
+  );
   const retrievalWorkspace = path.join(temp, 'lookup');
   const corpus = path.join(temp, 'corpus.json');
   let corpusSourceSha256 = '';
@@ -154,6 +172,8 @@ def answer(data, params):
     'missing-target',
     'statement',
     'independent',
+    'reference',
+    'reference-mismatch',
     'older',
     'older-tampered',
     ...(mathlib ? ['mathlib', 'retrieval1', 'retrieval2', 'retrieval3'] : []),
@@ -162,10 +182,21 @@ def answer(data, params):
     const retrievalVersion = problem.startsWith('retrieval') ? Number(problem.at(-1)) : 0;
     const dir = path.join(temp, problem);
     const task = path.join(temp, `${problem}.txt`);
-    fs.writeFileSync(
-      task,
-      problem === 'statement' ? 'Is n + 0 = n for every natural number n?' : preset.request.statement,
-    );
+    const referenceFile = path.join(temp, `${problem}.lean`);
+    const hasReference = problem === 'reference' || problem === 'reference-mismatch';
+    if (hasReference)
+      fs.writeFileSync(
+        referenceFile,
+        'theorem goldReferenceLeft (n : Nat) : n = ' +
+          (problem === 'reference-mismatch' ? '1 + n' : '0 + n') +
+          ' := by sorry\ntheorem goldReferenceRight (n : Nat) : 0 + n = n := by sorry\n',
+      );
+    const statement = hasReference
+      ? 'For every natural number n, prove both n = 0 + n and 0 + n = n.'
+      : problem === 'statement'
+        ? 'Is n + 0 = n for every natural number n?'
+        : preset.request.statement;
+    fs.writeFileSync(task, statement);
     const call = (phase: string, ...args: string[]) =>
       invoke('formalize', '--phase', phase, '--directory', dir, ...args);
     call(
@@ -183,7 +214,7 @@ def answer(data, params):
       '--build-manifest',
       buildManifestRef,
       '--max-rounds',
-      '2',
+      hasReference ? '1' : '2',
       ...(problem === 'independent' || retrievalVersion ? ['--max-planning-rounds', '1'] : []),
       ...(retrievalVersion ? ['--retrieval-workspace', retrievalWorkspace, '--retrieval-corpus', corpus] : []),
       ...(retrievalVersion > 1 ? ['--retrieval-symbols', 'lean-exact-names-v1'] : []),
@@ -192,6 +223,18 @@ def answer(data, params):
         ? ['--compatibility-names', namesFile, '--compatibility-provenance', 'fixture']
         : []),
       ...(problem === 'statement' ? ['--statement-only'] : []),
+      ...(hasReference
+        ? [
+            '--reference-file',
+            referenceFile,
+            '--reference-pairs',
+            referencePairs,
+            '--reference-provenance',
+            'reference fixture',
+            '--max-reference-seconds',
+            '20',
+          ]
+        : []),
     );
     if (problem === 'older-tampered') {
       const frozen = path.join(dir, 'compatibility-names.txt');
@@ -200,6 +243,13 @@ def answer(data, params):
       const rejected = command(2, 'formalize', '--phase', 'run', '--directory', dir);
       assert.equal(rejected.status, 'stopped');
       assert.equal(rejected.error, 'formalization_compatibility_names_changed');
+      assert(!fs.existsSync(path.join(dir, 'artifact')));
+      continue;
+    }
+    if (problem === 'reference-mismatch') {
+      const rejected = command(2, 'formalize', '--phase', 'run', '--directory', dir);
+      assert.equal(rejected.status, 'exhausted');
+      assert.equal(rejected.error, 'formalization_reference_not_established');
       assert(!fs.existsSync(path.join(dir, 'artifact')));
       continue;
     }
@@ -248,13 +298,17 @@ def answer(data, params):
     } else if (problem === 'older') {
       assert.equal(state.rounds, 2);
       assert.doesNotMatch(fs.readFileSync(path.join(dir, 'artifact/Statement.lean'), 'utf8'), /Nat\.add/);
-    } else if (problem === 'independent' || retrievalVersion) {
+    } else if (problem === 'independent' || hasReference || retrievalVersion) {
       assert.equal(inspected.artifact.reviewAgreement, 'unanimous');
       const evidence = readFormalizationArtifact(path.join(dir, 'artifact')) as any;
       if (retrievalVersion)
         assert(evidence.generation.input.retrieval.hints.some((hint: any) => hint.sourceSha256 === corpusSourceSha256));
       assert.equal(evidence.workflow.reviews.length, 2);
       assert(evidence.workflow.reviews.every((record: any) => record.correspondence.status === 'established'));
+      if (hasReference) {
+        assert.equal(evidence.workflow.reference.status, 'established');
+        assert.equal(evidence.workflow.reference.pairs[0].referenceTarget, 'goldReferenceLeft');
+      }
     } else {
       assert.match(
         fs.readFileSync(path.join(dir, 'artifact/Statement.lean'), 'utf8'),
@@ -264,7 +318,7 @@ def answer(data, params):
     }
   }
   console.log(
-    'Installed Rust formalize covers Lean failure and repair, statement-only and independent fidelity checks, and resumes approved requests.',
+    'Installed Rust formalize covers Lean failure and repair, statement-only, independent fidelity and reference checks, and resumes approved requests.',
   );
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

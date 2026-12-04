@@ -16,7 +16,7 @@ use std::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TUTORIAL: &str = include_str!("startup/tutorial.json");
 const TASK: &str = "Prove both original natural-number addition targets in generated/addition/Submission.lean. Preserve their declarations and all protected files. Use Lean feedback to repair your proofs.\n";
-const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new single-worker tutorial. Its --max-turns, --max-total-tokens and --no-explanations settings apply to later runs. Installed packages use a native build automatically. In a source checkout, use --native-only for the default Sub2API or a simple Responses profile, with explanations disabled.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
+const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new tutorial. Add --agent-team N to prepare a native Codex team (2 to 8 agents, including the Lead). The saved --max-turns, --max-total-tokens and --no-explanations settings apply to later runs. Installed packages use a native build automatically. In a source checkout, use --native-only for the default Sub2API or a simple Responses profile, with explanations disabled.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
 fn durable(path: &Path, v: &Value) -> Result<()> {
     build::canonical(path)?;
     let parent = path.parent().ok_or("math_path_invalid")?;
@@ -62,7 +62,7 @@ impl Request {
                 let value = match key {
                     "native-only" | "no-explanations" if inline.is_none() => "true",
                     "dir" | "model" | "effort" | "codex" | "component" | "workers"
-                    | "max-turns" | "max-total-tokens" => inline
+                    | "agent-team" | "max-turns" | "max-total-tokens" => inline
                         .or_else(|| tokens.next().map(String::as_str))
                         .filter(|v| !v.starts_with("--"))
                         .ok_or_else(|| format!("--{key} requires a value"))?,
@@ -85,6 +85,7 @@ impl Request {
             return Err(HELP.into());
         }
         for key in [
+            "agent-team",
             "native-only",
             "max-turns",
             "max-total-tokens",
@@ -192,6 +193,15 @@ fn prepare(dir: &Path, req: &Request, root: &Path, native: bool) -> Result<()> {
     {
         return Err("Replay uses preset candidates with one worker; prepare a separate case for model runs.".into());
     }
+    if let Some(value) = opt.get("agent-team") {
+        let size = limit(value, "agent-team")?;
+        if !(2..=8).contains(&size) {
+            return Err(
+                "invalid --agent-team: use a team size from 2 to 8 including the Lead".into(),
+            );
+        }
+        config["agentTeam"] = size.into();
+    }
     for (key, field) in [
         ("max-turns", "maxTurns"),
         ("max-total-tokens", "maxTotalTokens"),
@@ -260,7 +270,10 @@ fn execute(args: &[String]) -> Result<u8> {
         return Err("Keep example cases outside the source checkout.".into());
     }
     if create {
-        let native = !checkout || req.action == "replay" || req.options.contains_key("native-only");
+        let native = !checkout
+            || req.action == "replay"
+            || req.options.contains_key("native-only")
+            || req.options.contains_key("agent-team");
         prepare(&dir, &req, &root, native)?
     }
     if req.action == "prepare" {
@@ -276,6 +289,13 @@ fn execute(args: &[String]) -> Result<u8> {
             .any(|k| config[k].as_str().is_none_or(str::is_empty))
         || config["workers"] != 1
         || config.get("component").is_some()
+        || config.get("agentTeam").is_some_and(|team| {
+            replay
+                || team.as_u64().is_none_or(|size| !(2..=8).contains(&size))
+                || !build::is_native_manifest(Path::new(
+                    config["buildManifestRef"].as_str().unwrap(),
+                ))
+        })
         || ["maxTurns", "maxTotalTokens"].iter().any(|k| {
             config
                 .get(k)
@@ -312,13 +332,16 @@ fn execute(args: &[String]) -> Result<u8> {
         config["buildManifestRef"].as_str().unwrap().into(),
         "--output".into(),
         output.to_string_lossy().into_owned(),
-        "--workers".into(),
-        "1".into(),
         "--max-run-seconds".into(),
         "0".into(),
         "--max-turn-seconds".into(),
         "0".into(),
     ];
+    if let Some(size) = config["agentTeam"].as_u64() {
+        run_args.extend(["--agent-team".into(), size.to_string()]);
+    } else {
+        run_args.extend(["--workers".into(), "1".into()]);
+    }
     for (option, key) in [
         ("max-turns", "maxTurns"),
         ("max-total-tokens", "maxTotalTokens"),

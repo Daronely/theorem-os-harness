@@ -1,4 +1,4 @@
-//! The standalone solver's private Responses transport for the fixed Sub2API gateway.
+//! The private Responses transport for the solver and isolated model roles.
 use super::{
     Result, Value, json,
     request_ledger::{self, Attempt, Ledger},
@@ -57,10 +57,16 @@ pub(crate) struct Relay {
     credential: Rc<Credential>,
     model: String,
     effort: String,
+    https_endpoint: Option<url::Url>,
 }
 
 impl Relay {
-    pub async fn bind(credential: Rc<Credential>, model: &str, effort: &str) -> Result<Self> {
+    pub async fn bind(
+        credential: Rc<Credential>,
+        model: &str,
+        effort: &str,
+        https_endpoint: Option<url::Url>,
+    ) -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let host = listener.local_addr()?.to_string();
         let token = uuid()?.replace('-', "") + &uuid()?.replace('-', "");
@@ -73,6 +79,7 @@ impl Relay {
             credential,
             model: model.to_owned(),
             effort: effort.to_owned(),
+            https_endpoint,
         })
     }
 
@@ -86,7 +93,7 @@ impl Relay {
 
     pub(crate) fn bind_role(
         socket: &std::path::Path,
-        credential: Rc<Credential>,
+        profile: super::direct::IsolatedRoleProfile,
         model: &str,
         effort: &str,
         schema: Option<&Value>,
@@ -98,9 +105,10 @@ impl Relay {
             host: "formalization-relay.local".into(),
             bearer: format!("Bearer {token}"),
             token,
-            credential,
+            credential: profile.credential,
             model: model.into(),
             effort: effort.into(),
+            https_endpoint: profile.https_endpoint,
         })
     }
 
@@ -256,8 +264,17 @@ impl Relay {
             .transpose()
             .map_err(|e| (403, e))?;
         let exchange = Exchange::default();
-        let upstream =
-            tokio::time::timeout(IDLE, exchange.start(8080, key.clone(), streaming, body)).await;
+        let upstream = tokio::time::timeout(IDLE, async {
+            match &self.https_endpoint {
+                Some(endpoint) => {
+                    exchange
+                        .start_https(endpoint, key.clone(), streaming, body)
+                        .await
+                }
+                None => exchange.start(8080, key.clone(), streaming, body).await,
+            }
+        })
+        .await;
         let (status, content_type) = match upstream {
             Ok(Ok(response)) => response,
             Ok(Err(_)) => {

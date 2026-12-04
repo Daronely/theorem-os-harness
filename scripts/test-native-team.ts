@@ -28,6 +28,7 @@ const handoff = process.argv.includes('--handoff')
     ? 'wrong-type'
     : '';
 const statement = sealedMathlib || process.argv.includes('--check-statement');
+const testTeamPreflight = installed && !sub2api && !mathlib && !definition && !approval && !handoff;
 const mathlibPackages = process.env.THEOREMOS_TEST_LEAN436_PACKAGES;
 if (mathlib) assert(mathlibPackages, 'Set THEOREMOS_TEST_LEAN436_PACKAGES to a built Lean 4.36 package tree');
 assert(!definition || (!mathlib && !sub2api), 'Use --definition as a separate fixture');
@@ -236,6 +237,44 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     }
     return JSON.parse(fs.readFileSync(output, 'utf8'));
   };
+  if (testTeamPreflight) {
+    const preflight = [...args, '--startup-only'];
+    await exec(binary, preflight, { env, cwd, timeout: 90_000 });
+    const result = JSON.parse(fs.readFileSync(output, 'utf8'));
+    const state = readSolverRunState(result.stateFile);
+    assert.equal(result.status, 'prepared');
+    assert.equal(state.turns, 0);
+    assert.equal(state.threadId, undefined);
+    assert.equal(state.agentTeam?.transport, 'native-agent-control');
+    assert.equal(state.researchDelegation?.maxAgents, 2);
+
+    const runTutorial = (action: string, dir: string, ...flags: string[]) =>
+      exec(binary, ['example', action, '--dir', dir, ...flags], { env, cwd, timeout: 90_000 });
+    const prepareTutorial = (dir: string) =>
+      runTutorial('prepare', dir, '--agent-team', '2', '--codex', peer, '--max-turns', '2');
+    const preparedTutorial = path.join(directory, 'team-after-check');
+    await prepareTutorial(preparedTutorial);
+    const config = JSON.parse(fs.readFileSync(path.join(preparedTutorial, 'case.json'), 'utf8'));
+    assert.equal(config.agentTeam, 2);
+    await runTutorial('check', preparedTutorial);
+    const summary = () => JSON.parse(fs.readFileSync(path.join(preparedTutorial, 'summary.json'), 'utf8'));
+    assert.equal(summary().status, 'prepared');
+    assert.equal(summary().modelInvoked, false);
+    await runTutorial('resume', preparedTutorial);
+    assert.equal(summary().status, 'evaluated_passed');
+    assert.equal(summary().modelInvoked, true);
+    await runTutorial('resume', preparedTutorial);
+    assert.equal(summary().status, 'evaluated_passed');
+    assert.equal(summary().modelInvoked, false);
+
+    const newTutorial = path.join(directory, 'team-fresh-solve');
+    await prepareTutorial(newTutorial);
+    await runTutorial('solve', newTutorial);
+    const solved = JSON.parse(fs.readFileSync(path.join(newTutorial, 'result.json'), 'utf8'));
+    assert.equal(solved.status, 'evaluated_passed');
+    assert.equal(solved.evaluator.method, 'host-lean-kernel-all-targets');
+    assert.equal(readSolverRunState(solved.stateFile).agentTeam?.workers.length, 1);
+  }
   let approvedVersion: string | undefined;
   if (approval) {
     const published = path.join(output + '.runtime', 'state.json');
@@ -274,7 +313,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
     await assert.rejects(edit('stale-version'), /math_plan_approval_version_conflict/);
     assert.equal(JSON.parse((await edit(approvedVersion)).stdout).status, 'queued');
   }
-  const result = await solve(approval);
+  const result = await solve(approval || testTeamPreflight);
   const state = readSolverRunState(result.stateFile);
   if (statement) {
     const report = JSON.parse(fs.readFileSync(path.join(output + '.runtime', 'statement-diagnostics.json'), 'utf8'));

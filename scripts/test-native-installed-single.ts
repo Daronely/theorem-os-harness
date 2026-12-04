@@ -14,6 +14,7 @@ const cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'native-instal
 const profile = path.join(cwd, 'profile');
 const proof = path.join(cwd, 'proof.lean');
 const output = path.join(cwd, 'result.json');
+const continuation = path.join(cwd, 'continued.json');
 const peer = path.join(cwd, 'peer');
 const turns = path.join(cwd, 'turns');
 const home = path.join(cwd, 'home');
@@ -136,11 +137,66 @@ try {
   assert.deepEqual(read(output), result);
   assert.deepEqual(fs.readFileSync(result.stateFile), saved);
   assert.equal(fs.readFileSync(turns, 'utf8').trim().split('\n').length, 1);
+
+  // Reopen the original problem in the disposable workspace after the first
+  // run published its accepted commit there. Its archived worktree stays fixed.
+  await exec('git', ['reset', '--hard', original.baseCommit], { cwd: work, env });
+  const continuationArgs = args.map(value => (value === output ? continuation : value));
+  await invoke(...continuationArgs, '--startup-only');
+  const newPrepared = read(continuation);
+  const newRuntime = path.dirname(newPrepared.stateFile);
+  const newTree = path.join(newRuntime, 'worktree');
+  const sourceDraft = path.join(path.dirname(result.stateFile), 'worktree', 'RESEARCH.md');
+  fs.writeFileSync(sourceDraft, 'Fixture carryover research note.\n');
+  const seedArgs = [
+    'continuation-seed',
+    '--source-run',
+    output,
+    '--run',
+    continuation,
+    '--build-manifest',
+    buildManifestRef,
+  ];
+  const seed = await invoke(...seedArgs);
+  const [installed, complete] = seed.stdout
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.equal(installed.acceptance, 'not-assessed');
+  assert.equal(complete.stage, 'complete');
+  assert.equal(fs.statSync(path.join(newRuntime, 'continuation-seed.json')).mode & 0o777, 0o400);
+  assert.deepEqual(JSON.parse((await invoke(...seedArgs)).stdout), complete);
+  assert.deepEqual(fs.readFileSync(result.stateFile), saved);
+  assert.equal(fs.readFileSync(sourceDraft, 'utf8'), 'Fixture carryover research note.\n');
+  assert.equal(read(newPrepared.stateFile).continuationDigest, complete.snapshotDigest);
+  const continuedProject = path.join(newTree, read(newPrepared.stateFile).problem.projectRelative);
+  assert.deepEqual(fs.readFileSync(path.join(continuedProject, 'Submission.lean')), fs.readFileSync(proof));
+  assert.equal(fs.readFileSync(turns, 'utf8').trim().split('\n').length, 1);
+
+  const continuationReport = path.join(newRuntime, 'continuation-seed.json');
+  fs.chmodSync(continuationReport, 0o600);
+  await assert.rejects(invoke(...continuationArgs, '--resume'), /math_continuation_seed_source_not_frozen/);
+  fs.chmodSync(continuationReport, 0o400);
+  const fixtureResume = () =>
+    exec(binary, [...continuationArgs, '--resume'], {
+      cwd,
+      env: { ...env, FIXTURE_CONTINUATION_QUERY: 'carryover', FIXTURE_REPLAY_PROOF: '' },
+      timeout: 90_000,
+    });
+  await fixtureResume();
+  const continued = read(continuation);
+  assert.equal(continued.status, 'evaluated_passed');
+  assert.notEqual(continued.evaluator.verification.verification.sessionId, checked.verification.sessionId);
+  assert.equal(continued.evaluator.verification.verification.results[0].theoremName, 'packed');
+  await fixtureResume();
+  assert.deepEqual(read(continuation), continued);
+  assert.equal(fs.readFileSync(turns, 'utf8').trim().split('\n').length, 2);
   console.log(
-    'Installed Rust CLI used the frozen library pack, passed independent Lean acceptance, and resumed the same result.',
+    'Installed Rust CLI used the frozen library pack, imported historical sources, and independently accepted both runs in Lean.',
   );
 } catch (error) {
   if (fs.existsSync(output)) console.error(JSON.stringify(read(output)));
+  if (fs.existsSync(continuation)) console.error(JSON.stringify(read(continuation)));
   throw error;
 } finally {
   provider.close();

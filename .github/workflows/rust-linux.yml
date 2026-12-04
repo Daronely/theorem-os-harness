@@ -68,6 +68,8 @@ jobs:
         run: cargo +1.95.0 test --locked --release -p theorem-os --test statement -- --ignored
       - name: Verify installed single-agent proof and resume with a manual library pack
         run: bun scripts/test-native-installed-single.ts
+      - name: Prepare, preflight, and resume the installed team tutorial
+        run: bun scripts/test-native-team.ts --installed
       - name: Verify an installed team can prove a definition contract
         run: bun scripts/test-native-team.ts --installed --definition --check-statement
       - name: Verify team route approval and resume

@@ -79,6 +79,30 @@ impl<'a> Destination<'a> {
         Ok(())
     }
 
+    fn check_native_worktree(&self) -> Result<(), String> {
+        let workspace = Path::new(self.state["problem"]["workspace"].as_str().ok_or(CHANGED)?);
+        let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let untracked = self
+            .git
+            .bytes(
+                self.worktree,
+                &["ls-files", "--others", "--exclude-standard", "-z"],
+                &[],
+            )
+            .map_err(|_| CHANGED)?;
+        if self.run(self.worktree, &["rev-parse", "--show-toplevel"])?
+            != self.worktree.to_str().ok_or(CHANGED)?
+            || self.run(self.worktree, &["rev-parse", "--abbrev-ref", "HEAD"])? != "HEAD"
+            || self.run(self.worktree, &common)? != self.run(workspace, &common)?
+            || untracked
+                .split(|b| *b == 0)
+                .any(|file| !file.is_empty() && file != b".scratch/worker-project.json")
+        {
+            return Err(CHANGED.into());
+        }
+        Ok(())
+    }
+
     fn files<'b>(&self, source: &'b Value) -> Result<Vec<(String, &'b str)>, String> {
         let project = relative(
             self.state["problem"]["projectRelative"]
@@ -245,7 +269,11 @@ fn relative(path: &str) -> Result<&str, String> {
 }
 
 pub fn check(state: &Value, previous: Option<&str>, seeded: bool) -> Result<(), String> {
-    Destination::new(state)?.check_checkout(previous, seeded)
+    let destination = Destination::new(state)?;
+    if super::seed::native_owner(state) {
+        destination.check_native_worktree()?;
+    }
+    destination.check_checkout(previous, seeded)
 }
 
 pub fn prepare(state: &Value, source: &Value, previous: Option<&str>) -> Result<String, String> {
@@ -264,4 +292,15 @@ pub fn install(state: &Value, commit: &str) -> Result<(), String> {
     destination.check_checkout(Some(commit), true)?;
     destination.run(destination.worktree, &["reset", "--hard", commit])?;
     Ok(())
+}
+
+pub fn check_installed(state: &Value, source: &Value, commit: &str) -> Result<(), String> {
+    let destination = Destination::new(state)?;
+    let commit = revision(commit)?;
+    destination.check_native_worktree()?;
+    if destination.run(destination.worktree, &["rev-parse", "HEAD"])? != commit {
+        return Err(CHANGED.into());
+    }
+    destination.check_checkout(Some(commit), true)?;
+    destination.check_commit(commit, source)
 }

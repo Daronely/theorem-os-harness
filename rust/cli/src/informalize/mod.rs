@@ -339,8 +339,12 @@ fn write_report(directory: &Path, root: &Path, output: &Path) -> Result<Value> {
         "environment":request["environment"],"proof":proof["text"],"document":document,
         "markdown":markdown,"filename":filename.file_name().and_then(|s|s.to_str())
     });
-    let (output, bytes) =
-        theoremos_library::formalization::report::page::write_explanation(root, output, &data)?;
+    let (output, bytes) = theoremos_library::formalization::report::page::write_explanation(
+        root,
+        output,
+        &data,
+        build::is_checkout(root),
+    )?;
     let mut report = json!({
         "schema":"theorem-os.informalization-cli.v1","phase":"report","directory":directory,"modelInvoked":false,"requestDigest":digest,
         "output":output,"bytes":bytes,"alignment":request.get("alignment").cloned().unwrap_or(json!("none"))

@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import json, os, re, shutil, subprocess, sys
+import shlex
 if os.environ.get('FIXTURE_LOG'): sys.stderr=open(os.environ['FIXTURE_LOG'],'w', buffering=1)
 def send(**frame): print(json.dumps(frame), flush=True)
 for line in sys.stdin:
@@ -26,6 +27,14 @@ for line in sys.stdin:
     elif method == 'turn/start':
         assert params['approvalPolicy'] == 'never' and 'sandboxPolicy' not in params
         assert params['input'][0]['type'] == 'text' and 'Original problem:' in params['input'][0]['text']
+        query = os.environ.get('FIXTURE_CONTINUATION_QUERY')
+        if query:
+            prompt = params['input'][0]['text']
+            command = next(value for value in re.findall(r'`([^`]+)`', prompt)
+                           if 'continuation search --snapshot' in value)
+            argv = shlex.split(command)
+            result = subprocess.run(argv[:-1] + [query], capture_output=True, text=True, check=True)
+            assert 'Fixture carryover research note' in result.stdout
         turn = params['clientUserMessageId']
         thread = params['threadId']
         plan=os.environ.get('FIXTURE_TURNS')

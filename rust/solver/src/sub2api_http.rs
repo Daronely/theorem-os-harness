@@ -1,4 +1,4 @@
-//! One admitted request to the host's loopback Responses gateway.
+//! One admitted request to a Responses endpoint selected by the host.
 use reqwest::{Client, Response, header, redirect, retry};
 use std::sync::{LazyLock, Mutex};
 use tokio::sync::watch;
@@ -50,10 +50,39 @@ impl Exchange {
         streaming: bool,
         body: String,
     ) -> Result<(u16, String)> {
+        self.send(
+            format!("http://127.0.0.1:{port}/v1/responses"),
+            bearer,
+            streaming,
+            body,
+        )
+        .await
+    }
+
+    pub async fn start_https(
+        &self,
+        endpoint: &reqwest::Url,
+        bearer: String,
+        streaming: bool,
+        body: String,
+    ) -> Result<(u16, String)> {
+        if endpoint.scheme() != "https" {
+            return Err("upstream_endpoint_invalid");
+        }
+        self.send(endpoint.clone(), bearer, streaming, body).await
+    }
+
+    async fn send(
+        &self,
+        endpoint: impl reqwest::IntoUrl,
+        bearer: String,
+        streaming: bool,
+        body: String,
+    ) -> Result<(u16, String)> {
         let request = CLIENT
             .as_ref()
             .map_err(|e| *e)?
-            .post(format!("http://127.0.0.1:{port}/v1/responses"))
+            .post(endpoint)
             .bearer_auth(bearer)
             .header(header::CONTENT_TYPE, "application/json")
             .header(

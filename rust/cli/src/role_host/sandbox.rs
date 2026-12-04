@@ -358,7 +358,7 @@ impl Sandbox {
         }
         let receipt = json!({
             "schema":"theorem-os.formalization-sandbox.v2",
-            "backend":"bwrap","workspace":"/workspace","profile":PROFILE,"providerId":"sub2api",
+            "backend":"bwrap","workspace":"/workspace","profile":PROFILE,
             "namespaces":["user","mount","pid","ipc","uts","net"],"network":"role-model-relay-only",
             "credentials":"host-only","input":"read-only","toolchain":pin,
             "environmentDigest":configuration["dependencyDigest"],
@@ -385,22 +385,34 @@ impl Sandbox {
         self.packages.iter().map(AsRawFd::as_raw_fd).collect()
     }
 
-    pub fn configure(&mut self, model: &str, effort: &str, token: &str) -> Result<()> {
+    pub fn configure(
+        &mut self,
+        provider: &str,
+        model: &str,
+        effort: &str,
+        token: &str,
+    ) -> Result<()> {
         let profile = self.directory.path().join("profile");
         fs::create_dir(&profile).map_err(err)?;
-        let config = toml::to_string(&json!({
-            "model":model,"model_provider":"sub2api","model_reasoning_effort":effort,
-            "model_catalog_json":"/profile/models.json","web_search":"disabled","approval_policy":"never",
+        let mut config = json!({
+            "model":model,"model_provider":provider,"model_reasoning_effort":effort,
+            "web_search":"disabled","approval_policy":"never",
             "sandbox_mode":"danger-full-access","allow_login_shell":false,
-            "model_providers":{"sub2api":{"name":"Isolated role model relay","base_url":BASE_URL,
+            "model_providers":{(provider):{"name":"Isolated role model relay","base_url":BASE_URL,
                 "wire_api":"responses","env_key":CAPABILITY,"requires_openai_auth":false,
                 "request_max_retries":0,"stream_max_retries":0}},
             "features":{"apps":false,"plugins":false,"multi_agent":false,"multi_agent_v2":false,
                 "goals":false,"shell_snapshot":false,"view_image":false},
             "shell_environment_policy":{"inherit":"all","exclude":[CAPABILITY]},
             "history":{"persistence":"none"},"analytics":{"enabled":false},
-        })).map_err(err)?;
-        let catalog = include_str!("models.json");
+        });
+        let catalog = if provider == "sub2api" {
+            config["model_catalog_json"] = "/profile/models.json".into();
+            include_str!("models.json")
+        } else {
+            r#"{"models":[]}"#
+        };
+        let config = toml::to_string(&config).map_err(err)?;
         bind(&mut self.args, &profile, PROFILE, false)?;
         for (name, content) in [("config.toml", config.as_str()), ("models.json", catalog)] {
             let file = profile.join(name);
@@ -410,6 +422,7 @@ impl Sandbox {
         let socket = self.socket();
         bind(&mut self.args, &socket, "/run/model.sock", true)?;
         set_env(&mut self.args, CAPABILITY, token);
+        self.receipt["providerId"] = provider.into();
         self.receipt["profileDigest"] =
             hash(canonical_json(&json!({"config":config,"catalog":catalog}))).into();
         Ok(())

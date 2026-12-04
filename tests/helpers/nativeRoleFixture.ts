@@ -21,7 +21,7 @@ env_key = "SUB2API_WESTLAKE_API_KEY"
 `,
   );
   const peer = `
-import json, os, pathlib, sys, urllib.error, urllib.request, uuid
+import json, os, pathlib, sys, tomllib, urllib.error, urllib.request, uuid
 ${
   solver
     ? `if 'FORMALIZATION_RELAY_CAPABILITY' not in os.environ:
@@ -36,6 +36,9 @@ def send(**frame):
     print(json.dumps(frame), flush=True)
 
 assert 'SUB2API_WESTLAKE_API_KEY' not in os.environ
+assert 'THEOREMOS_PROVIDER_API_KEY' not in os.environ
+with open('/profile/config.toml', 'rb') as f:
+    isolated_profile = tomllib.load(f)
 def rejected(headers, status):
     request = urllib.request.Request('http://127.0.0.1:18888/v1/responses', data=b'{}', headers=headers)
     try:
@@ -52,8 +55,9 @@ for line in sys.stdin:
     if method == 'initialize':
         reply({})
     elif method == 'thread/start':
-        assert params['cwd'] == '/workspace' and params['modelProvider'] == 'sub2api'
-        reply(dict(thread={'id':thread}, model=params['model'], modelProvider='sub2api',
+        provider = isolated_profile['model_provider']
+        assert params['cwd'] == '/workspace' and params['modelProvider'] == provider
+        reply(dict(thread={'id':thread}, model=params['model'], modelProvider=provider,
             reasoningEffort=params['config']['model_reasoning_effort'], approvalPolicy=params['approvalPolicy']))
     elif method == 'turn/start':
         assert params['cwd'] == '/workspace' and params['threadId'] == thread

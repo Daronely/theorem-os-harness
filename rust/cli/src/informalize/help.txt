@@ -12,6 +12,6 @@ prepare (offline): --proof-file FILE --target NAME --build-manifest FILE
   [--max-run-seconds 0] [--max-turn-seconds 0] [--max-compile-seconds 0] [--max-total-tokens 0] (0 = unlimited)
 run: compile the frozen proof in the pinned environment, extract its declarations, then write and audit the explanation batch by batch.
 inspect (offline): read a bounded summary and validate the approved artifact; never starts or resumes a run.
-report (offline): --output FILE.html; the approved explanation as one self-contained page (needs bun run build:web).
+report (offline): --output FILE.html; export the approved explanation as one self-contained page.
 The artifact is artifact/proof.md with artifact/informalization.json. The prose is model-written and model-audited, not human-reviewed.
 All directories must be outside the source repository. See docs/informalization.md.
