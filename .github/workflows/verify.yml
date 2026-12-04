@@ -187,5 +187,8 @@ jobs:
         run: bunx vitest run --maxWorkers=4 tests/taskTypeContract.test.ts tests/projectionNotation.test.ts tests/taskSourceImplicitInstances.test.ts tests/taskSourceMacroProjection.test.ts tests/taskSourceNotationHints.test.ts tests/taskSourceNotationContext.test.ts
       - name: Verify search tools, failure reuse and completed research delivery
         run: bunx vitest run --maxWorkers=4 tests/declarationSearch.test.ts tests/continuationSearch.test.ts tests/tacticBatteryFailureCache.test.ts tests/codexCompletedResponse.test.ts
+      - name: Verify standalone packaging and automatic library recovery
+        if: matrix.lean == '4.36.0'
+        run: bunx vitest run --maxWorkers=4 tests/standalone.test.ts tests/autoLibraryHost.test.ts tests/autoLibraryCli.test.ts
       - name: Verify definition contracts, conditional publication and research continuation
         run: bunx vitest run --maxWorkers=4 tests/conditionalProjectionElaborator.test.ts tests/customSolverModules.test.ts tests/definitionContractChecks.test.ts tests/nextCheckNegativeDecisions.test.ts tests/planResearchConnections.test.ts tests/solver.test.ts tests/taskConditionalUniverses.test.ts tests/taskSourceConditionalContext.test.ts tests/webModuleIdentity.test.ts

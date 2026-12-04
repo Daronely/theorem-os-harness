@@ -6,12 +6,15 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import {
+  assertMathBuildAgentTools,
   mathBuildFile,
   mathBuildSource,
   readMathBuildManifest,
+  readMathBuildManifestDigest,
   MATH_BUILD_INPUTS,
   MATH_RUNTIME_BUNDLES,
 } from '../src/math/mathBuildManifest';
+import { researchLeanHealthCheck } from '../src/solver/researchToolGuide';
 
 const roots: string[] = [];
 const temp = () => {
@@ -99,6 +102,24 @@ describe('standalone build identity', () => {
     fs.writeFileSync(f.source, 'export const originalTarget = false;');
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_source_changed');
   });
+  it('binds the raw manifest bytes and rejects a valid replacement at the same path', () => {
+    const f = fixture();
+    const original = fs.readFileSync(f.file);
+    const digest = crypto.createHash('sha256').update(original).digest('hex');
+    expect(readMathBuildManifestDigest(f.file, f.root, f.bundleRoot, digest)).toBe(digest);
+
+    const replacement = f.file + '.other';
+    const changed = Buffer.concat([original, Buffer.from('\n')]);
+    fs.writeFileSync(replacement, changed, { mode: 0o400 });
+    fs.renameSync(replacement, f.file);
+    expect(readMathBuildManifest(f.file, f.root, f.bundleRoot)).toEqual(f.manifest);
+    expect(readMathBuildManifestDigest(f.file, f.root, f.bundleRoot)).toBe(
+      crypto.createHash('sha256').update(changed).digest('hex'),
+    );
+    expect(() => readMathBuildManifestDigest(f.file, f.root, f.bundleRoot, digest)).toThrow(
+      'math_build_manifest_changed',
+    );
+  });
   it('rejects a renamed source even when the file count, sizes and contents stay the same', () => {
     const f = fixture();
     readMathBuildManifest(f.file, f.root, f.bundleRoot);
@@ -126,24 +147,172 @@ describe('standalone build identity', () => {
     fs.chmodSync(f.file, 0o400);
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_manifest_invalid');
   });
+  function buildCheckout() {
+    const directory = temp();
+    const root = path.join(directory, 'source');
+    const state = path.join(directory, 'state');
+    fs.mkdirSync(root);
+    for (const name of ['src', 'bin', 'resources', 'scripts', 'skills', ...MATH_BUILD_INPUTS])
+      fs.cpSync(path.resolve(name), path.join(root, name), { recursive: true });
+    fs.symlinkSync(fs.realpathSync('node_modules'), path.join(root, 'node_modules'), 'dir');
+    const rebuild = () =>
+      spawnSync('bun', ['scripts/build.ts', '--state-root', state], {
+        cwd: root,
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+    const build = rebuild();
+    expect(build.status, build.stderr).toBe(0);
+    const { buildManifestRef, bundleRoot, bundleCount } = JSON.parse(build.stdout) as {
+      buildManifestRef: string;
+      bundleRoot: string;
+      bundleCount: number;
+    };
+    expect(bundleCount).toBe(1);
+    return { root, state, rebuild, buildManifestRef, bundleRoot };
+  }
+
+  it('keeps the prior bundle and manifest usable after a failed rebuild', () => {
+    const { root, state, rebuild, buildManifestRef, bundleRoot } = buildCheckout();
+    const entry = path.join(root, 'scripts/mathematics/runMathProof.ts');
+    const original = fs.readFileSync(entry);
+    fs.appendFileSync(entry, '\nexport const =\n');
+    const failed = rebuild();
+    expect(failed.stderr).toContain('Expected identifier');
+    expect(failed.status).toBe(1);
+    fs.writeFileSync(entry, original);
+    expect(readMathBuildManifest(buildManifestRef, root, bundleRoot).bundleRoot).toBe(path.join(root, 'out/main'));
+    expect(fs.readdirSync(path.join(state, 'builds'))).toEqual([path.basename(path.dirname(buildManifestRef))]);
+
+    const rebuilt = rebuild();
+    expect(rebuilt.status, rebuilt.stderr).toBe(0);
+    const next = JSON.parse(rebuilt.stdout);
+    expect(next.buildManifestRef).not.toBe(buildManifestRef);
+    expect(readMathBuildManifest(next.buildManifestRef, root, bundleRoot).bundles).toEqual(
+      readMathBuildManifest(buildManifestRef, root, bundleRoot).bundles,
+    );
+  });
+
+  it('freezes proof bundles and agent tools while keeping unrelated edits out of the runtime scope', () => {
+    const { root, buildManifestRef, bundleRoot } = buildCheckout();
+    const verify = (scope: 'runtime' | 'source' = 'runtime') =>
+      readMathBuildManifest(buildManifestRef, root, bundleRoot, scope);
+    const manifest = verify('source');
+    expect(manifest.schema).toBe('deepscientist.math.build-manifest.v4');
+    if (manifest.schema !== 'deepscientist.math.build-manifest.v4') throw new Error('wrong build schema');
+    expect(fs.readdirSync(bundleRoot).sort()).toEqual(['agent-tools', 'math-solver.js', 'resources']);
+
+    const hosted = path.join(temp(), 'agent-tools');
+    const tools = path.join(bundleRoot, 'agent-tools');
+    fs.cpSync(tools, hosted, { recursive: true });
+    assertMathBuildAgentTools(manifest, hosted);
+    fs.appendFileSync(path.join(hosted, 'declarations.mjs'), '\n');
+    expect(() => assertMathBuildAgentTools(manifest, hosted)).toThrow('math_build_artifact_changed');
+
+    fs.unlinkSync(path.join(root, 'node_modules'));
+    const help = spawnSync('bun', ['bin/math.ts', 'declarations', '--help'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('Usage: theorem-os declarations');
+    expect(verify().bundleRoot).toBe(bundleRoot);
+
+    const legacy = temp();
+    const v2File = path.join(legacy, 'v2.json');
+    const v3File = path.join(legacy, 'v3.json');
+    const bundles = MATH_RUNTIME_BUNDLES.map(name => {
+      const bundle = path.join(bundleRoot, name);
+      if (!fs.existsSync(bundle)) fs.writeFileSync(bundle, '// legacy tool fixture');
+      return mathBuildFile(bundle);
+    });
+    const { agentTools: _agentTools, ...v2 } = manifest;
+    writeMathJsonDurable(v2File, { ...v2, bundles, schema: 'deepscientist.math.build-manifest.v2' }, 0o400);
+    writeMathJsonDurable(v3File, { ...manifest, bundles, schema: 'deepscientist.math.build-manifest.v3' }, 0o400);
+    expect(readMathBuildManifest(v3File, root, bundleRoot).schema).toBe('deepscientist.math.build-manifest.v3');
+    const declarations = path.join(tools, 'declarations.mjs');
+    const declarationsBytes = fs.readFileSync(declarations);
+    fs.unlinkSync(declarations);
+    expect(() => verify()).toThrow('math_build_artifact_changed');
+    expect(() => readMathBuildManifest(v3File, root, bundleRoot)).toThrow('math_build_artifact_changed');
+    expect(readMathBuildManifest(v2File, root, bundleRoot).schema).toBe('deepscientist.math.build-manifest.v2');
+    fs.writeFileSync(declarations, declarationsBytes);
+
+    fs.writeFileSync(path.join(root, 'scripts', 'standalone-report.ts'), '// A local reporting script');
+    expect(verify().bundleRoot).toBe(bundleRoot);
+    expect(() => readMathBuildManifest(buildManifestRef, root, bundleRoot)).toThrow('math_build_source_changed');
+
+    const resource = 'resources/theorem-os-library/search-data.json';
+    const copy = path.join(bundleRoot, resource);
+    const contents = fs.readFileSync(copy);
+    fs.appendFileSync(copy, '\n');
+    expect(verify).toThrow('math_build_artifact_changed');
+    fs.writeFileSync(copy, contents);
+    for (const relative of [
+      resource,
+      'src/solver/run.ts',
+      'skills/theoremos-research/references/lean.md',
+      'scripts/mathematics/library.ts',
+      'src/solver/declarationSearch.ts',
+    ]) {
+      const file = path.join(root, relative);
+      const contents = fs.readFileSync(file);
+      fs.appendFileSync(file, '\n');
+      expect(verify, relative).toThrow('math_build_source_changed');
+      fs.writeFileSync(file, contents);
+    }
+  });
+
+  it('runs the local and isolated Lean environment probes through the same packaged checker', () => {
+    const { root, bundleRoot } = buildCheckout();
+    const project = path.join(temp(), 'lean project');
+    fs.mkdirSync(project);
+    const projection = path.join(project, 'environment.json');
+    fs.writeFileSync(projection, '{}');
+    const hosted = path.join(temp(), 'agent-tools');
+    fs.cpSync(path.join(bundleRoot, 'agent-tools'), hosted, { recursive: true });
+    const local = researchLeanHealthCheck(root, project);
+    const isolated = researchLeanHealthCheck(root, project, path.join(hosted, 'math.mjs'));
+    for (const { arguments: args } of [local, isolated]) {
+      const result = spawnSync('bun', args, {
+        cwd: hosted,
+        env: { ...process.env, DEEPSCIENTIST_MATH_ENV_FILE: projection },
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        schema: 'theoremos.lean-environment-health.v1',
+        projectRoot: project,
+        status: 'infrastructure-error',
+        error: { stage: 'environment' },
+      });
+    }
+    expect(local.arguments[0]).toBe(path.join(bundleRoot, 'agent-tools/math.mjs'));
+  });
 });
 
 describe('standalone CLI', () => {
   const cli = path.resolve('bin/math.ts');
-  it('runs the packaged Lean diagnostic when the shell has no source tree or dependencies', () => {
-    const checkout = temp();
-    const entry = path.join(checkout, 'bin/math.ts');
-    const bundle = path.join(checkout, 'out/main/check-lean.js');
-    fs.mkdirSync(path.dirname(entry));
-    fs.mkdirSync(path.dirname(bundle), { recursive: true });
-    fs.copyFileSync(cli, entry);
-    fs.writeFileSync(bundle, 'console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 1;');
-    const args = ['--file', 'folder with spaces/Submission.lean'];
-    const result = spawnSync('bun', [entry, 'check-lean', ...args], { cwd: checkout, encoding: 'utf8' });
-    expect(result.stderr).toBe('');
-    expect(result.status).toBe(1);
-    expect(JSON.parse(result.stdout)).toEqual(args);
-  });
+  it.each(['out/main/agent-tools/check-lean.mjs', 'out/main/check-lean.js'])(
+    'runs the packaged Lean diagnostic at %s without a source tree or dependencies',
+    bundlePath => {
+      const checkout = temp();
+      const entry = path.join(checkout, 'bin/math.ts');
+      const bundle = path.join(checkout, bundlePath);
+      fs.mkdirSync(path.dirname(entry));
+      fs.mkdirSync(path.dirname(bundle), { recursive: true });
+      fs.copyFileSync(cli, entry);
+      fs.writeFileSync(bundle, 'console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 1;');
+      const args = ['--file', 'folder with spaces/Submission.lean'];
+      const result = spawnSync('bun', [entry, 'check-lean', ...args], { cwd: checkout, encoding: 'utf8' });
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toEqual(args);
+    },
+  );
   it('shows run help before building but directs proof runs to build the frozen bundle', () => {
     const checkout = temp();
     const entry = path.join(checkout, 'bin/math.ts');
@@ -171,7 +340,7 @@ describe('standalone CLI', () => {
     const help = spawnSync('bun', [cli, '--help'], { encoding: 'utf8', timeout: 10_000, maxBuffer: 16_384 });
     expect(help.status).toBe(0);
     expect(help.stdout).toContain('bootstrap-imo');
-    for (const command of ['doctor', 'example', 'component']) {
+    for (const command of ['doctor', 'example', 'formalize']) {
       expect(help.stdout).toContain(command);
       const commandHelp = spawnSync('bun', [cli, command, '--help'], {
         encoding: 'utf8',

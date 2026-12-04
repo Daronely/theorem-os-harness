@@ -55,7 +55,7 @@ async function prepare(
   );
   if (build.exitCode !== 0) throw new Error(`Example build failed: ${build.stderr || build.stdout}`);
   const { buildManifestRef } = JSON.parse(build.stdout);
-  readMathBuildManifest(buildManifestRef, root, path.join(root, 'out/main'));
+  readMathBuildManifest(buildManifestRef, root, path.join(root, 'out/main'), 'runtime');
   const receipt = bootstrapLocalExample(path.join(directory, 'workspace'));
   fs.writeFileSync(path.join(directory, 'task.md'), task + '\n', { flag: 'wx', mode: 0o600 });
   writeMathJsonDurable(path.join(directory, 'case.json'), {

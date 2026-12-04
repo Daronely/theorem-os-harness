@@ -137,6 +137,7 @@ function prepare(flags: ReadonlyMap<string, string>, directory: string) {
       model: prover.model,
       effort: prover.effort,
       executable: prover.executable,
+      profile: prover.profile,
       ...(prover.agentHarness ? { agentHarness: prover.agentHarness } : {}),
       workers,
       coordination,

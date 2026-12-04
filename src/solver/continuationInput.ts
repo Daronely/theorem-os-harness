@@ -9,6 +9,7 @@ import type { ContextSection } from './contextCompiler';
 import { largestFittingPage, splitsSurrogate } from './textPage';
 
 export const MAX_CONTINUATION_ATTACHMENT_BYTES = 16_000_000;
+export const MAX_CONTINUATION_ATTACHMENTS = 32;
 export const MAX_CONTINUATION_TOTAL_BYTES = 64_000_000;
 const maxManifestBytes = 1_000_000;
 const digest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -46,7 +47,7 @@ const inputSchema = z
   .object({
     schema: z.literal('theorem-os.continuation-input.v1'),
     ...identity,
-    attachments: z.array(attachment).min(1).max(32),
+    attachments: z.array(attachment).min(1).max(MAX_CONTINUATION_ATTACHMENTS),
   })
   .strict();
 const snapshotSchema = z
@@ -56,7 +57,7 @@ const snapshotSchema = z
     attachments: z
       .array(attachment.extend({ contentPath: z.string() }).strict())
       .min(1)
-      .max(32),
+      .max(MAX_CONTINUATION_ATTACHMENTS),
   })
   .strict();
 

@@ -74,7 +74,7 @@ import {
 import { IncrementalHelperRejection, landVerifiedHelpers } from './incrementalHelpers';
 import { createSoftSlice, softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { portfolioRouteIdSchema, type RetiredRoute, type routeRetirementSchema } from './routeControl';
-import { researchToolRoots } from './researchToolGuide';
+import { researchLeanHealthCheck, researchToolRoots } from './researchToolGuide';
 
 type LiveWorker = {
   session?: MathAgentSession;
@@ -1542,17 +1542,11 @@ export class AgentResearchTeam {
         profile: this.input.profile,
         workspace: worker.worktree,
         proofProjectRoot: path.join(worker.worktree, state.problem.projectRelative),
-        leanHealthCheck: {
-          executable: process.execPath,
-          arguments: [
-            path.join(this.input.root, 'out/main/check-lean.js'),
-            '--workspace',
-            path.join(worker.worktree, state.problem.projectRelative),
-            '--health',
-            '--timeout-seconds',
-            '0',
-          ],
-        },
+        leanHealthCheck: researchLeanHealthCheck(
+          this.input.root,
+          path.join(worker.worktree, state.problem.projectRelative),
+          this.input.modules.M4.tools,
+        ),
         model: state.model,
         effort: state.effort,
         threadId: worker.threadId,

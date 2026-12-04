@@ -24,6 +24,7 @@ const commands = [
   'search-lean',
 ];
 const fixture = path.resolve('examples/finite/old-b1-nine-constraints.json');
+const builder = path.resolve('scripts/build-agent-tools.ts');
 const native = process.env.THEOREMOS_TEST_AGENT_BINARY;
 const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
 const nativeCommands = new Set(native ? commands : []);
@@ -41,8 +42,9 @@ describe('bundled Agent commands', () => {
   beforeAll(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-os-agent-tools-'));
     tools = path.join(directory, 'tools');
+    fs.mkdirSync(tools);
     const buildArgs = [
-      'scripts/build-agent-tools.ts',
+      builder,
       '--out',
       tools,
       ...(native ? ['--rust-tools', native] : []),
@@ -63,6 +65,38 @@ describe('bundled Agent commands', () => {
     );
   }, 90_000);
   afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
+
+  it('preserves files when --out names a nonempty directory', () => {
+    const output = path.join(directory, 'existing-output');
+    fs.mkdirSync(output);
+    const notes = path.join(output, 'notes.txt');
+    fs.writeFileSync(notes, 'Keep this file.\n');
+    const built = spawnSync('bun', [builder, '--out', output], { encoding: 'utf8', timeout: 20_000 });
+    expect(built.status).toBe(1);
+    expect(built.stderr).toContain('output must be an empty directory');
+    expect(fs.readdirSync(output)).toEqual(['notes.txt']);
+    expect(fs.readFileSync(notes, 'utf8')).toBe('Keep this file.\n');
+  });
+
+  it('does not publish or leave staging files behind after a compile failure', () => {
+    const parent = path.join(directory, 'failed-build');
+    const checkout = path.join(parent, 'checkout');
+    fs.mkdirSync(path.join(checkout, 'scripts'), { recursive: true });
+    for (const name of ['bin', 'node_modules', 'resources', 'src'])
+      fs.symlinkSync(path.resolve(name), path.join(checkout, name), 'dir');
+    for (const name of ['scripts/build-agent-tools.ts', 'scripts/build-math-resources.ts', 'tsconfig.json'])
+      fs.copyFileSync(path.resolve(name), path.join(checkout, name));
+
+    // Missing tool entry points cause esbuild to fail after staging the resources.
+    const built = spawnSync(
+      'bun',
+      [path.join(checkout, 'scripts/build-agent-tools.ts'), '--out', path.join(parent, 'tools')],
+      { encoding: 'utf8', timeout: 20_000 },
+    );
+    expect(built.status).toBe(1);
+    expect(built.stderr).toContain('Could not resolve "scripts/mathematics/');
+    expect(fs.readdirSync(parent)).toEqual(['checkout']);
+  });
 
   it.runIf(addon && !native)('requires the sealed process module for source-only bundles', () => {
     const file = path.join(tools, 'theoremos-process.node');
@@ -163,6 +197,7 @@ describe('bundled Agent commands', () => {
             'node',
             [
               '--permission',
+              ...(addon ? ['--allow-addons'] : []),
               `--allow-fs-read=${directory}`,
               `--allow-fs-write=${worktree}`,
               '--input-type=module',

@@ -306,7 +306,8 @@ it.skipIf(process.env.DEEPSCIENTIST_TEST_CODEX_SANDBOX !== '1')(
         // The built checker is a tool the worker is given, like the research tools a real thread reads.
         ...workerSandbox(project, [path.resolve('out/main')]),
         process.execPath,
-        path.resolve('out/main/check-lean.js'),
+        path.resolve('out/main/agent-tools/math.mjs'),
+        'check-lean',
         '--workspace',
         project,
         '--file',

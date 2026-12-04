@@ -4,9 +4,17 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { buildAgentTools, noDesktopRuntime } from './build-agent-tools';
 import { buildMathResources } from './build-math-resources';
-import { mathBuildFile, mathBuildSource, MATH_RUNTIME_BUNDLES } from '../src/math/mathBuildManifest';
-import { canonicalMathJson, writeMathJsonDurable, syncMathDirectory } from '../src/math/mathRuntimeIo';
+import {
+  mathBuildAgentToolFiles,
+  mathBuildFile,
+  mathBuildSource,
+  mathRuntimeInputPaths,
+  MATH_AGENT_TOOLS_DIRECTORY,
+  MATH_SOLVER_BUNDLE,
+} from '../src/math/mathBuildManifest';
+import { canonicalMathJson, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import { isMathPathWithin } from '../src/math/paths';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,69 +42,104 @@ if (args.includes('--help') || args.includes('-h')) {
   const nativeBytes = nativePath ? fs.readFileSync(nativePath) : undefined;
   const nativeDigest = nativeBytes ? crypto.createHash('sha256').update(nativeBytes).digest('hex') : undefined;
   const source = mathBuildSource(root);
-  const bundleRoot = path.join(root, 'out', 'main');
-  fs.rmSync(bundleRoot, { recursive: true, force: true });
-  // Reject any reintroduced desktop dependency instead of leaving a runtime stub.
-  await build({
-    entryPoints: {
-      'math-solver': path.join(root, 'scripts/mathematics/runMathProof.ts'),
-      'search-lean': path.join(root, 'scripts/mathematics/searchLean.ts'),
-      'check-lean': path.join(root, 'scripts/mathematics/checkLean.ts'),
-    },
-    outdir: bundleRoot,
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    define: {
-      ...buildMathResources(root, bundleRoot),
-      ...(nativeDigest && { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) }),
-    },
-    loader: { '.py': 'text', '.lean': 'text' },
-    tsconfig: path.join(root, 'tsconfig.json'),
-    metafile: true,
-    logLevel: 'silent',
-    plugins: [
-      {
-        name: 'no-desktop-runtime',
-        setup(build) {
-          build.onResolve({ filter: /^(?:electron|react|react-dom|@office-ai\/platform)(?:\/|$)/ }, ({ path }) => {
-            throw new Error(`Desktop dependency is forbidden: ${path}`);
-          });
-        },
-      },
-    ],
-  });
-  if (nativeBytes) {
-    fs.writeFileSync(path.join(bundleRoot, 'theoremos-process.node'), nativeBytes, { flag: 'wx', mode: 0o444 });
-    fs.writeFileSync(path.join(bundleRoot, 'theoremos-process.sha256'), nativeDigest + '\n', {
-      flag: 'wx',
-      mode: 0o444,
-    });
-  }
-  if (canonicalMathJson(mathBuildSource(root)) !== canonicalMathJson(source))
-    throw new Error('math_runtime_build_inputs_changed');
-  const buildId = crypto.randomUUID();
-  const directory = path.join(stateRoot, 'builds', buildId);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const manifest = path.join(directory, 'manifest.json');
-  writeMathJsonDurable(manifest, {
-    schema: 'deepscientist.math.build-manifest.v1',
-    buildId,
-    startedAt,
-    finishedAt: new Date().toISOString(),
-    source,
-    bundleRoot,
-    bundles: MATH_RUNTIME_BUNDLES.map(name => mathBuildFile(path.join(bundleRoot, name))),
-  });
-  fs.chmodSync(manifest, 0o400);
-  const fd = fs.openSync(manifest, 'r');
+  const output = path.join(root, 'out');
+  const bundleRoot = path.join(output, 'main');
+  fs.mkdirSync(output, { recursive: true });
+  const staging = fs.mkdtempSync(path.join(output, '.math-build-'));
+  const candidate = path.join(staging, 'main');
+  const previous = path.join(staging, 'previous');
+  let preserveStaging = false;
   try {
-    fs.fsyncSync(fd);
+    // Reject any reintroduced desktop dependency instead of leaving a runtime stub.
+    const { metafile } = await build({
+      absWorkingDir: root,
+      outfile: path.join(candidate, MATH_SOLVER_BUNDLE),
+      bundle: true,
+      metafile: true,
+      platform: 'node',
+      define: {
+        ...buildMathResources(root, candidate),
+        ...(nativeDigest && { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) }),
+      },
+      loader: { '.py': 'text', '.lean': 'text' },
+      tsconfig: path.join(root, 'tsconfig.json'),
+      logLevel: 'silent',
+      plugins: [noDesktopRuntime],
+      entryPoints: ['scripts/mathematics/runMathProof.ts'],
+      format: 'cjs',
+    });
+    const agentToolsDirectory = path.join(candidate, MATH_AGENT_TOOLS_DIRECTORY);
+    const toolMetafile = await buildAgentTools(root, agentToolsDirectory, { addon: nativeBytes });
+    if (nativeBytes) {
+      fs.writeFileSync(path.join(candidate, 'theoremos-process.node'), nativeBytes, { flag: 'wx', mode: 0o444 });
+      fs.writeFileSync(path.join(candidate, 'theoremos-process.sha256'), nativeDigest + '\n', {
+        flag: 'wx',
+        mode: 0o444,
+      });
+    }
+    const knownInputs = new Set(source.inputs.map(entry => entry.path));
+    const bundledPaths = [...Object.keys(metafile.inputs), ...Object.keys(toolMetafile.inputs)]
+      .filter(file => file !== '<define:__THEOREMOS_RESOURCE_DIGESTS__>')
+      .map(file => path.resolve(root, file.replace(/\?raw$/u, '')))
+      // The solver can run without installed dependencies. Package metadata and output hashes pin the bundled bytes.
+      .filter(file => !file.split(path.sep).includes('node_modules'))
+      .map(file => path.relative(root, file));
+    const runtimeInputs = mathRuntimeInputPaths(root, [...bundledPaths, 'scripts/build-agent-tools.ts']);
+    const unknownInput = runtimeInputs.find(relative => !knownInputs.has(path.join(root, relative)));
+    if (unknownInput) throw new Error('math_runtime_build_input_unknown:' + unknownInput);
+    if (canonicalMathJson(mathBuildSource(root)) !== canonicalMathJson(source))
+      throw new Error('math_runtime_build_inputs_changed');
+    const bundles = [
+      {
+        ...mathBuildFile(path.join(candidate, MATH_SOLVER_BUNDLE)),
+        path: path.join(bundleRoot, MATH_SOLVER_BUNDLE),
+      },
+    ];
+    const agentTools = mathBuildAgentToolFiles(agentToolsDirectory).map(entry => ({
+      ...entry,
+      path: path.join(bundleRoot, path.relative(candidate, entry.path)),
+    }));
+    const buildId = crypto.randomUUID();
+    const builds = path.join(stateRoot, 'builds');
+    const directory = path.join(builds, buildId);
+    fs.mkdirSync(builds, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(directory, { mode: 0o700 });
+    const manifest = path.join(directory, 'manifest.json');
+    try {
+      writeMathJsonDurable(
+        manifest,
+        {
+          schema: 'deepscientist.math.build-manifest.v4',
+          buildId,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          source,
+          runtimeInputs,
+          bundleRoot,
+          bundles,
+          agentTools,
+        },
+        0o400,
+      );
+      const hasPrevious = fs.existsSync(bundleRoot);
+      if (hasPrevious) fs.renameSync(bundleRoot, previous);
+      try {
+        fs.renameSync(candidate, bundleRoot);
+      } catch (error) {
+        if (hasPrevious) {
+          // If restoration itself fails, leave the prior bundle available in staging.
+          preserveStaging = true;
+          fs.renameSync(previous, bundleRoot);
+          preserveStaging = false;
+        }
+        throw error;
+      }
+    } catch (error) {
+      fs.rmSync(directory, { recursive: true, force: true });
+      throw error;
+    }
+    console.log(JSON.stringify({ buildId, buildManifestRef: manifest, bundleRoot, bundleCount: bundles.length }));
   } finally {
-    fs.closeSync(fd);
+    if (!preserveStaging) fs.rmSync(staging, { recursive: true, force: true });
   }
-  syncMathDirectory(directory);
-  console.log(
-    JSON.stringify({ buildId, buildManifestRef: manifest, bundleRoot, bundleCount: MATH_RUNTIME_BUNDLES.length }),
-  );
 }

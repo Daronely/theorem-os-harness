@@ -13,6 +13,7 @@ import type { SolverProblem } from '../src/solver/problem';
 import type { SolverRunState } from '../src/solver/archive';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { writeWorkerProject } from '../src/solver/workerProject';
+import { researchLeanHealthCheck } from '../src/solver/researchToolGuide';
 import { temporaryDirectory } from './helpers/files';
 
 const { opened, turns } = vi.hoisted(() => ({
@@ -1087,13 +1088,16 @@ describe('Agent actions as the run owner sees them', () => {
       void modules.M1.open({
         workspace: own,
         hiddenRoots: [hostCache],
-        leanHealthCheck: { executable: 'bun', arguments: ['checkLean.ts', '--health'] },
+        leanHealthCheck: researchLeanHealthCheck(app, own, modules.M4.tools),
         environment: { DEEPSCIENTIST_MATH_WORKER_ID: 'engineer' },
       } as unknown as MathAgentOptions);
       expect(opened[0]!.leanHealthCheck).toEqual(
         native
-          ? { executable: tools, arguments: ['check-lean', '--health'] }
-          : { executable: 'bun', arguments: [tools, 'check-lean', '--health'] },
+          ? { executable: tools, arguments: ['check-lean', '--workspace', own, '--health', '--timeout-seconds', '0'] }
+          : {
+              executable: process.execPath,
+              arguments: [tools, 'check-lean', '--workspace', own, '--health', '--timeout-seconds', '0'],
+            },
       );
       expect(opened[0]!.hiddenRoots).toEqual([hostCache, app, builds]);
       opened[0]!.onItem!('completed', {

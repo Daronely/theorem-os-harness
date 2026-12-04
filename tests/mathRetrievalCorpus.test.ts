@@ -1221,7 +1221,8 @@ describe('frozen Lean declaration lookup', () => {
     const cached = fs.existsSync(index)
       ? fs.readdirSync(index).map(name => ({ file: path.join(index, name), stat: fs.statSync(path.join(index, name)) }))
       : [];
-    if (fs.existsSync(path.resolve('out/main/search-lean.js'))) expect(cached).toHaveLength(1);
+    if (['out/main/agent-tools/search-lean.mjs', 'out/main/search-lean.js'].some(file => fs.existsSync(file)))
+      expect(cached).toHaveLength(1);
     const batch = spawnSync('bun', [...args, '--query', 'Order.helper'], options);
     expect(batch.status).toBe(0);
     expect(JSON.parse(batch.stdout).queries.map((query: { query: string }) => query.query)).toEqual([

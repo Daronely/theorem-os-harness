@@ -28,8 +28,28 @@ import { temporaryDirectory } from './helpers/files';
 import { bindResearchHarness } from '../src/runtime/researchHarness';
 import { prepareLibraryKnowledge } from '../src/solver/theoremKnowledgeLibrary';
 import { readAuthorizedKnowledgeCatalog } from '../src/solver/theoremKnowledgeAuthorization';
+import * as leanDiagnostics from '../src/math/leanDiagnostics';
+import * as leanToolchain from '../src/math/leanToolchainReadiness';
+import * as connectivity from '../src/runtime/codexConnectivity';
+import type { MathAgentOptions } from '../src/runtime/agentSession';
 
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: vi.fn() }));
+vi.mock('../src/math/mathBuildManifest', async original => ({
+  ...(await original<typeof import('../src/math/mathBuildManifest')>()),
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (
+    file: string,
+    _root: string,
+    _bundles: string,
+    _digest?: string,
+    _scope?: string,
+    options?: { expectedTextDigest?: { digest: string; mismatch: string } },
+  ) => {
+    const digest = mathDigest(fs.readFileSync(file));
+    const expected = options?.expectedTextDigest;
+    if (expected && expected.digest !== digest) throw new Error(expected.mismatch);
+    return digest;
+  },
+}));
 let directory: string, fixture: ReturnType<typeof writeLibraryHostFixture>;
 const challenge = 'theorem target : True := by sorry\n';
 const source = 'namespace TheoremOS.Auto.Checked\ntheorem t : True := trivial\nend TheoremOS.Auto.Checked\n';
@@ -109,7 +129,7 @@ function approve(item: AutoLibraryRecord) {
   hostAutoEvidence('records', mathDigest(canonicalLibraryJson(item)), item, workspace(), true);
   return item;
 }
-function prepare(prover: Partial<AutoLibraryRequest['prover']> = {}) {
+function prepare(prover: Partial<AutoLibraryRequest['prover']> = {}, environment = 'openai-math') {
   const manifest = path.join(directory, 'manifest.json');
   fs.writeFileSync(manifest, '{}');
   const build = path.join(directory, 'build'),
@@ -118,7 +138,7 @@ function prepare(prover: Partial<AutoLibraryRequest['prover']> = {}) {
     challengeId: 'parent',
     challengeSource: challenge,
     task: 'Prove target.',
-    environment: 'openai-math',
+    environment,
     pool: path.join(directory, 'pool'),
     buildManifestRef: manifest,
     planner: { model: 'preset', effort: 'low', executable: 'unused', profile: 'unused' },
@@ -143,6 +163,36 @@ function prepare(prover: Partial<AutoLibraryRequest['prover']> = {}) {
   };
   const request = prepareAutoLibraryBuild(build, root, input);
   return { build, root, input, request };
+}
+
+async function planPortable(options: MathAgentOptions, afterPlan?: () => void) {
+  return {
+    threadId: 'preset',
+    close: async () => {},
+    interrupt: async () => {},
+    run: async (_message: string, _id: string, workspace: string, started: (id: string) => void) => {
+      started('preset-turn');
+      options.onUsage?.({ totalTokens: 0 });
+      const input = JSON.parse(fs.readFileSync(path.join(workspace, 'INPUT.json'), 'utf8'));
+      fs.writeFileSync(
+        path.join(workspace, 'OUTPUT.json'),
+        JSON.stringify({
+          inputDigest: input.inputDigest,
+          decision: 'module',
+          reason: 'Disposable protocol fixture.',
+          name: 'Portable',
+          summary: 'Portable true lemma.',
+          sources: [],
+          lean: 'namespace TheoremOS.Auto.Portable\ntheorem portable : True := by sorry\nend TheoremOS.Auto.Portable\n',
+          target: 'target',
+          application: 'Apply TheoremOS.Auto.Portable.portable',
+          remaining: [],
+        }),
+      );
+      afterPlan?.();
+      return 'completed' as const;
+    },
+  };
 }
 
 describe('host-authorized Auto composition', () => {
@@ -589,32 +639,7 @@ describe('Auto request and recovery', () => {
     fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     const agentHarness = bindResearchHarness('codex', executable, profile);
     const { build, root } = prepare({ model: 'fixture', executable, agentHarness });
-    const openSession = vi.fn(async (options: any) => ({
-      threadId: 'preset',
-      close: async () => {},
-      interrupt: async () => {},
-      run: async (_message: string, _id: string, workspace: string, started: (id: string) => void) => {
-        started('preset-turn');
-        options.onUsage({ totalTokens: 0 });
-        const input = JSON.parse(fs.readFileSync(path.join(workspace, 'INPUT.json'), 'utf8'));
-        fs.writeFileSync(
-          path.join(workspace, 'OUTPUT.json'),
-          JSON.stringify({
-            inputDigest: input.inputDigest,
-            decision: 'module',
-            reason: 'Disposable protocol fixture.',
-            name: 'Portable',
-            summary: 'Portable true lemma.',
-            sources: [],
-            lean: 'namespace TheoremOS.Auto.Portable\ntheorem portable : True := by sorry\nend TheoremOS.Auto.Portable\n',
-            target: 'target',
-            application: 'Apply TheoremOS.Auto.Portable.portable',
-            remaining: [],
-          }),
-        );
-        return 'completed';
-      },
-    }));
+    const openSession = planPortable;
     const solve = vi.fn(async (args: string[]) => {
       expect(args).toContain('--harness');
       expect(args[args.indexOf('--harness') + 1]).toBe('codex');
@@ -634,6 +659,49 @@ describe('Auto request and recovery', () => {
     expect(JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8')).error).toBe(
       'math_harness_identity_changed',
     );
+  });
+
+  it('checks the statement offline and cancels the child when the parent stops during proof preparation', async () => {
+    vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', undefined);
+    vi.stubEnv('DEEPSCIENTIST_MATH_ENV_FILE', path.join(directory, 'math.env'));
+    vi.stubEnv('DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS', undefined);
+    const events = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const profile = path.join(directory, 'profile'),
+      executable = path.join(directory, 'unused-codex');
+    fs.mkdirSync(profile);
+    fs.writeFileSync(path.join(profile, 'config.toml'), '');
+    fs.writeFileSync(executable, '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+    const { build, root } = prepare({ executable, profile, prepareTimeoutSeconds: 10 }, 'standard');
+    fs.mkdirSync(root);
+    fs.cpSync(path.resolve('skills'), path.join(root, 'skills'), { recursive: true });
+    const probe = vi.spyOn(connectivity, 'checkCodexProviderConnectivity').mockResolvedValue({ status: 'unavailable' });
+    vi.spyOn(leanToolchain, 'checkResolvedLeanToolchainReadiness').mockReturnValue({ status: 'ready' });
+    const controller = new AbortController();
+    const accepted = { exitCode: 0, timedOut: false, phases: [], stdout: '', stderr: '' };
+    const prepareLean = vi
+      .spyOn(leanDiagnostics, 'runLeanDiagnostics')
+      .mockResolvedValueOnce(accepted)
+      .mockResolvedValueOnce(accepted)
+      .mockImplementationOnce(async ({ signal }) => {
+        controller.abort();
+        signal?.throwIfAborted();
+        throw new Error('fixture_solver_did_not_cancel');
+      });
+
+    const result = await runAutoLibraryBuild(build, root, { openSession: planPortable, signal: controller.signal });
+    expect(probe).not.toHaveBeenCalled();
+    expect(
+      prepareLean.mock.calls.map(([input]) => Boolean(input.dependenciesOnly)),
+      JSON.stringify({ result, events: events.mock.calls }),
+    ).toEqual([true, false, true]);
+    expect(result.status).toBe('stopped');
+    const [{ prove }] = JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8')).modules[0].rounds;
+    const child = path.join(build, 'modules', '0', 'round-1', prove, 'result.json');
+    expect(JSON.parse(fs.readFileSync(child, 'utf8'))).toMatchObject({
+      status: 'limit_reached',
+      reason: 'math_preparation_stopped',
+      turns: 0,
+    });
   });
 
   it('supports a no-model planner run, frozen pool digests and completed recovery', async () => {

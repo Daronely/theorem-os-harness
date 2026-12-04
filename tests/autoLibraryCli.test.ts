@@ -93,13 +93,13 @@ afterEach(() => {
 });
 
 describe('auto-library CLI entry points', () => {
-  it('selects a separate portable prover while retaining the existing Codex planner', async () => {
+  it('selects a separate Codex prover while retaining the existing planner', async () => {
     const challenge = path.join(directory, 'Challenge.lean'),
       profile = path.join(directory, 'native-profile'),
       executable = path.join(directory, 'native');
     fs.writeFileSync(challenge, 'theorem target : True := by sorry\n');
     fs.mkdirSync(profile);
-    fs.writeFileSync(path.join(profile, 'settings.json'), '{}');
+    fs.writeFileSync(path.join(profile, 'config.toml'), '');
     fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     expect(
       await autoLibrary([
@@ -118,7 +118,7 @@ describe('auto-library CLI entry points', () => {
         '--prover-model',
         'fixture',
         '--prover-harness',
-        'claude-code',
+        'codex',
         '--prover-harness-profile',
         profile,
         '--prover-harness-executable',
@@ -127,14 +127,14 @@ describe('auto-library CLI entry points', () => {
     ).toBe(0);
     const input = host.prepare.mock.calls[0][2];
     expect(input.planner).not.toHaveProperty('agentHarness');
-    expect(input.prover.agentHarness).toMatchObject({ id: 'claude-code', profile, executable });
+    expect(input.prover).toMatchObject({ profile, agentHarness: { id: 'codex', profile, executable } });
   });
 
-  it('freezes a portable sealed planner independently from its default prover', async () => {
+  it('freezes a Codex planner independently from its default prover', async () => {
     const profile = path.join(directory, 'planner-profile'),
       executable = path.join(directory, 'native');
     fs.mkdirSync(profile);
-    fs.writeFileSync(path.join(profile, 'settings.json'), '{}');
+    fs.writeFileSync(path.join(profile, 'config.toml'), '');
     fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
     const challenge = path.join(directory, 'Challenge.lean');
     fs.writeFileSync(challenge, 'theorem target : True := by sorry\n');
@@ -145,7 +145,7 @@ describe('auto-library CLI entry points', () => {
         '--directory',
         path.join(directory, 'build'),
         '--harness',
-        'claude-code',
+        'codex',
         '--model',
         'fixture',
         '--harness-profile',
@@ -163,7 +163,7 @@ describe('auto-library CLI entry points', () => {
       ]),
     ).toBe(0);
     expect(host.prepare.mock.calls[0][2].planner.agentHarness).toMatchObject({
-      id: 'claude-code',
+      id: 'codex',
       executable,
       profile,
     });

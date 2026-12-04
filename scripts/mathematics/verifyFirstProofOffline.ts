@@ -37,7 +37,7 @@ export async function verifyFirstProofOffline(argv: string[]): Promise<number> {
     throw new Error('Keep fixtures outside the source checkout.');
   if (fs.existsSync(directory)) throw new Error('Offline fixture directory already exists; choose a new directory.');
   const buildManifest = path.resolve(required(flags, 'build-manifest'));
-  readMathBuildManifest(buildManifest, root, path.join(root, 'out/main'));
+  readMathBuildManifest(buildManifest, root, path.join(root, 'out/main'), 'runtime');
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const task =
     'Offline integration fixture, not a benchmark case. Prove both original natural-number addition targets.';

@@ -8,7 +8,7 @@ import { classifyWebError, classifyWebResult } from './failure';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import { PANTOGRAPH_DIGEST_ENV, PANTOGRAPH_MANIFEST_ENV } from '../../src/math/pantographSession';
 import { mathDigest, readMathJson, readMathText } from '../../src/math/mathRuntimeIo';
-import { readMathBuildManifest } from '../../src/math/mathBuildManifest';
+import { assertMathBuildAgentTools, readMathBuildManifest } from '../../src/math/mathBuildManifest';
 import { isMathPathWithin } from '../../src/math/paths';
 import { sub2apiModelCatalog } from '../../src/runtime/sub2api';
 import { configurableRuntimeModules, type RuntimeSolverModules } from '../../src/solver/modules/runtime';
@@ -349,20 +349,6 @@ export function webSolverModules(
         return base.M1.open({
           ...options,
           ...(isolation ? { hiddenRoots: [...(options.hiddenRoots ?? []), ...isolation.hiddenRoots] } : {}),
-          ...(isolation && options.leanHealthCheck
-            ? {
-                leanHealthCheck: {
-                  executable: isNativeToolBundle(isolation.tools)
-                    ? isolation.tools
-                    : options.leanHealthCheck.executable,
-                  arguments: [
-                    ...(isNativeToolBundle(isolation.tools) ? [] : [isolation.tools]),
-                    'check-lean',
-                    ...options.leanHealthCheck.arguments.slice(1),
-                  ],
-                },
-              }
-            : {}),
           environment: { ...options.environment, THEOREMOS_PROVIDER_API_KEY: request.input.apiKey },
           ...(context
             ? {
@@ -519,7 +505,7 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     const receipt = prepareWebProblem(directory, request);
     const buildFile = process.env.THEOREMOS_WORKER_BUILD || '/opt/theoremos-build.json';
     const buildIndex = readMathJson(buildFile) as { buildManifestRef: string };
-    readMathBuildManifest(buildIndex.buildManifestRef, root, path.join(root, 'out/main'));
+    const build = readMathBuildManifest(buildIndex.buildManifestRef, root, path.join(root, 'out/main'), 'source');
     const taskFile = receipt.taskFile;
     const knowledgeFile = freezeWebKnowledge(directory, request.knowledgeCatalog);
     const expertCardArguments = webExpertCardArguments(directory, request);
@@ -543,6 +529,11 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     // Without the bundle the shells would need the application itself, so the run stops rather than expose it.
     if (!fs.existsSync(tools) || isMathPathWithin(root, fs.realpathSync(tools)))
       throw new Error('math_agent_tools_unavailable');
+    // Native deployments can supply their own dispatcher. The packaged TypeScript copy is bound to this build.
+    if (!isNativeToolBundle(tools)) {
+      if ('agentTools' in build && path.basename(tools) !== 'math.mjs') throw new Error('math_agent_tools_unavailable');
+      assertMathBuildAgentTools(build, path.dirname(path.resolve(tools)));
+    }
     const modules = webSolverModules(
       request,
       {
