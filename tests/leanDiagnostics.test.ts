@@ -6,6 +6,13 @@ import { bindLeanPackages, prepareLeanDiagnosticOverrides, runLeanDiagnostics } 
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { parseLeanReferences } from '../src/math/leanReferences';
 import { MathProofEnvironmentLeaseTimeoutError } from '../src/math/mathProofEnvironment';
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const { run, lease, readiness, environment } = vi.hoisted(() => ({
   run: vi.fn(),
@@ -143,8 +150,7 @@ describe('bounded local Lean diagnostics', () => {
     expect(result.phases.map(phase => phase.cached)).toEqual(cached);
     expect(run).toHaveBeenCalledTimes(cached.filter(value => !value).length);
     for (const output of [result.stdout, result.stderr]) {
-      expect(output).toBe(warning + '\n' + json);
-      expect(JSON.parse(output.split('\n').at(-1)!)).toEqual(message);
+      expect(output).toBe(warning + '\ninfo: ' + message.data);
       expect(parseLeanReferences(output, 'KNOWLEDGE_REFERENCES_0:', ['ChallengeDeps.lean', 'Submission.lean'])).toEqual(
         { statement: [], proof: [] },
       );

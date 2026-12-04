@@ -16,6 +16,14 @@ import { copyKnowledgeSnapshot, readKnowledgeCatalog, writePackedKnowledge } fro
 import { getKnowledgeTheorem, searchTheoremKnowledge, theoremKnowledgeStats } from '../src/solver/theoremKnowledge';
 import { getKnowledgeMetadata } from '../src/solver/theoremKnowledgeMetadata';
 
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 describe('installed Library knowledge authorization', () => {
   let root: string;
   const source = 'import Mathlib\ntheorem knowledge_goal : True := by sorry\n';
@@ -200,7 +208,11 @@ describe('installed Library knowledge authorization', () => {
   it('host CLI requires a workspace and rejects archive build/pack paths', () => {
     const f = fixture();
     const cli = (...args: string[]) =>
-      spawnSync('bun', ['scripts/mathematics/theoremKnowledge.ts', ...args], { encoding: 'utf8', timeout: 30000 });
+      spawnSync(
+        process.env.THEOREMOS_TEST_BINARY ?? 'bun',
+        [...(process.env.THEOREMOS_TEST_BINARY ? ['knowledge'] : ['scripts/mathematics/theoremKnowledge.ts']), ...args],
+        { encoding: 'utf8', timeout: 30000 },
+      );
     const success = cli('stats', '--catalog', f.file, '--workspace', f.workspace);
     expect(success.status, success.stderr).toBe(0);
     expect(JSON.parse(success.stdout).entries).toBe(2);

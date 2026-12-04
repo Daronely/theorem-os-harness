@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { nativeProcess } from './nativeProcess';
 import type { MathLocalModule } from './mathConstructionSources';
 import { canonicalMathJson, mathDigest, readMathFile, readMathText } from './mathRuntimeIo';
 
@@ -137,6 +138,10 @@ function harvest(
   relativeProjectRoot: string,
   module: MathLocalModule,
 ): LeanModuleArtifact[] | undefined {
+  if (nativeProcess) {
+    const stem = path.posix.join(relativeProjectRoot, stemOf(module));
+    return nativeProcess.harvestLeanModule(store, key, root, stem) ?? undefined;
+  }
   const artifacts: LeanModuleArtifact[] = [];
   for (const suffix of SUFFIXES) {
     const relative = path.posix.join(relativeProjectRoot, stemOf(module) + suffix);
@@ -161,6 +166,7 @@ const attest = (cache: LeanModuleHostCache, key: string, files: readonly LeanMod
 
 /** Restore an attested entry into the store, re-hashing every byte; any mismatch is a miss. */
 function restoreCached(cache: LeanModuleHostCache, store: string, key: string): LeanModuleArtifact[] | undefined {
+  if (nativeProcess) return nativeProcess.restoreLeanModule(cache.directory, cache.secret, store, key) ?? undefined;
   const entry = path.join(cache.directory, entryName(cache, key));
   let manifest: { schema?: unknown; key?: unknown; files?: unknown; attestation?: unknown };
   try {
@@ -219,6 +225,8 @@ function restoreCached(cache: LeanModuleHostCache, store: string, key: string): 
 }
 /** Publish a compiled module atomically; failures only cost a later recompilation. */
 function persistCached(cache: LeanModuleHostCache, store: string, built: BuiltLeanModule): void {
+  if (nativeProcess)
+    return nativeProcess.persistLeanModule(cache.directory, cache.secret, store, built.key, built.artifacts);
   if (built.artifacts.reduce((total, artifact) => total + artifact.bytes, 0) > MAX_CACHED_MODULE_BYTES) return;
   let temporary: string | undefined;
   try {

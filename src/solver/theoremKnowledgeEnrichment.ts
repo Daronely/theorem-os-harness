@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { nativeProcess } from '../math/nativeProcess';
 import { z } from 'zod';
 import {
   canonicalMathJson,
@@ -48,16 +49,16 @@ const relative = (file: string) =>
     !file.includes('\0') &&
     file.split('/').every(part => part && part !== '.' && part !== '..'),
   );
-const fileName = z.string().min(1).max(4096).refine(relative);
-const identity = z.object({ file: fileName, digest: hash, bytes: byteCount }).strict();
+export const enrichmentFileName = z.string().min(1).max(4096).refine(relative);
+const identity = z.object({ file: enrichmentFileName, digest: hash, bytes: byteCount }).strict();
 const configurationIdentity = identity.extend({ digest: hash.nullable() }).strict();
-const reference = z.object({ name: z.string().min(1).max(1000), file: fileName }).strict();
+const reference = z.object({ name: z.string().min(1).max(1000), file: enrichmentFileName }).strict();
 const references = z.object({ statement: z.array(reference).max(4096), proof: z.array(reference).max(4096) }).strict();
 const statementContext = knowledgeElaborationSchema.shape.statementContext.unwrap();
 const artifact = z
   .object({
     kind: z.enum(['query', 'full-type', 'statement-context', 'diagnostics']),
-    path: fileName,
+    path: enrichmentFileName,
     digest: hash,
     bytes: byteCount,
   })
@@ -66,14 +67,14 @@ const root = z
   .object({
     id: hash,
     name: z.string().min(1).max(1000),
-    file: fileName,
+    file: enrichmentFileName,
     sourceDigest: hash,
     declarationDigest: hash,
     modules: z
       .array(
         z
           .object({
-            file: fileName,
+            file: enrichmentFileName,
             sourceRoot: z.string().refine(value => value === '' || value === '.' || relative(value)),
             module: z.string().min(1).max(1000),
           })
@@ -135,7 +136,7 @@ const snapshot = z
         z
           .object({
             problemId: z.string().min(1).max(256),
-            directory: fileName,
+            directory: enrichmentFileName,
             recordDigest: hash,
             sourceCommit: commit,
             files: z.array(identity).min(1).max(4096),
@@ -151,7 +152,7 @@ const snapshot = z
       .array(
         z
           .object({
-            path: fileName,
+            path: enrichmentFileName,
             digest: hash,
             bytes: byteCount,
             contentsBase64: z.string().max((maxBytes * 4) / 3 + 4),
@@ -161,8 +162,8 @@ const snapshot = z
       .max(16384),
   })
   .strict();
-const schema = snapshot.extend({ digest: hash }).strict();
-export type KnowledgeEnrichment = z.infer<typeof schema>;
+export const enrichmentSchema = snapshot.extend({ digest: hash }).strict();
+export type KnowledgeEnrichment = z.infer<typeof enrichmentSchema>;
 type EnrichmentRecord = KnowledgeEnrichment['records'][number];
 type RetainedDiagnostics = {
   stdout?: string;
@@ -176,9 +177,9 @@ const mismatch = () => new Error('math_knowledge_enrichment_mismatch');
 const equal = (left: unknown, right: unknown) =>
   left === undefined || right === undefined ? left === right : canonicalMathJson(left) === canonicalMathJson(right);
 const ordered = <T extends { file?: string }>(files: readonly T[]) =>
-  [...files].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-const sourceIdentities = (items: readonly z.infer<typeof identity>[]) =>
-  items.map(item => ({ file: item.file, digest: item.digest, bytes: item.bytes }));
+  [...files].sort((a, b) => (a.file! < b.file! ? -1 : a.file! > b.file! ? 1 : 0));
+const sourceIdentities = <T extends string | null>(items: readonly { file?: string; digest?: T; bytes?: number }[]) =>
+  items.map(item => ({ file: item.file!, digest: item.digest as T, bytes: item.bytes! }));
 const unique = (items: readonly string[]) => new Set(items).size === items.length;
 const rootId = (
   manifestDigest: string,
@@ -196,7 +197,8 @@ const rootId = (
 
 /** Validate frozen advisory output without starting Lean or requiring its old environment. */
 export function validateKnowledgeEnrichment(value: unknown): KnowledgeEnrichment {
-  const parsed = schema.safeParse(value);
+  if (nativeProcess) return nativeProcess.validateKnowledgeEnrichment(value);
+  const parsed = enrichmentSchema.safeParse(value);
   if (!parsed.success) throw new Error('math_knowledge_enrichment_schema_invalid');
   const result = parsed.data,
     { digest, ...payload } = result;
@@ -448,6 +450,7 @@ export function readKnowledgeEnrichment(file: string, expectedSha256?: string): 
 
 /** Enrichment snapshots are immutable and retain the exact query and diagnostic bytes. */
 export function writeKnowledgeEnrichment(file: string, value: unknown) {
+  if (nativeProcess) return nativeProcess.writeKnowledgeEnrichment(file, value);
   const result = validateKnowledgeEnrichment(value),
     absolute = path.resolve(file);
   assertMathCanonicalPath(absolute);
@@ -673,6 +676,19 @@ export async function enrichAcceptedKnowledge(
   options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; timeoutMs?: number; retryFile?: string } = {},
 ): Promise<KnowledgeEnrichment> {
   options.signal?.throwIfAborted();
+  if (nativeProcess) {
+    const request = nativeProcess.prepareEnrichmentRequest(manifestFile, problemId, options.retryFile);
+    const collected = await collectLeanKnowledgeEnrichment({
+      projectRoot: request.projectRoot,
+      roots: request.roots,
+      ...(options.retryFile === undefined ? {} : { queryIndices: request.indices }),
+      env: options.env,
+      signal: options.signal,
+      timeoutMs: options.timeoutMs ?? Infinity,
+    });
+    options.signal?.throwIfAborted();
+    return nativeProcess.finishEnrichmentRequest(request, collected);
+  }
   const initial = acceptedSnapshot(manifestFile),
     prepared = initial.prepare(problemId);
   if (!prepared.binding.roots.length) throw new Error('math_knowledge_enrichment_no_roots');

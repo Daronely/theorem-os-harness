@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +16,7 @@ import { libraryPackDigest } from '../src/math/libraryPacks';
 import { canonicalLibraryJson } from '../src/math/libraryRelease';
 import { mathDigest, canonicalMathJson } from '../src/math/mathRuntimeIo';
 import {
+  inspectAutoLibraryBuild,
   prepareAutoLibraryBuild,
   readAutoLibraryRequest,
   runAutoLibraryBuild,
@@ -47,6 +50,24 @@ afterEach(() => {
 });
 const workspace = () => path.join(directory, 'workspace');
 const effective = () => resolveAutoLibraryBase('parent', 'openai-math', workspace())!;
+// File-system spies affect the reference implementation only. Exercise the native writer in
+// separate processes so the kernel can interrupt a write or choose a concurrent winner.
+function publishNative(key: string, value: unknown, limited = false) {
+  const program =
+    'const m={exports:{}}; process.dlopen(m,process.env.THEOREMOS_TEST_PROCESS_ADDON); m.exports.hostRegistryEvidence(...JSON.parse(process.argv[1]));';
+  const argumentsJson = JSON.stringify([
+    fixture.configPath,
+    workspace(),
+    'records',
+    key,
+    canonicalLibraryJson(value),
+    true,
+  ]);
+  const args = ['-e', program, argumentsJson];
+  return limited
+    ? promisify(execFile)('bash', ['-c', 'ulimit -f 1 && trap "" XFSZ && exec "$@"', 'writer', 'node', ...args])
+    : promisify(execFile)('node', args);
+}
 function record(overrides: Partial<AutoLibraryRecord> = {}) {
   const base = effective();
   const visible = base
@@ -259,6 +280,113 @@ describe('host-authorized Auto composition', () => {
     expect(receipt.libraryBinding!.effectivePackDigest).toBe(mathDigest('null'));
     expect(readLeanTaskReceipt(receipt.activeProblemPath)).toEqual(receipt);
   });
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'inspects prepared and historical builds and rechecks their authorized request',
+    async () => {
+      const { build, request } = prepare();
+      const args = ['auto-library', '--phase', 'inspect', '--directory', build];
+      const invoke = () => promisify(execFile)(process.env.THEOREMOS_TEST_BINARY!, args);
+      expect(JSON.parse((await invoke()).stdout)).toEqual(inspectAutoLibraryBuild(build));
+      const round = {
+        round: 1,
+        phase: 'done',
+        pool: [],
+        taken: [],
+        outcome: 'published',
+        name: 'Example',
+        proof: { status: 'accepted', tokens: 11, turns: 2 },
+        plan: {
+          inputDigest: request.buildDigest,
+          decision: 'none',
+          reason: 'fixture',
+          name: null,
+          summary: null,
+          sources: null,
+          lean: null,
+        },
+      };
+      const session = {
+        module: 0,
+        round: 1,
+        attempt: 1,
+        status: 'completed',
+        inputDigest: request.buildDigest,
+        workspace: build,
+        model: 'fixture',
+        effort: 'high',
+        turns: 1,
+        usage: { inputTokens: 10, outputTokens: 4, cachedInputTokens: 2 },
+        usageAccounting: { startedTurns: 1, reportedTurns: 1, pending: false, incomplete: false },
+      };
+      const state = {
+        schema: 'theorem-os.auto-library-state.v1',
+        requestDigest: mathDigest(canonicalMathJson(request)),
+        status: 'built',
+        modules: [{ index: 0, status: 'published', openedAtMs: 0, published: 'Example', rounds: [round] }],
+        sessions: [session],
+        elapsedMs: 5,
+      };
+      fs.writeFileSync(path.join(build, 'state.json'), JSON.stringify(state));
+      expect(JSON.parse((await invoke()).stdout)).toEqual(inspectAutoLibraryBuild(build));
+      expect(inspectAutoLibraryBuild(build)).toMatchObject({ plannerTokens: 14, proverTokens: 11, modelTurns: 3 });
+      session.usageAccounting.incomplete = true;
+      fs.writeFileSync(path.join(build, 'state.json'), JSON.stringify(state));
+      expect(JSON.parse((await invoke()).stdout)).toMatchObject({ plannerTokens: null });
+      fs.chmodSync(path.join(build, 'request.json'), 0o600);
+      fs.writeFileSync(path.join(build, 'request.json'), JSON.stringify({ ...request, task: 'changed' }));
+      await expect(invoke()).rejects.toThrow('auto_library_host_binding_changed');
+    },
+  );
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'the standalone CLI authenticates each record and produces a usable child binding',
+    async () => {
+      const pool = path.join(directory, 'pool'),
+        modules = path.join(pool, 'modules');
+      fs.mkdirSync(modules, { recursive: true });
+      const verified = approve(record());
+      const unverified = record({ name: 'Unsigned', file: 'Submission/Library/Auto/Unsigned.lean' });
+      for (const item of [verified, unverified])
+        fs.writeFileSync(path.join(modules, item.name + '.json'), JSON.stringify(item));
+      const challengeFile = path.join(directory, 'Challenge.lean'),
+        output = path.join(directory, 'native.json');
+      fs.writeFileSync(challengeFile, challenge);
+      const args = [
+        '--phase',
+        'pack',
+        '--pool',
+        pool,
+        '--challenge-file',
+        challengeFile,
+        '--challenge-id',
+        'parent',
+        '--environment',
+        'openai-math',
+      ];
+      const selected = select([verified, unverified]);
+      const { stdout } = await promisify(execFile)(process.env.THEOREMOS_TEST_BINARY!, [
+        'auto-library',
+        ...args,
+        '--workspace',
+        workspace(),
+        '--output',
+        output,
+      ]);
+      expect(JSON.parse(stdout)).toMatchObject({ included: selected.included, skipped: selected.skipped });
+      expect(selected.included).toEqual(['Checked']);
+      expect(selected.skipped).toEqual([{ name: 'Unsigned', reason: 'provenance' }]);
+      expect(JSON.parse(fs.readFileSync(output, 'utf8')).pack).toEqual(selected.pack);
+      const other = path.join(directory, 'ts.json');
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      await autoLibrary([...args, '--workspace', path.join(directory, 'ts-workspace'), '--output', other]);
+      expect(fs.readFileSync(output)).toEqual(fs.readFileSync(other));
+      const receipt = bootstrapLeanTask(workspace(), {
+        source: challenge,
+        task: 'Fixture.',
+        environment: 'openai-math',
+      });
+      expect(receipt.libraryBinding).toEqual(JSON.parse(stdout).libraryBinding);
+    },
+  );
   it('exports a CLI selection and authorizes only its designated destination', async () => {
     const pool = path.join(directory, 'pool'),
       output = path.join(directory, 'selection.json'),
@@ -334,7 +462,17 @@ describe('host-authorized Auto composition', () => {
       ]),
     ).rejects.toThrow('--workspace is required');
   });
-  it('recovers publication after interrupted writes and never replaces a different authorization', () => {
+  it('recovers publication after interrupted writes and never replaces a different authorization', async () => {
+    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
+      const tooLarge = { text: 'x'.repeat(8192) };
+      await expect(publishNative('fault', tooLarge, true)).rejects.toThrow(/File too large|SIGXFSZ/);
+      expect(hostAutoEvidence('records', 'fault', tooLarge, workspace())).toBe(false);
+      expect(hostAutoEvidence('records', 'fault', tooLarge, workspace(), true)).toBe(true);
+      expect(() => hostAutoEvidence('records', 'fault', { other: true }, workspace(), true)).toThrow(
+        'authorization_changed',
+      );
+      return;
+    }
     const original = fs.writeFileSync;
     const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(((file: any, data: any, ...args: any[]) => {
       if (typeof file === 'number') {
@@ -352,7 +490,20 @@ describe('host-authorized Auto composition', () => {
     );
     expect(hostAutoEvidence('records', 'fault', { complete: true }, workspace())).toBe(true);
   });
-  it('keeps an identical concurrent publication and rejects a different winner', () => {
+  it('keeps an identical concurrent publication and rejects a different winner', async () => {
+    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
+      await Promise.all([publishNative('race', { complete: true }), publishNative('race', { complete: true })]);
+      const values = [{ complete: true }, { complete: false }];
+      const results = await Promise.allSettled(values.map(value => publishNative('race-other', value)));
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'rejected') expect(String(result.reason)).toContain('authorization_changed');
+        expect(hostAutoEvidence('records', 'race-other', values[index], workspace())).toBe(
+          result.status === 'fulfilled',
+        );
+      }
+      return;
+    }
     const rename = fs.renameSync;
     const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
       fs.cpSync(from.toString(), to.toString(), { recursive: true });
@@ -473,7 +624,11 @@ describe('Auto request and recovery', () => {
       fs.appendFileSync(path.join(profile, 'settings.json'), '\n');
       return 0;
     });
-    const result = await runAutoLibraryBuild(build, root, { openSession, solve });
+    const result = await runAutoLibraryBuild(build, root, {
+      openSession,
+      solve,
+      nativeHost: process.env.THEOREMOS_TEST_BINARY,
+    });
     expect(result.status).toBe('stopped');
     expect(solve).toHaveBeenCalledOnce();
     expect(JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8')).error).toBe(
@@ -509,15 +664,19 @@ describe('Auto request and recovery', () => {
         return 'completed';
       },
     }));
-    expect((await runAutoLibraryBuild(build, root, { openSession })).status).toBe('none');
+    expect(
+      (await runAutoLibraryBuild(build, root, { openSession, nativeHost: process.env.THEOREMOS_TEST_BINARY })).status,
+    ).toBe('none');
     const state = JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8'));
     expect(state.modules[0].rounds[0].poolDigests).toEqual({});
-    expect((await runAutoLibraryBuild(build, root, { openSession })).status).toBe('none');
+    expect(
+      (await runAutoLibraryBuild(build, root, { openSession, nativeHost: process.env.THEOREMOS_TEST_BINARY })).status,
+    ).toBe('none');
     expect(openSession).toHaveBeenCalledTimes(1);
     fs.appendFileSync(fixture.configPath, '\n');
-    await expect(runAutoLibraryBuild(build, root, { openSession })).rejects.toThrow(
-      'auto_library_host_binding_changed',
-    );
+    await expect(
+      runAutoLibraryBuild(build, root, { openSession, nativeHost: process.env.THEOREMOS_TEST_BINARY }),
+    ).rejects.toThrow('auto_library_host_binding_changed');
   });
   it('stops resumed phases if an existing pool record is rewritten under the same name', async () => {
     const { build, root, request } = prepare(),
@@ -554,9 +713,20 @@ describe('Auto request and recovery', () => {
       }),
     );
     const openSession = vi.fn();
-    const result = await runAutoLibraryBuild(build, root, { openSession });
+    const result = await runAutoLibraryBuild(build, root, {
+      openSession,
+      nativeHost: process.env.THEOREMOS_TEST_BINARY,
+    });
     expect(result.status).toBe('stopped');
     expect(JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8')).error).toBe('auto_library_pool_changed');
     expect(openSession).not.toHaveBeenCalled();
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

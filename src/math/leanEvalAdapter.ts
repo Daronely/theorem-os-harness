@@ -7,6 +7,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { nativeProcess } from './nativeProcess';
 import { mathGitBytes, mathGitText } from './mathGit';
 import { mathDigest as sha256 } from './mathRuntimeIo';
 import { parse as parseToml } from 'smol-toml';
@@ -195,9 +196,9 @@ const parsedObject = (parse: () => unknown, invalid: string, notObject: string):
   return parsed as Record<string, unknown>;
 };
 
-const parseLeanEvalConfig = (contents: Buffer): Readonly<{ config: LeanEvalConfig; holeNames: readonly string[] }> => {
+const parseLeanEvalConfig = (contents: string): Readonly<{ config: LeanEvalConfig; holeNames: readonly string[] }> => {
   const config = parsedObject(
-    () => JSON.parse(contents.toString('utf8')),
+    () => JSON.parse(contents),
     'LeanEval config.json is not valid JSON.',
     'LeanEval config.json must contain an object.',
   );
@@ -233,9 +234,9 @@ const parseLeanEvalConfig = (contents: Buffer): Readonly<{ config: LeanEvalConfi
   });
 };
 
-const parseLeanEvalHoles = (contents: Buffer, problemId: string): readonly LeanEvalHole[] => {
+const parseLeanEvalHoles = (contents: string, problemId: string): readonly LeanEvalHole[] => {
   const metadata = parsedObject(
-    () => JSON.parse(contents.toString('utf8')),
+    () => JSON.parse(contents),
     'LeanEval holes.json is not valid JSON.',
     'LeanEval holes.json must contain an object.',
   );
@@ -303,9 +304,9 @@ const validateLeanEvalHoleDeclarations = (
   }
 };
 
-const validateLakefile = (contents: Buffer, problemId: string): void => {
+const validateLakefile = (contents: string, problemId: string): void => {
   const lakefile = parsedObject(
-    () => parseToml(contents.toString('utf8')),
+    () => parseToml(contents),
     'LeanEval lakefile.toml is not valid TOML.',
     'LeanEval lakefile.toml must contain a TOML table.',
   );
@@ -320,6 +321,39 @@ const validateLakefile = (contents: Buffer, problemId: string): void => {
     if (!targets.has(required)) throw new Error(`LeanEval lakefile defaultTargets must include ${required}.`);
   }
 };
+
+/** Validate the public inputs used by the original adapter and by parity checks. */
+export function inspectLeanEvalObligations(
+  problemId: string,
+  configSource: string,
+  metadata: string,
+  challengeSource: string,
+  submissionTemplateSource: string,
+  lakefile: string,
+  toolchain: string,
+) {
+  const { config, holeNames } = parseLeanEvalConfig(configSource);
+  const holes = parseLeanEvalHoles(metadata, problemId);
+  validateLeanEvalHoleDeclarations(config, holes, challengeSource, submissionTemplateSource);
+  // Fail closed before any comparator invocation when the solver namespace or
+  // one configured declaration is absent from the baseline template.
+  assertLeanEvalSubmissionComplete(holeNames, submissionTemplateSource);
+  validateLakefile(lakefile, problemId);
+  requireText(toolchain, 'lean-toolchain');
+
+  return {
+    holeNames,
+    publicObligations: Object.freeze(
+      holes.map(hole =>
+        Object.freeze({
+          name: hole.name,
+          kind: hole.kind,
+          declarationHash: hashMathFormalSourceDeclaration(hole.body, hole.basename)!, // validateLeanEvalHoleDeclarations checked these exact bytes.
+        }),
+      ),
+    ),
+  };
+}
 
 const manifestAuthorityContent = (manifest: MathOfficialProblemManifest): string =>
   `${JSON.stringify(
@@ -402,15 +436,15 @@ export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingReq
 
   const challengeSource = filesByProblemPath.get('Challenge.lean')!.contents.toString('utf8').trim();
   const submissionTemplateSource = filesByProblemPath.get('Submission.lean')!.contents.toString('utf8');
-  const { config, holeNames } = parseLeanEvalConfig(filesByProblemPath.get('config.json')!.contents);
-  const holes = parseLeanEvalHoles(filesByProblemPath.get('holes.json')!.contents, problemId);
-  validateLeanEvalHoleDeclarations(config, holes, challengeSource, submissionTemplateSource);
-  // Fail closed before any comparator invocation when the solver namespace or
-  // one configured declaration is absent from the baseline template.
-  assertLeanEvalSubmissionComplete(holeNames, submissionTemplateSource);
-  validateLakefile(filesByProblemPath.get('lakefile.toml')!.contents, problemId);
-  requireText(filesByProblemPath.get('lean-toolchain')!.contents.toString('utf8'), 'lean-toolchain');
-
+  const { holeNames, publicObligations } = (nativeProcess?.leanEvalObligations ?? inspectLeanEvalObligations)(
+    problemId,
+    filesByProblemPath.get('config.json')!.contents.toString('utf8'),
+    filesByProblemPath.get('holes.json')!.contents.toString('utf8'),
+    challengeSource,
+    submissionTemplateSource,
+    filesByProblemPath.get('lakefile.toml')!.contents.toString('utf8'),
+    filesByProblemPath.get('lean-toolchain')!.contents.toString('utf8'),
+  );
   const informalStatement = request.informalStatement?.trim() || title;
   const assumptions = Object.freeze([...(request.assumptions ?? [])]);
   const statementPayloads = canonicalMathProblemStatementPayloads({
@@ -466,16 +500,8 @@ export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingReq
     projectRoot,
     problemRelativePath,
     baselineCommit,
-    holeNames,
-    publicObligations: Object.freeze(
-      holes.map(hole =>
-        Object.freeze({
-          name: hole.name,
-          kind: hole.kind,
-          declarationHash: hashMathFormalSourceDeclaration(hole.body, hole.basename)!, // validateLeanEvalHoleDeclarations checked these exact bytes.
-        }),
-      ),
-    ),
+    holeNames: Object.freeze(holeNames),
+    publicObligations: Object.freeze(publicObligations.map(item => Object.freeze(item))),
     solverOwnedPaths: Object.freeze(sortedSolverOwnedPaths),
     officialManifestPath: LEAN_EVAL_MANIFEST_PATH,
     authorityPath: LEAN_EVAL_AUTHORITY_PATH,

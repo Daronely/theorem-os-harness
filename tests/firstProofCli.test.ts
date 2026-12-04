@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import {
   firstProof,
-  firstProofInventory,
-  summarizeFirstProof,
+  firstProofInventory as sourceInventory,
+  summarizeFirstProof as sourceSummary,
   type FirstProofCase,
 } from '../scripts/mathematics/firstProof';
 import {
@@ -14,6 +14,12 @@ import {
   readFirstProofCatalog,
   type FirstProofFormalizationManifest,
 } from '../src/math/firstProof';
+import {
+  firstProofBinary,
+  nativeBuildManifest,
+  nativeFirstProof,
+  closeFirstProofFixture,
+} from './helpers/firstProofNative';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { readSolverProblem } from '../src/solver/problem';
 import { writeSolverRunState, type SolverRunState } from '../src/solver/archive';
@@ -28,6 +34,21 @@ vi.mock('../src/math/mathBuildManifest', async importOriginal => ({
 const sourceRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../examples/first-proof/batch3');
 const catalog = readFirstProofCatalog(sourceRoot);
 const roots: string[] = [];
+afterAll(closeFirstProofFixture);
+function firstProofInventory(...args: Parameters<typeof sourceInventory>): ReturnType<typeof sourceInventory> {
+  const expected = sourceInventory(...args);
+  if (firstProofBinary)
+    expect(nativeFirstProof(['--phase', 'catalog', '--formalizations-root', args[1]]).report).toEqual(expected);
+  return expected;
+}
+function summarizeFirstProof(...args: Parameters<typeof sourceSummary>): ReturnType<typeof sourceSummary> {
+  const expected = sourceSummary(...args);
+  if (firstProofBinary)
+    expect(
+      nativeFirstProof(['--phase', 'summarize', '--directory', args[0], '--formalizations-root', args[2]]).report,
+    ).toEqual(expected);
+  return expected;
+}
 afterEach(() => {
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
@@ -38,6 +59,7 @@ function temporaryDirectory() {
   return directory;
 }
 async function invoke(args: string[]) {
+  if (firstProofBinary) return nativeFirstProof(args);
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
     const code = await firstProof(args);
@@ -107,9 +129,9 @@ async function preparedFixture(index = 0) {
   };
   manifest.reviewDigest = mathDigest(canonicalMathJson(manifest.review));
   fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + '\n');
-  const buildManifest = path.join(fixture.directory, 'fixture-build.json');
+  const buildManifest = firstProofBinary ? nativeBuildManifest() : path.join(fixture.directory, 'fixture-build.json');
   // Noncanonical formatting catches mismatches against native run.ts, which hashes the original build bytes.
-  fs.writeFileSync(buildManifest, '{\n  "syntheticBuild": true\n}\n');
+  if (!firstProofBinary) fs.writeFileSync(buildManifest, '{\n  "syntheticBuild": true\n}\n');
   const campaign = path.join(fixture.directory, 'campaign');
   const prepared = await invoke([
     '--phase',

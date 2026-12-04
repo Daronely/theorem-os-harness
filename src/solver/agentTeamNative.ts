@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { nativeProcess } from '../math/nativeProcess';
+type Mailbox = InstanceType<NonNullable<typeof nativeProcess>['TeamMailbox']>;
 import type {
   NativeAgentControlConnection,
   NativeAgentControlOptions,
@@ -80,6 +82,8 @@ export class AgentTeamNativeControl {
   private readonly ordered = new Map<string, Promise<unknown>>();
   private readonly updates = new Map<string, Promise<unknown>>();
 
+  private readonly mailbox?: Mailbox;
+
   constructor(
     private readonly archive: AgentTeamState,
     private readonly lifecycle: AgentTeamNativeLifecycle,
@@ -87,7 +91,13 @@ export class AgentTeamNativeControl {
     private readonly operations = new AgentTeamOperations(archive.operations),
   ) {
     // Queue ownership transferred to a lost runtime is uncertain, never a read receipt.
-    for (const mail of archive.nativeControl?.mailbox ?? []) if (mail.status === 'accepted') mail.status = 'uncertain';
+    const state = archive.nativeControl;
+    if (nativeProcess)
+      this.mailbox = new nativeProcess.TeamMailbox(
+        state?.sequence ?? 0,
+        (state?.mailbox ?? []).map(({ threadId, status, sequence }) => ({ threadId, status, sequence })),
+      );
+    this.recoverMail();
   }
 
   options(actor: string): NativeAgentControlOptions {
@@ -120,8 +130,22 @@ export class AgentTeamNativeControl {
 
   private detach(threadId: string) {
     this.connections.delete(threadId);
-    for (const mail of this.archive.nativeControl?.mailbox ?? [])
-      if (mail.threadId === threadId && mail.status === 'accepted') mail.status = 'uncertain';
+    this.recoverMail(threadId);
+  }
+
+  private recoverMail(threadId?: string) {
+    const entries = this.archive.nativeControl?.mailbox ?? [];
+    if (this.mailbox) {
+      for (const i of this.mailbox.recover(threadId)) entries[i]!.status = 'uncertain';
+    } else
+      for (const mail of entries)
+        if ((threadId === undefined || mail.threadId === threadId) && mail.status === 'accepted')
+          mail.status = 'uncertain';
+  }
+
+  private treeBinding() {
+    const control = this.archive.nativeControl;
+    return control && { sessionId: control.sessionId, rootThreadId: control.rootThreadId };
   }
 
   private worker(id: string) {
@@ -159,6 +183,41 @@ export class AgentTeamNativeControl {
     return this.resolve(text(value.kind === 'id' ? value.threadId : value.reference));
   }
 
+  private route(
+    request: NativeAgentControlRequest,
+    lead: boolean,
+  ): { threadId: string; mode?: 'queueOnly' | 'triggerTurn' } {
+    if (nativeProcess) {
+      return nativeProcess.teamSessionBinding({
+        action: 'route',
+        request,
+        lead,
+        root: this.treeBinding(),
+        workers: this.archive.workers.flatMap(({ native }) =>
+          native ? [{ threadId: native.threadId, agentPath: native.agentPath }] : [],
+        ),
+      }) as { threadId: string; mode?: 'queueOnly' | 'triggerTurn' };
+    }
+    const operation = request.operation;
+    if (operation === 'interrupt' && !lead) throw new Error('math_team_lead_operation_required');
+    const threadId = this.target(request.payload.target);
+    const root = this.archive.nativeControl!.rootThreadId;
+    if (operation === 'resolve') return { threadId };
+    if (operation === 'interrupt') {
+      if (threadId === request.threadId || threadId === root)
+        throw new Error('math_team_native_interrupt_root_or_self');
+      return { threadId };
+    }
+    const input = object(request.payload.input);
+    if (input.kind !== 'message') throw new Error('math_team_native_message_required');
+    if (threadId === request.threadId) throw new Error('math_team_message_self_addressed');
+    if (input.mode === 'queueOnly') return { threadId, mode: 'queueOnly' };
+    if (input.mode !== 'triggerTurn') throw new Error('math_team_native_message_mode_invalid');
+    if (!lead) throw new Error('math_team_lead_operation_required');
+    if (threadId === root) throw new Error('math_team_native_followup_root');
+    return { threadId, mode: 'triggerTurn' };
+  }
+
   private inOrder<T>(threadId: string, operation: () => Promise<T>): Promise<T> {
     const prior = this.ordered.get(threadId) ?? Promise.resolve();
     const apply = prior.catch(() => {}).then(operation);
@@ -174,6 +233,30 @@ export class AgentTeamNativeControl {
   private refresh(threadId: string, connection: NativeAgentControlConnection) {
     const info = connection.info;
     if (!info) return;
+    const state = this.archive.nativeControl;
+    if (nativeProcess && state) {
+      const child =
+        threadId === state.rootThreadId
+          ? undefined
+          : this.archive.workers.find(worker => worker.native?.threadId === threadId)?.native;
+      const current = nativeProcess.teamSessionBinding({
+        action: 'bind',
+        thread: threadId,
+        info,
+        root: this.treeBinding(),
+        child: child && { agentPath: child.agentPath },
+        status: child ? child.status : state.rootAgent?.status,
+      }) as Json;
+      if (threadId === state.rootThreadId) {
+        state.rootAgent = current;
+        state.rootConfigSnapshot = object(info.configSnapshot);
+      } else {
+        const worker = this.workerByThread(threadId).native!;
+        worker.agent = current;
+        worker.configSnapshot = object(info.configSnapshot);
+      }
+      return;
+    }
     const agent = object(info.agent),
       actualId = text(agent.threadId);
     if (!this.archive.nativeControl || actualId !== threadId || info.sessionId !== this.archive.nativeControl.sessionId)
@@ -255,6 +338,7 @@ export class AgentTeamNativeControl {
     message: Json,
     kind: 'advisory' | 'discussion' | 'completion' = 'advisory',
     hostEventSequence?: number,
+    record?: (id: string) => void,
   ): Promise<string> {
     const id = crypto.randomUUID(),
       author = sender === null ? '/morpheus' : this.identity(sender).path,
@@ -275,6 +359,10 @@ export class AgentTeamNativeControl {
         ? { sentAt: Date.now(), originTaskId: member?.tasks.find(task => task.status === 'running')?.id }
         : {}),
     });
+    this.mailbox?.queue(recipient);
+    // Save the operation response with the queued message. On restart its caller can
+    // recover the same submission ID even if the original socket acknowledgment was lost.
+    record?.(id);
     this.save();
     await this.flush(recipient);
     return id;
@@ -288,7 +376,10 @@ export class AgentTeamNativeControl {
     }
     const state = this.archive.nativeControl;
     if (!this.connection(threadId) || !state) return;
-    const queued = state.mailbox.filter(item => item.threadId === threadId && item.status === 'queued');
+    const indices = this.mailbox?.queued(threadId);
+    const queued = indices
+      ? indices.map(i => state.mailbox[i]!)
+      : state.mailbox.filter(item => item.threadId === threadId && item.status === 'queued');
     if (!queued.length) return;
     const apply = (async () => {
       try {
@@ -303,6 +394,7 @@ export class AgentTeamNativeControl {
             })),
           },
           queued,
+          indices,
         );
       } catch {
         // update() marks mail uncertain at handoff. A disconnect before handoff leaves it queued for the next bind.
@@ -320,6 +412,7 @@ export class AgentTeamNativeControl {
     threadId: string,
     fields: Json,
     mail: NonNullable<AgentTeamState['nativeControl']>['mailbox'] = [],
+    indices: number[] = [],
   ): Promise<void> {
     const previous = this.updates.get(threadId) ?? Promise.resolve();
     const apply = previous
@@ -328,7 +421,8 @@ export class AgentTeamNativeControl {
         const state = this.archive.nativeControl!,
           connection = this.connection(threadId);
         if (!connection) throw new Error('math_team_native_runtime_unloaded');
-        const sequence = ++state.sequence;
+        const sequence = this.mailbox ? this.mailbox.handoff(threadId, indices) : state.sequence + 1;
+        state.sequence = sequence;
         // Persist uncertain ownership before handing off bytes: a crash cannot replay an accepted update.
         for (const item of mail) {
           item.sequence = sequence;
@@ -336,8 +430,18 @@ export class AgentTeamNativeControl {
         }
         this.save();
         const response = await connection.update({ sessionId: state.sessionId, threadId, sequence, ...fields });
-        if (response.acceptedSequence !== sequence) throw new Error('math_team_native_mailbox_ack_changed');
-        if (this.connection(threadId) !== connection) throw new Error('math_team_native_runtime_unloaded');
+        if (this.mailbox)
+          this.mailbox.confirm(
+            threadId,
+            sequence,
+            response.acceptedSequence ?? null,
+            this.connection(threadId) === connection,
+            indices,
+          );
+        else {
+          if (response.acceptedSequence !== sequence) throw new Error('math_team_native_mailbox_ack_changed');
+          if (this.connection(threadId) !== connection) throw new Error('math_team_native_runtime_unloaded');
+        }
         for (const item of mail) item.status = 'accepted';
         if (mail.length) this.save();
       });
@@ -370,7 +474,7 @@ export class AgentTeamNativeControl {
     };
   }
 
-  private request(
+  private async request(
     actor: string,
     request: NativeAgentControlRequest,
     connection: NativeAgentControlConnection,
@@ -381,23 +485,38 @@ export class AgentTeamNativeControl {
       const threadId = text(payload.threadId),
         proposedSessionId = text(payload.sessionId);
       let sessionId = proposedSessionId;
-      if (request.threadId !== threadId || request.sessionId !== proposedSessionId)
-        return Promise.reject(new Error('math_team_native_attach_identity_changed'));
-      if (actor === 'lead') {
-        if (
-          threadId !== sessionId ||
-          (this.archive.nativeControl &&
-            (this.archive.nativeControl.sessionId !== sessionId ||
-              this.archive.nativeControl.rootThreadId !== threadId))
-        )
-          return Promise.reject(new Error('math_team_native_tree_changed'));
-        this.archive.nativeControl ??= { sessionId, rootThreadId: threadId, sequence: 0, mailbox: [] };
+      if (nativeProcess) {
+        const child = actor === 'lead' ? undefined : this.worker(actor).native!;
+        sessionId = nativeProcess.teamSessionBinding({
+          action: 'attach',
+          lead: actor === 'lead',
+          request,
+          root: this.treeBinding(),
+          child: child && { threadId: child.threadId, sessionId: child.sessionId },
+        }) as string;
       } else {
-        const native = this.worker(actor).native!;
-        if (native.threadId !== threadId || (native.sessionId !== proposedSessionId && proposedSessionId !== threadId))
+        if (request.threadId !== threadId || request.sessionId !== proposedSessionId)
           return Promise.reject(new Error('math_team_native_attach_identity_changed'));
-        sessionId = native.sessionId;
+        if (actor === 'lead') {
+          if (
+            threadId !== sessionId ||
+            (this.archive.nativeControl &&
+              (this.archive.nativeControl.sessionId !== sessionId ||
+                this.archive.nativeControl.rootThreadId !== threadId))
+          )
+            return Promise.reject(new Error('math_team_native_tree_changed'));
+        } else {
+          const native = this.worker(actor).native!;
+          if (
+            native.threadId !== threadId ||
+            (native.sessionId !== proposedSessionId && proposedSessionId !== threadId)
+          )
+            return Promise.reject(new Error('math_team_native_attach_identity_changed'));
+          sessionId = native.sessionId;
+        }
       }
+      if (actor === 'lead')
+        this.archive.nativeControl ??= { sessionId, rootThreadId: threadId, sequence: 0, mailbox: [] };
       const active = this.connections.get(threadId);
       if (active?.connection !== connection) {
         if (active) this.detach(threadId);
@@ -407,37 +526,61 @@ export class AgentTeamNativeControl {
       return Promise.resolve({ result: { sessionId } });
     }
     const expected = actor === 'lead' ? this.archive.nativeControl?.rootThreadId : this.worker(actor).native!.threadId;
-    if (
-      !expected ||
-      request.threadId !== expected ||
-      request.sessionId !== this.archive.nativeControl?.sessionId ||
-      this.connections.get(expected)?.connection !== connection
-    )
-      return Promise.reject(new Error('math_team_native_caller_changed'));
-    if (payload.caller !== undefined && payload.caller !== expected)
-      return Promise.reject(new Error('math_team_native_caller_changed'));
-    this.refresh(expected, connection);
-    // Reads and no-op acknowledgments have no side effect to replay. Keep the
-    // operation journal for dispatch, messages and other mutating callbacks.
-    if (['resolve', 'list', 'childPaths', 'recordUsage', 'releaseTurn'].includes(request.operation))
-      return this.perform(actor, request, signal).then(result => ({ result }));
+    const connected = Boolean(expected && this.connections.get(expected)?.connection === connection);
+    let readOnly: boolean;
+    if (nativeProcess)
+      readOnly =
+        nativeProcess.teamSessionBinding({
+          action: 'request',
+          expected,
+          connected,
+          request,
+          root: this.treeBinding(),
+        }) === 'read';
+    else {
+      if (
+        !connected ||
+        request.threadId !== expected ||
+        request.sessionId !== this.archive.nativeControl?.sessionId ||
+        (payload.caller !== undefined && payload.caller !== expected)
+      )
+        throw new Error('math_team_native_caller_changed');
+      readOnly = ['resolve', 'list', 'childPaths', 'recordUsage', 'releaseTurn'].includes(request.operation);
+    }
+    this.refresh(expected!, connection);
+    if (readOnly) return this.perform(actor, request, signal).then(result => ({ result }));
     const key = 'native:' + request.operationId;
     const digest = mathDigest(canonicalMathJson([request.sessionId, expected, request.operation, payload]));
     const receipt = this.operations.get(key);
-    if (receipt)
-      return receipt.digest !== digest
-        ? Promise.reject(new Error('math_team_call_changed'))
-        : Promise.resolve(object(receipt.result));
     const pending = this.pending.get(key);
-    if (pending)
-      return pending.digest === digest ? pending.promise : Promise.reject(new Error('math_team_call_changed'));
+    if (nativeProcess) {
+      const replay = nativeProcess.teamSessionBinding({
+        action: 'replay',
+        recorded: receipt?.digest,
+        pending: pending?.digest,
+        digest,
+      });
+      if (replay === 'recorded') return Promise.resolve(object(receipt!.result));
+      if (replay === 'pending') return pending!.promise;
+    } else {
+      if (pending)
+        return pending.digest === digest ? pending.promise : Promise.reject(new Error('math_team_call_changed'));
+      if (receipt)
+        return receipt.digest !== digest
+          ? Promise.reject(new Error('math_team_call_changed'))
+          : Promise.resolve(object(receipt.result));
+    }
     const operation =
-      request.operation === 'spawn' ? this.spawn(actor, request, digest, signal) : this.perform(actor, request, signal);
+      request.operation === 'spawn'
+        ? this.spawn(actor, request, digest, signal)
+        : this.perform(actor, request, signal, result => this.operations.append({ key, digest, result: { result } }));
     const apply = operation
       .then(result => {
         const response = { result };
-        this.operations.append({ key, digest, result: response });
-        this.save();
+        if (!this.operations.get(key)) {
+          this.operations.append({ key, digest, result: response });
+          this.save();
+        }
         return response;
       })
       .finally(() => this.pending.delete(key));
@@ -448,6 +591,30 @@ export class AgentTeamNativeControl {
   private async spawn(actor: string, request: NativeAgentControlRequest, requestDigest: string, signal: AbortSignal) {
     if (actor !== 'lead') throw new Error('math_team_lead_operation_required');
     signal.throwIfAborted();
+    if (nativeProcess) {
+      const workers = this.archive.workers.flatMap(({ native }) =>
+        native
+          ? [
+              {
+                agentPath: native.agentPath,
+                spawnOperationId: native.spawnOperationId,
+                spawnRequestDigest: native.spawnRequestDigest,
+                agent: native.agent,
+                configSnapshot: native.configSnapshot,
+                submissionId: native.submissionId,
+              },
+            ]
+          : [],
+      );
+      const launch = nativeProcess.teamSessionBinding({
+        action: 'spawn',
+        request,
+        workers,
+        digest: requestDigest,
+        thread: crypto.randomUUID(),
+      }) as { action: 'reuse'; response: NativeTeamAcceptedChild } | { action: 'start'; input: NativeTeamSpawn };
+      return launch.action === 'reuse' ? launch.response : this.lifecycle.spawn(launch.input, signal);
+    }
     const { payload, threadId: caller } = request;
     const source = nativeSource(payload.source),
       agentPath = text(source.agent_path);
@@ -486,7 +653,12 @@ export class AgentTeamNativeControl {
     );
   }
 
-  private async perform(actor: string, request: NativeAgentControlRequest, signal: AbortSignal): Promise<Json> {
+  private async perform(
+    actor: string,
+    request: NativeAgentControlRequest,
+    signal: AbortSignal,
+    record?: (result: Json) => void,
+  ): Promise<Json> {
     const payload = request.payload,
       state = this.archive.nativeControl!,
       caller = request.threadId;
@@ -495,26 +667,20 @@ export class AgentTeamNativeControl {
     };
     switch (request.operation) {
       case 'resolve':
-        return { threadId: this.target(payload.target) };
+        return this.route(request, actor === 'lead');
       case 'send': {
-        const target = this.target(payload.target),
-          input = object(payload.input);
-        if (input.kind !== 'message') throw new Error('math_team_native_message_required');
-        if (target === caller) throw new Error('math_team_message_self_addressed');
-        if (input.mode === 'queueOnly') {
+        const { threadId: target, mode } = this.route(request, actor === 'lead');
+        const input = object(payload.input);
+        if (mode === 'queueOnly') {
           return this.inOrder(target, async () => {
-            const submissionId = await this.queue(caller, target, object(input.message), 'discussion');
             const snapshot = this.snapshot(target);
-            return {
-              threadId: target,
-              metadata: object(snapshot.kind === 'loaded' ? object(snapshot.agent).metadata : snapshot.metadata),
-              submissionId,
-            };
+            const metadata = object(snapshot.kind === 'loaded' ? object(snapshot.agent).metadata : snapshot.metadata);
+            const submissionId = await this.queue(caller, target, object(input.message), 'discussion', undefined, id =>
+              record?.({ threadId: target, metadata, submissionId: id }),
+            );
+            return { threadId: target, metadata, submissionId };
           });
         }
-        if (input.mode !== 'triggerTurn') throw new Error('math_team_native_message_mode_invalid');
-        leadOnly();
-        if (target === state.rootThreadId) throw new Error('math_team_native_followup_root');
         const result = await this.inOrder(target, () =>
           this.lifecycle.followup(
             this.workerByThread(target),
@@ -536,10 +702,7 @@ export class AgentTeamNativeControl {
         return {};
       }
       case 'interrupt': {
-        leadOnly();
-        const target = this.target(payload.target);
-        if (target === caller || target === state.rootThreadId)
-          throw new Error('math_team_native_interrupt_root_or_self');
+        const { threadId: target } = this.route(request, actor === 'lead');
         return this.inOrder(target, async () => {
           const before = this.snapshot(target);
           await this.lifecycle.interrupt(this.workerByThread(target));
@@ -588,7 +751,9 @@ export class AgentTeamNativeControl {
           if (payload.completionMessage && typeof payload.completionMessage === 'object') {
             const parent = text(payload.parentThreadId);
             if (parent !== native.parentThreadId) throw new Error('math_team_native_parent_changed');
-            await this.queue(caller, parent, object(payload.completionMessage), 'completion');
+            await this.queue(caller, parent, object(payload.completionMessage), 'completion', undefined, () =>
+              record?.({}),
+            );
           }
         }
         this.save();

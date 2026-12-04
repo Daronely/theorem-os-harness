@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -54,6 +55,7 @@ type File = Readonly<{ path: string; digest: string; mode: number }>;
 
 /** Same dependency configuration binding for cold builds, seeds, and consumers. */
 export function mathProofEnvironmentConfiguration(root: string): Record<string, string | null> {
+  if (nativeProcess) return nativeProcess.proofEnvironmentConfiguration(root);
   assertMathCanonicalPath(root);
   return Object.fromEntries(
     CONFIG_FILES.map(relative => {
@@ -76,6 +78,7 @@ export function mathProofEnvironmentConfiguration(root: string): Record<string, 
 
 /** Portable bytes, paths and sealed executable modes; physical identities are still checked at runtime. */
 export function mathProofEnvironmentSeedContentDigest(files: readonly File[]): string {
+  if (nativeProcess) return nativeProcess.proofImageContentDigest(files);
   return mathDigest(
     canonicalMathJson(
       files
@@ -96,6 +99,11 @@ export function readMathProofEnvironmentSeed(
   contents: 'complete' | 'sources' = 'complete',
 ) {
   if (!manifestPath) return undefined;
+  if (nativeProcess)
+    return (
+      nativeProcess.readProofImageSeed(manifestPath, mathDigest(MATH_SEALED_ENVIRONMENT_HELPER), config, contents) ??
+      undefined
+    );
   assertMathCanonicalPath(manifestPath);
   let encoded: Buffer;
   try {

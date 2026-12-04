@@ -1,5 +1,9 @@
+import { checkedSnapshot } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
-import { captureObligationSnapshot, diffObligationProgress } from '../src/solver/obligationProgress';
+import {
+  captureObligationSnapshot as referencecaptureObligationSnapshot,
+  diffObligationProgress,
+} from '../src/solver/obligationProgress';
 import {
   hasTaskAcceptance,
   markTaskAcceptance,
@@ -10,6 +14,8 @@ import {
 import type { ProofRoute } from '../src/solver/proofRoutes';
 import type { RouteBlocker } from '../src/solver/routeControl';
 import { integratedProof } from './helpers/taskProof';
+
+const captureObligationSnapshot = checkedSnapshot(referencecaptureObligationSnapshot);
 
 const environmentDigest = 'environment';
 function node(id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord {

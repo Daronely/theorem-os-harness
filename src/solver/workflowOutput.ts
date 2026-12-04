@@ -1,3 +1,4 @@
+import workflowOutput from '../../resources/workflow-output.json';
 import type { MathAgentSession } from '../runtime/agentSession';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,8 +22,7 @@ export function usesNativeWorkflowOutput(
 
 /** Set the transport explicitly without rewriting mathematical text or feedback. */
 export function nativeWorkflowOutputInstructions(text: string): string {
-  const delivery =
-    'Codex native JSON delivery: return only the complete JSON in your final response, matching the native output schema. In the role contract below, requirements to write or submit OUTPUT.json mean returning that complete final JSON response; file-writing, temporary-file and rename instructions do not apply to this session. Do not write OUTPUT.json or use a shell call to submit it. Other role requirements are unchanged. The host closes this session, validates the final response and saves OUTPUT.json; this response does not establish a proof.';
+  const delivery = workflowOutput.nativeDelivery;
   return text.startsWith(delivery) ? text : delivery + '\n\n' + text;
 }
 

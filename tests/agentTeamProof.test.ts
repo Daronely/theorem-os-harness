@@ -24,11 +24,13 @@ import { teamDeclarationForwarding } from '../src/solver/agentTeamForwarding';
 import { checkSolverProof } from '../src/solver/modules/evidence';
 import * as evidence from '../src/solver/modules/evidence';
 import { evaluateSolverProof } from '../src/solver/evaluation';
-import { buildRunInspection, renderRunInspection } from '../src/solver/inspection';
+import { checkedInspection } from './helpers/inspectionMarkdownNative';
+import { buildRunInspection as sourceInspection, renderRunInspection } from '../src/solver/inspection';
 import { writeSolverRunState } from '../src/solver/archive';
 import { readKnowledgeCatalog } from '../src/solver/theoremKnowledgeStore';
-import { importTeamKnowledgeDeliveries } from '../src/solver/theoremKnowledgeRuns';
+import { importTeamKnowledgeDeliveries } from './helpers/nativeKnowledgeImport';
 
+const buildRunInspection = checkedInspection(sourceInspection);
 const roots: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
@@ -382,6 +384,18 @@ describe('agent-owned declaration deliveries with real Lean', () => {
     delete (old.verification as typeof state.check).verification.results[1]!.declarationReferences;
     expect(relations(buildAgentTeamContributions(state, old))['Team.helper']).toEqual(['referenced', 'unknown']);
     state.phase = 'finished';
+    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
+      for (const e of [evaluation, old]) {
+        // Rebuild from the frozen delivery, Git commits and the evaluator's original receipts.
+        const rebuilt = buildRunInspection(state, {
+          runId: state.runId,
+          solution_commit: state.check.commit,
+          status: 'evaluated_passed',
+          evaluator: e,
+        });
+        expect(rebuilt.agentTeam?.contributions).toEqual(buildAgentTeamContributions(state, e));
+      }
+    }
     const inspection = buildRunInspection(state, {
       runId: state.runId,
       solution_commit: state.check.commit,
@@ -1302,4 +1316,12 @@ describe('agent-owned declaration deliveries with real Lean', () => {
     expect(git(f.receipt.workspaceRoot, ['rev-parse', 'HEAD'])).not.toBe(adoption.commit);
     await expect(integrateAgentTeamProofDelivery(input)).rejects.toThrow('source_changed');
   }, 90_000);
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

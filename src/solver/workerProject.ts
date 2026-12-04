@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import { readMathText, writeMathJsonDurable } from '../math/mathRuntimeIo';
+import { nativeProcess } from '../math/nativeProcess';
+import { solverSourceConstraints, type SolverProblem } from './problem';
 
 const WORKER_PROJECT_FILE = '.scratch/worker-project.json';
 
@@ -34,6 +36,15 @@ export function writeWorkerProject(worktreeRoot: string, projectRelative: string
   assertMathCanonicalPath(file);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   writeMathJsonDurable(file, { schema: 'theorem-os.worker-project.v1', projectRelative }, 0o400);
+}
+
+export function prepareWorkerProject(worktree: string, problem: SolverProblem): string {
+  if (nativeProcess) return nativeProcess.prepareWorkerProject(worktree, problem);
+  const project = resolveWorkerProject(worktree, problem.projectRelative);
+  fs.mkdirSync(path.join(project, '.lake'), { recursive: true });
+  writeWorkerProject(worktree, problem.projectRelative);
+  writeMathJsonDurable(path.join(project, '.lake/source-constraints.json'), solverSourceConstraints(problem), 0o400);
+  return project;
 }
 
 /** Worker sessions start at the worktree root; Lean projects may be nested. */

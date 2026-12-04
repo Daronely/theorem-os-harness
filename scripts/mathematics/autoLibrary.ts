@@ -241,7 +241,7 @@ function pack(flags: ReadonlyMap<string, string>) {
   };
 }
 
-export async function autoLibrary(argv: string[]): Promise<number> {
+export async function autoLibrary(argv: string[], nativeHost?: string): Promise<number> {
   const flags = parseFlags(argv, [
     'phase',
     'directory',
@@ -324,8 +324,36 @@ export async function autoLibrary(argv: string[]): Promise<number> {
       ...(live === 'true' ? autoLibraryLiveUsage(input) : autoLibraryRunUsage(input)),
     };
   } else if (phase === 'replay') {
-    const { replayAutoLibrary } = await import('./autoLibraryReplay');
-    report = await replayAutoLibrary(externalPath(required(flags, 'directory')), root);
+    const native = nativeHost ?? path.join(root, 'target/release/theorem-os');
+    const args = [
+      '__package',
+      path.join(root, 'bin/math.ts'),
+      'auto-library',
+      '--phase',
+      'replay',
+      '--directory',
+      externalPath(required(flags, 'directory')),
+    ];
+    const { spawnSync } = await import('node:child_process');
+    const child = fs.existsSync(native)
+      ? spawnSync(native, args, { stdio: 'inherit' })
+      : spawnSync(
+          'cargo',
+          [
+            'run',
+            '--quiet',
+            '--locked',
+            '--manifest-path',
+            path.join(root, 'Cargo.toml'),
+            '--bin',
+            'theorem-os',
+            '--',
+            ...args,
+          ],
+          { stdio: 'inherit' },
+        );
+    if (child.error) throw child.error;
+    return child.status ?? 1;
   } else {
     const directory = externalPath(required(flags, 'directory'));
     readAutoLibraryRequest(directory);
@@ -335,6 +363,7 @@ export async function autoLibrary(argv: string[]): Promise<number> {
     process.once('SIGTERM', interrupt);
     try {
       const result = await runAutoLibraryBuild(directory, root, {
+        nativeHost,
         signal: controller.signal,
         onEvent: event => console.error(JSON.stringify({ ...event, at: Date.now() })),
       });
@@ -352,7 +381,10 @@ export async function autoLibrary(argv: string[]): Promise<number> {
 export { autoLibrary as main };
 
 if (import.meta.main)
-  autoLibrary(process.argv.slice(2)).then(
+  (process.argv[2] === '__native'
+    ? autoLibrary(process.argv.slice(4), process.argv[3]!)
+    : autoLibrary(process.argv.slice(2))
+  ).then(
     code => {
       process.exitCode = code;
     },

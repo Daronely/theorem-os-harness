@@ -2,11 +2,23 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mathLocalModuleGraph, type MathLocalModule } from '../src/math/mathConstructionSources';
 import { createLeanModuleBuilder, leanModuleClosure, type LeanModuleHostCache } from '../src/math/leanModuleBuild';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { newestLeanBinary } from './helpers/lean';
+const cacheRuntime = vi.hoisted(() => ({ legacy: false }));
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return {
+    get nativeProcess() {
+      return cacheRuntime.legacy ? undefined : handle.exports;
+    },
+  };
+});
 
 const lean = newestLeanBinary();
 
@@ -143,6 +155,31 @@ describe('Lean module builder', () => {
       expect(isolated.compiled).toHaveLength(5);
     }
   });
+
+  it.skipIf(!process.env.THEOREMOS_TEST_PROCESS_ADDON)(
+    'reuses v1 cache entries across both runtime versions',
+    async () => {
+      const root = project();
+      try {
+        for (const writerIsLegacy of [true, false]) {
+          const cache = { directory: temporary('lean-module-compat-'), secret: '跨版本-v1', environmentDigest: 'env' };
+          cacheRuntime.legacy = writerIsLegacy;
+          const first = makeBuilder(root, cache);
+          const built = await first.builder.build(graph(root));
+          expect(first.compiled).toHaveLength(5);
+          cacheRuntime.legacy = !writerIsLegacy;
+          const second = makeBuilder(root, cache);
+          const restored = await second.builder.build(graph(root));
+          expect(second.compiled).toEqual([]);
+          expect(restored.ok && restored.modules.map(m => [m.key, m.artifacts, m.origin])).toEqual(
+            built.ok && built.modules.map(m => [m.key, m.artifacts, 'cache']),
+          );
+        }
+      } finally {
+        cacheRuntime.legacy = false;
+      }
+    },
+  );
 
   it('treats damaged, re-attested or linked cache entries as misses and replaces them', async () => {
     const root = project(),

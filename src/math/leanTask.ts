@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalMathProblemStatementPayloads, type MathProblemContract } from './contracts';
@@ -66,7 +67,7 @@ const declarationSchema = z
   })
   .strict();
 const obligationSchema = z.object({ name: z.string().min(1), declarationHash: hash }).strict();
-const receiptSchema = z
+export const leanTaskReceiptSchema = z
   .object({
     schema: z.literal(schema),
     kind: z.literal('lean-task'),
@@ -86,7 +87,7 @@ const receiptSchema = z
     libraryBinding: effectiveLibraryBindingSchema.optional(),
   })
   .strict();
-const seedSchema = z
+export const leanTaskSeedSchema = z
   .object({
     schema: z.literal('theorem-os.lean-task-seed.v1'),
     task: inputSchema.shape.task,
@@ -99,7 +100,9 @@ const seedSchema = z
   })
   .strict();
 
-export type LeanTaskReceipt = Omit<z.infer<typeof receiptSchema>, 'contract'> & { contract: MathProblemContract };
+export type LeanTaskReceipt = Omit<z.infer<typeof leanTaskReceiptSchema>, 'contract'> & {
+  contract: MathProblemContract;
+};
 export type LeanTaskInput = {
   source: string;
   task: string;
@@ -236,6 +239,14 @@ export function bootstrapLeanTask(
   input: LeanTaskInput,
   hostLibrary?: Readonly<{ artifacts: LibraryReleaseArtifacts; policy: LibraryTaskPolicy }>,
 ): LeanTaskReceipt {
+  if (nativeProcess)
+    return nativeProcess.bootstrapLeanTask(
+      workspace,
+      JSON.stringify(inputSchema.parse(input)),
+      process.env,
+      hostLibrary?.artifacts,
+      hostLibrary?.policy,
+    );
   const inspected = inspectInput(input);
   const environment = getLeanTaskEnvironment(inspected.environment ?? 'standard');
   if (libraryHostConfigPath() && (hostLibrary || inspected.libraryPack !== undefined))
@@ -269,8 +280,11 @@ export function bootstrapLeanTask(
   const projectRoot = path.join(workspace, projectRelative);
   fs.mkdirSync(projectRoot, { recursive: true, mode: 0o700 });
   const sources = trustedSources(inspected.source, environment);
-  for (const [relative, contents] of Object.entries({ ...sources, 'Submission.lean': inspected.source }))
-    fs.writeFileSync(path.join(projectRoot, relative), contents, { flag: 'wx', mode: 0o600 });
+  for (const [relative, contents] of Object.entries({ ...sources, 'Submission.lean': inspected.source })) {
+    const file = path.join(projectRoot, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, contents, { flag: 'wx', mode: 0o600 });
+  }
   const libraryFiles =
     libraryPack &&
     installLibraryPack(projectRoot, libraryPack, {
@@ -332,11 +346,12 @@ export function bootstrapLeanTask(
 
 /** The initial Git tree and seed message remain authoritative when a receipt is edited. */
 export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
+  if (nativeProcess) return nativeProcess.authenticatedLeanTaskReceipt(file, process.env);
   file = path.resolve(file);
   assertRegularFile(file);
   // The receipt repeats the source in its contract beside one declaration record per declaration.
   if (fs.statSync(file).size > 4 * LEAN_TASK_SOURCE_MAX_BYTES) throw new Error('lean_task_receipt_invalid');
-  const parsed = receiptSchema.parse(readMathJson(file));
+  const parsed = leanTaskReceiptSchema.parse(readMathJson(file));
   const workspace = path.dirname(file);
   assertMathCanonicalPath(workspace);
   const projectRoot = path.join(workspace, projectRelative);
@@ -354,7 +369,7 @@ export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
     throw new Error('lean_task_identity_changed');
   const message = gitText(workspace, ['show', '-s', '--format=%B', parsed.baseCommit]);
   if (!message.startsWith(seedPrefix)) throw new Error('lean_task_seed_invalid');
-  const seed = seedSchema.parse(JSON.parse(message.slice(seedPrefix.length)));
+  const seed = leanTaskSeedSchema.parse(JSON.parse(message.slice(seedPrefix.length)));
   // Receipts prepared before environment selection existed retain the exact
   // standard-library inputs; only a seed can opt into a dependency environment.
   const legacy =

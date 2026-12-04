@@ -1,12 +1,17 @@
+import './helpers/nativeReferenceAddon';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { request as httpRequest } from 'node:http';
-import { connect } from 'node:net';
+import { createServer, request as httpRequest, type RequestListener } from 'node:http';
+import { gzipSync } from 'node:zlib';
+import { connect, type AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stringify as stringifyToml } from 'smol-toml';
 import { formalizationAuditOutputSchema } from '../src/math/formalizationAudit';
 import { startFormalizationRelay, type FormalizationRelay } from '../src/runtime/formalizationRelay';
+import * as gateway from '../src/runtime/sub2apiHttp';
+import { nativeProcess } from '../src/math/nativeProcess';
+import { referenceResponsesAdmissionError } from '../src/runtime/responsesAdmissionReference';
 import type { ModelRequestGate } from '../src/runtime/modelRequest';
 import type { SolverRunState } from '../src/solver/archive';
 import { ResearchUsage } from '../src/solver/researchUsage';
@@ -151,16 +156,19 @@ const fakeResponse = (text = 'data: {"type":"response.completed"}\n\n') =>
 describe('host credential relay for isolated formalization roles', () => {
   let root: string, profile: string;
   const relays: FormalizationRelay[] = [];
+  const rustTransport = gateway.sub2apiHttp;
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'frelay-')));
     fs.chmodSync(root, 0o700);
     profile = path.join(root, 'profile');
     fs.mkdirSync(profile, { mode: 0o700 });
     writeProfile();
+    vi.spyOn(gateway, 'sub2apiHttp').mockImplementation(() => (url, init) => globalThis.fetch(url, init));
   });
   afterEach(async () => {
     await Promise.all(relays.splice(0).map(relay => relay.close()));
     vi.unstubAllGlobals();
+    vi.mocked(gateway.sub2apiHttp).mockRestore();
     fs.rmSync(root, { recursive: true, force: true });
   });
   function writeProfile(provider: Record<string, unknown> = {}) {
@@ -237,6 +245,7 @@ describe('host credential relay for isolated formalization roles', () => {
         },
         response => {
           const chunks: Buffer[] = [];
+          response.once('error', reject);
           response.on('data', chunk => chunks.push(Buffer.from(chunk)));
           response.on('error', reject);
           response.on('end', () =>
@@ -255,6 +264,243 @@ describe('host credential relay for isolated formalization roles', () => {
       } else request.end(text);
     });
   }
+
+  describe.skipIf(!process.env.THEOREMOS_TEST_PROCESS_ADDON)('Rust gateway transport', () => {
+    async function withGateway(handler: RequestListener, run: () => Promise<void>) {
+      const server = createServer(handler);
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address() as AddressInfo;
+      vi.mocked(gateway.sub2apiHttp).mockImplementation(configuredPort => {
+        expect(configuredPort).toBe(8080);
+        return rustTransport(port);
+      });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => {
+          throw new Error('unexpected JavaScript fetch');
+        }),
+      );
+      try {
+        await run();
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+
+    it('matches the source validator for structured requests and overlapping failure reasons', () => {
+      const deep = Array.from({ length: 190 }).reduce<object>(acc => ({ child: acc }), { value: '🧮' });
+      const binding = { nested: deep, required: ['a', 'b'] };
+      const format = (schema: object) => ({
+        format: { type: 'json_schema', name: 'codex_output_schema', strict: true, schema },
+      });
+      const conflict = [
+        { type: 'function', name: 'math.run', parameters: { deep } },
+        {
+          type: 'namespace',
+          name: 'math',
+          tools: [{ type: 'custom', name: 'run' }],
+        },
+      ];
+      const malformed = { ...body, tools: conflict, tool_choice: { type: 'function', name: 'unknown' } };
+      const cases: Array<[Record<string, unknown>, object | undefined, string | null]> = [
+        [{ ...malformed, model: 'other', store: true }, binding, 'relay_model_mismatch'],
+        [{ ...malformed, reasoning: {}, store: true }, binding, 'relay_effort_mismatch'],
+        [{ ...malformed, store: true }, binding, 'unsupported_responses_request'],
+        [malformed, binding, 'relay_output_schema_mismatch'],
+        [{ ...malformed, text: format(binding) }, binding, 'duplicate_tool_name'],
+        [{ ...malformed, tools: [], text: format(binding) }, binding, 'unknown_tool_choice'],
+        [{ ...body, tools: [conflict[0]], text: format({ required: ['a', 'b'], nested: deep }) }, binding, null],
+        [{ ...body, text: format({ ...binding, required: ['b', 'a'] }) }, binding, 'relay_output_schema_mismatch'],
+        [{ ...body, metadata: { ['\ud800']: 'opaque' }, input: 'split \ud800' }, undefined, null],
+        [{ ...body, max_output_tokens: Number.MAX_SAFE_INTEGER, temperature: 0, top_p: 1 }, undefined, null],
+        [{ ...body, max_output_tokens: Number.MAX_SAFE_INTEGER + 1 }, undefined, 'unsupported_responses_request'],
+        [{ ...body, reasoning: { effort: 'max', context: null } }, undefined, 'unsupported_responses_request'],
+      ];
+      for (const [request, schema, expected] of cases) {
+        const bound = schema as Record<string, unknown> | undefined;
+        expect(referenceResponsesAdmissionError(request, model, effort, bound) ?? null).toBe(expected);
+        expect(
+          nativeProcess!.responsesAdmissionError(
+            JSON.stringify(request),
+            model,
+            effort,
+            bound && JSON.stringify(bound),
+          ) ?? null,
+        ).toBe(expected);
+      }
+    });
+
+    it('sends only admitted requests, forwards the terminal frame and releases its open connection', async () => {
+      const settle = vi.fn();
+      const calls: { method?: string; route?: string; headers: Record<string, unknown>; body: string }[] = [];
+      const frame =
+        'data: ' +
+        JSON.stringify({
+          type: 'response.completed',
+          response: {
+            id: 'fixture',
+            status: 'completed',
+            output_text: secret,
+            usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
+          },
+        }) +
+        '\n\n';
+      let allowed = false,
+        closed = false;
+      await withGateway(
+        async (request, response) => {
+          const chunks: Buffer[] = [];
+          for await (const chunk of request) chunks.push(chunk);
+          calls.push({
+            method: request.method,
+            route: request.url,
+            headers: request.headers,
+            body: Buffer.concat(chunks).toString(),
+          });
+          response.once('close', () => {
+            closed = true;
+          });
+          response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          response.write(frame.slice(0, -1));
+          setImmediate(() => response.write('\n'));
+        },
+        async () => {
+          const relay = await start({
+            requestGate: () =>
+              allowed ? { allowed: true, settle } : { allowed: false, reason: 'math_total_token_limit' },
+          });
+          expect((await send(relay)).status).toBe(403);
+          expect(calls).toHaveLength(0);
+          allowed = true;
+          const invalid = await send(relay, { body: JSON.stringify({ ...body, store: true }) });
+          expect(invalid.status).toBe(400);
+          expect(JSON.parse(invalid.text).error.code).toBe('unsupported_responses_request');
+          expect(calls).toHaveLength(0);
+          expect(settle).not.toHaveBeenCalled();
+          const result = await send(relay, {
+            headers: { Cookie: 'untrusted', 'X-Api-Key': 'untrusted', 'X-Upstream-Url': 'http://invalid.test/' },
+          });
+          expect(result).toMatchObject({ status: 200, text: frame.replace(secret, '[redacted]') });
+          expect(calls).toHaveLength(1);
+          expect(calls[0]).toMatchObject({
+            method: 'POST',
+            route: '/v1/responses',
+            body: JSON.stringify(body),
+            headers: {
+              authorization: 'Bearer ' + secret,
+              accept: 'text/event-stream',
+              'content-type': 'application/json',
+            },
+          });
+          for (const header of ['cookie', 'x-api-key', 'x-upstream-url'])
+            expect(calls[0].headers).not.toHaveProperty(header);
+          expect(settle).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              complete: true,
+              providerRequestId: 'fixture',
+              usage: { inputTokens: 3, outputTokens: 1, totalTokens: 4 },
+            }),
+          );
+          await vi.waitFor(() => expect(closed).toBe(true));
+        },
+      );
+    });
+
+    it('decompresses a JSON response before redaction and usage accounting', async () => {
+      const wire = JSON.stringify({
+        id: 'fixture',
+        status: 'completed',
+        output_text: secret,
+        usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
+      });
+      let accept: string | undefined;
+      await withGateway(
+        (request, response) => {
+          accept = request.headers.accept;
+          response.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
+          response.end(gzipSync(wire));
+        },
+        async () => {
+          const settle = vi.fn();
+          const relay = await start({ requestGate: () => ({ allowed: true, settle }) });
+          expect(await send(relay, { body: JSON.stringify({ ...body, stream: false }) })).toMatchObject({
+            status: 200,
+            text: wire.replace(secret, '[redacted]'),
+          });
+          expect(accept).toBe('application/json');
+          expect(settle).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({ complete: true, usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 } }),
+          );
+        },
+      );
+    });
+
+    it.each([307, 429])('never follows redirects or retries an HTTP %i', async status => {
+      const requests: string[] = [];
+      await withGateway(
+        (request, response) => {
+          requests.push(request.url!);
+          response.writeHead(status, {
+            Location: '/unexpected',
+            'Content-Type': 'application/json',
+            'Retry-After': '0',
+          });
+          response.end(JSON.stringify({ detail: secret }));
+        },
+        async () => {
+          const settle = vi.fn();
+          const relay = await start({ requestGate: () => ({ allowed: true, settle }) });
+          const result = await send(relay);
+          expect(result.status).toBe(status === 307 ? 502 : 429);
+          expect(result.text).not.toContain(secret);
+          expect(requests).toEqual(['/v1/responses']);
+          expect(settle).toHaveBeenCalledExactlyOnceWith(
+            expect.objectContaining({
+              complete: false,
+              missingReason: status === 307 ? 'upstream-transport-error' : 'upstream-http-error',
+            }),
+          );
+        },
+      );
+    });
+
+    it.each([false, true])(
+      'cancels an upstream awaiting headers or a body chunk (headers sent: %s)',
+      async sendHeaders => {
+        const controller = new AbortController(),
+          settle = vi.fn();
+        let closed = false,
+          started = false;
+        await withGateway(
+          (_request, response) => {
+            started = true;
+            response.once('close', () => {
+              closed = true;
+            });
+            if (sendHeaders) {
+              response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+              response.flushHeaders();
+            }
+          },
+          async () => {
+            const relay = await start({ signal: controller.signal, requestGate: () => ({ allowed: true, settle }) });
+            // close() can interrupt the caller before or after it receives HTTP headers.
+            const pending = send(relay).catch(() => undefined);
+            await vi.waitFor(() => expect(started).toBe(true));
+            controller.abort();
+            await relay.close();
+            await pending;
+            await vi.waitFor(() => expect(closed).toBe(true));
+            expect(settle).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({ complete: false, missingReason: 'request-cancelled' }),
+            );
+          },
+        );
+      },
+    );
+  });
 
   it('forwards only the fixed Responses endpoint and injects the host credential', async () => {
     const fetch = vi.fn(async () => fakeResponse());
@@ -2043,6 +2289,28 @@ describe('host credential relay for isolated formalization roles', () => {
     fs.unlinkSync(marker);
     expect((await send(relay)).status).toBe(200);
     expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it('reloads a rotated host credential on expiry', async () => {
+    const tokenFile = path.join(root, 'fixture-key');
+    const script = path.join(root, 'read-key.cjs');
+    fs.writeFileSync(tokenFile, secret);
+    fs.writeFileSync(script, 'process.stdout.write(require("fs").readFileSync(process.argv[2]));');
+    writeProfile({
+      env_key: undefined,
+      auth: { command: process.execPath, args: [script, tokenFile], timeout_ms: 1000, refresh_interval_ms: 1 },
+    });
+    const credentials: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      credentials.push(new Headers(init.headers).get('authorization')!);
+      return fakeResponse();
+    });
+    const relay = await start({ env: {} });
+    expect((await send(relay)).status).toBe(200);
+    fs.writeFileSync(tokenFile, `${secret}-rotated`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect((await send(relay)).status).toBe(200);
+    expect(credentials).toEqual([`Bearer ${secret}`, `Bearer ${secret}-rotated`]);
   });
 
   it.each(['json', 'failure', 'overflow', 'timeout'])('sanitizes failed auth commands (%s)', async kind => {

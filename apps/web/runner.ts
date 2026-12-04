@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { createInterface } from 'node:readline';
+import { nativeDockerOperation } from './nativeDockerOperation';
 import { z } from 'zod';
 import type { WebConfig } from './config';
 import type { WorkerExplanationInput, WorkerExplanationMessage, WorkerInput, WorkerMessage } from './shared';
@@ -414,6 +416,116 @@ export function parseFormalizationMessage(
   }
 }
 
+function decodeCommandResult(value: unknown, id: string, command: WebCommand): WebCommandResult {
+  if (!object(value) || typeof value.id !== 'string' || typeof value.status !== 'string') throw new Error();
+  const { observation, sourceBlobs, libraryRestart: transition, ...receipt } = value;
+  const observed =
+    observation === undefined
+      ? undefined
+      : readWorkerObservation(observation, sourceBlobs, { runId: id, sources: new Map() });
+  if (observation !== undefined && !observed) throw new Error();
+  const libraryRestart = transition === undefined ? undefined : libraryRestartSchema.parse(transition);
+  if (libraryRestart && (command.type !== 'capture' || observed?.solverRunId !== libraryRestart.solverRunId))
+    throw new Error();
+  if (receipt.catalog) validateTheoremKnowledge(receipt.catalog);
+  return {
+    ...receipt,
+    ...(observed ? { observation: observed } : {}),
+    ...(libraryRestart ? { libraryRestart } : {}),
+  } as WebCommandResult;
+}
+
+/** Both live output and recovered receipts pass through the same validation and ordering. */
+function proofMessages(input: WorkerInput, onMessage: (message: WorkerMessage) => void, watchdog: ExecutionDeadline) {
+  let observedSequence = 0,
+    libraryRound = 0,
+    artifactAt = '';
+  let receivedResult = false,
+    workerError: Error | undefined;
+  const observationStream = { runId: input.id, sources: new Map<string, string>() };
+  const forward = (message: WorkerMessage) => {
+    if (input.input.planApproval && message.type === 'progress') {
+      if (message.event === 'plan_approval_wait_started') watchdog.setWaiting(true);
+      else if (message.event === 'plan_approval_wait_ended') watchdog.setWaiting(false);
+    }
+    if (message.type === 'result') receivedResult = true;
+    if (message.type === 'error') workerError = new Error(message.message);
+    if (message.type === 'library_restart') {
+      if (message.round <= libraryRound) return;
+      libraryRound = message.round;
+    }
+    if (message.type === 'observation') {
+      if (message.observation.webRunId !== input.id || message.observation.sequence <= observedSequence) return;
+      observedSequence = message.observation.sequence;
+    }
+    if (message.type === 'artifact') {
+      if (message.artifact.capturedAt <= artifactAt) return;
+      artifactAt = message.artifact.capturedAt;
+    }
+    onMessage(message);
+  };
+  return {
+    forward,
+    get result() {
+      return receivedResult;
+    },
+    get error() {
+      return workerError;
+    },
+    read(line: string, journal = false) {
+      const message = parseWorkerMessage(line, journal ? { runId: input.id, sources: new Map() } : observationStream);
+      if (message) forward(message);
+    },
+    capture(receipt: WebCommandResult) {
+      if (receipt.libraryRestart) forward({ type: 'library_restart', ...receipt.libraryRestart });
+      if (receipt.observation) forward({ type: 'observation', observation: receipt.observation });
+      if (receipt.catalog) forward({ type: 'catalog', catalog: receipt.catalog });
+    },
+  };
+}
+
+function proofDeadline(input: WorkerInput, abort: () => void) {
+  return new ExecutionDeadline(
+    input.input.maxRunSeconds === 0
+      ? Number.POSITIVE_INFINITY
+      : (input.input.maxRunSeconds + (input.input.environment === 'mathlib' ? 600 : 0) + 240) * 1_000,
+    abort,
+  );
+}
+
+function readPaperPdf(output: string): WebPaperCompileOutput {
+  let packet: unknown;
+  try {
+    packet = JSON.parse(output.trim());
+  } catch {
+    throw new WebPaperCompileError('paper_pdf_invalid_output');
+  }
+  if (!packet || typeof packet !== 'object' || Array.isArray(packet))
+    throw new WebPaperCompileError('paper_pdf_invalid_output');
+  const result = packet as { ok?: unknown; pdf?: unknown; log?: unknown };
+  if (result.ok !== true || typeof result.pdf !== 'string') {
+    const log =
+      typeof result.log === 'string' ? result.log.slice(-webPaperLimits.maxLogBytes).replaceAll('\r', '') : undefined;
+    const match = log?.match(/(?:^|\n)([^\n:]{1,256}):(\d+):/u);
+    const detail = log?.match(/(?:^|\n)(?:!\s*|(?:LaTeX|Package)[^\n]*Error:\s*)([^\n]{1,240})/u)?.[1]?.trim();
+    throw new WebPaperCompileError(
+      'paper_pdf_compile_failed',
+      detail,
+      match?.[1],
+      match ? Number(match[2]) : undefined,
+    );
+  }
+  let pdf: Buffer;
+  try {
+    pdf = Buffer.from(result.pdf, 'base64');
+  } catch {
+    throw new WebPaperCompileError('paper_pdf_invalid_output');
+  }
+  if (!pdf.length || pdf.length > webPaperLimits.maxPdfBytes || pdf.subarray(0, 5).toString() !== '%PDF-')
+    throw new WebPaperCompileError('paper_pdf_missing_output');
+  return { pdf };
+}
+
 export class DockerWebRunner implements WebRunner {
   private cached?: {
     at: number;
@@ -433,7 +545,8 @@ export class DockerWebRunner implements WebRunner {
     if (Buffer.byteLength(template) + Buffer.byteLength(main) > webPaperLimits.maxSourceBytes)
       throw new WebPaperCompileError('paper_pdf_source_too_large');
     const image = this.config.texImage || 'theorem-os-tex:local';
-    const name = `theoremos-paper-${crypto.randomUUID()}`;
+    const id = crypto.randomUUID();
+    const name = `theoremos-paper-${id}`;
     const script = [
       'set -eu',
       'python3 -c \'import json,pathlib,sys; p=json.load(sys.stdin); pathlib.Path("/work/template.tex").write_text(p["template"],encoding="utf-8"); pathlib.Path("/work/main.tex").write_text(p["main"],encoding="utf-8")\'',
@@ -443,6 +556,36 @@ export class DockerWebRunner implements WebRunner {
       'python3 -c \'import json,pathlib; p=pathlib.Path("/work/latexmk.log"); print(json.dumps({"ok":False,"log":p.read_text(encoding="utf-8",errors="replace")[-65536:]}))\'',
       'fi',
     ].join('\n');
+    const payload = JSON.stringify({ template, main });
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      let output: unknown;
+      try {
+        output = await nativeDockerOperation(
+          host,
+          'paper',
+          {
+            id,
+            image,
+            script,
+            payload,
+            maxOutputBytes: webPaperLimits.maxPdfBytes * 2,
+            maxRunSeconds: webPaperLimits.maxRunSeconds,
+          },
+          signal,
+        );
+      } catch (error) {
+        throw new WebPaperCompileError(
+          signal.aborted
+            ? 'paper_pdf_cancelled'
+            : error instanceof Error && error.message.startsWith('paper_pdf_')
+              ? error.message
+              : 'paper_pdf_container_failed',
+        );
+      }
+      if (typeof output !== 'string') throw new WebPaperCompileError('paper_pdf_invalid_output');
+      return readPaperPdf(output);
+    }
     const remove = () =>
       execute('docker', ['rm', '--force', '--volumes', name], { timeout: 15_000 }).then(
         () => {},
@@ -521,40 +664,9 @@ export class DockerWebRunner implements WebRunner {
         child.stdin.on('error', () => {});
         child.once('error', () => finish(new WebPaperCompileError('paper_pdf_container_failed')));
         child.once('close', code => finish(code ? new WebPaperCompileError('paper_pdf_compile_failed') : undefined));
-        child.stdin.end(JSON.stringify({ template, main }));
+        child.stdin.end(payload);
       });
-      let packet: unknown;
-      try {
-        packet = JSON.parse(output.trim());
-      } catch {
-        throw new WebPaperCompileError('paper_pdf_invalid_output');
-      }
-      if (!packet || typeof packet !== 'object' || Array.isArray(packet))
-        throw new WebPaperCompileError('paper_pdf_invalid_output');
-      const result = packet as { ok?: unknown; pdf?: unknown; log?: unknown };
-      if (result.ok !== true || typeof result.pdf !== 'string') {
-        const log =
-          typeof result.log === 'string'
-            ? result.log.slice(-webPaperLimits.maxLogBytes).replaceAll('\r', '')
-            : undefined;
-        const match = log?.match(/(?:^|\n)([^\n:]{1,256}):(\d+):/u);
-        const detail = log?.match(/(?:^|\n)(?:!\s*|(?:LaTeX|Package)[^\n]*Error:\s*)([^\n]{1,240})/u)?.[1]?.trim();
-        throw new WebPaperCompileError(
-          'paper_pdf_compile_failed',
-          detail,
-          match?.[1],
-          match ? Number(match[2]) : undefined,
-        );
-      }
-      let pdf: Buffer;
-      try {
-        pdf = Buffer.from(result.pdf, 'base64');
-      } catch {
-        throw new WebPaperCompileError('paper_pdf_invalid_output');
-      }
-      if (!pdf.length || pdf.length > webPaperLimits.maxPdfBytes || pdf.subarray(0, 5).toString() !== '%PDF-')
-        throw new WebPaperCompileError('paper_pdf_missing_output');
-      return { pdf };
+      return readPaperPdf(output);
     } finally {
       await remove();
     }
@@ -564,6 +676,15 @@ export class DockerWebRunner implements WebRunner {
     if (command.type !== 'capture' && command.type !== 'plan-approval')
       throw new Error(retiredResearchCoordinationCode);
     if (!this.active.has(id)) throw new Error('运行环境尚未就绪或已结束。');
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      const value = await nativeDockerOperation(host, 'command', { id, command });
+      try {
+        return decodeCommandResult(value, id, command);
+      } catch {
+        throw new Error('运行环境未返回有效命令回执。');
+      }
+    }
     return new Promise((resolve, reject) => {
       const child = spawn(
         'docker',
@@ -589,23 +710,7 @@ export class DockerWebRunner implements WebRunner {
           return;
         }
         try {
-          const value: unknown = JSON.parse(output);
-          if (!object(value) || typeof value.id !== 'string' || typeof value.status !== 'string') throw new Error();
-          const { observation, sourceBlobs, libraryRestart: transition, ...receipt } = value;
-          const observed =
-            observation === undefined
-              ? undefined
-              : readWorkerObservation(observation, sourceBlobs, { runId: id, sources: new Map() });
-          if (observation !== undefined && !observed) throw new Error();
-          const libraryRestart = transition === undefined ? undefined : libraryRestartSchema.parse(transition);
-          if (libraryRestart && (command.type !== 'capture' || observed?.solverRunId !== libraryRestart.solverRunId))
-            throw new Error();
-          if (receipt.catalog) validateTheoremKnowledge(receipt.catalog);
-          resolve({
-            ...receipt,
-            ...(observed ? { observation: observed } : {}),
-            ...(libraryRestart ? { libraryRestart } : {}),
-          } as WebCommandResult);
+          resolve(decodeCommandResult(JSON.parse(output), id, command));
         } catch {
           reject(new Error('运行环境未返回有效命令回执。'));
         }
@@ -632,7 +737,8 @@ export class DockerWebRunner implements WebRunner {
     signal,
   ) => {
     signal.throwIfAborted();
-    const name = `theoremos-check-${crypto.randomUUID()}`;
+    const checkId = crypto.randomUUID();
+    const name = `theoremos-check-${checkId}`;
     const mathlib = environment === 'mathlib';
     const memory = mathlib ? '6g' : '2g';
     // A pack is validated before any of its paths reach the container. Compile dependencies first,
@@ -688,6 +794,40 @@ export class DockerWebRunner implements WebRunner {
       candidateTargetQuery(sourceFile.slice(0, -5).replaceAll('/', '.'), source, candidateTarget, marker!);
     const queryFile = query && `TheoremOSCandidateCheck${crypto.randomBytes(16).toString('hex')}.lean`;
     const withFiles = Boolean(pack || dependencySources.length || sourceFile !== 'Submission.lean' || candidateTarget);
+    const payload = withFiles
+      ? JSON.stringify({ source, sourceFile, modules: ordered, ...(query ? { query, queryFile } : {}) })
+      : source;
+    const result = (output: string, exitCode: number | null, timedOut: boolean): WebPrecheckOutput => ({
+      output,
+      exitCode,
+      timedOut,
+      ...(candidateTarget && exitCode === 0 && !timedOut && candidateTargetWasChecked(output, marker!)
+        ? { checkedTarget: candidateTarget.name }
+        : {}),
+    });
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      const packet = await nativeDockerOperation(
+        host,
+        'precheck',
+        {
+          id: checkId,
+          image: this.config.workerImage,
+          environment,
+          withFiles,
+          payload,
+        },
+        signal,
+      );
+      if (
+        !object(packet) ||
+        typeof packet.output !== 'string' ||
+        typeof packet.timedOut !== 'boolean' ||
+        (packet.exitCode !== null && typeof packet.exitCode !== 'number')
+      )
+        throw new Error('无法读取检查结果。');
+      return result(packet.output, typeof packet.exitCode === 'number' ? packet.exitCode : null, packet.timedOut);
+    }
     const compilePack = `const fs=require("node:fs"); const p=JSON.parse(await Bun.stdin.text());
       process.chdir("/tmp");
       for(const m of p.modules){fs.mkdirSync(require("node:path").dirname(m.file),{recursive:true});fs.writeFileSync(m.file,m.source);
@@ -786,21 +926,8 @@ export class DockerWebRunner implements WebRunner {
         });
         child.stdin.on('error', () => {});
         child.once('error', error => finish(undefined, error));
-        child.once('close', code =>
-          finish({
-            output,
-            exitCode: code,
-            timedOut,
-            ...(candidateTarget && code === 0 && !timedOut && candidateTargetWasChecked(output, marker!)
-              ? { checkedTarget: candidateTarget.name }
-              : {}),
-          }),
-        );
-        child.stdin.end(
-          withFiles
-            ? JSON.stringify({ source, sourceFile, modules: ordered, ...(query ? { query, queryFile } : {}) })
-            : source,
-        );
+        child.once('close', code => finish(result(output, code, timedOut)));
+        child.stdin.end(payload);
       });
     } finally {
       await remove();
@@ -810,6 +937,25 @@ export class DockerWebRunner implements WebRunner {
   async readiness() {
     // The worker image changes only on deployment; outlive the 30 s client poll so listings rarely start docker.
     if (this.cached && Date.now() - this.cached.at < 60_000) return this.cached.result;
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      const packet = await nativeDockerOperation(host, 'inspect', this.config.workerImage);
+      if (
+        !object(packet) ||
+        !object(packet.result) ||
+        typeof packet.result.ready !== 'boolean' ||
+        typeof packet.result.message !== 'string'
+      )
+        throw new Error('无法读取运行镜像状态。');
+      const result = packet.result as Awaited<ReturnType<WebRunner['readiness']>>;
+      this.cached = {
+        at: Date.now(),
+        result,
+        workerControl: packet.workerControl === true,
+        imageId: typeof packet.imageId === 'string' ? packet.imageId : undefined,
+      };
+      return result;
+    }
     const metadata = await execute(
       'docker',
       [
@@ -836,6 +982,96 @@ export class DockerWebRunner implements WebRunner {
     return result;
   }
 
+  private async runNativeProof(
+    host: string,
+    image: string,
+    input: WorkerInput,
+    onMessage: (message: WorkerMessage) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const child = spawn(host, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    child.stdin.on('error', () => {});
+    const control = (word: string) => {
+      if (child.stdin.writable) child.stdin.write(word + '\n');
+    };
+    const abort = () => control('cancel');
+    const closed = new Promise<number | null>(resolve => {
+      child.once('close', resolve);
+    });
+    let failure: Error | undefined;
+    child.once('error', () => {
+      failure = new Error('无法启动 Rust 作业执行器。');
+    });
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    const workerControl = this.cached?.workerControl === true;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let watchdog: ExecutionDeadline | undefined;
+    let messages: ReturnType<typeof proofMessages> | undefined;
+    try {
+      child.stdin.write(
+        JSON.stringify({ image, workerControl, request: { ...input, observationSourceRefs: true } }) + '\n',
+      );
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
+      for await (const line of lines) {
+        let packet: unknown;
+        try {
+          packet = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (!object(packet)) continue;
+        switch (packet.kind) {
+          case 'attached':
+            this.active.add(input.id);
+            watchdog = proofDeadline(input, abort);
+            messages = proofMessages(input, onMessage, watchdog);
+            if (workerControl)
+              heartbeat = setInterval(() => {
+                if (!child.stdin.writableNeedDrain) control('heartbeat');
+              }, webWorkerHeartbeatMs);
+            break;
+          case 'worker':
+            if (typeof packet.line === 'string') messages?.read(packet.line);
+            break;
+          case 'journal':
+            if (!signal.aborted) messages?.read(JSON.stringify(packet.value), true);
+            break;
+          case 'capture':
+            try {
+              messages?.capture(decodeCommandResult(packet.value, input.id, { type: 'capture' }));
+            } catch {
+              /* A run cancelled during bootstrap may have no complete checkpoint. */
+            }
+            break;
+          case 'drained':
+          case 'drainedJournal':
+            clearInterval(heartbeat);
+            if (signal.aborted || (messages?.error && !messages.result)) control('cancel');
+            else if (messages?.result) control('done');
+            else control(packet.kind === 'drained' ? 'recover' : 'cancel');
+            break;
+          case 'failure':
+            if (typeof packet.message === 'string') failure = new Error(packet.message);
+            break;
+        }
+      }
+      const code = await closed;
+      if (failure) throw failure;
+      if (signal.aborted) return;
+      if (code !== 0) throw new Error('Rust 作业执行器意外退出。');
+      if (!messages?.result) throw messages?.error ?? new Error('运行环境已退出，未返回验收结果。');
+    } finally {
+      watchdog?.stop();
+      clearInterval(heartbeat);
+      signal.removeEventListener('abort', abort);
+      child.stdin.end();
+      child.stdout.resume();
+      await closed;
+      this.active.delete(input.id);
+    }
+  }
+
   async run(input: WorkerInput, onMessage: (message: WorkerMessage) => void, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
     if (retiredWebRunInputError(input.input)) throw new Error(retiredResearchCoordinationCode);
@@ -849,6 +1085,8 @@ export class DockerWebRunner implements WebRunner {
       workerImage = capability.imageId;
       signal.throwIfAborted();
     }
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) return this.runNativeProof(host, workerImage, input, onMessage, signal);
     const name = `theoremos-web-${input.id}`;
     const environment = input.input.environment ?? 'standard';
     const mathlib = environment === 'mathlib';
@@ -915,13 +1153,7 @@ export class DockerWebRunner implements WebRunner {
         });
         this.active.add(input.id);
         let buffer = '',
-          finished = false,
-          receivedResult = false;
-        let workerError: Error | undefined;
-        let observedSequence = 0,
-          libraryRound = 0,
-          artifactAt = '';
-        const observationStream = { runId: input.id, sources: new Map<string, string>() };
+          finished = false;
         let recovery: AbortController | undefined;
         let stopping: Promise<void> | undefined;
         let heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -932,9 +1164,7 @@ export class DockerWebRunner implements WebRunner {
             // Capture the actual saved checkpoint and source evidence before deleting the container.
             try {
               const captured = await this.command(input.id, { type: 'capture' });
-              if (captured.libraryRestart) forward({ type: 'library_restart', ...captured.libraryRestart });
-              if (captured.observation) forward({ type: 'observation', observation: captured.observation });
-              if (captured.catalog) forward({ type: 'catalog', catalog: captured.catalog });
+              messages.capture(captured);
             } catch {
               /* A run cancelled during bootstrap may not have a checkpoint yet. */
             }
@@ -944,12 +1174,8 @@ export class DockerWebRunner implements WebRunner {
         const abort = () => {
           void stop();
         };
-        const watchdog = new ExecutionDeadline(
-          input.input.maxRunSeconds === 0
-            ? Number.POSITIVE_INFINITY
-            : (input.input.maxRunSeconds + (mathlib ? 600 : 0) + 240) * 1_000,
-          abort,
-        );
+        const watchdog = proofDeadline(input, abort);
+        const messages = proofMessages(input, onMessage, watchdog);
         signal.addEventListener('abort', abort, { once: true });
         const finish = async (error?: Error) => {
           if (finished) return;
@@ -961,27 +1187,6 @@ export class DockerWebRunner implements WebRunner {
           await stopping;
           if (error) reject(error);
           else resolve();
-        };
-        const forward = (message: WorkerMessage) => {
-          if (input.input.planApproval && message.type === 'progress') {
-            if (message.event === 'plan_approval_wait_started') watchdog.setWaiting(true);
-            else if (message.event === 'plan_approval_wait_ended') watchdog.setWaiting(false);
-          }
-          if (message.type === 'result') receivedResult = true;
-          if (message.type === 'error') workerError = new Error(message.message);
-          if (message.type === 'library_restart') {
-            if (message.round <= libraryRound) return;
-            libraryRound = message.round;
-          }
-          if (message.type === 'observation') {
-            if (message.observation.webRunId !== input.id || message.observation.sequence <= observedSequence) return;
-            observedSequence = message.observation.sequence;
-          }
-          if (message.type === 'artifact') {
-            if (message.artifact.capturedAt <= artifactAt) return;
-            artifactAt = message.artifact.capturedAt;
-          }
-          onMessage(message);
         };
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', chunk => {
@@ -995,8 +1200,7 @@ export class DockerWebRunner implements WebRunner {
             if (newline < 0) break;
             const line = buffer.slice(0, newline);
             buffer = buffer.slice(newline + 1);
-            const message = parseWorkerMessage(line, observationStream);
-            if (message) forward(message);
+            messages.read(line);
           }
         });
         child.stdin.on('error', () => {});
@@ -1006,12 +1210,12 @@ export class DockerWebRunner implements WebRunner {
         child.once('close', () => {
           clearInterval(heartbeat);
           if (finished) return;
-          if (signal.aborted || receivedResult) {
+          if (signal.aborted || messages.result) {
             void finish();
             return;
           }
-          if (workerError) {
-            void finish(workerError);
+          if (messages.error) {
+            void finish(messages.error);
             return;
           }
           const missingResult = new Error('运行环境已退出，未返回验收结果。');
@@ -1031,9 +1235,9 @@ export class DockerWebRunner implements WebRunner {
               });
               for (const message of await readProofJournal(name, input.id, recoverySignal)) {
                 if (signal.aborted || stopping) break;
-                forward(message);
+                messages.forward(message);
               }
-              await finish(signal.aborted || receivedResult ? undefined : (workerError ?? missingResult));
+              await finish(signal.aborted || messages.result ? undefined : (messages.error ?? missingResult));
             } catch {
               await finish(signal.aborted ? undefined : missingResult);
             }
@@ -1065,6 +1269,20 @@ export class DockerWebRunner implements WebRunner {
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted();
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      let received = false;
+      await nativeDockerOperation(host, 'explain', { image: this.config.workerImage, request: input }, signal, {
+        cancelled: 'explanation_cancelled',
+        onLine(line) {
+          const message = parseExplanationMessage(line);
+          if (message?.type === 'result') received = true;
+          if (message) onMessage(message);
+        },
+      });
+      if (!received) throw new Error('explanation_worker_exited');
+      return;
+    }
     const name = `theoremos-explain-${input.id}`,
       mathlib = input.environment === 'mathlib';
     const memory = mathlib ? '12g' : '4g';
@@ -1201,6 +1419,26 @@ export class DockerWebRunner implements WebRunner {
     signal: AbortSignal,
   ): Promise<void> {
     signal.throwIfAborted();
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) {
+      let received = false;
+      await nativeDockerOperation(host, 'formalize', { image: this.config.workerImage, request: input }, signal, {
+        cancelled: 'formalization_cancelled',
+        onLine(line) {
+          const message = parseFormalizationMessage(line);
+          if (!message) return;
+          if (
+            'operation' in input
+              ? message.type === 'audit-result' || message.type === 'audit-error'
+              : message.type === 'result'
+          )
+            received = true;
+          onMessage(message);
+        },
+      });
+      if (!received) throw new Error('formalization_worker_exited');
+      return;
+    }
     const name = `theoremos-formalize-${'operation' in input ? 'audit-' : ''}${input.id}`,
       mathlib = input.environment === 'mathlib';
     const memory = mathlib ? '12g' : '4g';

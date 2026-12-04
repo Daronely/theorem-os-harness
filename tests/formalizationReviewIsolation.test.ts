@@ -1,7 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { assertFormalizationReviewIsolation } from '../src/solver/formalizationReviewIsolation';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { mathDigest } from '../src/math/mathRuntimeIo';
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
 
 const input = '{"fixture":"role input"}',
   instructions = 'Review the original faithfully.',
@@ -56,6 +64,29 @@ describe('review receipt compatibility across the fixed gateway and HTTPS provid
   );
   it.each(['openai', 'other', '', undefined])('rejects unrecognized provider identities: %s', providerId => {
     expect(() => check({ ...receipt('sub2api'), providerId })).toThrow('formalization_review_isolation_invalid');
+  });
+  it('binds the library catalog, build receipt and mount to a role that requested them', () => {
+    const catalogDigest = 'a'.repeat(64);
+    const library = { root: '/opt/theoremos-library', catalogDigest, buildReceiptSha256: 'b'.repeat(64) };
+    const checkLibrary = (mounted?: object) =>
+      assertFormalizationReviewIsolation(
+        { ...receipt('web_provider'), ...(mounted && { library: mounted }) },
+        'standard',
+        input,
+        instructions,
+        schema,
+        'sources',
+        { digest: catalogDigest },
+      );
+    expect(() => checkLibrary(library)).not.toThrow();
+    for (const mounted of [
+      undefined,
+      { ...library, catalogDigest: 'c'.repeat(64) },
+      { ...library, buildReceiptSha256: 'invalid' },
+      { ...library, extra: true },
+    ])
+      expect(() => checkLibrary(mounted)).toThrow('formalization_review_isolation_invalid');
+    expect(() => check({ ...receipt('web_provider'), library })).toThrow('formalization_review_isolation_invalid');
   });
   it('permits source packages only for an explicitly source-reading Mathlib audit', () => {
     const config = getLeanTaskEnvironment('mathlib');

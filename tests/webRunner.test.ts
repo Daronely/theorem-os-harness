@@ -22,19 +22,44 @@ import {
 function candidateCheckDocker(reply: { severity?: string; wrongMarker?: boolean; plain?: boolean; exitCode: number }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-target-query-'));
   fs.writeFileSync(path.join(root, 'reply.json'), JSON.stringify(reply));
+  if (process.env.THEOREMOS_WEB_DOCKER_HOST) {
+    fs.writeFileSync(
+      path.join(root, 'lean'),
+      `#!${process.execPath}
+const fs=require('node:fs'),path=require('node:path'), args=process.argv.slice(2),root=__dirname;
+fs.appendFileSync(path.join(root,'lean-calls.jsonl'),JSON.stringify(['lean',...args])+'\\n');
+const file=args.at(-1);
+if (!/^TheoremOSCandidateCheck[a-f0-9]{32}[.]lean$/.test(file)) process.exit(0);
+const reply=JSON.parse(fs.readFileSync(path.join(root,'reply.json'),'utf8'));
+const marker=fs.readFileSync(file,'utf8').match(/THEOREMOS_CANDIDATE_TARGET_[a-f0-9]{32}/)?.[0];
+if(!marker) process.exit(97);
+const data=reply.wrongMarker ? marker+'_wrong' : marker;
+console.log(reply.plain ? data : JSON.stringify({severity:reply.severity,data,pos:{line:1,column:0}}));
+process.exitCode=reply.exitCode;
+`,
+      { mode: 0o700 },
+    );
+  }
   fs.writeFileSync(
     path.join(root, 'docker'),
     `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), root = __dirname, args = process.argv.slice(2);
 fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
 async function main() {
-  if (args[0] === 'create') fs.writeFileSync(path.join(root, 'script.txt'), args.at(-1));
+  if (args[0] === 'create') fs.writeFileSync(path.join(root, 'create.json'), JSON.stringify(args));
   if (args[0] !== 'start') return;
   let input = ''; for await (const chunk of process.stdin) input += chunk;
   const payload = JSON.parse(input), reply = JSON.parse(fs.readFileSync(path.join(root, 'reply.json'), 'utf8'));
   fs.appendFileSync(path.join(root, 'inputs.jsonl'), input + '\\n');
   const directory = path.join(root, 'check'); fs.mkdirSync(directory, { recursive: true });
-  const script = fs.readFileSync(path.join(root, 'script.txt'), 'utf8'), prefix = "exec bun -e '";
+  const create=JSON.parse(fs.readFileSync(path.join(root,'create.json'),'utf8'));
+  if (create[create.indexOf('--entrypoint')+1] === '/usr/local/libexec/theoremos-web-check') {
+    const checker=path.join(path.dirname(process.env.THEOREMOS_WEB_DOCKER_HOST),'theoremos-web-check');
+    const run=require('node:child_process').spawnSync(checker,create.slice(-2),{cwd:directory,input,stdio:['pipe','inherit','inherit']});
+    process.exitCode=run.status ?? 97;
+    return;
+  }
+  const script = create.at(-1), prefix = "exec bun -e '";
   const start = script.indexOf(prefix);
   if (start < 0 || !script.endsWith("'")) throw new Error('fixture_compile_script_missing');
   const program = script.slice(start + prefix.length, -1);
@@ -143,6 +168,8 @@ fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
 async function main() {
   if (args[0] === 'start') {
     for await (const _chunk of process.stdin) {}
+    // An invalid terminal packet must not suppress journal recovery.
+    process.stdout.write(JSON.stringify({ type: 'result', result: {} }) + '\\n');
     process.exitCode = 137;
   } else if (args[0] === 'wait') {
     while (!fs.existsSync(path.join(root, 'journal', 'terminal.json'))) await new Promise(resolve => setTimeout(resolve, 10));
@@ -452,13 +479,16 @@ else if (args[0] === 'create') {
     }
   });
 
-  it.each(['standard', 'mathlib'] as const)(
-    'keeps an unlimited %s explanation running until the user cancels',
-    async environment => {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-docker-explanation-'));
-      fs.writeFileSync(
-        path.join(root, 'docker'),
-        `#!${process.execPath}
+  it.each([
+    ['standard', 'cancel'],
+    ['mathlib', 'cancel'],
+    ['standard', 'complete'],
+    ['standard', 'invalid'],
+  ] as const)('runs an unlimited %s explanation through %s', async (environment, mode) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-docker-explanation-'));
+    fs.writeFileSync(
+      path.join(root, 'docker'),
+      `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path'), root = __dirname, args = process.argv.slice(2);
 fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
 async function main() {
@@ -466,86 +496,95 @@ async function main() {
   else if (args[0] === 'start') {
     for await (const _chunk of process.stdin) {}
     process.stdout.write(JSON.stringify({ type: 'progress', progress: { phase: 'writing' } }) + '\\n');
-    setInterval(() => {}, 10);
+    if (${JSON.stringify(mode)} === 'cancel') setInterval(() => {}, 10);
+    else if (${JSON.stringify(mode)} === 'complete') console.log(JSON.stringify({type:'result',status:'approved',evidence:{fixture:true}}));
+    else console.log(JSON.stringify({type:'result',status:'approved',evidence:[]}));
   } else if (args[0] === 'rm') fs.rmSync(path.join(root, 'container'), { force: true });
   else process.exit(1);
 }
 main().catch(() => process.exit(1));
 `,
-        { mode: 0o700 },
-      );
-      vi.stubEnv('PATH', root);
-      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-      const controller = new AbortController();
-      let outcome: Promise<Error | undefined> | undefined;
-      try {
-        const config = readWebConfig({}),
-          request: WorkerExplanationInput = {
-            id: 'unlimited-explanation-fixture',
-            proof: 'theorem goal : True := by trivial',
-            target: 'goal',
-            language: 'zh',
-            environment,
-            model: 'deepseek-flash',
-            effort: 'max',
-            apiKey: 'sk-offline-fixture',
-            provider: config.providers[0],
-            maxRunSeconds: 0,
-            maxTotalTokens: 0,
-            maxRoundsPerBatch: 0,
-            auditors: 2,
-          };
-        let writing!: () => void;
-        const ready = new Promise<void>(resolve => {
-            writing = resolve;
-          }),
-          messages: WorkerExplanationMessage[] = [];
-        outcome = new DockerWebRunner(config)
-          .explain(
-            request,
-            message => {
-              messages.push(message);
-              if (message.type === 'progress') writing();
-            },
-            controller.signal,
-          )
-          .then(
-            () => undefined,
-            error => error as Error,
-          );
-        await Promise.race([
-          ready,
-          outcome.then(() => {
-            throw new Error('fixture_stopped_before_writing');
-          }),
-        ]);
+      { mode: 0o700 },
+    );
+    vi.stubEnv('PATH', root);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const controller = new AbortController();
+    let outcome: Promise<Error | undefined> | undefined;
+    try {
+      const config = readWebConfig({}),
+        request: WorkerExplanationInput = {
+          id: 'unlimited-explanation-fixture',
+          proof: 'theorem goal : True := by trivial',
+          target: 'goal',
+          language: 'zh',
+          environment,
+          model: 'deepseek-flash',
+          effort: 'max',
+          apiKey: 'sk-offline-fixture',
+          provider: config.providers[0],
+          maxRunSeconds: 0,
+          maxTotalTokens: 0,
+          maxRoundsPerBatch: 0,
+          auditors: 2,
+        };
+      let writing!: () => void;
+      const ready = new Promise<void>(resolve => {
+          writing = resolve;
+        }),
+        messages: WorkerExplanationMessage[] = [];
+      outcome = new DockerWebRunner(config)
+        .explain(
+          request,
+          message => {
+            messages.push(message);
+            if (message.type === 'progress') writing();
+          },
+          controller.signal,
+        )
+        .then(
+          () => undefined,
+          error => error as Error,
+        );
+      await Promise.race([
+        ready,
+        outcome.then(() => {
+          throw new Error('fixture_stopped_before_writing');
+        }),
+      ]);
+      if (mode === 'cancel') {
         await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1_000);
         expect(fs.existsSync(path.join(root, 'container'))).toBe(true);
         expect(fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8')).not.toContain('"rm"');
         controller.abort();
         expect((await outcome)?.message).toBe('explanation_cancelled');
         expect(messages).toEqual([{ type: 'progress', progress: { phase: 'writing' } }]);
-        expect(fs.existsSync(path.join(root, 'container'))).toBe(false);
-        const calls = fs
-          .readFileSync(path.join(root, 'calls.jsonl'), 'utf8')
-          .trim()
-          .split('\n')
-          .map(line => JSON.parse(line) as string[]);
-        expect(calls.map(args => args[0])).toEqual(['create', 'start', 'rm']);
-        expect(calls[0]!.slice(-3)).toEqual([config.workerImage, environment, 'explain']);
-        expect(calls[0]).toContain(`--memory=${environment === 'mathlib' ? '12g' : '4g'}`);
-        expect(calls[0]!.includes('--device=/dev/fuse:/dev/fuse:rw')).toBe(environment === 'mathlib');
-        expect(calls[2]).toEqual(['rm', '--force', '--volumes', `theoremos-explain-${request.id}`]);
-        expect(vi.getTimerCount()).toBe(0);
-      } finally {
-        controller.abort();
-        await outcome;
-        vi.useRealTimers();
-        vi.unstubAllEnvs();
-        fs.rmSync(root, { recursive: true, force: true });
+      } else if (mode === 'complete') {
+        expect(await outcome).toBeUndefined();
+        expect(messages.at(-1)).toEqual({ type: 'result', status: 'approved', evidence: { fixture: true } });
+      } else {
+        expect((await outcome)?.message).toBe('explanation_worker_exited');
+        expect(messages.map(m => m.type)).toEqual(['progress']);
       }
-    },
-  );
+      expect(fs.existsSync(path.join(root, 'container'))).toBe(false);
+      const calls = fs
+        .readFileSync(path.join(root, 'calls.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line) as string[]);
+      expect(calls.map(args => args[0])).toEqual(['create', 'start', 'rm']);
+      expect(calls[0]!.slice(-3)).toEqual([config.workerImage, environment, 'explain']);
+      expect(calls[0]).toContain(`--memory=${environment === 'mathlib' ? '12g' : '4g'}`);
+      expect(calls[0]!.includes('--device=/dev/fuse:/dev/fuse:rw')).toBe(environment === 'mathlib');
+      expect(calls[2]).toEqual(['rm', '--force', '--volumes', `theoremos-explain-${request.id}`]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      controller.abort();
+      await outcome;
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it.each([
     { decision: 'approve', maxRunSeconds: 1, planApproval: true },
@@ -572,8 +611,12 @@ async function main() {
     process.stdout.write(JSON.stringify({ type: 'result', result: { status: 'incomplete', proof: '', report: {} } }) + '\\n');
   } else if (args[0] === 'exec') {
     let input = ''; for await (const chunk of process.stdin) input += chunk;
-    if (JSON.parse(input).type !== 'capture') process.exit(1);
-    process.stdout.write(fs.readFileSync(path.join(root, 'capture.json')));
+    const command = JSON.parse(input);
+    if (command.type === 'plan-approval' && command.approval.planVersion === 'fixture-version') {
+      fs.writeFileSync(path.join(root, 'approve'), 'approved');
+      process.stdout.write(JSON.stringify({id:command.approval.id,status:'approved'}));
+    } else if (command.type === 'capture') process.stdout.write(fs.readFileSync(path.join(root, 'capture.json')));
+    else process.exit(1);
   } else if (args[0] === 'rm') fs.rmSync(path.join(root, 'container'), { force: true });
   else process.exit(1);
 }
@@ -621,7 +664,8 @@ main().catch(() => process.exit(1));
             waiting = resolve;
           }),
           messages: WorkerMessage[] = [];
-        complete = new DockerWebRunner(config).run(
+        const runner = new DockerWebRunner(config);
+        complete = runner.run(
           request,
           message => {
             messages.push(message);
@@ -638,8 +682,14 @@ main().catch(() => process.exit(1));
         await vi.advanceTimersByTimeAsync(3_600_000);
         expect(fs.existsSync(path.join(root, 'container'))).toBe(true);
         expect(fs.readFileSync(path.join(root, 'calls.jsonl'), 'utf8')).not.toContain('"rm"');
-        if (decision === 'approve') fs.writeFileSync(path.join(root, 'approve'), 'approved');
-        else controller.abort(new Error('owner_cancelled'));
+        if (decision === 'approve') {
+          await expect(
+            runner.command(request.id, {
+              type: 'plan-approval',
+              approval: { id: 'fixture-approval', planVersion: 'fixture-version' },
+            }),
+          ).resolves.toEqual({ id: 'fixture-approval', status: 'approved' });
+        } else controller.abort(new Error('owner_cancelled'));
         await complete;
         const calls = fs
           .readFileSync(path.join(root, 'calls.jsonl'), 'utf8')
@@ -935,7 +985,12 @@ if (args[0] === 'start') process.stdin.on('data', () => {}).on('end', () => proc
       const mounts = create.flatMap((arg, index) => (arg === '--tmpfs' ? [create[index + 1]!.split(':')[0]] : []));
       expect(mounts).toEqual(['/tmp', ...webPrivateImagePaths]);
       expect(create).toContain('--network=none');
-      expect(create.at(-1)!.includes('/opt/theoremos-library/.lake/build/lib/lean')).toBe(environment === 'mathlib');
+      if (process.env.THEOREMOS_WEB_DOCKER_HOST) {
+        expect(create[create.indexOf('--entrypoint') + 1]).toBe('/usr/local/libexec/theoremos-web-check');
+        expect(create[create.indexOf('--workdir') + 1]).toBe('/tmp');
+        expect(create.slice(-2)).toEqual([environment, 'single']);
+      } else
+        expect(create.at(-1)!.includes('/opt/theoremos-library/.lake/build/lib/lean')).toBe(environment === 'mathlib');
     } finally {
       vi.unstubAllEnvs();
       fs.rmSync(root, { recursive: true, force: true });

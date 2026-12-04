@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { mathGitBytes, mathGitText } from '../math/mathGit';
+import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest, readMathText, syncMathDirectory, writeMathFrozen } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import type { SolverRunState } from './archive';
@@ -132,6 +133,10 @@ export function saveAgentTeamResearchArtifact(input: {
   summary: string;
   status: AgentTeamResearchArtifactStatus;
 }): AgentTeamResearchArtifactReference {
+  if (nativeProcess) {
+    const { state, ...checkpoint } = input;
+    return nativeProcess.saveTeamResearchCheckpoint({ ...checkpoint, ...identityOf(state) });
+  }
   commitHash.parse(input.commit);
   agentId.parse(input.agentId);
   taskId.parse(input.taskId);

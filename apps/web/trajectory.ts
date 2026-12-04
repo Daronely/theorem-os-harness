@@ -18,62 +18,9 @@ import type { WebEvent } from './shared';
 export const trajectorySchema = 'theorem-os.web-trajectory.v1';
 
 /** Events that mark a mathematical step; heartbeats, context bookkeeping and module notices stay in the activity log. */
-export const trajectoryEventTypes = new Set([
-  'ready',
-  'solve_started',
-  'preparation_failed',
-  'source_rejected',
-  'plan_updated',
-  'plan_published',
-  'initial_plan_published',
-  'initial_plan_fallback',
-  'plan_rejected',
-  'initial_plan_rejected',
-  'plan_publication_rejected',
-  'plan_approval_requested',
-  'plan_approved',
-  'plan_approval_unanswered',
-  'task_assigned',
-  'task_checked',
-  'task_check_reused',
-  'task_failure_check_reused',
-  'task_integrated',
-  'task_recheck_finished',
-  'task_conditional_recheck_finished',
-  'task_recheck_dependency_invalidated',
-  'assembly_started',
-  'proof_checked',
-  'evaluation_started',
-  'evaluation_finished',
-  'review_assigned',
-  'review_completed',
-  'route_parked',
-  'routes_idle',
-  'plan_stalled',
-  'goal_path_stalled',
-  'task_mathematical_gap_blocked',
-  'task_repeated_input_blocked',
-  'worker_failed',
-  'model_budget_stopped',
-  'planning_budget_stopped',
-  'error',
-  'cancelled',
-  'interrupted',
-]);
-
-export const trajectoryLimits = {
-  events: 10_000,
-  versions: 4_000,
-  checks: 100,
-  receipts: 200,
-  plans: 300,
-  planItems: 200,
-  deliveries: 1_000,
-  guidance: 300,
-  edits: 300,
-  workers: 64,
-  targets: 200,
-} as const;
+import trajectoryConfig from '../../rust/web/trajectory.json';
+export const trajectoryEventTypes = new Set(trajectoryConfig.events);
+export const trajectoryLimits = trajectoryConfig.limits;
 const textLimits = { guidance: 2_000, headline: 160 } as const;
 const readLimits = { events: 5_000, observations: 40 } as const;
 

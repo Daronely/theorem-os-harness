@@ -1,26 +1,20 @@
-# 替换一个研究组件
+# 检查研究组件的排序策略
 
-TheoremOS 的扩展单位是带版本的 `SolverModules` 组件。
-Agent 数量和角色由运行时组织；替换研究策略无需新增 Agent。
-目前通过 TypeScript 源码组合组件，尚未提供动态插件加载或稳定 SDK。
-
-## 生成自己的组件
-
-从仓库根目录执行：
+从仓库根目录执行下面的命令。首次构建需要 Cargo，此后 `check` 使用本机的 `rustc` 和链接器编译组件，只依赖 Rust 标准库。
 
 ```bash
-bun run math component init --name my-search
-bun run math component check --name my-search
+cargo build --locked --release --bin theorem-os
+bin/theorem-os component init --name my-search
+bin/theorem-os component check --name my-search
 ```
 
-第一条命令生成 `src/components/my-search.ts` 和 `scripts/components/my-search.ts`。
-在第一个文件中修改 `ready` 函数，就能改变就绪任务的顺序；其余四个组件继续使用默认实现。
-已有同名文件会被保留，命令会提示换一个名字。
+`init` 生成 `rust/components/my-search.rs`。文件中的 `ready(tasks, routes)` 接受只读任务和路线，返回按优先级排列的任务引用。默认模板用 `ready_tasks` 筛选就绪任务，再把目标排在研究任务前面。修改排序策略后，在同一文件更新 `ID`。已有同名 Rust 文件、旧 TypeScript 组件或旧运行入口都会阻止创建。
 
-`check` 不调用模型或 Lean，用几个本地任务检查排序是否保留了依赖、暂停、路线和预算约束。
-它只检查这个排序模板的基本约定，策略是否有效仍需要实验。
-改变策略后，更新 `id` 和 M3 的 `version`，再运行检查。
-当前版本生成的组件运行脚本用于恢复已有运行。
+`check` 在临时目录编译并执行该组件。它检查每个就绪任务恰好返回一次，覆盖依赖完成前后、暂停任务、停止路线和预算耗尽的路线，并输出排序和组件 ID。这个本地合同只用合成任务。新组件的类型和测试数据见[检查合同](../../rust/cli/src/component/contract.rs)。
+
+## 使用历史版本复现调度实验
+
+旧 TypeScript 组件及其求解入口使用实验固定的 TheoremOS 版本。保留原来的源码、构建清单和工作区。当前 Rust 组件的范围是本地排序检查。
 
 以下运行命令用于复现历史调度器中的组件实验。在实验固定的 TheoremOS 版本中，先配置 Codex 和 Lean 环境，再使用一个仓库外的新目录。
 

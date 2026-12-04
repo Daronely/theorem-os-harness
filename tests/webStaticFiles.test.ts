@@ -4,27 +4,24 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { acceptedEncoding, sendStatic } from '../apps/web/staticFiles';
+import { acceptedEncoding, createStaticResponder } from '../apps/web/staticFiles';
 
 let directory = '',
   server: http.Server,
   origin = '';
 const script = 'console.log("workbench");\n'.repeat(400);
 beforeAll(async () => {
-  directory = fs.mkdtempSync(path.join(os.homedir(), '.theoremos-static-test-'));
+  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-static-test-'));
   fs.writeFileSync(path.join(directory, 'app.js'), script);
   fs.writeFileSync(path.join(directory, 'font.woff2'), Buffer.alloc(4096, 7));
   fs.writeFileSync(path.join(directory, 'tiny.svg'), '<svg/>');
+  const serve = createStaticResponder(directory);
   server = http.createServer((request, response) => {
-    const name = new URL(request.url!, 'http://x').pathname.slice(1),
-      extension = path.extname(name);
-    sendStatic(
-      request,
-      response,
-      path.join(directory, name),
-      extension,
-      extension === '.js' ? 'text/javascript' : 'application/octet-stream',
-    );
+    const missing = serve(request, response, new URL(request.url!, 'http://x').pathname.slice(1));
+    if (missing) {
+      response.writeHead(404);
+      response.end(missing);
+    }
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -131,34 +128,17 @@ describe('static workbench files', () => {
     fs.writeFileSync(hashedFavicon, '<svg/>');
     fs.writeFileSync(font, Buffer.alloc(64, 1));
     fs.writeFileSync(html, '<!doctype html>');
-    const assetServer = http.createServer((request, response) => {
-      const relative = new URL(request.url!, 'http://x').pathname.slice(1);
-      sendStatic(
-        request,
-        response,
-        path.join(directory, relative),
-        path.extname(relative),
-        'application/octet-stream',
-        relative,
-      );
-    });
-    await new Promise<void>(resolve => assetServer.listen(0, '127.0.0.1', resolve));
-    const assetOrigin = `http://127.0.0.1:${(assetServer.address() as { port: number }).port}`;
-    try {
-      const katexRes = await fetch(`${assetOrigin}/assets/katex/katex.min.css`);
-      const markRes = await fetch(`${assetOrigin}/assets/mark.0123456789ab.svg`);
-      const faviconRes = await fetch(`${assetOrigin}/assets/favicon.0123456789ab.svg`);
-      const fontRes = await fetch(`${assetOrigin}/assets/fonts/NotoSansSC-ui.woff2`);
-      const htmlRes = await fetch(`${assetOrigin}/index.html`);
-      expect(katexRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
-      expect(markRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
-      expect(faviconRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
-      expect(fontRes.headers.get('cache-control')).toBe(
-        'public, max-age=86400, stale-while-revalidate=604800, no-transform',
-      );
-      expect(htmlRes.headers.get('cache-control')).toBe('no-cache, no-transform');
-    } finally {
-      await new Promise(resolve => assetServer.close(resolve));
-    }
+    const katexRes = await fetch(`${origin}/assets/katex/katex.min.css`);
+    const markRes = await fetch(`${origin}/assets/mark.0123456789ab.svg`);
+    const faviconRes = await fetch(`${origin}/assets/favicon.0123456789ab.svg`);
+    const fontRes = await fetch(`${origin}/assets/fonts/NotoSansSC-ui.woff2`);
+    const htmlRes = await fetch(`${origin}/index.html`);
+    expect(katexRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
+    expect(markRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
+    expect(faviconRes.headers.get('cache-control')).toBe('public, max-age=31536000, immutable, no-transform');
+    expect(fontRes.headers.get('cache-control')).toBe(
+      'public, max-age=86400, stale-while-revalidate=604800, no-transform',
+    );
+    expect(htmlRes.headers.get('cache-control')).toBe('no-cache, no-transform');
   });
 });

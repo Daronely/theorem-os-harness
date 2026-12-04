@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { canonicalLibraryJson, validateLibraryRelease, type LibraryReleaseArtifacts } from '../src/math/libraryRelease';
 import { resolveEffectiveLibraryPack, type LibraryTaskPolicy } from '../src/math/libraryEffectivePack';
@@ -317,4 +317,12 @@ describe('ordinary task release bootstrap', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

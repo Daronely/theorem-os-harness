@@ -1,3 +1,4 @@
+import { queueCounts } from './queueCounts';
 import crypto from 'node:crypto';
 import { mathDigest } from '../../src/math/mathRuntimeIo';
 import { paperTemplate, type PaperLanguage } from '../../src/math/paperDraft';
@@ -17,8 +18,12 @@ export class WebPaperDrafts {
     this.storage.interruptPaperDrafts();
   }
 
+  onQueueChange?: () => void;
+  queueState() {
+    return { running: this.active.size, waiting: [] };
+  }
   counts() {
-    return { running: this.active.size, queued: 0 };
+    return queueCounts(this.queueState());
   }
 
   isGenerating(owner: string, runId: string) {
@@ -120,8 +125,12 @@ export class WebPaperDrafts {
       .catch(() => {
         /* A storage outage leaves the last durable checkpoint available for a retry. */
       })
-      .finally(() => this.active.delete(owner));
+      .finally(() => {
+        this.active.delete(owner);
+        this.onQueueChange?.();
+      });
     this.active.set(owner, { id: job.id, runId: run.id, done, controller });
+    this.onQueueChange?.();
     return job;
   }
 

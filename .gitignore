@@ -9,3 +9,4 @@ coverage/
 
 .frontend-source/
 .theoremos-frontend-*/
+/target/

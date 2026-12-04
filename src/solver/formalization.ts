@@ -1,6 +1,7 @@
 import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFiles } from './workflowSession';
 import { completedWorkflowOutput, nativeWorkflowOutputInstructions, usesNativeWorkflowOutput } from './workflowOutput';
 import fs from 'node:fs';
+import replayPreset from '../../resources/formalization-replay/preset.json';
 import { scheduleMathTimeout } from '../math/mathTimers';
 import {
   getFormalizationRoleOutputSchema,
@@ -20,6 +21,7 @@ import {
   canonicalMathJson,
   mathDigest,
   readMathText,
+  syncMathDirectory,
   withMathRuntimeLease,
   writeMathFrozen,
   writeMathJsonDurable,
@@ -29,6 +31,8 @@ import {
   projectMathematicsRuntimeEnvironment,
   resolveMathematicsRuntimeEnvironment,
 } from '../math/mathRuntimeEnvironment';
+import { nativeProcess } from '../math/nativeProcess';
+import { formalizationRoleWorkspace } from '../math/formalizationRoleWorkspace';
 import { getLeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { assertMathRetrievalCorpus } from '../math/mathRetrievalCorpus';
 import { eraseFormalizationProofs } from '../math/formalizationSource';
@@ -88,7 +92,6 @@ import { selectFormalizationLibraryPack } from '../math/formalizationLibrary';
 import {
   assertStructuredSemanticReview,
   resolveStructuredReviewPanel,
-  structuredReviewAspects,
   formalizationReviewInstructions,
   STRUCTURED_REVIEW_PROTOCOL,
   type StructuredReviewInput,
@@ -184,7 +187,7 @@ const sessionSchema = z
     requestUsageAccounting: requestUsageAccountingSchema.optional(),
   })
   .strict();
-const stateSchema = z
+export const stateSchema = z
   .object({
     schema: z.literal('theorem-os.formalization-state.v1'),
     requestDigest: z.string(),
@@ -211,6 +214,13 @@ const stateSchema = z
         retrievalDigest: z.string().optional(),
         elaborationDigest: z.string().optional(),
         referenceDigest: z.string().optional(),
+        publication: z
+          .object({
+            directory: z.string().uuid(),
+            evidenceSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -222,7 +232,7 @@ type SessionRecord = Omit<z.infer<typeof sessionSchema>, 'turns' | 'usageAccount
   requestUsageAccounting?: RequestUsageAccounting;
 };
 type State = Omit<z.infer<typeof stateSchema>, 'sessions'> & { sessions: SessionRecord[] };
-const summarizeRun = (directory: string, request: FormalizationRequest, state: State) => ({
+const summarizeHostedRun = (directory: string, request: FormalizationRequest, state: State) => ({
   status: state.status as 'approved' | 'exhausted' | 'stopped',
   directory,
   ...(request.statementOnly ? { statementOnly: true as const, proofVerified: false as const } : {}),
@@ -263,6 +273,16 @@ const summarizeRun = (directory: string, request: FormalizationRequest, state: S
     : {}),
   ...(state.error ? { error: state.error } : {}),
 });
+
+function summarizeRun(
+  directory: string,
+  request: FormalizationRequest,
+  state: State,
+): ReturnType<typeof summarizeHostedRun> {
+  return nativeProcess
+    ? (nativeProcess.summarizeFormalizationRun(directory, request, state) as ReturnType<typeof summarizeHostedRun>)
+    : summarizeHostedRun(directory, request, state);
+}
 
 function formalizationResultFiles(directory: string, request: FormalizationRequest) {
   if (!request.statementOnly) return bootstrapFormalizedProblem(directory);
@@ -511,6 +531,7 @@ const refutationRejection = (refuted: FormalizationRefutationProbe[]) =>
     .join('\n\n');
 
 export function readFormalizationState(directory: string): State | undefined {
+  if (nativeProcess) return (nativeProcess.readFormalizationState(directory) ?? undefined) as State | undefined;
   const file = path.join(directory, 'state.json');
   assertMathCanonicalPath(file);
   return fs.existsSync(file) ? (stateSchema.parse(JSON.parse(readMathText(file, 8_000_000))) as State) : undefined;
@@ -913,11 +934,7 @@ export async function runFormalization(directory: string, root: string, options:
           const instructionsText = nativeOutput
             ? nativeWorkflowOutputInstructions(baseInstructionsText)
             : baseInstructionsText;
-          const roleContract = {
-            schema: 'theorem-os.formalization-role-contract.v1' as const,
-            roleInstructionsSha256: mathDigest(instructionsText),
-            outputSchemaSha256: mathDigest(schemaText),
-          };
+          const protocol = formalizationRoleWorkspace(inputText, instructionsText, schemaText);
           // Only closed, validated writers can be reused. Bind the actual input and
           // protocol bytes as well as their role-specific identity digests.
           const cached = state.sessions.findLast(
@@ -938,15 +955,11 @@ export async function runFormalization(directory: string, root: string, options:
             try {
               const workspace = path.resolve(directory, cached.workspace!);
               if (
-                !isMathPathWithin(roundDirectory, workspace) ||
-                canonicalMathJson(cached.roleContract) !== canonicalMathJson(roleContract) ||
-                (request.workflow && cached.configurationDigest !== formalizationModelConfigurationDigest(config)) ||
-                readMathText(path.join(workspace, 'INPUT.json'), 8_000_000) !== inputText ||
-                readMathText(path.join(workspace, 'ROLE.md'), 1_000_000) !== instructionsText ||
-                readMathText(path.join(workspace, 'OUTPUT.schema.json'), 1_000_000) !== schemaText
+                !cached.roleContract ||
+                (request.workflow && cached.configurationDigest !== formalizationModelConfigurationDigest(config))
               )
                 throw new Error('identity');
-              const output = JSON.parse(readMathText(path.join(workspace, 'OUTPUT.json'), 2_000_000)) as unknown;
+              const output: unknown = JSON.parse(protocol.restore(roundDirectory, workspace, cached.roleContract));
               if (formalizationDigest(output) !== cached.outputDigest) throw new Error('output');
               validateOutput(output);
               event('formalization_role_restored', role);
@@ -959,19 +972,8 @@ export async function runFormalization(directory: string, root: string, options:
           const budget = buildTokenBudget(request.maxTotalTokens, state.sessions);
           if (!modelDispatchAllowed(budget)) throw new Error(budget.reason ?? 'formalization_token_limit');
           const name = slot?.name ?? (slot?.reviewerId ? 'compare-' + slot.reviewerId : role);
-          const baseWorkspace = path.join(roundDirectory, name);
-          const workspace = fs.existsSync(baseWorkspace)
-            ? path.join(roundDirectory, 'retry-' + crypto.randomUUID(), name)
-            : baseWorkspace;
-          assertMathCanonicalPath(workspace);
-          fs.mkdirSync(workspace, { mode: 0o700, recursive: true });
-          const inputFile = path.join(workspace, 'INPUT.json'),
-            outputFile = path.join(workspace, 'OUTPUT.json');
-          const instructionsFile = path.join(workspace, 'ROLE.md'),
-            schemaFile = path.join(workspace, 'OUTPUT.schema.json');
-          fs.writeFileSync(inputFile, inputText, { mode: 0o400, flag: 'wx' });
-          fs.writeFileSync(instructionsFile, instructionsText, { mode: 0o400, flag: 'wx' });
-          fs.writeFileSync(schemaFile, schemaText, { mode: 0o400, flag: 'wx' });
+          const workspace = protocol.prepare(roundDirectory, name);
+          const outputFile = path.join(workspace, 'OUTPUT.json');
           const record: SessionRecord = {
             role,
             round: state.rounds,
@@ -981,7 +983,7 @@ export async function runFormalization(directory: string, root: string, options:
             effort: config.effort,
             turns: 0,
             usage: {},
-            roleContract,
+            roleContract: protocol.contract(),
             workspace: path.relative(directory, workspace),
             ...(request.workflow
               ? {
@@ -1237,13 +1239,8 @@ export async function runFormalization(directory: string, root: string, options:
               // Keep source/coverage repairs and malformed reviews in their own
               // threads. Compilation and independent judgments still follow.
               if (outputFeedback && record.status === 'completed') {
-                if (
-                  currentProfileDigest() !== profileDigest ||
-                  readMathText(inputFile, 8_000_000) !== inputText ||
-                  readMathText(instructionsFile, 1_000_000) !== instructionsText ||
-                  readMathText(schemaFile, 1_000_000) !== schemaText
-                )
-                  throw new Error('formalization_role_contract_changed');
+                if (currentProfileDigest() !== profileDigest) throw new Error('formalization_role_contract_changed');
+                protocol.check(workspace, true);
                 let output: unknown,
                   outputText = '';
                 try {
@@ -1287,12 +1284,7 @@ export async function runFormalization(directory: string, root: string, options:
             // Stop the writer before parsing or binding a submitted output.
             await session.close();
             if (currentProfileDigest() !== profileDigest) throw new Error('formalization_profile_changed_during_run');
-            if (readMathText(inputFile, 8_000_000) !== inputText) throw new Error('formalization_role_input_changed');
-            if (
-              readMathText(instructionsFile, 1_000_000) !== instructionsText ||
-              readMathText(schemaFile, 1_000_000) !== schemaText
-            )
-              throw new Error('formalization_role_contract_changed');
+            protocol.check(workspace, false);
             assertMathCanonicalPath(outputFile);
             const outputText = nativeOutput
               ? completedWorkflowOutput(session, record.turnId!, 2_000_000)
@@ -1363,6 +1355,55 @@ export async function runFormalization(directory: string, root: string, options:
           writeMathJsonDurable(path.join(directory, state.activeRound!.directory, stage + '-result.json'), output);
           state.activeRound![`${stage}Digest`] = formalizationDigest(output);
           save();
+        };
+        const finishPublication = () => {
+          const round = state.activeRound!;
+          const publication = round.publication!;
+          const staging = path.join(directory, round.directory, publication.directory);
+          if (nativeProcess) {
+            lease.assertHeld();
+            return nativeProcess.publishFormalizationRound(
+              directory,
+              staging,
+              requestDigest,
+              state.rounds,
+              publication.evidenceSha256,
+            );
+          }
+          const destination = path.join(directory, 'artifact');
+          assertMathCanonicalPath(destination);
+          const published = fs.existsSync(destination);
+          const artifact = published ? destination : path.join(staging, 'artifact');
+          const evidence = readFormalizationArtifact(artifact);
+          if (
+            evidence.requestDigest !== requestDigest ||
+            evidence.round !== state.rounds ||
+            mathDigest(readMathText(path.join(artifact, 'evidence.json'), 16_000_000)) !== publication.evidenceSha256
+          )
+            throw new Error('formalization_checkpoint_changed:publication');
+          if (!published) {
+            lease.assertHeld();
+            fs.renameSync(artifact, destination);
+            syncMathDirectory(directory);
+            syncMathDirectory(staging);
+          }
+        };
+        const publish = (evidence: FormalizationEvidence) => {
+          if (request.execution !== 'model') {
+            writeFormalizationArtifact(directory, evidence);
+            return;
+          }
+          const round = state.activeRound!;
+          const parent = path.join(directory, round.directory);
+          const id = crypto.randomUUID();
+          const staging = path.join(parent, id);
+          fs.mkdirSync(staging, { mode: 0o700 });
+          writeFormalizationArtifact(staging, evidence);
+          syncMathDirectory(parent);
+          round.publication = { directory: id, evidenceSha256: formalizationDigest(evidence) };
+          save();
+          event('formalization_publication_ready');
+          finishPublication();
         };
         // Advisory falsification: only a Lean-checked refutation changes the round; a
         // failed refuter, harness or timeout never rejects or approves a candidate.
@@ -1449,6 +1490,17 @@ export async function runFormalization(directory: string, root: string, options:
             state.error = 'formalization_plan_task_kind_unsupported';
             save();
             return summary();
+          }
+          if (state.activeRound?.publication) {
+            finishPublication();
+            const resultFiles = formalizationResultFiles(directory, request);
+            state.status = 'approved';
+            delete state.error;
+            delete state.feedback;
+            delete state.activeRound;
+            if (!direct) delete state.unknownRounds;
+            save();
+            return { ...summary(), ...resultFiles };
           }
           if (fs.existsSync(path.join(directory, 'artifact'))) {
             const evidence = readFormalizationArtifact(path.join(directory, 'artifact'));
@@ -1757,7 +1809,7 @@ export async function runFormalization(directory: string, root: string, options:
                   approvedAt: new Date().toISOString(),
                   round: state.rounds,
                 });
-                writeFormalizationArtifact(directory, evidence);
+                publish(evidence);
                 const resultFiles = formalizationResultFiles(directory, request);
                 state.status = 'approved';
                 delete state.error;
@@ -2149,7 +2201,7 @@ export async function runFormalization(directory: string, root: string, options:
                 approvedAt: new Date().toISOString(),
                 round: state.rounds,
               } as FormalizationEvidence;
-              writeFormalizationArtifact(directory, evidence);
+              publish(evidence);
               const seed = bootstrapFormalizedProblem(directory);
               state.status = 'approved';
               delete state.error;
@@ -2160,7 +2212,7 @@ export async function runFormalization(directory: string, root: string, options:
               event('formalization_approved');
               return { ...summary(), ...seed };
             } catch (cause) {
-              if (fs.existsSync(path.join(directory, 'artifact'))) throw cause;
+              if (state.activeRound?.publication || fs.existsSync(path.join(directory, 'artifact'))) throw cause;
               if (currentCandidate && semanticallyRejected)
                 state.rejectedCandidates = [
                   ...new Set([...(state.rejectedCandidates ?? []), mathDigest(currentCandidate.source)]),
@@ -2277,103 +2329,28 @@ export async function replayFormalization(directory: string, root: string, build
         const role = path.basename(workspace);
         let output: unknown;
         if (role.startsWith('plan-')) {
-          output = {
-            schema: 'theorem-os.formalization-plan.v1',
-            taskKind: 'prove',
-            spans: [{ id: 'original', start: 0, end: input.statement.length, text: input.statement }],
-            objects: [
-              {
-                id: 'natural-number',
-                spanIds: ['original'],
-                description: 'An arbitrary natural number n.',
-                leanType: 'Nat',
-              },
-            ],
-            assumptions: [],
-            definitions: [],
-            unresolved: [],
-            conclusions: ['left', 'right'].map(name => ({
-              id: 'conclusion-' + name,
-              spanIds: ['original'],
-              mathematics: name === 'left' ? 'For all n : Nat, n + 0 = n.' : 'For all n : Nat, 0 + n = n.',
-              targetNames: [name],
-              assumptionIds: [],
-            })),
-          };
+          output = replayPreset.plan;
         } else if (role === 'generate') {
-          generations++;
-          const source =
-            (generations === 1
-              ? 'theorem left (n : MissingNat) : n + 0 = n := by sorry\n'
-              : generations === 2
-                ? 'theorem left (n : Nat) : n + 0 = 0 := by sorry\n'
-                : 'theorem left (n : Nat) : n + 0 = n := by sorry\n') +
-            'theorem right (n : Nat) : 0 + n = n := by sorry\n';
-          output = {
-            source,
-            coverage: [
-              {
-                originalText: input.statement,
-                targetNames: ['left', 'right'],
-                explanation: 'Preset fixture only; translate both addition targets.',
-              },
-            ],
-            assumptions: ['n is a natural number'],
-            assumptionsExplanation: 'Natural-number domain; no additional hypotheses.',
-            definitionsExplanation: 'Uses standard natural-number addition.',
-          };
+          output = replayPreset.candidates[generations++];
         } else if (role === 'backtranslate') {
           output = {
+            ...replayPreset.translations[generations === 2 ? 'revision' : 'repair'],
             snapshotDigest: input.snapshotDigest,
-            mathematics:
-              generations === 2
-                ? 'The first target incorrectly states n + 0 = 0.'
-                : 'Both natural-number zero identities.',
-            assumptions: [],
-            definitions: ['Standard natural-number addition.'],
             targets: input.targets.map((item: { name: string; context: { type: string } }) => ({
               name: item.name,
               mathematics: item.context.type,
             })),
           };
         } else {
+          const review = replayPreset.reviews[generations === 2 ? 'revision' : 'repair'];
           output = {
-            schema: 'theorem-os.formalization-semantic-review.v2',
+            ...review,
             caseId: input.caseId,
             inputDigest: formalizationDigest(input),
-            evidenceVersion: 'source-readings-v1',
-            verdict: generations === 2 ? 'changes_requested' : 'approved',
-            summary:
-              generations === 2
-                ? 'The first target changed the conclusion.'
-                : 'Both original zero identities are faithfully represented.',
-            checks: Object.fromEntries(
-              structuredReviewAspects.map(aspect => [
-                aspect,
-                generations === 2 && aspect === 'conclusions' ? 'mismatch' : 'faithful',
-              ]),
-            ),
-            correspondences: structuredReviewAspects.map(aspect => ({
-              aspect,
+            correspondences: review.correspondences.map(item => ({
+              ...item,
               originalFragment: input.original,
               candidateFragment: input.candidate,
-              relation: generations === 2 && aspect === 'conclusions' ? 'mismatch' : 'direct',
-              explanation:
-                generations === 2 && aspect === 'conclusions'
-                  ? 'Restore n as the first target right hand side.'
-                  : 'Preset fixture compares the natural-number zero identities.',
-              forwardArgument: '',
-              reverseArgument: '',
-              sourceReadings: [],
-              mismatchEvidence:
-                generations === 2 && aspect === 'conclusions'
-                  ? {
-                      sourceClaim: 'For every natural n, n + 0 = n and 0 + n = n.',
-                      candidateClaim: 'For every natural n, n + 0 = 0 and 0 + n = n.',
-                      separationArgument:
-                        'At n = 1, the first candidate equality fails while both source equalities hold.',
-                    }
-                  : null,
             })),
           };
         }

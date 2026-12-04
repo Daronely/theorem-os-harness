@@ -1,7 +1,8 @@
+import { nativeProcess } from '../src/math/nativeProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   assertFormalizationEvidence,
   formalizationDigest,
@@ -353,6 +354,7 @@ describe('Lean exact-name metadata in formalization generation', () => {
     const evidence = readFormalizationArtifact(path.join(f.directory, 'artifact'));
     expect(evidence.generation.input.retrieval).toEqual(packet);
     expect(evidence.proofVerified).toBe(false);
+    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(evidence)).toBe(true);
     expect(() => assertFormalizationEvidence(evidence)).not.toThrow();
     expect(readFormalizationRequest(f.directory)).toEqual(f.request);
   });
@@ -673,6 +675,7 @@ describe('Lean-resolved object queries in formalization generation', () => {
       expect(JSON.stringify(item.input)).not.toContain(symbolMarker);
       expect(item.config.instructions).not.toContain('INPUT.retrieval');
     }
+    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(evidence)).toBe(true);
     expect(() => assertFormalizationEvidence(evidence)).not.toThrow();
     expect(evidence.proofVerified).toBe(false);
   });
@@ -832,4 +835,12 @@ describe('Lean-resolved object queries in formalization generation', () => {
       expect(JSON.stringify(item.input)).not.toContain(symbolMarker);
     }
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!path) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, path);
+  return { nativeProcess: handle.exports };
 });

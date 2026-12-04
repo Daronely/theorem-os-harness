@@ -68,4 +68,5 @@ export type CommunityOverview = CommunityBoards & {
   tasks: CommunityPublicTask[];
   totals: { tasks: number; open: number; solved: number; submissions: number; people: number; working: number };
   checker: boolean;
+  readOnly?: true;
 };

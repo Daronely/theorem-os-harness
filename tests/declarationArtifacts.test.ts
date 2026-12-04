@@ -23,7 +23,7 @@ import {
 import { landVerifiedHelpers } from '../src/solver/incrementalHelpers';
 import { buildTheoremKnowledge, getKnowledgeConsumers } from '../src/solver/theoremKnowledge';
 import { createKnowledgeRelationIndex } from '../src/solver/theoremKnowledgeRelations';
-import { importKnowledgeRuns, importTeamKnowledgeDeliveries } from '../src/solver/theoremKnowledgeRuns';
+import { importKnowledgeRuns, importTeamKnowledgeDeliveries } from './helpers/nativeKnowledgeImport';
 import { knowledgeTypeExpression } from '../src/solver/theoremKnowledgeSearch';
 import { commitSolverSources, git, readSolverProblem, withSolverWorktree } from '../src/solver/problem';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';

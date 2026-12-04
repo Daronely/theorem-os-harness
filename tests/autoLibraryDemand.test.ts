@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureAutoLibraryDemand } from '../src/solver/autoLibraryDemand';
@@ -102,6 +103,37 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
 describe('source-bound library demand', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+    'replays the committed finding before publishing the same demand and typed lemma request',
+    () => {
+      const run = path.join(directory, 'state.json'),
+        output = path.join(directory, 'demands', 'gap.json');
+      const args = ['auto-library', '--phase', 'demand', '--run', run, '--delivery', 'gap', '--output', output];
+      const invoke = () => spawnSync(process.env.THEOREMOS_TEST_BINARY!, args, { encoding: 'utf8' });
+      state.phase = 'running';
+      fs.writeFileSync(run, JSON.stringify(state));
+      const result = invoke();
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      const expected = captureAutoLibraryDemand(state, 'gap');
+      expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toEqual(expected);
+      expect(JSON.parse(result.stdout)).toEqual({
+        schema: 'theorem-os.auto-library-cli.v1',
+        phase: 'demand',
+        modelInvoked: false,
+        output,
+        demand: expected,
+      });
+      expect(invoke().stderr).toContain('auto_library_demand_output_exists');
+      fs.unlinkSync(output);
+      const delivery = state.cooperation!.deliveries![0];
+      delivery.finding = JSON.stringify({ ...JSON.parse(delivery.finding!), summary: 'changed' });
+      delivery.findingDigest = mathDigest(delivery.finding);
+      fs.writeFileSync(run, JSON.stringify(state));
+      expect(invoke().stderr).toContain('auto_library_demand_source_mismatch');
+      expect(fs.existsSync(output)).toBe(false);
+    },
+  );
   it('captures a proof worker gap with typed requests and includes it in the planner identity', () => {
     const before = structuredClone(state),
       demand = captureAutoLibraryDemand(state, 'gap');

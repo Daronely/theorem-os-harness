@@ -22,7 +22,7 @@ import {
   type KnowledgeRouteFindingCandidate,
   type KnowledgeRouteFindingSearchRequest,
 } from '../src/solver/theoremKnowledgeFindings';
-import { importKnowledgeRuns } from '../src/solver/theoremKnowledgeRuns';
+import { importKnowledgeRuns } from './helpers/nativeKnowledgeImport';
 import { copyKnowledgeSnapshot, readKnowledgeCatalog, writePackedKnowledge } from '../src/solver/theoremKnowledgeStore';
 import { recordRouteBlockers, validateBlockerProposals } from '../src/solver/routeControl';
 import { prepareResearchDelivery } from '../src/solver/researchAdmission';

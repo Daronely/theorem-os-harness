@@ -57,6 +57,19 @@ All Cargo targets, logs and binaries stay under `--output`. The build installs
 restarted. Source edits beyond the checked-in patches are preserved and rejected,
 so freeze the adapter patch before running a final build.
 
+The [Codex Backend Linux workflow](https://github.com/HuggingMath/theorem-os/actions/workflows/codex-backend-linux.yml)
+publishes an x86-64 archive for Ubuntu 24.04. To archive a local build, pass its
+output directory as the second argument.
+
+```bash
+bash scripts/package-codex-backend.sh /path/to/packages /path/to/backend-build
+```
+
+The script matches both binaries and the adapter against the pinned build
+record. The tarball includes the patch files, licenses and build record. The
+workflow verifies the checksum after packaging and probes AgentControl and
+Code Mode from the extracted archive against fixed loopback Responses.
+
 New team runs pin the executable's real path and digest and record
 `agentTeam.transport: native-agent-control`. Startup failures are reported
 through the native backend. Use a compatible provider profile such as the

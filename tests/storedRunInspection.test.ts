@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeSolverRunState, type SolverRunState } from '../src/solver/archive';
+import { renderRunInspection } from '../src/solver/inspection';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { freezeContinuationInput, type ContinuationManifest } from '../src/solver/continuationInput';
@@ -143,6 +144,52 @@ afterEach(() => {
 });
 
 describe('stored run inspection artifacts', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_CLI).each(['independent', 'cooperative'])(
+    'renders %s evidence to JSON and Markdown with an empty PATH',
+    async mode => {
+      const f = fixture();
+      if (mode === 'independent') {
+        delete f.state.cooperation;
+        f.state.researchMode = 'skill';
+      }
+      writeSolverRunState(f.stateFile, f.state);
+      f.writeLog(
+        {
+          event: 'task_assigned',
+          runId: f.state.runId,
+          taskId: 'old',
+          assignmentKey: 'slot',
+          taskDigest: 'historic',
+          workerId: 'w1',
+          seedCommit: 'abc',
+          at: 9,
+        },
+        { event: 'turn_started', taskId: 'old', assignmentKey: 'slot', taskDigest: 'historic', at: 12 },
+        { event: 'task_checked', environmentDigest: 'foreign' },
+      );
+      f.writeBatch([{ output: f.run, log: f.log }]);
+      const expected = await inspectStoredRun(f.run, { journal: { batchFile: f.batchFile } });
+      const exec = (args: string[]) =>
+        spawnSync(process.env.THEOREMOS_TEST_CLI!, ['inspect', ...args], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: '' },
+        });
+      const json = exec(['--run', f.run, '--batch', f.batchFile, '--format', 'json']);
+      expect(json.stderr).toBe('');
+      expect(json.status).toBe(0);
+      expect(JSON.parse(json.stdout)).toEqual(JSON.parse(JSON.stringify(expected)));
+      const expectedMarkdown =
+        renderRunInspection(await inspectStoredRun(f.stateFile, { journal: { logFile: f.log } })).trimEnd() + '\n';
+      const dest = path.join(f.root, 'report.md');
+      const args = ['--run', f.stateFile, '--log', f.log, '--output', dest];
+      expect(exec(args).status).toBe(0);
+      expect(fs.readFileSync(dest, 'utf8')).toBe(expectedMarkdown);
+      expect(exec(args).status).toBe(1);
+      expect(fs.readFileSync(dest, 'utf8')).toBe(expectedMarkdown);
+      fs.writeFileSync(f.run, JSON.stringify({ ...f.result, runId: 'other' }));
+      expect(exec(['--run', f.run]).stderr).toContain('math_inspect_result_identity_mismatch');
+    },
+  );
   it('reads the default report without inventing a journal or changing checkpoint/result bytes', async () => {
     const f = fixture(),
       stateBefore = fs.readFileSync(f.stateFile),
@@ -413,4 +460,12 @@ describe('stored inspection CLI', () => {
     expect(fs.existsSync(f.batchFile)).toBe(false);
     expect(fs.existsSync(f.log)).toBe(false);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

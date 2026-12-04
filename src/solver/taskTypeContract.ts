@@ -1,3 +1,4 @@
+import { nativeProcess } from '../math/nativeProcess';
 import { maskLeanCommentsAndStrings } from '../math/leanSyntax';
 import type { CooperativeTask } from './tasks';
 import { invalidPlanField } from './planDiagnostics';
@@ -6,6 +7,7 @@ type TypedTask = Pick<CooperativeTask, 'id' | 'kind' | 'type'>;
 
 /** Declaration commands cannot be used as type terms, even when their elaboration context is unavailable. */
 export function taskTypeContractError(task: TypedTask): string | undefined {
+  if (nativeProcess) return nativeProcess.taskTypeContractError(task) ?? undefined;
   if (task.kind !== 'lemma' || typeof task.type !== 'string') return;
   const type = maskLeanCommentsAndStrings(task.type).trimStart();
   if (

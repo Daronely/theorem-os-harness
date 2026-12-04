@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { expectNativeComparison } from './helpers/historicalReportNative';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -146,6 +147,7 @@ describe('optional skill baseline comparison', () => {
         }
       }
       const report = comparisonReport(directory, plan);
+      expectNativeComparison(directory, report);
       expect(report).toMatchObject({
         comparisonKind: 'system-mode',
         skillBaseline: plan.skillBaseline,
@@ -254,6 +256,7 @@ describe('common skill research strategy comparison', () => {
         expect(launch.args[launch.args.indexOf('--effort') + 1]).toBe(plan.configuration.effort);
       }
       const report = comparisonReport(directory, plan);
+      expectNativeComparison(directory, report);
       expect(report).toMatchObject({
         comparisonKind: 'research-strategy',
         commonResearchSkill: plan.skillBaseline,

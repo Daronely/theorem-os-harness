@@ -1,3 +1,4 @@
+import { checkedMarkdown, checkedInspection } from './helpers/inspectionMarkdownNative';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,12 +10,21 @@ import {
   type DispatchWaitObservation,
   type SolverRunState,
 } from '../src/solver/archive';
-import { buildRunInspection, exportRunPlan, readRunInspection, renderRunInspection } from '../src/solver/inspection';
+import {
+  buildRunInspection as sourceInspection,
+  exportRunPlan,
+  readRunInspection,
+  renderRunInspection as sourceMarkdown,
+} from '../src/solver/inspection';
+import { inspectStoredRun } from '../src/solver/storedRunInspection';
 import { queueRunEdit } from '../src/solver/humanEdit';
 import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import { researchFailureCategory } from '../src/solver/modules/search';
 import type { RequestUsageAccounting } from '../src/solver/usageBudget';
+
+const renderRunInspection = checkedMarkdown(sourceMarkdown);
+const buildRunInspection = checkedInspection(sourceInspection);
 
 const roots: string[] = [];
 function fixture() {
@@ -205,6 +215,27 @@ afterEach(() => {
 });
 
 describe('run inspection', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_CLI)(
+    'reads the archived agent team from the standalone binary without a host',
+    async () => {
+      const f = agentTeamFixture();
+      f.state.agentTeam!.transport = 'native-agent-control';
+      writeSolverRunState(f.stateFile, f.state);
+      const expected = await inspectStoredRun(f.run);
+      const invoke = (format: string) =>
+        spawnSync(process.env.THEOREMOS_TEST_CLI!, ['inspect', '--format', format, '--run', f.run], {
+          env: { ...process.env, PATH: '' },
+          encoding: 'utf8',
+        });
+      const json = invoke('json'),
+        markdown = invoke('markdown');
+      expect(json.stderr).toBe('');
+      expect(json.status).toBe(0);
+      expect(JSON.parse(json.stdout)).toEqual(JSON.parse(JSON.stringify(expected)));
+      expect(markdown.status).toBe(0);
+      expect(markdown.stdout).toBe(sourceMarkdown(expected).trimEnd() + '\n');
+    },
+  );
   it('renders recorded native status and last writer stops for Lead and members without inferring liveness', () => {
     const { state } = agentTeamFixture(),
       team = state.agentTeam!;
@@ -1196,15 +1227,24 @@ describe('run inspection', () => {
   it('exposes the CLI without invoking a model and refuses to overwrite an export', () => {
     const f = fixture(),
       exported = path.join(f.root, 'plan.json');
-    const invoke = () =>
-      spawnSync('bun', ['bin/math.ts', 'inspect', '--run', f.run, '--format', 'plan', '--output', exported], {
+    const binary = process.env.THEOREMOS_TEST_CLI;
+    const entry = binary ? ([binary, 'inspect'] as const) : (['bun', 'bin/math.ts', 'inspect'] as const);
+    const invoke = (run: string, ...args: string[]) =>
+      spawnSync(entry[0], [...entry.slice(1), '--run', run, '--format', 'plan', ...args], {
         encoding: 'utf8',
         timeout: 10_000,
         maxBuffer: 16_384,
       });
-    expect(invoke().status).toBe(0);
-    expect(JSON.parse(fs.readFileSync(exported, 'utf8')).baseVersion).toBe('version-1');
-    expect(invoke().status).toBe(1);
+    const text = JSON.stringify(exportRunPlan(readRunInspection(f.stateFile).state), null, 2) + '\n';
+    expect(invoke(f.stateFile, '--batch', path.join(f.root, 'absent-batch')).stdout).toBe(text);
+    expect(invoke(f.run, '--output', exported).status).toBe(0);
+    expect(fs.readFileSync(exported, 'utf8')).toBe(text);
+    expect(invoke(f.run, '--output', exported).status).toBe(1);
+    fs.writeFileSync(
+      f.run,
+      JSON.stringify({ schema: 'deepscientist.math.run.v2', runId: 'other', stateFile: f.stateFile }),
+    );
+    expect(invoke(f.run).stderr).toContain('math_inspect_result_identity_mismatch');
   });
 });
 

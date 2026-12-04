@@ -59,6 +59,8 @@ jobs:
         if: matrix.target == 'web'
         with:
           bun-version: 1.4.0
+      - run: rustup toolchain install 1.95.0 --profile minimal && rustup override set 1.95.0
+        if: matrix.target == 'web'
       - run: bun install --frozen-lockfile
         if: matrix.target == 'web'
       - name: Build the workbench from the pinned frontend

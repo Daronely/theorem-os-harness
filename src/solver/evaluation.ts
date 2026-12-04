@@ -1,13 +1,28 @@
 import { MATH_PROOF_ENVIRONMENT_ENV } from '../math/mathProofEnvironment';
+import { nativeProcess } from '../math/nativeProcess';
 import { runMathematicsSandboxedCommand, type MathematicsSandboxCommandResult } from '../math/verifier';
 import { runPersistedLeanEvalOfficialGate } from '../math/leanEvalBootstrap';
 import { checkSolverProof, type ProofCheck } from './modules/evidence';
 import { git, withSolverWorktree, type SolverProblem } from './problem';
 
+type Execution = Pick<
+  MathematicsSandboxCommandResult,
+  'started' | 'exitCode' | 'signal' | 'stderr' | 'timedOut' | 'aborted'
+>;
+type Method = 'external-command' | 'official-comparator' | 'host-lean-kernel-all-targets';
+export interface FinalEvaluationPolicy {
+  head(head: string): void;
+  clean(dirty: boolean): void;
+  integrated(passed: boolean, commit: string, digest: string): Method;
+  finish(
+    result: Execution,
+    comparison: string | undefined,
+    cleanupFailed: boolean,
+  ): { status: string; reason?: string };
+}
+
 /** Execution failures cannot decide whether a mathematical submission is correct. */
-export function evaluatorExecutionFailure(
-  result: Pick<MathematicsSandboxCommandResult, 'started' | 'exitCode' | 'signal' | 'stderr' | 'timedOut' | 'aborted'>,
-): string | undefined {
+export function evaluatorExecutionFailure(result: Execution): string | undefined {
   if (result.timedOut) return 'math_evaluation_timeout';
   if (
     result.aborted ||
@@ -33,6 +48,38 @@ export function evaluatorExecutionFailure(
   )
     return 'math_evaluator_environment_unavailable';
   return undefined;
+}
+
+function evaluationPolicy(problem: SolverProblem, receipt: ProofCheck, external: boolean): FinalEvaluationPolicy {
+  const official = problem.kind === 'lean-eval';
+  if (nativeProcess)
+    return new nativeProcess.SolverEvaluation(
+      problem.baseCommit,
+      receipt.commit,
+      receipt.sourceDigest,
+      external,
+      official,
+    );
+  return {
+    head(head) {
+      if (head !== problem.baseCommit && head !== receipt.commit) throw new Error('math_main_workspace_changed');
+    },
+    clean(dirty) {
+      if (dirty) throw new Error('math_main_workspace_changed');
+    },
+    integrated(passed, commit, digest) {
+      if (!passed || commit !== receipt.commit || digest !== receipt.sourceDigest)
+        throw new Error('math_integrated_proof_mismatch');
+      return external ? 'external-command' : official ? 'official-comparator' : 'host-lean-kernel-all-targets';
+    },
+    finish(result, comparison, cleanupFailed) {
+      const reason = evaluatorExecutionFailure(result);
+      if (reason) return { status: 'error', reason };
+      if (cleanupFailed) return { status: 'error' };
+      if (comparison === undefined) return { status: result.exitCode === 0 ? 'passed' : 'failed' };
+      return { status: comparison === 'official_verified' ? 'passed' : comparison === 'failed' ? 'failed' : 'error' };
+    },
+  };
 }
 
 /** S3: final acceptance stays independent of replaceable research modules. */
@@ -61,12 +108,10 @@ export async function evaluateSolverProof(
   };
   try {
     assertActive();
-    const currentHead = git(problem.workspace, ['rev-parse', 'HEAD']);
-    if (
-      ![problem.baseCommit, receipt.commit].includes(currentHead) ||
-      git(problem.workspace, ['status', '--porcelain', '--untracked-files=no'])
-    )
-      throw new Error('math_main_workspace_changed');
+    const command = options.command;
+    const policy = evaluationPolicy(problem, receipt, !!command);
+    policy.head(git(problem.workspace, ['rev-parse', 'HEAD']));
+    policy.clean(!!git(problem.workspace, ['status', '--porcelain', '--untracked-files=no']));
     git(problem.workspace, ['merge', '--ff-only', receipt.commit]);
     assertActive();
     const finalCheck = await checkSolverProof(
@@ -79,10 +124,9 @@ export async function evaluateSolverProof(
       options.teamContributions,
     );
     assertActive();
-    if (!finalCheck.passed || finalCheck.commit !== receipt.commit || finalCheck.sourceDigest !== receipt.sourceDigest)
-      throw new Error('math_integrated_proof_mismatch');
-    const command = options.command;
-    if (command) {
+    const method = policy.integrated(finalCheck.passed, finalCheck.commit, finalCheck.sourceDigest);
+    if (method === 'external-command') {
+      if (!command) throw new Error('math_evaluation_out_of_order');
       const result = await withSolverWorktree(problem.workspace, finalCheck.commit, checkoutRoot => {
         assertActive();
         return runMathematicsSandboxedCommand({
@@ -96,17 +140,15 @@ export async function evaluateSolverProof(
         });
       });
       assertActive();
-      const reason = evaluatorExecutionFailure(result);
       return {
-        status: reason ? 'error' : result.exitCode === 0 ? 'passed' : 'failed',
-        ...(reason ? { reason } : {}),
-        method: 'external-command',
+        ...policy.finish(result, undefined, false),
+        method,
         official: false,
         result,
         ...(options.teamContributions ? { verification: finalCheck } : {}),
       };
     }
-    if (problem.kind === 'lean-eval') {
+    if (method === 'official-comparator') {
       if (!problem.sourceRepository) throw new Error('math_official_source_missing');
       const { comparison } = await runPersistedLeanEvalOfficialGate({
         activeProblemPath: problem.activeProblemPath,
@@ -116,28 +158,19 @@ export async function evaluateSolverProof(
         signal: evaluationSignal,
       });
       assertActive();
-      const reason = evaluatorExecutionFailure({
-        ...comparison,
-        started: comparison.status !== 'unavailable',
-        stderr: comparison.stderrPreview ?? '',
-      });
       return {
-        status:
-          reason || comparison.cleanupError
-            ? 'error'
-            : comparison.status === 'official_verified'
-              ? 'passed'
-              : comparison.status === 'failed'
-                ? 'failed'
-                : 'error',
-        ...(reason ? { reason } : {}),
-        method: 'official-comparator',
+        ...policy.finish(
+          { ...comparison, started: comparison.status !== 'unavailable', stderr: comparison.stderrPreview ?? '' },
+          comparison.status,
+          !!comparison.cleanupError,
+        ),
+        method,
         official: true,
         comparison,
         ...(options.teamContributions ? { verification: finalCheck } : {}),
       };
     }
-    return { status: 'passed', method: 'host-lean-kernel-all-targets', official: false, verification: finalCheck };
+    return { status: 'passed', method, official: false, verification: finalCheck };
   } catch (error) {
     signal.throwIfAborted();
     if (Date.now() >= deadline) expire();

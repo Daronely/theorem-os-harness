@@ -13,6 +13,14 @@ import {
 } from '../src/math/mathProofEnvironment';
 import { checkManyFormalVerifications, type MathematicsVerifierBatchRequest } from '../src/math/verifier';
 
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 // Git, real sealed images, descriptor validation and lease handoff stay intact.
 // Only the final compiler launcher is replaced; no Lean toolchain is required.
 vi.mock('../src/math/mathProcess', async original => ({

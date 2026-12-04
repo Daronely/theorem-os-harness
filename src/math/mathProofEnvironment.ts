@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import { closeMathProcess, trackMathProcessSession } from './mathProcess';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -202,6 +203,8 @@ export function resolveMathProofEnvironment(
   // (device, inode, metadata and project configuration are verified below).
   const expectedPath = mapping?.rootPath ?? hostPath;
   const verify = () => {
+    if (nativeProcess)
+      return nativeProcess.verifySealedProofEnvironment(projectRoot, descriptor, expectedPath, Boolean(mapping));
     if (!mapping && processStartTime(descriptor.pid) !== descriptor.startTime)
       throw new Error('Sealed proof environment process identity changed.');
     const stat = fs.statSync(expectedPath, { bigint: true });
@@ -267,9 +270,37 @@ export async function acquireMathProofEnvironmentLease(
   if (deadlineAt !== undefined && Date.now() >= deadlineAt)
     throw new MathProofEnvironmentLeaseTimeoutError('operation-deadline', 'Proof environment lease deadline exceeded.');
   const descriptor = descriptorSchema.parse(JSON.parse(env[MATH_PROOF_ENVIRONMENT_ENV]!));
-  const socket = net.createConnection(readSandboxMapping(descriptor, env)?.leaseSocket ?? descriptor.leaseSocket);
+  const socketPath = readSandboxMapping(descriptor, env)?.leaseSocket ?? descriptor.leaseSocket;
   const remainingMs = deadlineAt === undefined ? Infinity : deadlineAt - Date.now();
   const operationDeadlineIsFirst = remainingMs <= 5000;
+  const timeoutMs = Math.max(1, Math.min(5000, remainingMs));
+  const timeoutError = () =>
+    new MathProofEnvironmentLeaseTimeoutError(
+      operationDeadlineIsFirst ? 'operation-deadline' : 'handshake',
+      operationDeadlineIsFirst
+        ? 'Proof environment lease deadline exceeded.'
+        : 'Proof environment lease handshake timed out.',
+    );
+  if (nativeProcess) {
+    const lease = new nativeProcess.ProofEnvironmentLease();
+    const close = () => lease.close();
+    signal?.addEventListener('abort', close, { once: true });
+    try {
+      await lease.acquire(socketPath, descriptor.leaseToken, timeoutMs);
+      environment.verify();
+      signal?.throwIfAborted();
+      return Object.freeze({ packagesRoot: environment.packagesRoot, release: async () => close() });
+    } catch (error) {
+      close();
+      if (error instanceof Error && error.message === 'Proof environment lease handshake timed out.')
+        throw timeoutError();
+      if (signal?.aborted) throw new DOMException('Proof environment lease cancelled.', 'AbortError');
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', close);
+    }
+  }
+  const socket = net.createConnection(socketPath);
   try {
     socket.once('connect', () => socket.write(`${JSON.stringify({ token: descriptor.leaseToken })}\n`));
     await readJsonLine({
@@ -278,14 +309,8 @@ export async function acquireMathProofEnvironmentLease(
       end: 'close',
       limit: 1024,
       signal,
-      timeoutMs: Math.max(1, Math.min(5000, remainingMs)),
-      timedOut: () =>
-        new MathProofEnvironmentLeaseTimeoutError(
-          operationDeadlineIsFirst ? 'operation-deadline' : 'handshake',
-          operationDeadlineIsFirst
-            ? 'Proof environment lease deadline exceeded.'
-            : 'Proof environment lease handshake timed out.',
-        ),
+      timeoutMs,
+      timedOut: timeoutError,
       aborted: () => new DOMException('Proof environment lease cancelled.', 'AbortError'),
       ended: 'Proof environment lease closed before acknowledgement.',
       invalid: 'Invalid proof environment lease acknowledgement.',

@@ -1,3 +1,4 @@
+import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { inspectLeanDeclarationRegions, inspectLeanSource, inspectScopedLeanDeclarations } from '../math/leanSource';
 import {
@@ -170,6 +171,7 @@ export function createTaskConnectionCheck(
 
 /** M2 still checks every assumption's exact type and version and never accepts a conditional goal. */
 export function hasTaskConnectionCheck(task: CooperativeTask, assignment: TaskAssignment): boolean {
+  if (nativeProcess) return nativeProcess.hasTaskConnection(task, assignment);
   const check = assignment.connectionCheck;
   return Boolean(
     check &&

@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AUTO_LIBRARY_RECORD_SCHEMA, autoLibraryLiveUsage, parseAutoLibraryRecord } from '../src/math/autoLibrary';
+import {
+  AUTO_LIBRARY_RECORD_SCHEMA,
+  autoLibraryLiveUsage,
+  autoLibraryRunUsage,
+  parseAutoLibraryRecord,
+} from '../src/math/autoLibrary';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { LIBRARY_PACK_SCHEMA } from '../src/math/libraryPacks';
 import { mathDigest } from '../src/math/mathRuntimeIo';
@@ -144,3 +149,33 @@ it('does not attribute a different pool revision or manufacture a checked observ
   expect(result.canonical).toBeNull();
   expect(result.checked).toBeNull();
 });
+
+it.skipIf(!process.env.THEOREMOS_TEST_BINARY)(
+  'reads the same commits, changed drafts and pool identities in the standalone CLI',
+  () => {
+    const { state, stateFile, worker } = fixture();
+    const records = [entry()];
+    const pool = path.join(directory, 'pool');
+    fs.mkdirSync(path.join(pool, 'modules'), { recursive: true });
+    fs.writeFileSync(path.join(pool, 'modules', 'Truth.json'), JSON.stringify(records[0]));
+    const args = ['auto-library', '--phase', 'usage', '--pool', pool, '--run', stateFile];
+    const read = (...flags: string[]) =>
+      JSON.parse(execFileSync(process.env.THEOREMOS_TEST_BINARY!, [...args, ...flags], { encoding: 'utf8' }));
+    const header = { schema: 'theorem-os.auto-library-cli.v1', phase: 'usage', modelInvoked: false };
+    expect(read()).toEqual({ ...header, ...autoLibraryRunUsage({ records, stateFile }) });
+    const compareLive = () => {
+      const { observedAt, ...expected } = autoLibraryLiveUsage({ records, stateFile });
+      const { observedAt: actualTime, ...actual } = read('--live=true');
+      expect(new Date(actualTime).toISOString()).toBe(actualTime);
+      expect(new Date(actualTime).getTime()).toBeGreaterThanOrEqual(new Date(observedAt).getTime());
+      expect(actual).toEqual({ ...header, ...expected });
+    };
+    compareLive();
+    fs.appendFileSync(path.join(worker, 'generated/problem', file), '-- changed\n');
+    state.workers.push({ id: 'missing', worktree: path.join(directory, 'missing') });
+    state.check.passed = true;
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    compareLive();
+    expect(read()).toEqual({ ...header, ...autoLibraryRunUsage({ records, stateFile }) });
+  },
+);

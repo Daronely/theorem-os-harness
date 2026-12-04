@@ -1,3 +1,4 @@
+import { queueCounts } from './queueCounts';
 import type { WorkerFormalizationAuditInput } from './formalizationAuditTypes';
 import crypto from 'node:crypto';
 import {
@@ -237,6 +238,19 @@ export class WebFormalizations {
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
+  onQueueChange?: () => void;
+  queueState() {
+    const waiting = [
+      ...[...this.jobs.values()]
+        .filter(job => job.record.formalization.status === 'queued')
+        .map(job => job.record.formalization.createdAt),
+      ...[...this.auditJobs.values()].flatMap(job => {
+        const review = job.record.formalization.backgroundReview;
+        return review?.status === 'queued' ? [review.queuedAt] : [];
+      }),
+    ];
+    return { running: this.running + this.auditsRunning, waiting };
+  }
   /** The saved association of an owned formalization, without reading or verifying its evidence. */
   link(owner: string, id: string): Pick<WebFormalization, 'id' | 'runId'> | undefined {
     const record = this.record(owner, id);
@@ -245,19 +259,7 @@ export class WebFormalizations {
     return runId ? { id: linkedId, runId } : { id: linkedId };
   }
   counts() {
-    const queued = [...this.jobs.values()].filter(job => job.record.formalization.status === 'queued');
-    const auditQueued = [...this.auditJobs.values()].filter(
-      job => job.record.formalization.backgroundReview?.status === 'queued',
-    );
-    const oldestQueuedAt = [
-      ...queued.map(job => job.record.formalization.createdAt),
-      ...auditQueued.map(job => job.record.formalization.backgroundReview!.queuedAt),
-    ].sort()[0];
-    return {
-      running: this.running + this.auditsRunning,
-      queued: queued.length + auditQueued.length,
-      ...(oldestQueuedAt ? { oldestQueuedAt } : {}),
-    };
+    return queueCounts(this.queueState());
   }
   private view(value: WebFormalization): WebFormalization {
     if (value.status !== 'queued') return value;
@@ -542,6 +544,7 @@ export class WebFormalizations {
       this.release(job);
       throw error;
     }
+    this.onQueueChange?.();
     queueMicrotask(() => this.pump());
     return this.view(formalization);
   }
@@ -685,6 +688,7 @@ export class WebFormalizations {
     this.storage.saveRecord([...recordPath(record.owner, record.formalization.id), 'record.json'], record);
   }
   private release(job: Job) {
+    this.onQueueChange?.();
     if (this.current(job)) this.jobs.delete(this.key(job.record.owner, job.record.formalization.id));
     job.input.apiKey = '';
   }
@@ -756,6 +760,7 @@ export class WebFormalizations {
       maxTotalTokens,
       maxRunSeconds: 0,
     };
+    this.onQueueChange?.();
     this.auditJobs.set(this.key(job.record.owner, value.id), {
       record: job.record,
       input,
@@ -769,6 +774,7 @@ export class WebFormalizations {
     return this.auditJobs.get(this.key(job.record.owner, job.record.formalization.id)) === job;
   }
   private releaseAudit(job: AuditJob) {
+    this.onQueueChange?.();
     if (this.currentAudit(job)) this.auditJobs.delete(this.key(job.record.owner, job.record.formalization.id));
     job.input.apiKey = '';
   }
@@ -805,8 +811,10 @@ export class WebFormalizations {
       job.record.formalization.updatedAt = now;
       this.save(job.record);
       this.auditsRunning++;
+      this.onQueueChange?.();
       void this.executeAudit(job).finally(() => {
         this.auditsRunning--;
+        this.onQueueChange?.();
         this.pumpAudits();
       });
     }
@@ -872,12 +880,14 @@ export class WebFormalizations {
       const job = [...this.jobs.values()].find(item => item.record.formalization.status === 'queued');
       if (!job) break;
       this.running++;
+      this.onQueueChange?.();
       Object.assign(job.record.formalization, {
         status: 'running',
         progress: { phase: 'preparing', updatedAt: new Date().toISOString() },
       });
       void this.execute(job).finally(() => {
         this.running--;
+        this.onQueueChange?.();
         this.pump();
       });
     }

@@ -1,0 +1,22 @@
+Usage: theorem-os evaluate-formalization --phase prepare|review|score --directory DIR [options]
+prepare, score and replay: no model, Lean compiler, provider or credentials are accessed.
+prepare: --input JSONL --format proofnetverif|normalized --provenance JSON
+  [--source-split validation|test] preserves the supplied upstream ProofNetVerif export split.
+  Otherwise [--validation-percent 20 --split-seed TEXT] creates a local partition, not an official split.
+  These flags apply to proofnetverif only; normalized rows carry explicit splits.
+  Produces frozen review/ inputs without labels, references, split names or original IDs; keep private/ separate.
+review: --run-directory DIR --execution replay|model [--environment mathlib|standard]
+  [--protocol v1|v2] New model runs default to v2 with --environment auto; saved v1 runs retain v1.
+  v2 environments: auto|standard|mathlib|mathlib-4.8. Source-aware host statement elaboration, structured evidence and targeted independent recheck.
+  New v2 model reviews freeze kernel-v3 complete local semantics and bounded imported structure fields; missing required observations remain unknown.
+  New model reviews also freeze task-preserving-v1: whole-claim scope evidence and guarded Lean correspondence before approval.
+  replay requires --replay JSON; runs saved preset outputs, not a model accuracy test.
+  model requires --build-manifest FILE and invokes real models in isolated fresh sessions.
+  Model options: --model deepseek-flash --effort max --profile DIR --codex FILE; explicit --harness ID --harness-profile DIR --harness-executable FILE freezes the backend. Sealed roles currently require Codex.
+  Direct semantic review; resume reuses completed receipts, including explicit unknown. No run or turn time limit.
+score: --decisions JSON; missing decisions remain unknown, invalid or duplicate records are rejected.
+  [--adjudications JSON] adds saved candidate-refutation evidence separately; labels and scores remain unchanged.
+  Reports validation, test and descriptive overall denominators; heldOut always excludes validation.
+  Measures upstream-label agreement; semantic truth, candidate generation and original theorem proof acceptance are not measured.
+--output FILE exclusively writes the returned JSON outside the repository, prepared bundle and review run.
+See docs/formalization-evaluation.md for strict schemas, label provenance and compilation observations.

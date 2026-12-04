@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nativeProcess } from '../math/nativeProcess';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 
@@ -13,6 +14,20 @@ export function assertFormalizationReviewIsolation(
   library?: { digest: string },
 ) {
   const config = getLeanTaskEnvironment(environment);
+  if (nativeProcess)
+    return nativeProcess.formalizationReviewIsolation(
+      {
+        toolchain: config.toolchain,
+        dependencyDigest: config.dependencyDigest,
+        mathlib: Boolean(config.mathlibRevision),
+        allowSourcePackages: allowedContents === 'sources',
+        input,
+        instructions,
+        schema,
+        libraryDigest: library?.digest,
+      },
+      receipt,
+    );
   const expected = {
     schema: 'theorem-os.formalization-sandbox.v2',
     backend: 'bwrap',

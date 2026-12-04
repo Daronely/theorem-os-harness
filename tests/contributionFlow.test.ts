@@ -1,9 +1,11 @@
+import { buildProofContinuation } from '../src/solver/progress';
+import { checkedMarkdown, checkedInspection } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
 import type { SolverRunState } from '../src/solver/archive';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import type { DeliveryRecord } from '../src/solver/deliveries';
 import {
-  buildResearchContributionFlow,
+  buildResearchContributionFlow as referenceFlow,
   contributionExecutionAttempts,
   type ContributionJournal,
 } from '../src/solver/contributionFlow';
@@ -14,7 +16,36 @@ import {
   taskVersion,
   type CooperativeTask,
 } from '../src/solver/tasks';
-import { buildRunInspection, renderRunInspection } from '../src/solver/inspection';
+import {
+  buildRunInspection as sourceInspection,
+  renderRunInspection as sourceMarkdown,
+} from '../src/solver/inspection';
+
+const renderRunInspection = checkedMarkdown(sourceMarkdown);
+const buildRunInspection = checkedInspection(sourceInspection);
+
+const buildResearchContributionFlow: typeof referenceFlow = (state, journal) => {
+  const expected = referenceFlow(state, journal);
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (addon) {
+    const handle = {
+      exports: {} as Pick<
+        NonNullable<typeof import('../src/math/nativeProcess').nativeProcess>,
+        'buildContributionFlow'
+      >,
+    };
+    process.dlopen(handle, addon);
+    const continuation = buildProofContinuation(state.cooperation?.tasks ?? [], {
+      groups: state.cooperation?.groups,
+      environmentDigest: state.environmentDigest,
+      proofRoutes: state.cooperation?.proofRoutes,
+    });
+    expect(handle.exports.buildContributionFlow(state, journal, continuation)).toEqual(
+      JSON.parse(JSON.stringify(expected)),
+    );
+  }
+  return expected;
+};
 
 const seed = 'a'.repeat(40),
   snapshot = 'b'.repeat(40),

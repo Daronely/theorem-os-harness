@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import type http from 'node:http';
 import zlib from 'node:zlib';
+import { nativeWeb } from './nativeWeb';
 
 /**
  * Built workbench files, read once per change and kept in memory with their compressed forms. Text is sent as Brotli or
@@ -9,13 +11,11 @@ import zlib from 'node:zlib';
  * Other files carry an ETag so the next request can pick up a rebuilt file without a restart.
  */
 type Entry = { mtimeMs: number; size: number; etag: string; identity: Buffer; br?: Buffer; gzip?: Buffer };
-export const compressible = new Set(['.html', '.js', '.css', '.svg', '.txt']);
-export const versionedEntryFile = /^[a-z][a-z0-9-]*\.[a-f0-9]{16}\.(?:js|css)$/u;
+const compressible = new Set(['.html', '.js', '.css', '.svg', '.txt']);
+const versionedEntryFile = /^[a-z][a-z0-9-]*\.[a-f0-9]{16}\.(?:js|css)$/u;
 const bundledChunk = /^chunks\/[\w-]+-[A-Z0-9]{8}\.js$/u;
 // Quality 9 is within 10% of the maximum here at a fraction of its time; the first request after a rebuild pays it once.
 const brotli = { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9 } };
-/** The build writes `<file>.br` at the maximum quality, about 8% smaller than quality 9, which is too slow to run per request. */
-export const precompressed = { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: zlib.constants.BROTLI_MAX_QUALITY } };
 const cache = new Map<string, Entry>();
 
 /** The build's `<file>.br`, only when it still decodes to this file; a stale or broken one is ignored. */
@@ -106,4 +106,54 @@ export function sendStatic(
   headers['Content-Length'] = body.length;
   response.writeHead(200, headers);
   response.end(request.method === 'HEAD' ? undefined : body);
+}
+
+export function createStaticResponder(root: string) {
+  const native = nativeWeb();
+  if (native) {
+    const files = new native.WorkbenchStatic();
+    return (request: http.IncomingMessage, response: http.ServerResponse, relative: string) => {
+      const reply = files.serve(
+        root,
+        relative,
+        request.headers['accept-encoding'] ?? '',
+        String(request.headers['if-none-match'] ?? ''),
+        request.method === 'HEAD',
+      );
+      if (reply.error) return reply.error;
+      response.writeHead(reply.status, reply.headers);
+      response.end(reply.body);
+    };
+  }
+  return (request: http.IncomingMessage, response: http.ServerResponse, relative: string) => {
+    const file = path.resolve(root, relative);
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.lstatSync(file).isFile())
+      return '页面不存在，请先运行 bun run build:web。';
+    const actual = fs.realpathSync(file);
+    const realRoot = fs.realpathSync(root);
+    if (!actual.startsWith(realRoot + path.sep)) return '文件不存在。';
+    const allowed: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.woff2': 'font/woff2',
+      '.txt': 'text/plain; charset=utf-8',
+    };
+    const extension = path.extname(file);
+    const classic =
+      file.startsWith(path.join(root, 'classics') + path.sep) &&
+      actual.startsWith(path.join(realRoot, 'classics') + path.sep);
+    const archiveType =
+      classic &&
+      (extension === '.json'
+        ? 'application/json; charset=utf-8'
+        : extension === '.lean'
+          ? 'text/plain; charset=utf-8'
+          : undefined);
+    const contentType = allowed[extension] || archiveType;
+    if (!contentType) return '文件不存在。';
+    sendStatic(request, response, file, extension, contentType, path.relative(root, file).split(path.sep).join('/'));
+  };
 }

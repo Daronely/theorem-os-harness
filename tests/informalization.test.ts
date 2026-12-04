@@ -1,7 +1,16 @@
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
+});
+
 import { explanationDocument } from '../apps/web/explanation';
 import { captureExplanationCheckpoint, restoreExplanationCheckpoint } from '../apps/web/explanationCheckpoint';
 import type { StaticReportPage } from '../apps/web/staticReport';
@@ -1578,6 +1587,63 @@ describe('preparation', () => {
 });
 
 describe('informalization runner', () => {
+  it.skipIf(!process.env.THEOREMOS_TEST_INFORMALIZE_CLI)('reopens an approved run without Bun', async () => {
+    const r = runner();
+    const env = { ...process.env, PATH: '' };
+    const expected = await r.run(presetAgent(), { env });
+    expect(expected.status).toBe('approved');
+    const stateFile = path.join(r.directory, 'state.json');
+    const before = fs.readFileSync(stateFile);
+    const reopen = () =>
+      spawnSync(
+        process.env.THEOREMOS_TEST_INFORMALIZE_CLI!,
+        ['__package', path.join(r.root, 'bin/math.ts'), 'informalize', '--phase', 'run', '--directory', r.directory],
+        { env, encoding: 'utf8' },
+      );
+    const result = reopen();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual(expected);
+    expect(fs.readFileSync(stateFile)).toEqual(before);
+
+    const artifact = path.join(r.directory, 'artifact');
+    const markdown = path.join(artifact, 'proof.md');
+    const evidence = path.join(artifact, 'informalization.json');
+    const original = { markdown: fs.readFileSync(markdown), evidence: fs.readFileSync(evidence) };
+    const checkpoint = { ...JSON.parse(before.toString()), status: 'running', activeSince: Date.now() - 250 };
+    // The writer was interrupted after saving the final batch, before publishing the archive.
+    fs.rmSync(artifact, { recursive: true });
+    const unreviewed = structuredClone(checkpoint);
+    unreviewed.batches.at(-1).accepted.audits[0].output.inputDigest = '0'.repeat(64);
+    fs.writeFileSync(stateFile, JSON.stringify(unreviewed));
+    const refused = reopen();
+    expect(refused.status, refused.stderr).toBe(2);
+    expect(JSON.parse(refused.stdout)).toMatchObject({ status: 'stopped', error: 'informalization_evidence_invalid' });
+    expect(fs.existsSync(artifact)).toBe(false);
+
+    fs.writeFileSync(stateFile, JSON.stringify(checkpoint));
+    const published = reopen();
+    expect(published.status, published.stderr).toBe(0);
+    expect(JSON.parse(published.stdout)).toEqual(expected);
+    expect(fs.readFileSync(markdown)).toEqual(original.markdown);
+    expect(fs.readFileSync(evidence)).toEqual(original.evidence);
+    const settled = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    expect(settled).toMatchObject({ status: 'approved', sessions: checkpoint.sessions });
+    expect(settled.activeSince).toBeUndefined();
+    expect(settled.elapsedMs).toBeGreaterThanOrEqual(checkpoint.elapsedMs + 250);
+
+    // Power loss after the archive rename but before the terminal state write is also recoverable.
+    fs.writeFileSync(stateFile, JSON.stringify(checkpoint));
+    const inode = fs.statSync(evidence).ino;
+    expect(reopen().status).toBe(0);
+    expect(fs.statSync(evidence).ino).toBe(inode);
+
+    fs.chmodSync(markdown, 0o600);
+    fs.appendFileSync(markdown, '\nchanged');
+    const changed = reopen();
+    expect(changed.status).toBe(1);
+    expect(changed.stderr).toContain('informalization_artifact_changed');
+  });
+
   it('uses native final JSON for new writer and blind auditor sessions without a tool-written output file', async () => {
     const r = runner(),
       agent = presetAgent(),
@@ -2656,6 +2722,47 @@ describe('formalized proofs', () => {
         },
       },
     ]);
+    const binary = process.env.THEOREMOS_TEST_INFORMALIZE_CLI;
+    if (binary) {
+      const native = (phase: string, extra: string[] = []) =>
+        spawnSync(binary, ['informalize', '--phase', phase, '--directory', f.directory, ...extra], {
+          env: { ...process.env, PATH: '' },
+          encoding: 'utf8',
+        });
+      const approved = native('inspect');
+      expect(approved.status, approved.stderr).toBe(0);
+      expect(JSON.parse(approved.stdout)).toEqual(
+        (await cli(['--phase', 'inspect', '--directory', f.directory])).report,
+      );
+      const nativeDir = path.join(f.base, 'native');
+      fs.mkdirSync(nativeDir);
+      const nativeOutput = path.join(nativeDir, path.basename(output));
+      const exported = native('report', ['--output', nativeOutput]);
+      expect(exported.status, exported.stderr).toBe(0);
+      const html = fs.readFileSync(nativeOutput, 'utf8');
+      expect(JSON.parse(exported.stdout)).toMatchObject({
+        output: nativeOutput,
+        bytes: Buffer.byteLength(html),
+        modelInvoked: false,
+        requestDigest: evidence.requestDigest,
+      });
+      const payload = html.match(/<script type="application\/json" id="report-data">([^<]*)<\/script>/u);
+      expect(JSON.parse(payload![1]!)).toEqual(pages.written[0]!.report.data);
+
+      const markdown = path.join(f.directory, 'artifact/proof.md');
+      fs.chmodSync(markdown, 0o600);
+      fs.appendFileSync(markdown, 'changed');
+      const tampered = native('inspect');
+      expect(tampered.status).toBe(2);
+      expect(JSON.parse(tampered.stdout).artifact).toEqual({
+        status: 'invalid',
+        valid: false,
+        error: 'informalization_artifact_changed',
+      });
+      expect(native('report', ['--output', path.join(nativeDir, 'changed.html')]).stderr).toContain(
+        'informalization_artifact_changed',
+      );
+    }
     expect(forbidden.model).not.toHaveBeenCalled();
     await expect(cli(['--phase', 'report', '--directory', f.directory])).rejects.toThrow('--output is required');
     await expect(cli(['--phase', 'inspect', '--directory', f.directory, '--output', output])).rejects.toThrow(

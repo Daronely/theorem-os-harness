@@ -1,3 +1,5 @@
+import { getSystemErrorName } from 'node:util';
+import { nativeProcess } from '../math/nativeProcess';
 import { createMathJsonCheckpointWriter, readMathJson } from '../math/mathRuntimeIo';
 import { personalExpertSetSchema, type PersonalExpertSet } from './personalExperts';
 import { agentTeamStateSchema, writerProcessSchema, type AgentTeamState } from './agentTeamState';
@@ -808,7 +810,7 @@ const progressReceipt = z.object({
     changed: z.array(change(recordedAdvisory)),
   }),
 });
-const runState = research.extend({
+export const runState = research.extend({
   schema: z.literal('deepscientist.math.solver.v1'),
   runId: z.string().min(1),
   problem: z.object({ workspace: z.string(), receiptDigest: z.string() }).passthrough(),
@@ -1222,13 +1224,38 @@ const runState = research.extend({
     .optional(),
 });
 
+function archiveIO(file: string, operation: () => string): string {
+  try {
+    return operation();
+  } catch (cause) {
+    const error = cause as NodeJS.ErrnoException;
+    if (typeof error.code === 'string' && /^-\d+$/.test(error.code)) {
+      error.errno = Number(error.code);
+      error.code = getSystemErrorName(error.errno);
+      error.path = file;
+      error.message = `${error.code}: ${error.message}`;
+    }
+    throw cause;
+  }
+}
+
+const archiveBackend = nativeProcess;
+
 /** Parse persisted control state once; optional advisory fields and older extra fields remain readable. */
 export const readSolverRunState = (file: string): SolverRunState => {
-  const parsed = runState.safeParse(readMathJson(file));
+  const raw = archiveBackend
+    ? JSON.parse(archiveIO(file, () => archiveBackend.readRunArchive(file)))
+    : readMathJson(file);
+  const parsed = runState.safeParse(raw);
   if (!parsed.success) throw new Error(`math_resume_state_invalid:${parsed.error.issues[0]?.path.join('.')}`);
   return parsed.data as unknown as SolverRunState;
 };
-const writeRunCheckpoint = createMathJsonCheckpointWriter();
+const writeRunCheckpoint = createMathJsonCheckpointWriter(
+  archiveBackend && {
+    matches: archiveBackend.runArchiveMatches,
+    replace: (file, json) => archiveIO(file, () => archiveBackend.writeRunArchive(file, json)),
+  },
+);
 export const writeSolverRunState = (file: string, state: SolverRunState): void => {
   const safeResearch = <T extends Pick<SolverRunState, 'lastFailure'>>(research: T): T =>
     research.lastFailure

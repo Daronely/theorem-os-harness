@@ -1,46 +1,8 @@
+import data from './mathSearchConceptData.json';
 import { isSimpleLeanName, leanConclusionTokens, leanSurfaceTokens, leanTopLevelTokenIndexes } from './leanSyntax';
 
 /** Match reusable mathematical terms against Lean names and signatures. */
-const concepts: readonly { prose: RegExp; lean: readonly string[] }[] = [
-  { prose: /闭包|\bclosure\b/giu, lean: ['closure'] },
-  { prose: /闭集|封闭|闭的|是闭|闭且|\bclosed\b/giu, lean: ['isclosed', 'closed'] },
-  { prose: /紧集|紧子集|紧的|紧性|\bcompact\b/giu, lean: ['iscompact', 'compact'] },
-  { prose: /豪斯多夫|豪斯道夫|\bhausdorff\b/giu, lean: ['t2space', 'hausdorff'] },
-  { prose: /连续|\bcontinu(?:ous|ity)\b/giu, lean: ['continuous'] },
-  { prose: /复合|\b(?:compose[ds]?|composition)\b/giu, lean: ['comp', '∘'] },
-  { prose: /像集|的像|映为|映成|变成|\bimage\b/giu, lean: ['image', "''"] },
-  { prose: /有界|\bbounded\b/giu, lean: ['isbounded', 'bounded'] },
-  { prose: /行列式|\bdeterminants?\b/giu, lean: ['det'] },
-  { prose: /矩阵|方阵|\bmatri(?:x|ces)\b/giu, lean: ['matrix'] },
-  { prose: /转置|\btranspos(?:e[ds]?|ition)\b/giu, lean: ['transpose', 'ᵀ'] },
-  { prose: /乘积|相乘|\b(?:products?|multiplication|multiplied)\b/giu, lean: ['mul', '*'] },
-  { prose: /有限集(?:合)?|\b(?:finite sets?|finsets?)\b/giu, lean: ['finset'] },
-  { prose: /并集|集合的并|\bunion\b/giu, lean: ['union', '∪'] },
-  { prose: /交集|\bintersection\b/giu, lean: ['inter', '∩'] },
-  { prose: /基数|元素个数|\bcardinalit(?:y|ies)\b/giu, lean: ['card', '#'] },
-  { prose: /有限子集|包含于|\b(?:finite subsets?|is a subset of|contained in)\b/giu, lean: ['subset', '⊆'] },
-  { prose: /积分|\bintegrals?\b/giu, lean: ['integral', '∫'] },
-  { prose: /可积|\bintegrable\b/giu, lean: ['integrable'] },
-  { prose: /勒贝格|\blebesgue\b/giu, lean: ['measuretheory', 'integrable'] },
-  { prose: /和的|之和|相加|加法|\b(?:addition|sums?|additive|plus)\b/giu, lean: ['add', '+', 'sum'] },
-  { prose: /的差|相减|减法|\b(?:subtraction|difference|minus)\b/giu, lean: ['sub', '-'] },
-  { prose: /测度|\bmeasures?\b/giu, lean: ['measure', 'measuretheory', 'outermeasure'] },
-  {
-    prose:
-      /至多|不超过|小于等于|有序|\b(?:at most|no greater than|does not exceed|bounded by|less than or equal|ordered)\b/giu,
-    lean: ['le', '≤', 'mono'],
-  },
-  { prose: /几乎处处|\balmost everywhere\b/giu, lean: ['ae', 'ᵐ'] },
-  { prose: /最大公约数|最大公因数|\b(?:greatest common (?:divisor|factor)|gcd)\b/giu, lean: ['gcd'] },
-  { prose: /线性组合|\blinear combination\b/giu, lean: ['linearcombination', 'gcda', 'gcdb'] },
-  { prose: /整数|\bintegers?\b/giu, lean: ['int', 'ℤ'] },
-  { prose: /内积|\binner products?\b/giu, lean: ['inner', '⟪'] },
-  { prose: /范数|\b(?:norms?|cauchy[–— -]+schwarz)\b/giu, lean: ['norm', '‖'] },
-  { prose: /柯西[–— -]?施瓦茨|\bcauchy[–— -]+schwarz\b/giu, lean: ['le', '≤'] },
-  { prose: /平方根|根号|\bsquare root\b/giu, lean: ['sqrt', '√'] },
-  { prose: /无理数|\birrational\b/giu, lean: ['irrational'] },
-  { prose: /根号\s*二|平方根\s*二|二的平方根|根号\s*2|平方根\s*2|\bsquare root of (?:two|2)\b/giu, lean: ['two', '2'] },
-];
+const concepts = data.map(({ prose, lean }) => ({ prose: new RegExp(prose, 'giu'), lean }));
 
 const leanWords = /ᵐ|ᵀ|[\p{L}\p{M}\p{N}]+|''|[∘∪∩⊆⊇#∫*+≤‖⟪√-]/gu;
 const genericEnglish =

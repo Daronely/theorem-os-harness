@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathProblemStatementPayloads, type MathProblemContract } from '../src/math/contracts';
 import { LEAN_EVAL_BENCHMARK_COMMIT } from '../src/math/leanEvalCatalogAdapter';
 import { hashMathFormalSourceDeclaration } from '../src/math/leanSource';
@@ -873,4 +873,12 @@ describe('library module guidance in research prompts', () => {
     expect(lead.instructions).not.toContain(`/proof/${lib}`);
     expect(prover.instructions).not.toContain(`/proof/${lib}`);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

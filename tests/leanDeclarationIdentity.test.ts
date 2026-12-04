@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from '../src/math/leanSource';
 import {
@@ -415,4 +415,12 @@ describe('statements that repeat a final name component', () => {
   ])('refuses to prepare %s', (_, source, code) => {
     expect(() => bootstrapLeanTask(path.join(directory, 'refused'), { source, task: 'Prove it.' })).toThrow(code);
   });
+});
+
+vi.mock('../src/math/nativeProcess', async importOriginal => {
+  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
+  if (!addon) return importOriginal();
+  const handle = { exports: {} };
+  process.dlopen(handle, addon);
+  return { nativeProcess: handle.exports };
 });

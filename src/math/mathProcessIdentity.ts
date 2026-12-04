@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { nativeProcess } from './nativeProcess';
 import type { MathProcessStopReceipt } from './mathProcess';
 
 export type HarnessProcessIdentity = Readonly<{
@@ -24,6 +25,7 @@ const processGone = (error: unknown) => ['ENOENT', 'ESRCH'].includes((error as N
 
 /** bwrap writes host PID and namespace metadata through a private parent pipe before exec. */
 export function readHarnessProcessIdentity(info: Record<string, unknown>): HarnessProcessIdentity {
+  if (nativeProcess) return nativeProcess.identify(info);
   const pid = info['child-pid'],
     namespace = info['pid-namespace'];
   if (!Number.isSafeInteger(pid) || Number(pid) <= 1 || !Number.isSafeInteger(namespace) || Number(namespace) <= 0)
@@ -51,6 +53,7 @@ export function readHarnessProcessIdentity(info: Record<string, unknown>): Harne
 /** Namespace init death kills its descendants before it exits, including detached background writers. */
 export function confirmHarnessProcessStopped(identity: HarnessProcessIdentity): MathProcessStopReceipt {
   if (process.platform !== 'linux') return { status: 'unconfirmed', reason: 'unsupported-platform' };
+  if (nativeProcess) return nativeProcess.confirm(identity ?? null);
   if (
     !identity ||
     identity.schema !== 'theorem-os.harness-process-identity.v1' ||
