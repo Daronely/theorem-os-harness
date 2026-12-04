@@ -11,7 +11,11 @@ import { formalizationDigest, readFormalizationArtifact } from '../src/math/form
 import { LIBRARY_PACK_SCHEMA, type LibraryPack } from '../src/math/libraryPacks';
 import { mathDigest, readMathJson, readMathText, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import { writeSolverRunState } from '../src/solver/archive';
-import { readContinuationInput } from '../src/solver/continuationInput';
+import {
+  MAX_CONTINUATION_ATTACHMENT_BYTES,
+  MAX_CONTINUATION_TOTAL_BYTES,
+  readContinuationInput,
+} from '../src/solver/continuationInput';
 import { writeLibraryCatalog } from '../src/solver/libraryCatalog';
 import { publishNativeApprovalPlan } from '../src/solver/planApproval';
 import { git, readSolverProblem } from '../src/solver/problem';
@@ -457,9 +461,10 @@ describe('Web library research supervision without provider calls', () => {
     const f = fixture(),
       original = readSolverProblem(f.seed.workspaceRoot, f.seed.activeProblemPath);
     const taskDigest = mathDigest(readMathText(f.seed.taskFile));
-    const references = Array.from(
-      { length: 32 },
-      (_, index) => `Original reference ${index}: preserve this distinct body [reference-${index}].`,
+    const references = Array.from({ length: 32 }, (_, index) =>
+      index === 0
+        ? 'A'.repeat(MAX_CONTINUATION_ATTACHMENT_BYTES)
+        : `Original reference ${index}: preserve this distinct body [reference-${index}].`,
     );
     const continuationFile = path.join(f.directory, 'full-continuation.json');
     writeMathJsonDurable(continuationFile, {
@@ -510,6 +515,55 @@ describe('Web library research supervision without provider calls', () => {
     const result = await runWebLibraryResearch({ ...f, continuationFile, run });
     expect(run).toHaveBeenCalledTimes(2);
     expect(result.raw).toMatchObject({ status: 'incomplete' });
+  });
+
+  it('starts the next library round with the original material when newly collected notes exceed the total byte limit', async () => {
+    const f = fixture();
+    const problem = readSolverProblem(f.seed.workspaceRoot, f.seed.activeProblemPath);
+    const taskDigest = mathDigest(readMathText(f.seed.taskFile));
+    const continuationFile = path.join(f.directory, 'full-continuation.json');
+    const attachments = ['A', 'B', 'C', 'D'].map((letter, index) => {
+      const text = letter.repeat(MAX_CONTINUATION_ATTACHMENT_BYTES - 1_000);
+      const file = `reference-${index}.txt`;
+      fs.writeFileSync(path.join(f.directory, file), text);
+      return {
+        id: `reference-${index}`,
+        kind: 'reference',
+        path: file,
+        sha256: mathDigest(text),
+        bytes: Buffer.byteLength(text),
+        provenance: { source: `Reference ${index}`, evidence: 'unverified' },
+      };
+    });
+    writeMathJsonDurable(continuationFile, {
+      schema: 'theorem-os.continuation-input.v1',
+      taskDigest,
+      problemReceiptDigest: problem.receiptDigest,
+      attachments,
+    });
+    const run = vi.fn(async (round: WebLibraryRound) => {
+      const saved = finishRound(f, round, round.round === 0 ? ['Research.desired'] : undefined);
+      if (round.round === 0) {
+        fs.writeFileSync(path.join(saved.state.worktree, 'RESEARCH.md'), 'A long research note.\n'.repeat(300));
+        return;
+      }
+      const continued = readContinuationInput(round.continuationFile!, {
+        taskDigest,
+        problemReceiptDigest: saved.problem.receiptDigest,
+      });
+      expect(continued.manifest.attachments).toEqual(
+        expect.arrayContaining(
+          attachments.map(({ sha256, bytes, provenance }) => expect.objectContaining({ sha256, bytes, provenance })),
+        ),
+      );
+      expect(continued.manifest.attachments.map(item => item.kind)).toContain('proof-source');
+      expect(continued.manifest.attachments.reduce((total, item) => total + item.bytes, 0)).toBeLessThanOrEqual(
+        MAX_CONTINUATION_TOTAL_BYTES,
+      );
+    });
+    const result = await runWebLibraryResearch({ ...f, continuationFile, run });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(result.raw.status).toBe('incomplete');
   });
 
   it.each([

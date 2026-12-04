@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import type { ContextAccess } from './modules/context';
@@ -15,6 +16,21 @@ export const researchToolRoots = (root: string, tools?: string) => [
   root,
   ...(tools ? [path.dirname(path.resolve(root, tools))] : []),
 ];
+
+export function researchLeanHealthCheck(root: string, project: string, tools?: string) {
+  const arguments_ = ['--workspace', project, '--health', '--timeout-seconds', '0'];
+  if (tools && isNativeToolBundle(tools)) return { executable: tools, arguments: ['check-lean', ...arguments_] };
+
+  const packaged = path.join(root, 'out/main/agent-tools');
+  const legacy = path.join(root, 'out/main/check-lean.js');
+  const command =
+    tools !== undefined || fs.existsSync(packaged)
+      ? [tools ?? path.join(packaged, 'math.mjs'), 'check-lean']
+      : fs.existsSync(legacy)
+        ? [legacy]
+        : [path.join(root, 'bin/math.ts'), 'check-lean'];
+  return { executable: process.execPath, arguments: [...command, ...arguments_] };
+}
 
 export const longCommandGuidance =
   'For a long calculation, record the inputs, print progress and save completed batches in .scratch/tmp. Use unbuffered output for Python (python3 -u). ' +

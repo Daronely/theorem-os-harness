@@ -40,7 +40,7 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-构建生成 `out/main/math-solver.js`、`out/main/search-lean.js` 和 `out/main/check-lean.js`，并输出 JSON。运行时传入 `buildManifestRef` 对应的绝对路径。源码与 bundle 均按哈希校验，修改运行时代码后需重新构建。
+构建生成 `out/main/math-solver.js`，并将 Lean 检查、检索等 CLI 与 Web 共用的 Agent 工具打包到 `out/main/agent-tools/`。运行时传入构建输出中 `buildManifestRef` 对应的绝对路径。清单按哈希校验源码、求解器和工具，修改运行时代码后需重新构建。
 
 CLI 默认使用 `~/.config/deepscientist/math-sol-codex` 中的 Codex profile，通过本地 Sub2API 网关 `http://127.0.0.1:8080/v1` 调用模型。`run` 的默认模型为 `deepseek-flash`，新运行的默认推理强度为 `high`。本机 profile 的认证命令按需读取已有部署的 Westlake 号池密钥，无需复制密钥或手动 export。也可通过 `CODEX_HOME` 指向其他已有 profile。
 

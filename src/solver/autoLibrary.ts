@@ -49,7 +49,7 @@ import {
   parseLibraryPack,
   type LibraryPack,
 } from '../math/libraryPacks';
-import { readMathBuildManifest } from '../math/mathBuildManifest';
+import { readMathBuildManifestDigest } from '../math/mathBuildManifest';
 import { acquireMathModelSlot, configuredMathModelSlots, type MathModelSlot } from '../math/mathModelSlot';
 import { resolveMathematicsRuntimeEnvironment } from '../math/mathRuntimeEnvironment';
 import {
@@ -104,6 +104,7 @@ export const autoRequestSchema = z
         model: z.string().min(1).max(128),
         effort: z.string().min(1).max(32),
         executable: z.string().min(1).max(4096),
+        profile: z.string().min(1).max(4096).optional(),
         agentHarness: agentHarnessIdentitySchema.optional(),
         workers: z.number().int().min(1).max(MAX_RESEARCH_WORKERS),
         coordination: z.enum(['cooperative', 'independent']),
@@ -143,13 +144,23 @@ export function prepareAutoLibraryBuild(
   assertWorkflowSessionSupported(input.planner, { environment: environment.id });
   workflowProfileFiles(input.planner, () => null, process.env);
   workflowProfileFiles(
-    { ...input.prover, profile: input.prover.agentHarness?.profile ?? input.planner.profile },
+    { ...input.prover, profile: input.prover.profile ?? input.prover.agentHarness?.profile ?? input.planner.profile },
     () => null,
     process.env,
   );
   const buildManifestRef = path.resolve(input.buildManifestRef),
     pool = path.resolve(input.pool);
-  readMathBuildManifest(buildManifestRef, root, path.join(root, 'out/main'));
+  const buildDigest = readMathBuildManifestDigest(
+    buildManifestRef,
+    root,
+    path.join(root, 'out/main'),
+    undefined,
+    'source',
+    {
+      encoding: 'utf8',
+      maxBytes: 8_000_000,
+    },
+  );
   assertMathCanonicalPath(pool);
   if (isMathPathWithin(directory, pool) || isMathPathWithin(pool, directory))
     throw new Error('auto_library_pool_must_be_separate');
@@ -166,7 +177,7 @@ export function prepareAutoLibraryBuild(
     pool,
     buildManifestRef,
     ...(effective ? { libraryBinding: effective.binding } : {}),
-    buildDigest: mathDigest(readMathText(buildManifestRef, 8_000_000)),
+    buildDigest,
     basePackDigest: basePack ? libraryPackDigest(basePack) : null,
   });
   if (request.definitionTargets) {
@@ -471,43 +482,51 @@ export async function runAutoLibraryBuild(
     throw new Error('auto_library_directory_must_be_external');
   const { request, basePack } = readAutoLibraryRequest(directory),
     requestDigest = mathDigest(canonicalMathJson(request));
-  readMathBuildManifest(request.buildManifestRef, root, path.join(root, 'out/main'));
-  if (mathDigest(readMathText(request.buildManifestRef, 8_000_000)) !== request.buildDigest)
-    throw new Error('auto_library_build_changed');
+  const expectedBuild = { digest: request.buildDigest, mismatch: 'auto_library_build_changed' };
+  const assertBuildCurrent = () =>
+    readMathBuildManifestDigest(request.buildManifestRef, root, path.join(root, 'out/main'), undefined, 'source', {
+      expectedTextDigest: expectedBuild,
+    });
+  assertBuildCurrent();
   const env = resolveMathematicsRuntimeEnvironment(options.env ?? process.env);
   assertWorkflowSessionSupported(request.planner, { environment: request.environment as LeanTaskEnvironment });
   workflowProfileFiles(request.planner, () => null, options.env ?? process.env);
   const proverBinding = () =>
     workflowProfileFiles(
-      { ...request.prover, profile: request.prover.agentHarness?.profile ?? request.planner.profile },
+      {
+        ...request.prover,
+        profile: request.prover.profile ?? request.prover.agentHarness?.profile ?? request.planner.profile,
+      },
       () => null,
       options.env ?? process.env,
     );
   proverBinding();
-  const solver = options.solve ?? ((args: string[]) => runSolver(args, root));
-  const solve: AutoLibrarySolve = async (args, purpose) => {
-    proverBinding();
-    const code = await solver(args, purpose);
-    proverBinding();
-    return code;
-  };
-  const controller = new AbortController(),
-    externalAbort = () => controller.abort();
-  options.signal?.addEventListener('abort', externalAbort, { once: true });
-  if (options.signal?.aborted) controller.abort();
   try {
     return await withMathRuntimeLease(
-      { lockPath: path.join(directory, 'run.lock'), flockExecutable: '/usr/bin/flock', signal: controller.signal },
-      lease => build({ directory, request, requestDigest, basePack, env, solve, lease, options }),
+      { lockPath: path.join(directory, 'run.lock'), flockExecutable: '/usr/bin/flock', signal: options.signal },
+      lease => {
+        const solve: AutoLibrarySolve = async (args, purpose) => {
+          lease.signal.throwIfAborted();
+          assertBuildCurrent();
+          proverBinding();
+          const code = options.solve
+            ? await options.solve(args, purpose)
+            : await runSolver(args, root, undefined, lease.signal, {
+                expectedBuild,
+                leanOnly: purpose.phase !== 'prove',
+              });
+          proverBinding();
+          return code;
+        };
+        return build({ directory, request, requestDigest, basePack, env, solve, lease, options });
+      },
     );
   } catch (cause) {
-    if (controller.signal.aborted && errorText(cause) === 'math_runtime_lease_lost') {
+    if (options.signal?.aborted && errorText(cause) === 'math_runtime_lease_lost') {
       const stopped = readAutoLibraryState(directory);
       if (stopped?.status === 'stopped') return summarize(directory, stopped);
     }
     throw cause;
-  } finally {
-    options.signal?.removeEventListener('abort', externalAbort);
   }
 }
 
@@ -685,7 +704,11 @@ async function build(context: {
           '--harness-executable',
           request.prover.agentHarness.executable,
         ]
-      : ['--codex', request.prover.executable]),
+      : [
+          '--codex',
+          request.prover.executable,
+          ...(request.prover.profile ? ['--harness-profile', request.prover.profile] : []),
+        ]),
     '--max-turns',
     String(request.prover.maxTurns),
     '--max-turn-seconds',

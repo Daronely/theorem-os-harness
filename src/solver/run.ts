@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { VerificationCheckpointError, withVerificationCheckpoints } from './verificationCheckpoint';
 import { parseRunOptions, resolveRunStrategy, resolveRunLimits, frozenRunConfiguration } from './runOptions';
-import { readMathBuildManifest } from '../math/mathBuildManifest';
+import { readMathBuildManifest, readMathBuildManifestDigest } from '../math/mathBuildManifest';
 import { MathGitError } from '../math/mathGit';
 import { scheduleMathTimeout } from '../math/mathTimers';
 import {
@@ -114,9 +114,11 @@ export async function runSolver(
   root: string,
   customModules?: RuntimeSolverModules,
   hostSignal?: AbortSignal,
-  entryPoint: 'internal' | 'cli' = 'internal',
+  launch: 'internal' | 'cli' | { expectedBuild: { digest: string; mismatch: string }; leanOnly: boolean } = 'internal',
   owner?: { drive: ResearchDriver; lockDescriptor: number; conclude: typeof concludeRun },
 ): Promise<number> {
+  const autoLibrary = typeof launch === 'object' ? launch : undefined;
+  const entryPoint = typeof launch === 'string' ? launch : 'internal';
   const values = parseRunOptions(args, entryPoint);
   if (values.help) {
     console.log(
@@ -265,7 +267,15 @@ export async function runSolver(
       }
       const buildFile = fs.realpathSync(required('build-manifest'));
       const bundleRoot = path.join(root, 'out', 'main');
-      readMathBuildManifest(buildFile, root, bundleRoot);
+      const readBuildDigest = () => {
+        if (autoLibrary)
+          return readMathBuildManifestDigest(buildFile, root, bundleRoot, undefined, 'runtime', {
+            expectedTextDigest: autoLibrary.expectedBuild,
+          });
+        readMathBuildManifest(buildFile, root, bundleRoot, 'runtime');
+        return mathDigest(fs.readFileSync(buildFile));
+      };
+      const buildDigest = readBuildDigest();
       const task = fs.readFileSync(required('task-file'), 'utf8');
       const receiptFile = values['receipt-file'] || path.join(workspace, 'active-problem.json');
       const problem = readSolverProblem(workspace, receiptFile);
@@ -377,7 +387,7 @@ export async function runSolver(
       });
       const identity = {
         taskDigest: mathDigest(task),
-        buildDigest: mathDigest(fs.readFileSync(buildFile)),
+        buildDigest,
         providerProfile: providerProfile?.profile,
         providerProfileDigest: providerProfile?.digest,
         environmentDigest: preparedEnvironment.environmentDigest,
@@ -630,7 +640,7 @@ export async function runSolver(
         state.check = undefined;
         save();
       }
-      if (values['startup-only']) {
+      if (values['startup-only'] && !autoLibrary?.leanOnly) {
         const connectivity =
           modules.M1.open === directRuntimeModules.M1.open
             ? await checkCodexProviderConnectivity({ env, signal, profile })
@@ -974,7 +984,7 @@ export async function runSolver(
       if (winner?.check.passed) {
         state.phase = 'evaluating';
         save();
-        readMathBuildManifest(buildFile, root, bundleRoot);
+        if (readBuildDigest() !== buildDigest) throw new Error('math_build_manifest_changed');
         const evaluationStarted = Date.now();
         emit('evaluation_started', { workerId: state.winningWorker ?? 'solver' });
         evaluation = await evaluateSolverProof(state.problem, winner.check, env, signal, {

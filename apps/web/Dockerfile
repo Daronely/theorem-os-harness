@@ -91,7 +91,7 @@ RUN bun scripts/prepare-web-library.ts \
 # Use the installed binaries directly: the verifier mounts the toolchain read-only.
 # Agent shells cannot read /opt/theorem-os or /opt/runtime-state; they run the bundled commands instead.
 RUN bun scripts/build.ts --state-root /opt/runtime-state > /opt/theoremos-build.json \
-    && bun scripts/build-agent-tools.ts --out /opt/theoremos-agent-tools > /dev/null \
+    && cp -R out/main/agent-tools /opt/theoremos-agent-tools \
     && bun scripts/build-proof-environment-seed.ts --project /opt/theoremos-mathlib \
        --packages /opt/theoremos-mathlib/.lake/packages --out /opt/theoremos-proof-environment-seed \
     && bun scripts/build-proof-environment-seed.ts --project /opt/theoremos-mathlib \

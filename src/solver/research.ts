@@ -60,7 +60,7 @@ import { DECLARATION_SUBMISSION_FILE } from './declarationArtifacts';
 import { createSoftSlice, softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { materializeResearchToolHelp } from './researchToolHelp';
 import { assertActiveResearchState } from './researchRetirement';
-import { researchToolRoots } from './researchToolGuide';
+import { researchLeanHealthCheck, researchToolRoots } from './researchToolGuide';
 
 const interruptGraceMs = 10_000;
 const nonToolItems = new Set(['reasoning', 'agentMessage', 'userMessage', 'contextCompaction']);
@@ -723,17 +723,11 @@ export async function runResearchLead(input: {
                 : {}),
               ...(team
                 ? {
-                    leanHealthCheck: {
-                      executable: process.execPath,
-                      arguments: [
-                        path.join(input.root, 'out/main/check-lean.js'),
-                        '--workspace',
-                        path.join(worker.worktree, state.problem.projectRelative),
-                        '--health',
-                        '--timeout-seconds',
-                        '0',
-                      ],
-                    },
+                    leanHealthCheck: researchLeanHealthCheck(
+                      input.root,
+                      path.join(worker.worktree, state.problem.projectRelative),
+                      modules.M4.tools,
+                    ),
                   }
                 : {}),
               hiddenRoots: [prepareTacticBatteryFailureCacheRoot(), ...(team?.hiddenRoots ?? [])],
@@ -1139,7 +1133,7 @@ export async function runResearchLead(input: {
       const operation = action.operation;
       if (!options.includes(action.operation)) throw new Error('math_research_operation_unavailable');
       emit('research_action', { operation: action.operation, reason: action.reason });
-      readMathBuildManifest(input.buildFile, input.root, path.join(input.root, 'out', 'main'));
+      readMathBuildManifest(input.buildFile, input.root, path.join(input.root, 'out', 'main'), 'runtime');
       const onStarted = (turnId: string) => {
         // Some headless CLIs report a native ID only after starting. Persist that exact
         // identity before publishing a turn; an empty ID cannot stand for a saved thread.
