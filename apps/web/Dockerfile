@@ -33,7 +33,6 @@ COPY scripts ./scripts
 COPY skills ./skills
 COPY resources ./resources
 COPY apps ./apps
-COPY docs/assets ./docs/assets
 COPY LICENSE NOTICE CITATION.cff ./
 COPY LICENSES ./LICENSES
 COPY third_party ./third_party
@@ -119,12 +118,9 @@ ENTRYPOINT ["/opt/theorem-os/apps/web/worker-entrypoint.sh"]
 
 FROM source AS web
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY docs/web ./docs/web
-COPY docs/archive.html docs/site.css docs/process.css docs/replay.css ./docs/
-COPY docs/en/archive.html ./docs/en/archive.html
-COPY research/openai-math ./research/openai-math
+COPY out/web ./out/web
+COPY out/web-report ./out/web-report
 ARG THEOREMOS_SOURCE_COMMIT=unknown
-RUN bun scripts/build-web.ts
 LABEL org.opencontainers.image.revision=$THEOREMOS_SOURCE_COMMIT
 ENV THEOREMOS_WEB_HOST=0.0.0.0 THEOREMOS_WEB_PORT=8787 THEOREMOS_SOURCE_COMMIT=$THEOREMOS_SOURCE_COMMIT
 EXPOSE 8787

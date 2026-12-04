@@ -43,8 +43,8 @@ Third-party components:
   JetBrains Mono, Hanken Grotesk, Fira Code, Geist, Instrument Serif),
   icons (Lucide) and other
   files with their own license notices remain under their respective
-  terms; their license files ship with them (docs/assets/fonts,
-  docs/assets/licenses, or the package itself).
+  terms. Frontend assets and notices ship with the TheoremOS product
+  repository (frontend/docs/assets), and packages include their licenses.
 
   The 44 specified upstream Lean modules and their listed adaptations
   are licensed under AGPL-3.0-only: see
@@ -61,5 +61,5 @@ Third-party components:
   The six AxiomMath IMO 2026 formal statements carry the MIT license in
   examples/imo2026/LICENSE.AxiomMath; see that directory's README for the
   distinction between formal statements and original competition problems.
-  GSAP in the optional frontend has separate terms; see
-  docs/assets/licenses/gsap-NOTICE.txt. Neither is relicensed here.
+  GSAP in the frontend has separate terms in the TheoremOS product
+  repository at frontend/docs/assets/licenses/gsap-NOTICE.txt.
