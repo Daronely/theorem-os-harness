@@ -351,9 +351,14 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
     let seeded = frozen_file.try_exists()?;
     seed::prepared(&state, &run.state, seeded)?;
     let manifest = fs::canonicalize(required(&flags, "build-manifest")?)?;
-    let native = build::is_native_manifest(&manifest);
+    let native_manifest = build::is_native_manifest(&manifest);
+    // A pinned Skill run can use the standalone CLI for maintenance.
+    let native = state["researchMode"] != "skill";
+    if native && !native_manifest {
+        return Err("math_continuation_seed_requires_native_prepared_run".into());
+    }
     verify_owner(&state, native)?;
-    let root = if native {
+    let root = if native_manifest {
         build::native_root()?
     } else {
         build::root(None)?
