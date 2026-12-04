@@ -109,7 +109,11 @@ def answer(data, params):
   };
   const command = (expectedCode: number, ...args: string[]) => {
     const result = spawnSync(binary, args, { cwd: temp, encoding: 'utf8', env, timeout: mathlib ? 600_000 : 120_000 });
-    assert.equal(result.status, expectedCode, [result.error?.message, result.stderr, result.stdout].filter(Boolean).join('\n'));
+    assert.equal(
+      result.status,
+      expectedCode,
+      [result.error?.message, result.stderr, result.stdout].filter(Boolean).join('\n'),
+    );
     return JSON.parse(result.stdout);
   };
   const invoke = (...args: string[]) => command(0, ...args);
@@ -130,8 +134,14 @@ def answer(data, params):
     corpusSourceSha256 = createHash('sha256').update(source).digest('hex');
     invoke('freeze-retrieval', '--workspace', retrievalWorkspace, '--scope', 'mathlib', '--output', corpus);
   }
-  const problems = ['direct', 'statement', 'independent', 'older', 'older-tampered',
-    ...(mathlib ? ['mathlib', 'retrieval1', 'retrieval2', 'retrieval3'] : [])];
+  const problems = [
+    'direct',
+    'statement',
+    'independent',
+    'older',
+    'older-tampered',
+    ...(mathlib ? ['mathlib', 'retrieval1', 'retrieval2', 'retrieval3'] : []),
+  ];
   for (const problem of problems) {
     const retrievalVersion = problem.startsWith('retrieval') ? Number(problem.at(-1)) : 0;
     const dir = path.join(temp, problem);
@@ -162,7 +172,9 @@ def answer(data, params):
       ...(retrievalVersion ? ['--retrieval-workspace', retrievalWorkspace, '--retrieval-corpus', corpus] : []),
       ...(retrievalVersion > 1 ? ['--retrieval-symbols', 'lean-exact-names-v1'] : []),
       ...(retrievalVersion > 2 ? ['--retrieval-queries', 'lean-resolved-objects-v1'] : []),
-      ...(problem.startsWith('older') ? ['--compatibility-names', namesFile, '--compatibility-provenance', 'fixture'] : []),
+      ...(problem.startsWith('older')
+        ? ['--compatibility-names', namesFile, '--compatibility-provenance', 'fixture']
+        : []),
       ...(problem === 'statement' ? ['--statement-only'] : []),
     );
     if (problem === 'older-tampered') {

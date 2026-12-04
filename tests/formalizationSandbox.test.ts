@@ -777,7 +777,9 @@ while not os.path.exists('/workspace/control-delivered'):
 os.kill(os.getppid(), signal.SIGTERM)
 signal.pause()`,
         );
-        await vi.waitFor(() => expect(fs.existsSync(path.join(f.workspace, 'control-ready'))).toBe(true), { timeout: 4000 });
+        await vi.waitFor(() => expect(fs.existsSync(path.join(f.workspace, 'control-ready'))).toBe(true), {
+          timeout: 4000,
+        });
         expect(fs.statSync(sandbox.controlSocket!).mode & 0o777).toBe(0o600);
         const control = createConnection(sandbox.controlSocket!);
         control.end('fixture-request');

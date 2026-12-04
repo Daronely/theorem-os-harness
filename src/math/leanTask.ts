@@ -100,7 +100,9 @@ export const leanTaskSeedSchema = z
   })
   .strict();
 
-export type LeanTaskReceipt = Omit<z.infer<typeof leanTaskReceiptSchema>, 'contract'> & { contract: MathProblemContract };
+export type LeanTaskReceipt = Omit<z.infer<typeof leanTaskReceiptSchema>, 'contract'> & {
+  contract: MathProblemContract;
+};
 export type LeanTaskInput = {
   source: string;
   task: string;

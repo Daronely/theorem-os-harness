@@ -1029,10 +1029,14 @@ const publicObligationsSchema = z.array(
  * executing a gate. */
 export function readLeanEvalBootstrapReceipt(activeProblemPath: string): LeanEvalBootstrapReceipt {
   if (nativeProcess) {
-    const receipt = nativeProcess.authenticatedLeanEvalReceipt(activeProblemPath, LEAN_EVAL_BENCHMARK_COMMIT, process.env);
+    const receipt = nativeProcess.authenticatedLeanEvalReceipt(
+      activeProblemPath,
+      LEAN_EVAL_BENCHMARK_COMMIT,
+      process.env,
+    );
     Object.freeze(receipt.solverOwnedFiles);
     Object.freeze(receipt.trustedFiles);
-    return Object.freeze({...receipt, contract: normalizeMathProblemContract(receipt.contract)});
+    return Object.freeze({ ...receipt, contract: normalizeMathProblemContract(receipt.contract) });
   }
   const absolute = path.resolve(activeProblemPath);
   const parsed = readMathJson(absolute) as LeanEvalBootstrapReceipt;

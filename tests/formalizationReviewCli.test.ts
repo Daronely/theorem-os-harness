@@ -254,7 +254,10 @@ describe('direct semantic review CLI with disposable offline evidence', () => {
       const recovered = reopen();
       expect(recovered.status, recovered.stderr).toBe(0);
       expect(JSON.parse(recovered.stdout)).toEqual(host.report);
-      expect(read(stateFile)).toMatchObject({ status: 'complete', receipts: { [last]: mathDigest(fs.readFileSync(lastReceipt)) } });
+      expect(read(stateFile)).toMatchObject({
+        status: 'complete',
+        receipts: { [last]: mathDigest(fs.readFileSync(lastReceipt)) },
+      });
       expect(fs.readFileSync(path.join(fixture.run, 'decisions.json'), 'utf8')).toBe(decisions);
 
       const configFile = path.join(fixture.profile, 'config.toml');
