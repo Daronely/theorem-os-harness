@@ -371,7 +371,7 @@ bun run build:web
 bun run build
 bun run test:web-task-source
 bun run test:web-knowledge-context
-bun run frontend -- bun scripts/e2e/test-web-round8-approval.ts
+bun run frontend -- bun scripts/e2e/test-web-project-route-approval.ts
 bun run test:web-guidance-recovery
 bun run test:web-research-progress
 bun run test:web-mathematical-changes
@@ -444,7 +444,7 @@ bun run frontend -- bun scripts/e2e/test-web-runtime.ts
 `test:web-live-sync` 使用真实本地 HTTP 服务、可控 runner、Chromium 和浏览器原生 EventSource，验证连续变化合并、旧读取期间的新通知、双标签页更新与取消、SSE 不可用时的轮询、连接中断后的自动重连、页面隐藏与恢复，以及迟到的创建响应不覆盖新状态，共 7 个场景。同时检查草稿、焦点和滚动保留及写入不重放；报告写入 `out/web-live-sync/report.json`。`tests/webRunStream.test.ts` 覆盖通知鉴权、会话隔离、版本与 ETag 一致、删除、心跳、退订、过期和服务关闭。两者均不调用模型、Docker 或 Lean。
 
 
-`test:web-task-source` 验证同任务真实 Git 快照的源码比较、同版本不同 commit、身份绑定、轮询与迟到请求隔离，以及手机布局和大差异降级。`test:web-knowledge-context` 验证检索传入真实任务与环境、保留跨问题材料、环境匹配、版本化引用及切换后的请求隔离。`test-web-round8-approval.ts` 验证原生团队的项目审批在路线修订期间暂停，旧审批请求及回执仍可核对，批准新版本需要再次确认。它们均使用本地 HTTP 与 Chromium，报告分别写入 `out/web-task-source/`、`out/web-knowledge-context/`、`out/frontend-round8/approval/`。
+`test:web-task-source` 验证同任务真实 Git 快照的源码比较、同版本不同 commit、身份绑定、轮询与迟到请求隔离，以及手机布局和大差异降级。`test:web-knowledge-context` 验证检索传入真实任务与环境、保留跨问题材料、环境匹配、版本化引用及切换后的请求隔离。`test-web-project-route-approval.ts` 验证原生团队的项目审批在路线修订期间暂停，旧审批请求及回执仍可核对，批准新版本需要再次确认。它们均使用本地 HTTP 与 Chromium，报告分别写入 `out/web-task-source/`、`out/web-knowledge-context/`、`out/web-project-route-approval/`。
 
 
 `test:web-guidance-recovery` 使用真实本地 HTTP 与 Chromium，覆盖指导的 unknown 到已投递或失败、丢失响应、原快照重试、读取失败不重发、任务版本人工确认、失效目标、同文字更换接收方、跨研究迟到回执及 320 / 375 像素布局，共 12 个场景。报告与截图写入 `out/web-guidance-recovery/`；worker 桥的明确拒绝、原 ID 幂等核对和未知存储错误另由 `tests/webWorkerBridge.test.ts` 覆盖。不调用模型或重新执行 Lean。
