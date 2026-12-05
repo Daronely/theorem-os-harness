@@ -179,6 +179,10 @@ try {
   } else {
     for (const name of ['bin', 'data', 'home', 'scratch', 'tools', 'containers']) fs.mkdirSync(path.join(root, name));
     fs.copyFileSync(path.join(binaries, 'theorem-os'), cli);
+    const installedTeamPeer = path.join(tools, 'team.py');
+    const installedSoloPeer = path.join(tools, 'solo.py');
+    fs.copyFileSync(peer, installedTeamPeer);
+    fs.copyFileSync(soloPeer, installedSoloPeer);
     for (const name of ['bwrap', 'env', 'git', 'mkdir', 'sh']) {
       fs.symlinkSync('/usr/bin/' + name, path.join(tools, name));
     }
@@ -213,7 +217,7 @@ try {
         JSON.stringify(classicLog) +
         ')\n' +
         '    os.execv("/usr/bin/python3", ["/usr/bin/python3", ' +
-        JSON.stringify(soloPeer) +
+        JSON.stringify(installedSoloPeer) +
         ', *sys.argv[1:]])\n' +
         'if os.path.isfile(' +
         JSON.stringify(carryover) +
@@ -224,7 +228,7 @@ try {
         JSON.stringify(hostCandidate) +
         ')\n' +
         'os.execv("/usr/bin/python3", ["/usr/bin/python3", ' +
-        JSON.stringify(peer) +
+        JSON.stringify(installedTeamPeer) +
         ', *sys.argv[1:]])\n',
       { mode: 0o700 },
     );

@@ -229,7 +229,14 @@ try {
     const candidate = path.join(work, 'proof.lean');
     fs.writeFileSync(candidate, expectedProof);
     const executable = path.join(work, 'codex');
-    const fixture = path.resolve(`tests/fixtures/native-${team ? 'team' : 'independent'}-peer.py`);
+    const fixtureName = `native-${team ? 'team' : 'independent'}-peer.py`;
+    const fixture = path.join(work, fixtureName);
+    // The team sandbox may hide a checkout under the runner's home directory.
+    fs.copyFileSync(path.resolve('tests/fixtures', fixtureName), fixture);
+    if (libraryRun) {
+      const libraryPeer = 'native-library-request.py';
+      fs.copyFileSync(path.resolve('tests/fixtures', libraryPeer), path.join(work, libraryPeer));
+    }
     fs.writeFileSync(
       executable,
       '#!/bin/sh\n' +
