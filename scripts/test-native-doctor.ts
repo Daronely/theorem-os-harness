@@ -111,9 +111,13 @@ try {
   const rustOnly = await run(variants[1]!, flags);
   assert.equal(rustOnly.status, 0, rustOnly.stdout);
   assert.deepEqual(
-    read(rustOnly).checks.filter((check: { id: string }) => ['node', 'bun'].includes(check.id))
+    read(rustOnly)
+      .checks.filter((check: { id: string }) => ['node', 'bun'].includes(check.id))
       .map(({ id, status }: { id: string; status: string }) => [id, status]),
-    [['node', 'warn'], ['bun', 'warn']],
+    [
+      ['node', 'warn'],
+      ['bun', 'warn'],
+    ],
   );
   helper('node', 'echo v22.1.0');
   helper('bun', '[ "$1" = "--version" ] || exit 88\necho 1.4.0');

@@ -133,11 +133,17 @@ mod chat_history_view;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_mathematics;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_message_content;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_original;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reading_position;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reference;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_statement_decision;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_thread;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod community;
 #[cfg(all(

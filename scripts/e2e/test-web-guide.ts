@@ -189,9 +189,12 @@ try {
     await panel.getByRole('button', { name: 'Copy diagnostics' }).click();
     const copied = panel.getByRole('status').filter({ hasText: 'Copied' });
     const error = panel.getByRole('alert');
-    await copied.or(error).waitFor({ timeout: 5000 }).catch(cause => {
-      assert.fail(String(cause) + '\n' + errors.join('\n'));
-    });
+    await copied
+      .or(error)
+      .waitFor({ timeout: 5000 })
+      .catch(cause => {
+        assert.fail(String(cause) + '\n' + errors.join('\n'));
+      });
     assert.equal(await copied.isVisible(), true, await panel.locator('[data-status-error]').textContent());
     assert.equal(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).service.maintenance, true);
     assert.deepEqual(errors, []);

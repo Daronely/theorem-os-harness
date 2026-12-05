@@ -20,10 +20,11 @@ import { locale, localizeText, t } from '../../i18n';
 import { detailLevel, onDetailLevel } from '../detailLevel';
 import type { SolveProcess } from '../solveProcess';
 import type { ThinkingStep } from '../thinkingProcess';
-import { formalizationPhaseText, formalizationReasonText, formalizationNextStep } from '../../formalizationReasons';
+import { formalizationPhaseText } from '../../formalizationReasons';
 import { Icon } from './Icon';
 import { ChatMessageContent } from './ChatMessageContent';
-import { Rich, RichProse } from '../richText';
+import { FormalizationFailure, hasStatementDecision, StatementDecision } from './ChatStatementDecision';
+import { RichProse } from '../richText';
 import { Elapsed, SolveProcessView } from './SolveProcess';
 import type { PlanApprovalProps } from './RunHeader';
 import type { ChatArtifactKind } from '../chatArtifactNavigation';
@@ -115,64 +116,6 @@ export type ChatThreadProps = {
   onSample?(): void;
   onManageRecords?(): void;
 };
-
-function StatementDecision(props: ChatThreadProps) {
-  const item = props.formalization,
-    report = item?.report;
-  if (!item?.humanReview || !report || props.run || !['review', 'confirmed'].includes(item.status)) return null;
-  return (
-    <section class="chat-decision" data-chat-statement-decision aria-labelledby="chat-statement-decision-heading">
-      <header>
-        <Icon name="languages" />
-        <h3 id="chat-statement-decision-heading">
-          {item.status === 'review' ? t('先确认：这是不是你要证明的题目？') : t('题意已由你确认')}
-        </h3>
-      </header>
-      <div class="chat-decision-mathematics" translate={false}>
-        <ChatMessageContent text={report.backtranslation?.mathematics ?? report.original} />
-      </div>
-      {!!report.backtranslation?.assumptions.length && (
-        <ul class="chat-decision-assumptions">
-          {report.backtranslation.assumptions.map((assumption, index) => (
-            <li key={index} translate={false}>
-              <Rich text={assumption} />
-            </li>
-          ))}
-        </ul>
-      )}
-      <p class="chat-decision-next">{t('确认题意后，团队会拟定路线，等你批准再开始证明。')}</p>
-      <div class="chat-task-actions">
-        <button
-          type="button"
-          class="button"
-          data-research-artifact="original"
-          onClick={() => props.onArtifact('original')}
-        >
-          <Icon name="languages" />
-          {t('核对原题与 Lean')}
-        </button>
-        {props.onEditProblem && (
-          <button type="button" class="text-button" disabled={props.startingResearch} onClick={props.onEditProblem}>
-            {t('修改题目')}
-          </button>
-        )}
-        <button
-          type="button"
-          class="button button-primary"
-          data-chat-confirm-statement
-          disabled={props.startingResearch}
-          onClick={item.status === 'review' ? props.onConfirmStatement : props.onStartResearch}
-        >
-          {props.startingResearch
-            ? t('正在拟定计划…')
-            : item.status === 'review'
-              ? t('题意正确，拟定计划')
-              : t('继续拟定研究计划')}
-        </button>
-      </div>
-    </section>
-  );
-}
 
 function PlanDecision(props: ChatThreadProps & { simple: boolean }) {
   const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
@@ -341,44 +284,6 @@ function PlanDecision(props: ChatThreadProps & { simple: boolean }) {
   );
 }
 
-/** Where a formalization stopped, why, what was kept and what the reader can do; the code is the diagnostic. */
-function FormalizationFailure({
-  item,
-  code,
-  onOriginal,
-}: {
-  item: WebFormalization;
-  code: string;
-  onOriginal(): void;
-}) {
-  const stage = item.researchError ? t('启动证明研究') : formalizationPhaseText(item.progress?.phase);
-  const kept = Boolean(item.report || item.compiled);
-  return (
-    <div class="chat-task-failure" data-formalization-failure>
-      <p>{formalizationReasonText(code)}</p>
-      <dl>
-        <dt>{t('错误代码')}</dt>
-        <dd>
-          <code translate={false}>{code}</code>
-        </dd>
-        <dt>{t('停止阶段')}</dt>
-        <dd>{stage}</dd>
-        <dt>{t('保留成果')}</dt>
-        <dd>
-          {kept ? (
-            <button type="button" class="text-button" data-research-artifact="original" onClick={onOriginal}>
-              {t('查看原题与 Lean 陈述')}
-            </button>
-          ) : (
-            t('没有保存可用的 Lean 陈述。')
-          )}
-        </dd>
-      </dl>
-      <p class="chat-failure-next">{formalizationNextStep(code)}</p>
-    </div>
-  );
-}
-
 function TaskMessage(props: ChatThreadProps) {
   const { run, formalization: item } = props;
   const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
@@ -396,8 +301,7 @@ function TaskMessage(props: ChatThreadProps) {
   const explanationStatus = props.answer?.explanation?.status;
   const showAnswer = accepted && (reviewed || Boolean(explanationStatus && explanationStatus !== 'approved'));
   const natural = !!(item || run?.formalization);
-  const statementDecision =
-    !run && !!item?.humanReview && !!item.report && ['review', 'confirmed'].includes(item.status);
+  const statementDecision = hasStatementDecision(item, !!run);
   const openingStatement = props.conversation?.messages.find(
     message => message.role === 'user' && message.kind === 'text',
   )?.text;
@@ -612,7 +516,7 @@ function TaskMessage(props: ChatThreadProps) {
         )}
       </div>
       {backgroundReview && <BackgroundReview review={backgroundReview} compact />}
-      <StatementDecision {...props} />
+      {statementDecision && item && <StatementDecision {...props} item={item} />}
       <PlanDecision {...props} simple={simple} />
       {showAnswer && run && (
         <ChatMathematicalAnswer
@@ -804,29 +708,6 @@ function TaskMessage(props: ChatThreadProps) {
   );
 }
 
-function MessageTaskLinks({ message, ...props }: ChatThreadProps & { message: WebConversationMessage }) {
-  const tasks =
-    props.run?.observation?.inspection.tasks.filter(
-      task => (task.theorem && message.text.includes(task.theorem)) || message.guidance?.input.taskRef?.id === task.id,
-    ) ?? [];
-  return tasks.length > 0 ? (
-    <div class="chat-task-links" aria-label={t('相关引理与任务')}>
-      {tasks.map(task => (
-        <button
-          key={task.id}
-          type="button"
-          class="text-button"
-          data-chat-task-link={task.id}
-          onClick={() => props.onArtifact('roadmap', { taskId: task.id, messageId: message.id })}
-        >
-          <Icon name="network" />
-          {task.theorem || task.objective || task.id}
-        </button>
-      ))}
-    </div>
-  ) : null;
-}
-
 function GuidanceReceipt({
   message,
   onGuidanceReceipt,
@@ -919,161 +800,70 @@ function GuidanceReceipt({
   );
 }
 
-function ChatThread(props: ChatThreadProps & { readingArea: HTMLElement }) {
-  const { conversation, loading, error } = props;
-  const errorNotice = error && (
-    <div id="formalize-error" class="chat-error" role="alert">
-      <p>{error}</p>
-      {props.onRetry && (
-        <button type="button" class="text-button" onClick={props.onRetry}>
-          {t('重试')}
-        </button>
-      )}
-      {props.onManageRecords && (
-        <button type="button" class="text-button" data-chat-error-records onClick={props.onManageRecords}>
-          {t('管理题目记录')}
-        </button>
-      )}
-    </div>
-  );
-  if (!conversation && (props.run || props.formalization)) {
-    const original = props.formalization?.original ?? props.run?.formalization?.original;
-    return (
-      <div class="chat-messages" data-research-conversation={props.run?.id}>
-        <article class="chat-message chat-message-user" aria-label={t('你')}>
-          {original !== undefined ? (
-            <div class="chat-message-text" translate={false}>
-              {original}
-            </div>
-          ) : (
-            <pre class="research-conversation-lean" tabIndex={0} aria-label={t('Lean 源码')} translate={false}>
-              <code>{props.run?.source}</code>
-            </pre>
-          )}
-        </article>
-        <article class="chat-message chat-message-assistant" aria-label="TheoremOS">
-          <div class="research-conversation-byline">
-            <img src="assets/mark.svg" alt="" width={24} height={24} />
-            <span>TheoremOS</span>
-          </div>
-          <TaskMessage {...props} />
-        </article>
-        {errorNotice}
-      </div>
-    );
+type ChatThreadView = { update(props: ChatThreadProps): void };
+type ChatThreadRuntime = {
+  ChatThreadView: new (
+    root: HTMLElement,
+    translate: typeof t,
+    localize: typeof localizeText,
+    mount: (
+      slot: HTMLElement,
+      kind?: WebConversationMessage['kind'],
+      message?: WebConversationMessage,
+      props?: ChatThreadProps,
+    ) => void,
+  ) => ChatThreadView;
+};
+let chatThreadRuntime: ChatThreadRuntime | undefined;
+const threadViews = new WeakMap<HTMLElement, ChatThreadView>();
+
+export function setChatThreadRuntime(runtime: ChatThreadRuntime) {
+  chatThreadRuntime = runtime;
+}
+
+function renderThreadSlot(
+  root: HTMLElement,
+  slot: HTMLElement,
+  kind?: WebConversationMessage['kind'],
+  message?: WebConversationMessage,
+  props?: ChatThreadProps,
+) {
+  if (!props) {
+    render(null, slot);
+    return;
   }
-  if (!conversation)
-    return (
-      <div class="chat-start">
-        {loading ? (
-          <p role="status">{t('正在读取对话…')}</p>
-        ) : (
-          !error && (
-            <>
-              <div class="chat-start-emblem" aria-hidden="true">
-                <span class="chat-start-rule" />
-                <img src="assets/mark.svg" alt="" width={18} height={18} />
-                <span class="chat-start-tag mono">LEAN 4 &#xB7; ATELIER</span>
-                <span class="chat-start-rule" />
-              </div>
-              <h1>{t('今天想证明什么？')}</h1>
-              <p class="chat-start-flow" data-chat-start-flow>
-                {t(
-                  'TheoremOS 先把命题写成 Lean 陈述并核对题意，再由 Agent 团队尝试证明，最后由 Lean 独立检查结果。研究级问题可能需要数小时，可以关闭页面，稍后回来查看。',
-                )}
-              </p>
-            </>
-          )
-        )}
-        {errorNotice}
-      </div>
-    );
-  return (
-    <div class="chat-messages" data-conversation={conversation.id}>
-      {conversation.messages.map(message => (
-        <article
-          key={message.id}
-          class={`chat-message chat-message-${message.role}`}
-          data-message-id={message.id}
-          data-message-status={message.status}
-          aria-label={message.role === 'user' ? t('你') : 'TheoremOS'}
-        >
-          {message.role === 'assistant' && (
-            <div class="research-conversation-byline">
-              <img src="assets/mark.svg" alt="" width={24} height={24} />
-              <span>TheoremOS</span>
-            </div>
-          )}
-          {message.kind === 'task' ? (
-            <TaskMessage {...props} />
-          ) : (
-            <>
-              {message.text && <ChatMessageContent text={message.text} readingArea={props.readingArea} />}
-              {message.kind === 'guidance' && message.guidance && (
-                <GuidanceReceipt
-                  message={message}
-                  onGuidanceReceipt={
-                    message.guidance.runId === conversation.runId ? props.onGuidanceReceipt : undefined
-                  }
-                  feedback={props.guidanceFeedback}
-                  onWithdraw={props.onWithdrawGuidance}
-                  withdrawing={props.withdrawingGuidance?.includes(message.guidance.input.id)}
-                  withdrawalNote={props.withdrawalNotes?.[message.guidance.input.id]}
-                  record={props.run?.observation?.guidance.find(record => record.id === message.guidance!.input.id)}
-                  {...(props.run?.observation?.guidance
-                    .find(record => record.id === message.guidance!.input.id)
-                    ?.decision?.evidenceRefs.every(
-                      ref =>
-                        ref.kind !== 'task' ||
-                        props.run!.observation!.inspection.tasks.some(
-                          task => task.id === ref.id && task.version === ref.version,
-                        ),
-                    )
-                    ? {
-                        onOpenRunTask: (task: { id: string; version: string }) =>
-                          props.onArtifact('roadmap', { taskId: task.id, messageId: message.id }),
-                      }
-                    : {})}
-                />
-              )}
-              <MessageTaskLinks {...props} message={message} />
-              {message.kind === 'text' && message.status === 'pending' && (
-                <p class="chat-answer-state" role="status">
-                  <span class="spinner" />
-                  {message.text ? t('正在回答…') : t('正在思考…')}
-                </p>
-              )}
-              {message.status === 'interrupted' && <p class="chat-answer-state">{t('已停止回答')}</p>}
-              {message.kind === 'text' && message.status === 'error' && (
-                <div class="chat-error" role="alert">
-                  <p>{localizeText(message.error || t('回答未完成，请重试。'))}</p>
-                  {props.onRetryAnswer && conversation.messages.at(-1)?.id === message.id && (
-                    <button class="text-button" type="button" onClick={() => props.onRetryAnswer?.(message)}>
-                      {t('重新回答')}
-                    </button>
-                  )}
-                </div>
-              )}
-              {message.truncated && <p class="chat-answer-state">{t('回答已达到长度上限，可继续追问。')}</p>}
-              {message.kind === 'text' &&
-                message.role === 'user' &&
-                message.id !== conversation.messages[0]?.id &&
-                props.onGuidance && (
-                  <button
-                    type="button"
-                    class="text-button chat-message-action"
-                    data-chat-use-guidance
-                    onClick={() => props.onGuidance?.(message.text)}
-                  >
-                    {t('转为研究指导')}
-                  </button>
-                )}
-            </>
-          )}
-        </article>
-      ))}
-      {errorNotice}
-    </div>
+  if (kind === 'task') {
+    render(<TaskMessage {...props} />, slot);
+    return;
+  }
+  const guidance = message?.guidance;
+  const record = props.run?.observation?.guidance.find(item => item.id === guidance?.input.id);
+  const tasks = props.run?.observation?.inspection.tasks;
+  const openRunTask = record?.decision?.evidenceRefs.every(
+    ref => ref.kind !== 'task' || tasks?.some(task => task.id === ref.id && task.version === ref.version),
+  );
+  render(
+    <>
+      {message?.text && <ChatMessageContent text={message.text} readingArea={root} />}
+      {kind === 'guidance' && message && guidance && (
+        <GuidanceReceipt
+          message={message}
+          onGuidanceReceipt={guidance.runId === props.conversation?.runId ? props.onGuidanceReceipt : undefined}
+          feedback={props.guidanceFeedback}
+          onWithdraw={props.onWithdrawGuidance}
+          withdrawing={props.withdrawingGuidance?.includes(guidance.input.id)}
+          withdrawalNote={props.withdrawalNotes?.[guidance.input.id]}
+          record={record}
+          {...(openRunTask
+            ? {
+                onOpenRunTask: (task: { id: string; version: string }) =>
+                  props.onArtifact('roadmap', { taskId: task.id, messageId: message.id }),
+              }
+            : {})}
+        />
+      )}
+    </>,
+    slot,
   );
 }
 
@@ -2124,7 +1914,13 @@ function ChatComposer(props: ChatComposerProps) {
 }
 
 export function renderChatThread(root: HTMLElement, props: ChatThreadProps) {
-  render(<ChatThread {...props} readingArea={root} />, root);
+  let view = threadViews.get(root);
+  if (!view) {
+    if (!chatThreadRuntime) throw new Error('The chat thread view is unavailable');
+    view = new chatThreadRuntime.ChatThreadView(root, t, localizeText, (...args) => renderThreadSlot(root, ...args));
+    threadViews.set(root, view);
+  }
+  view.update(props);
 }
 /** No conversation key: the textarea, focus, IME composition and settings survive polling and navigation. */
 export function renderChatComposer(root: HTMLElement, props: ChatComposerProps) {

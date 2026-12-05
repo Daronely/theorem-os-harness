@@ -105,7 +105,7 @@ const bundle = await build({
 import {h,render} from 'preact';
 import {Rich} from './apps/web/client/richText';
 import {setRichProseRuntime} from './apps/web/client/explainText';
-import {ChatMessageContent} from './apps/web/client/ui/ChatMessageContent';
+import {ChatMessageContent,setChatMessageRuntime} from './apps/web/client/ui/ChatMessageContent';
 import {configureMathAssets} from './apps/web/client/mathAssets';
 import {typesetProse} from './apps/web/client/typesetProse';
 import {mountSolutionRoute} from './apps/web/solutionRouteView';
@@ -117,6 +117,7 @@ document.documentElement.dataset.theme=query.get('theme')||'light';
 const records=${JSON.stringify(cases)};
 const environmentRecords=${JSON.stringify(environments)},literalRecords=${JSON.stringify(literals)};
 const suffixRecords=${JSON.stringify(suffixCases)};
+const chatMarkdown=${JSON.stringify(['| Name | Value |', '| :--- | ---: |', '| Lean | 4 |', '', '<img src="/unused-image.png">', '', '![description](/unused-file.png) [read](/record) [discard](data:text/plain,hello)'].join('\n'))};
 const exclusion=${JSON.stringify('价格 \\$5；代码 ``$x^2$``；源码 `\\frac{1}{x}`。')};
 const unknown=String.raw\`$\\unknownCommand{x}$\`,unclosed=String.raw\`尚未完成 $\\frac{1}{x\`;
 const linkText=String.raw\`👩‍🔬 目标：$\\frac{x_1}{1+x_2}$，随后接入证明。\`;
@@ -145,6 +146,7 @@ function start(){
  render(h(Rich,{text:unclosed}),document.querySelector('#unclosed'));
  render(h(Rich,{text:linkText,links:[{start:linkStart,end:linkEnd,title:'Read the saved proof',attributes:{'data-fixture-link':'proof'}}],marks:[{start:linkText.indexOf('x_1'),end:linkText.indexOf('x_2')+3}]}),linked);
  render(h(ChatMessageContent,{text:String.raw\`正在接收 $\\frac{a}{\`}),chatHost);
+ render(h(ChatMessageContent,{text:chatMarkdown}),document.querySelector('#chat-markdown'));
  render(h(ChatMessageContent,{text:literalRecords.find(item=>item.id==='unclosed-environment').text}),document.querySelector('#environment-stream'));
  const codeEnvironment=environmentRecords[0].text;
  render(h(ChatMessageContent,{text:'\x60\x60\x60latex\\n'+codeEnvironment+'\\n\x60\x60\x60'}),document.querySelector('#environment-code'));
@@ -163,10 +165,11 @@ window.mathFixture={events,start,linkText,exclusion,unknown,unclosed,button,
  completeEnvironment(){render(h(ChatMessageContent,{text:environmentRecords[0].text}),document.querySelector('#environment-stream'));},
  retryRecovery(){render(h(Rich,{text:'资源恢复 $\\\\frac{1}{1+x^2}$。'}),document.querySelector('#recovery'));},
  destroy(){route?.destroy();}}
-window.fixtureReady=true;
+import('/browser/workbench.js').then(async module=>{await module.default();setChatMessageRuntime(module);window.fixtureReady=true;});
 `,
   },
   bundle: true,
+  external: ['/browser/workbench.js'],
   write: false,
   format: 'iife',
   platform: 'browser',
@@ -190,7 +193,7 @@ const styles =
   fixtureCss;
 const legacy = '真实积分 ∫_{Bₙ}F≥cπ/25>0。再由 \\(x^2+y^2\\) 得到结论。';
 const csp =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'";
 const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><main class="fixture-page">
 <h1>数学公式 · 浏览器回归</h1><p>真实归档表达式、复杂公式与流式消息</p><button id="render-fixture">呈现公式</button>
 <section id="cases" class="fixture-section"></section><section id="environments" class="fixture-section"><h2>多行推导</h2></section>
@@ -198,7 +201,7 @@ const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta n
 <section class="fixture-section"><h2>排除与保留</h2><div id="literals"></div><div id="excluded" class="fixture-fallback"></div><div id="unknown" class="fixture-fallback"></div><div id="unclosed" class="fixture-fallback"></div><div id="environment-code"></div></section>
 <section class="fixture-section"><h2>链接与标注</h2><div id="linked"></div></section>
 <section id="legacy" class="fixture-section"><h2>既有正文</h2><p>${legacy}<button id="legacy-button">保留的原始按钮</button> 按钮之后 $z^2$。</p><pre><code>$x^2$ 与 \\frac{1}{x}</code></pre></section>
-<section class="fixture-section"><h2>流式消息</h2><div id="chat"></div><div id="environment-stream"></div><div id="recovery"></div></section>
+<section class="fixture-section"><h2>流式消息</h2><div id="chat"></div><div id="chat-markdown"></div><div id="environment-stream"></div><div id="recovery"></div></section>
 <section class="fixture-section"><h2>共用路线图</h2><div id="route" data-solution-route></div></section></main><script src="/classics/public-browser.js"></script><script src="/fixture.js"></script></body></html>`;
 const requests: { path: string; status: number }[] = [];
 const server = createServer(async (req, res) => {
@@ -223,7 +226,12 @@ const server = createServer(async (req, res) => {
     }
     let file: string;
     if (pathname === '/math.js' || pathname === '/classics/data/math.js') file = path.join(root, 'out/web/math.js');
-    else if (pathname === '/classics/public-browser.js') file = path.join(root, 'out/web/classics/public-browser.js');
+    else if (
+      pathname === '/classics/public-browser.js' ||
+      pathname === '/browser/workbench.js' ||
+      pathname === '/browser/workbench_bg.wasm'
+    )
+      file = path.join(root, 'out/web', pathname);
     else if (pathname.startsWith('/assets/') || pathname.startsWith('/classics/assets/'))
       file = path.resolve(root, 'out/web', pathname.replace(/^\/(?:classics\/)?/u, ''));
     else {
@@ -236,7 +244,13 @@ const server = createServer(async (req, res) => {
     const content = await fs.readFile(file);
     res.setHeader(
       'content-type',
-      file.endsWith('.js') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : 'font/woff2',
+      file.endsWith('.js')
+        ? 'text/javascript'
+        : file.endsWith('.css')
+          ? 'text/css'
+          : file.endsWith('.wasm')
+            ? 'application/wasm'
+            : 'font/woff2',
     );
     res.end(content);
   } catch {
@@ -556,6 +570,24 @@ try {
         await settledMath(page);
         assert.equal(await page.locator('#environment-stream .math-display[data-math-state="ready"]').count(), 1);
         assert.equal(await page.locator('#environment-stream mtable').count(), 1);
+      });
+      await check('Chat Markdown preserves tables, displays HTML literally and keeps only allowed links', async () => {
+        const markdown = page.locator('#chat-markdown');
+        assert.equal(await markdown.locator('table tbody td').last().textContent(), '4');
+        assert.match(
+          await markdown
+            .locator('th')
+            .last()
+            .evaluate(node => getComputedStyle(node).textAlign),
+          /^(?:-webkit-)?right$/u,
+        );
+        assert.match((await markdown.locator('.chat-literal-html').textContent()) ?? '', /<img src=/u);
+        assert.equal(await markdown.locator('img').count(), 0);
+        assert.deepEqual(
+          await markdown.locator('a').evaluateAll(links => links.map(link => link.getAttribute('href'))),
+          ['/unused-file.png', '/record'],
+        );
+        assert.match((await markdown.textContent()) ?? '', /discard/u);
       });
       await check('Shared graph math survives repeated polling with selection, zoom and search focus', async () => {
         assert.ok((await page.locator('.solution-route-node > strong .katex').count()) > 0);

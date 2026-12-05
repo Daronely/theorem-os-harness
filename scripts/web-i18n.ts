@@ -508,6 +508,12 @@ function nativeBrowserKeys() {
   ];
   const modelModules = [
     'background_review',
+    'chat_history_view',
+    'chat_history_view/view',
+    'chat_message_content',
+    'chat_original',
+    'chat_statement_decision',
+    'chat_thread',
     'correspondence_view',
     'draft_autosave',
     'formalization_evidence_view',
@@ -523,6 +529,8 @@ function nativeBrowserKeys() {
     'workbench_lean_feedback',
     'workbench_solution_route',
     'workbench_solution_route/evidence',
+    'workbench_trajectory_markup',
+    'workbench_trajectory_summary',
   ];
   const translator = /\b(?:self|page)\.(?:t|invalid|error)\(\s*"([^"\\]+)"/gu;
   return new Map([

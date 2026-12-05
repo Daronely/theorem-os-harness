@@ -77,14 +77,14 @@ fn marker<'a>(text: &'a str, prefix: &str) -> Option<(&'a str, usize)> {
 }
 
 #[derive(Serialize)]
-struct Environment<'a> {
-    end: usize,
-    text: &'a str,
-    complete: bool,
-    supported: bool,
+pub(crate) struct Environment<'a> {
+    pub(crate) end: usize,
+    pub(crate) text: &'a str,
+    pub(crate) complete: bool,
+    pub(crate) supported: bool,
 }
 
-fn environment(text: &str) -> Option<Environment<'_>> {
+pub(crate) fn environment(text: &str) -> Option<Environment<'_>> {
     let (first, opening) = marker(text, r"\begin{")?;
     let mut stack = vec![first];
     let mut supported = supported_environment(first);

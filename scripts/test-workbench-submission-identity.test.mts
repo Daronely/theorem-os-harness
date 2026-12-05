@@ -12,9 +12,15 @@ const hash = (json: string) => createHash('sha256').update(json).digest('hex');
 function fixture() {
   return {
     saved: null as string | null,
-    getItem() { return this.saved; },
-    setItem(_key: string, item: string) { this.saved = item; },
-    removeItem() { this.saved = null; },
+    getItem() {
+      return this.saved;
+    },
+    setItem(_key: string, item: string) {
+      this.saved = item;
+    },
+    removeItem() {
+      this.saved = null;
+    },
   };
 }
 
@@ -29,7 +35,8 @@ it('uses the original JavaScript digest for saved requests with numeric keys, Un
   };
   const input = { task: 'typed α', metadata, apiKey: 'fixture secret', requestId: 'ignored', saveKey: true };
   const id = await new SubmissionIdentity(storage).prepare(input);
-  const canonical = '{"metadata":{"2":"first","9":null,"__proto__":"ordinary key","𝕏":[{"a":0,"b":1e-7}],"\uE000":true},"task":"typed α"}';
+  const canonical =
+    '{"metadata":{"2":"first","9":null,"__proto__":"ordinary key","𝕏":[{"a":0,"b":1e-7}],"\uE000":true},"task":"typed α"}';
   expect(JSON.parse(storage.saved!)).toEqual({ requestId: id, digest: hash(canonical) });
   expect(await new SubmissionIdentity(storage).prepare({ ...input, apiKey: 'changed' })).toBe(id);
 

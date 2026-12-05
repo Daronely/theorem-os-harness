@@ -850,11 +850,20 @@ export class WebJobs {
       const { status, workers, coordination, timings, modules, modulePlan, moduleApplications } = run;
       const { patch, event } = native.projectRunEvent(
         {
-          status, workers, coordination, timings, modules, modulePlan, moduleApplications,
+          status,
+          workers,
+          coordination,
+          timings,
+          modules,
+          modulePlan,
+          moduleApplications,
           lastSequence: run.events.at(-1)?.sequence,
           ...(modules ? {} : { events: run.events }),
         },
-        type, message, now, rawDetails,
+        type,
+        message,
+        now,
+        rawDetails,
       );
       Object.assign(run, patch);
       run.events.push(event);
@@ -954,7 +963,8 @@ export class WebJobs {
   private finishResult(run: WebRun, result: WebResult, finishedAt: string, beforeFinished?: () => void) {
     const native = nativeWeb()?.projectRunEnd(
       { finishedAt: run.finishedAt, formalization: run.formalization },
-      result.status, finishedAt,
+      result.status,
+      finishedAt,
     );
     if (native) Object.assign(run, native.patch);
     else {
@@ -1019,7 +1029,12 @@ export class WebJobs {
           // Kept apart from the 200-event activity log; past the per-run limit only the count grows.
           const at = new Date().toISOString();
           if (native) {
-            const { tally, record } = native.projectRunAction(job.run.actions, message.action, at, webAgentActionLimits.perRun);
+            const { tally, record } = native.projectRunAction(
+              job.run.actions,
+              message.action,
+              at,
+              webAgentActionLimits.perRun,
+            );
             if (record) this.writeRun(job, () => this.storage.saveAction(job.owner, job.run.id, record));
             job.run.actions = tally;
           } else {
@@ -1027,7 +1042,9 @@ export class WebJobs {
             if (tally.count >= webAgentActionLimits.perRun) tally.dropped = (tally.dropped ?? 0) + 1;
             else {
               const sequence = tally.count + 1;
-              this.writeRun(job, () => this.storage.saveAction(job.owner, job.run.id, { ...message.action, sequence, at }));
+              this.writeRun(job, () =>
+                this.storage.saveAction(job.owner, job.run.id, { ...message.action, sequence, at }),
+              );
               tally.count = sequence;
             }
           }

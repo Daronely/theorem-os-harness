@@ -16,7 +16,12 @@ type WebBackend = {
   persistRun(root: string, owner: string, summary: unknown, observation?: WebObservation, creation?: WebCreation): void;
   persistRunAction(root: string, owner: string, run: string, action: WebAgentAction): void;
   storedTaskSource(
-    root: string, owner: string, run: string, task: string, version?: string, commit?: string,
+    root: string,
+    owner: string,
+    run: string,
+    task: string,
+    version?: string,
+    commit?: string,
   ): WebTaskSource | null;
   projectRunObservation(run: unknown, observation: WebObservation): Partial<WebRun> | undefined;
   projectRunRestart(run: unknown, restart: WebLibraryRestart): WebRun['solverAttempt'];

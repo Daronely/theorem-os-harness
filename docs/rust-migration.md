@@ -372,6 +372,8 @@ Rust WebAssembly renders the conversation history and manages title search, pend
 
 Rust also renders the chat's original problem, Lean statement, independent back-translation, correspondence excerpts and background review. It handles Lean source copying and downloads. The shared rich text component renders the prose and formulas.
 
+Rust WebAssembly renders the chat thread, reconciles messages by their saved IDs and handles reply status, retry controls and links to recorded tasks. It renders Markdown and Lean code blocks, including folding and copying code, and passes math spans to the shared KaTeX renderer. Rust also renders the statement confirmation card and the formalization failure details. The composer, proof status card and guidance receipt still use TypeScript components.
+
 The research workspace saves its owner-scoped drafts with the existing storage format. Rust captures the exact problem draft submitted for Lean, formalization or proof research and retries account archival with the same request ID. A late archival reply preserves the binding of a newer tab draft.
 
 Rust WebAssembly manages research workspace requests. It checks the current owner before a write, discards responses from replaced sessions and reads the server's retry deadline after a rate limit. It blocks concurrent submissions from a form and keeps the original request ID and body when a write has an uncertain outcome. Retrying a publication sends the reviewed version even if the user has edited the form since then. A definite rejection clears the saved attempt.
