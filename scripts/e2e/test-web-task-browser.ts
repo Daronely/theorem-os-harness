@@ -616,6 +616,54 @@ try {
     },
   );
 
+  await scenario('graph zoom, panning and expanded canvas work with pointer and keyboard controls', async h => {
+    const { page } = h;
+    await create(h);
+    await view(page, 'graph');
+    const pane = page.locator('.collab-graph-scroll');
+    const scale = page.locator('[data-collab-graph-zoom-level]');
+    const expand = page.locator('[data-collab-graph-expand]');
+
+    await pane.press('+');
+    assert.equal(await scale.innerText(), '120%');
+    assert.equal(
+      await pane.evaluate(
+        node => !node.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, cancelable: true })),
+      ),
+      true,
+    );
+    assert.equal(await scale.innerText(), '139%');
+    await pane.press('0');
+    assert.equal(await scale.innerText(), '100%');
+
+    const point = await pane.evaluate(node => {
+      node.scrollLeft = 0;
+      const rect = node.getBoundingClientRect();
+      for (let y = Math.max(rect.top + 10, 100); y < Math.min(rect.bottom - 20, innerHeight - 20); y += 12)
+        for (let x = rect.left + 180; x < rect.right - 25; x += 16) {
+          const target = document.elementFromPoint(x, y);
+          if (target && node.contains(target) && !target.closest('button')) return { x, y };
+        }
+      return null;
+    });
+    assert.ok(point, 'the graph viewport has room to drag outside its cards');
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.down();
+    await page.mouse.move(point.x - 120, point.y, { steps: 4 });
+    await page.mouse.up();
+    assert.ok((await pane.evaluate(node => node.scrollLeft)) > 0);
+    assert.equal(await page.locator('.collab-graph-scroll.panning').count(), 0);
+
+    await page.locator('[data-collab-graph-zoom="fit"]').click();
+    assert.ok(Number.parseInt(await scale.innerText(), 10) < 100);
+    assert.deepEqual(await pane.evaluate(node => [node.scrollLeft, node.scrollTop]), [0, 0]);
+    await expand.click();
+    assert.equal(await expand.getAttribute('aria-expanded'), 'true');
+    await pane.press('Escape');
+    assert.equal(await expand.getAttribute('aria-expanded'), 'false');
+    assert.equal(await isFocused(page, '[data-collab-graph-expand]'), true);
+  });
+
   await scenario(
     'filtering out the selected task preserves it and offers explicit show-card and inspect-contract actions',
     async h => {

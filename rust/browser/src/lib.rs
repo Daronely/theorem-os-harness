@@ -404,6 +404,8 @@ mod workbench_explanation;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_formalization;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_graph_viewport;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_lean_feedback;
 #[cfg(all(
     any(test, target_arch = "wasm32"),

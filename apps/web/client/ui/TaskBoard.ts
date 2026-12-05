@@ -39,12 +39,23 @@ type TaskBoard = {
 
 export type TaskBoardRuntime = {
   WorkbenchTaskBoard: new (root: HTMLElement, graph: boolean, translate: typeof t) => TaskBoard;
+  WorkbenchGraphViewport: new (
+    root: HTMLElement,
+    translate: typeof t,
+  ) => {
+    set_layout(width: number, height: number): void;
+    free(): void;
+  };
 };
 
 let runtime: TaskBoardRuntime;
 
 export function setTaskBoardRuntime(module: TaskBoardRuntime) {
   runtime = module;
+}
+
+export function createTaskGraphViewport(root: HTMLElement) {
+  return new runtime.WorkbenchGraphViewport(root, t);
 }
 
 export function createTaskBoard(root: HTMLElement, graph: boolean) {

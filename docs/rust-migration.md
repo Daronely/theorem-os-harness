@@ -468,3 +468,5 @@ The inspector resolves the selected contract in Rust and prepares its facts, tok
 Rust WebAssembly filters the collaboration task graph and list by route, state and search text. It follows each route's transitive prerequisites and keeps a removed route selected until the reader changes or clears it. Rust renders route names, recorded progress and task counts for both views.
 
 Rust WebAssembly draws the task graph and list cards in the workbench and component preview. The graph follows prerequisite and consumer edges when a card is hovered or focused. Card buttons stay mounted through observation updates, preserving keyboard focus and selection.
+
+Rust also handles task graph zoom, pointer panning and the expanded canvas. The workbench and component preview share these controls. Escape closes the expanded canvas and returns focus to the expand button.

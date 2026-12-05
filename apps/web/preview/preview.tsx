@@ -16,7 +16,7 @@ import { renderProgressSummary } from '../client/ui/ProgressSummary';
 import { renderRunHeader, type RunHeaderProps } from '../client/ui/RunHeader';
 import { renderRunMonitor } from '../client/ui/RunMonitor';
 import { Code, Detail, DiffRows, Empty, Facts } from '../client/ui/Section';
-import { createTaskBoard, type TaskCard } from '../client/ui/TaskBoard';
+import { createTaskBoard, createTaskGraphViewport, type TaskCard } from '../client/ui/TaskBoard';
 import { createTaskInspector } from '../client/ui/TaskInspector';
 import { TermHint } from '../client/ui/TermHint';
 import { renderTopbar } from '../client/ui/Topbar';
@@ -289,6 +289,8 @@ function drawCollaboration(root: HTMLElement) {
   graph.style.height = `${layout.height}px`;
   graph.dataset.density = 'comfortable';
   const taskGraph = createTaskBoard(graph, true);
+  const graphViewport = createTaskGraphViewport(root);
+  graphViewport.set_layout(layout.width, layout.height);
   taskGraph.updateGraph({
     cards,
     edges: layout.paths.map(({ edge, d }) => ({ ...edge, d })),
@@ -332,6 +334,7 @@ function drawCollaboration(root: HTMLElement) {
     if (!event.persisted) {
       inspector.free();
       taskGraph.free();
+      graphViewport.free();
       taskList.free();
     }
   });
