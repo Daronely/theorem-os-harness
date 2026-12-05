@@ -55,6 +55,13 @@ const runner: WebRunner = {
       targets: [{ theoremName: 'target', proofPath: 'Main.lean' }],
     };
     observation.inspection.configuration.environmentDigest = environmentDigest;
+    Object.assign(observation.inspection.configuration, {
+      workers: 1,
+      coordination: 'independent',
+      researchMode: 'skill',
+      researchSkill: { name: 'theoremos-research', digest: mathDigest('fixture skill'), loading: 'native' },
+      researchDelegation: undefined,
+    });
     observation.inspection.tasks = [
       {
         id: 'goal',
@@ -244,10 +251,13 @@ try {
       task: 'Prove True',
       maxTurns: 2,
       maxRunSeconds: 600,
-      workers: 2,
-      coordination: 'cooperative',
+      workers: 1,
+      coordination: 'independent',
     });
-    await page.waitForFunction(async id => (await (await fetch(`/api/runs/${id}`)).json()).run.observation, run.id);
+    await page.waitForFunction(
+      async id => (await (await fetch(`/api/runs/${id}`)).json()).run.observation?.sequence,
+      run.id,
+    );
     let project = (
       await http<{ item: ResearchProjectDetail }>(page, 'POST', '/api/research/theorems', {
         requestId: crypto.randomUUID(),
@@ -280,10 +290,12 @@ try {
       expectedRevision: project.revision,
       role: 'collaborator',
     });
+    const savedObservation = service.storage.getObservation(owner, run.id);
+    assert.ok(savedObservation);
     const target = {
       runId: run.id,
       statementVersionId: project.currentStatementVersionId!,
-      observationRef: { sequence: 1, stateDigest: controls.get(run.id)!.observation.snapshot.stateDigest },
+      observationRef: { sequence: savedObservation.sequence, stateDigest: savedObservation.snapshot.stateDigest },
       taskRef: { id: 'goal', version: 'goal-v1' },
     };
     const createCandidate = async (text: string) => {
@@ -458,7 +470,7 @@ try {
     assert.equal(reviewHref.searchParams.get('taskVersion'), 'goal-v1');
     assert.equal(reviewHref.searchParams.get('version'), target.statementVersionId);
     await peerAction.click();
-    await peer.locator(`#feedback-${candidate.id} [data-candidate-approve]`).waitFor();
+    await peer.locator(`#feedback-${candidate.id} [data-review-comment]`).waitFor();
     checks.push({
       id: 'OV1-author-waits-reviewer-can-act',
       language,
@@ -521,14 +533,16 @@ try {
     // The earlier clarification is a legitimate unread progress notification; clear that independent message before checking the empty attention filter.
     service.research.projects.readNotifications(owner, { requestId: crypto.randomUUID() });
     phase = `withdrawn-candidate-overview-${language}-${width}`;
-    const withdrawn = page.waitForResponse(
-      r =>
-        r.request().method() === 'POST' &&
-        new URL(r.url()).pathname === `${projectPath}/feedback/${candidate.id}/candidate-delivery`,
-    );
-    await card.locator('[data-candidate-withdraw]').click();
-    assert.equal((await withdrawn).status(), 200);
-    await card.locator('[data-candidate-delivery-status="withdrawn"]').waitFor();
+    const beforeWithdrawal = service.research.projects
+      .detail(owner, project.id)
+      .feedback.find(item => item.id === candidate.id)!;
+    // Seed a historical withdrawal in the fixture store. The reader still sees these records.
+    const withdrawn = service.research.projects.candidateDelivery(owner, project.id, candidate.id, {
+      requestId: crypto.randomUUID(),
+      expectedRevision: beforeWithdrawal.revision,
+      action: 'withdraw',
+    });
+    assert.equal(withdrawn.candidateDelivery?.status, 'withdrawn');
     await home(page);
     assert.equal(await page.locator(`[data-overview-action="feedback:${candidate.id}"]`).count(), 0);
     await page.locator('[data-overview-filter="waiting"]').click();

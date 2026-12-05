@@ -1,5 +1,10 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
-import { buildResearchOverview, researchStatementIdentity } from '../apps/web/client/researchOverviewModel';
+import {
+  buildResearchOverview,
+  overviewProjectHref,
+  researchStatementIdentity,
+} from '../apps/web/client/researchOverviewModel';
 import type { WebRun } from '../apps/web/shared';
 import type { WebObservation } from '../apps/web/collaboration';
 import type { WebFormalization } from '../apps/web/formalizationTypes';
@@ -288,6 +293,48 @@ describe('problem research overview', () => {
     ).toBe('research');
     formalization.runId = 'already-started';
     expect(buildResearchOverview({ runs: [], conversations: [], formalizations: [formalization] }).actions).toEqual([]);
+  });
+
+  it('preserves historical project and asset URLs while suppressing updates already in the inbox', () => {
+    const bound = { ...project(), id: '研究 / +~' };
+    const update = {
+      projectId: bound.id,
+      actor: { id: 'author', displayName: 'Author' },
+      sequence: 1,
+      type: 'feedback',
+      summary: 'A project update',
+      createdAt: at,
+      read: false,
+    };
+    const model = buildResearchOverview({
+      runs: [],
+      conversations: [],
+      formalizations: [],
+      research: {
+        projects: [bound],
+        feedbackActions: [
+          { feedbackId: 'duplicate', projectId: bound.id, title: 'Inbox action', href: '?review', updatedAt: at },
+        ],
+        notifications: [
+          { ...update, id: 'duplicate', feedbackId: 'duplicate' },
+          { ...update, id: 'project', runId: 'run &', statementVersionId: 'v=2', feedbackId: '另 /!' },
+          { ...update, id: 'asset', assetId: 'library ~', assetVersion: 'v+2' },
+          { ...update, id: 'read', read: true },
+        ],
+      },
+    });
+    expect(model.actions.map(action => [action.id, action.href])).toEqual([
+      ['feedback:duplicate', '?review'],
+      [
+        'update:project',
+        'theorems.html?id=%E7%A0%94%E7%A9%B6+%2F+%2B%7E&run=run+%26&version=v%3D2#feedback-%E5%8F%A6%20%2F!',
+      ],
+      ['update:asset', 'library.html?entry=library+%7E&version=v%2B2'],
+    ]);
+    expect(model.cards[0].actions).toEqual(model.actions);
+    expect(overviewProjectHref('project', 'run', 'v1', 'item', { id: 't +', version: 'v/2' })).toBe(
+      'theorems.html?id=project&run=run&version=v1&task=t+%2B&taskVersion=v%2F2#feedback-item',
+    );
   });
 
   it('exposes only the viewer’s member projects and omits internal owner keys from the API projection', () => {

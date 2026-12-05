@@ -1,5 +1,4 @@
-import { render } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { WebRun } from '../shared';
 import type { WebFormalization } from '../formalizationTypes';
 import type { WebConversationSummary } from '../conversationTypes';
@@ -22,6 +21,7 @@ import {
   overviewProjectHref,
   researchVerifiedRuns,
   type ResearchOverviewAction,
+  type ResearchOverviewCard,
 } from './researchOverviewModel';
 import { problemEntryHref } from './researchProblemNavigation';
 import type { ResearchPersonalProblem } from '../researchPersonalTypes';
@@ -83,86 +83,93 @@ function progress(run: WebRun): string {
   return [count, blocker || resultDescription(run)].filter(Boolean).join(' · ');
 }
 
+type Snapshot = {
+  research?: ResearchOverviewData;
+  personal: readonly ResearchPersonalProblem[];
+  loading: boolean;
+  error: string;
+  personalError: string;
+};
+
+type Reader = {
+  set_active(runs: readonly WebRun[], formalizations: readonly WebFormalization[]): void;
+  saved(item: ResearchPersonalProblem): void;
+  retry(): void;
+  free(): void;
+};
+
+type Runtime = {
+  ResearchOverviewReader: new (
+    request: (url: string, signal: AbortSignal) => Promise<unknown>,
+    receive: (
+      research: Snapshot['research'],
+      personal: Snapshot['personal'],
+      loading: boolean,
+      error: string,
+      personalError: string,
+    ) => void,
+  ) => Reader;
+  filter_research_overview(
+    cards: readonly ResearchOverviewCard[],
+    personal: Snapshot['personal'],
+    query: string,
+    filter: string,
+    organization: string,
+    tag: string,
+    sort: string,
+  ): {
+    cards: { card: ResearchOverviewCard; saved?: ResearchPersonalProblem }[];
+    tags: string[];
+    queryActive: boolean;
+  };
+};
+
+let runtime: Runtime | undefined;
+
+export function setResearchOverviewViewRuntime(value: Runtime) {
+  runtime = value;
+}
+
 export function ResearchOverview(props: ResearchOverviewProps) {
-  const [research, setResearch] = useState<ResearchOverviewData>(),
-    [error, setError] = useState(''),
-    [loading, setLoading] = useState(true),
-    [revision, setRevision] = useState(0);
+  const reader = useRef<Reader>();
+  const [{ research, personal, loading, error, personalError }, setSnapshot] = useState<Snapshot>({
+    personal: [],
+    loading: true,
+    error: '',
+    personalError: '',
+  });
   const [query, setQuery] = useState(''),
     [filter, setFilter] = useState<'all' | 'waiting' | 'active' | 'passed'>('all');
-  const [personal, setPersonal] = useState<ResearchPersonalProblem[]>([]),
-    [personalError, setPersonalError] = useState('');
   const [organization, setOrganization] = useState<'current' | 'all' | 'active' | 'parked' | 'archived' | 'pinned'>(
       'current',
     ),
     [tag, setTag] = useState('');
   const [sort, setSort] = useState<'recent' | 'oldest' | 'title' | 'organization'>('recent');
-  useEffect(() => {
-    let live = true;
-    const controller = new AbortController();
-    setLoading(true);
-    setError('');
-    props
-      .request<ResearchOverviewData>('/api/research/overview', { signal: controller.signal })
-      .then(value => {
-        if (live) setResearch(value);
-      })
-      .catch(cause => {
-        if (live && !controller.signal.aborted)
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : tx('研究项目暂时无法读取。', 'Research projects could not be loaded.'),
-          );
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
-    return () => {
-      live = false;
-      controller.abort();
-    };
-  }, [props.owner, props.request, revision]);
-  useEffect(() => {
-    let live = true;
-    const controller = new AbortController();
-    props
-      .request<{ items: ResearchPersonalProblem[] }>('/api/research/personal/problems', { signal: controller.signal })
-      .then(value => {
-        if (live) {
-          setPersonal(value.items);
-          setPersonalError('');
+  useLayoutEffect(() => {
+    if (!runtime) return;
+    const mounted = new runtime.ResearchOverviewReader(
+      async (url, signal) => {
+        try {
+          return await props.request(url, { signal });
+        } catch (cause) {
+          if (cause instanceof Error) throw cause.message;
+          throw url === '/api/research/overview'
+            ? tx('研究项目暂时无法读取。', 'Research projects could not be loaded.')
+            : tx('个人题目整理暂时无法读取。', 'Your problem organization could not be loaded.');
         }
-      })
-      .catch(cause => {
-        if (live && !controller.signal.aborted)
-          setPersonalError(
-            cause instanceof Error
-              ? cause.message
-              : tx('个人题目整理暂时无法读取。', 'Your problem organization could not be loaded.'),
-          );
-      });
+      },
+      (research, personal, loading, error, personalError) =>
+        setSnapshot({ research, personal, loading, error, personalError }),
+    );
+    reader.current = mounted;
     return () => {
-      live = false;
-      controller.abort();
+      mounted.free();
+      reader.current = undefined;
     };
-  }, [props.owner, props.request, revision]);
-  const hasActive =
-    props.runs.some(run => run.status === 'queued' || run.status === 'running') ||
-    props.formalizations.some(record => record.status === 'queued' || record.status === 'running');
-  useEffect(() => {
-    const refresh = () => {
-      if (document.visibilityState !== 'hidden') setRevision(value => value + 1);
-    };
-    const timer = window.setInterval(refresh, hasActive ? 15_000 : 45_000);
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [props.owner, hasActive]);
+  }, [props.owner, props.request]);
+  useLayoutEffect(() => {
+    reader.current?.set_active(props.runs, props.formalizations);
+  }, [props.owner, props.request, props.runs, props.formalizations]);
   const model = buildResearchOverview({ ...props, research });
   const open = (event: MouseEvent, target: { runId?: string; conversationId?: string }) => {
     if (!primary(event)) return;
@@ -174,59 +181,16 @@ export function ResearchOverview(props: ResearchOverviewProps) {
       props.onOpenRun(target.runId);
     }
   };
-  const normalized = query.trim().toLocaleLowerCase();
-  const organizationFor = (card: (typeof model.cards)[number]) =>
-    personal.find(item =>
-      card.project
-        ? item.target.projectId === card.project.id
-        : !item.target.projectId && card.runs.some(run => run.id === item.target.runId),
-    );
-  const availableTags = [...new Set(personal.flatMap(item => item.tags))].sort((a, b) => a.localeCompare(b));
-  const cards = model.cards
-    .filter(card => {
-      const saved = organizationFor(card),
-        state = saved?.status ?? 'active';
-      return (
-        (!normalized ||
-          [
-            card.title,
-            card.project?.description,
-            saved?.nextNote,
-            ...(saved?.tags ?? []),
-            ...card.runs.map(run => `${run.title}\n${run.task}\n${run.source}`),
-            ...card.conversations.map(item => item.title),
-          ]
-            .join('\n')
-            .toLocaleLowerCase()
-            .includes(normalized)) &&
-        (filter === 'all' ||
-          (filter === 'waiting' && card.actions.length > 0) ||
-          (filter === 'active' &&
-            (card.runs.some(run => ['running', 'queued'].includes(run.status)) ||
-              card.formalizations.some(record => ['running', 'queued'].includes(record.status)))) ||
-          (filter === 'passed' && card.runs.some(isAcceptedRun))) &&
-        (organization === 'all' ||
-          (organization === 'current' && state !== 'archived') ||
-          (organization === 'pinned' && saved?.pinned) ||
-          state === organization) &&
-        (!tag || saved?.tags.includes(tag))
-      );
-    })
-    .sort(
-      (a, b) =>
-        Number(Boolean(organizationFor(b)?.pinned)) - Number(Boolean(organizationFor(a)?.pinned)) ||
-        (sort === 'title'
-          ? a.title.localeCompare(b.title)
-          : sort === 'oldest'
-            ? a.updatedAt.localeCompare(b.updatedAt)
-            : sort === 'organization'
-              ? (organizationFor(b)?.updatedAt ?? b.updatedAt).localeCompare(
-                  organizationFor(a)?.updatedAt ?? a.updatedAt,
-                )
-              : b.updatedAt.localeCompare(a.updatedAt)),
-    );
-  const savedOrganization = (item: ResearchPersonalProblem) =>
-    setPersonal(previous => [...previous.filter(before => before.key !== item.key), item]);
+  const {
+    cards,
+    tags: availableTags,
+    queryActive,
+  } = runtime?.filter_research_overview(model.cards, personal, query, filter, organization, tag, sort) ?? {
+    cards: [],
+    tags: [],
+    queryActive: false,
+  };
+  const savedOrganization = (item: ResearchPersonalProblem) => reader.current?.saved(item);
   return (
     <section class="research-overview" data-research-overview aria-label={tx('我的研究', 'My research')}>
       <header class="research-overview-heading">
@@ -360,7 +324,7 @@ export function ResearchOverview(props: ResearchOverviewProps) {
       {error && (
         <p class="research-overview-error" role="alert">
           {error}{' '}
-          <button type="button" class="text-button" onClick={() => setRevision(value => value + 1)}>
+          <button type="button" class="text-button" onClick={() => reader.current?.retry()}>
             {tx('重新读取', 'Try again')}
           </button>
         </p>
@@ -368,7 +332,7 @@ export function ResearchOverview(props: ResearchOverviewProps) {
       {personalError && (
         <p class="research-overview-error" role="alert">
           {personalError}{' '}
-          <button type="button" class="text-button" onClick={() => setRevision(value => value + 1)}>
+          <button type="button" class="text-button" onClick={() => reader.current?.retry()}>
             {tx('重新读取个人整理', 'Reload my organization')}
           </button>
         </p>
@@ -379,7 +343,7 @@ export function ResearchOverview(props: ResearchOverviewProps) {
         </p>
       )}
       <div class="research-overview-cards">
-        {cards.map(card => {
+        {cards.map(({ card, saved }) => {
           const latest = card.runs[0],
             conversation = card.conversations[0];
           const verified = researchVerifiedRuns(card);
@@ -422,14 +386,13 @@ export function ResearchOverview(props: ResearchOverviewProps) {
           const historySummary = card.project
             ? `${card.project.versions.length} ${tx('个陈述版本', 'statement versions')} · ${card.project.runs.length} ${tx('次研究', 'research runs')}`
             : `${card.runs.length} ${tx('次研究', 'research runs')} · ${card.conversations.length} ${tx('段对话', 'conversations')}`;
-          const saved = organizationFor(card),
-            organizeTarget = card.project
-              ? card.project.permissions.member
-                ? { projectId: card.project.id }
-                : undefined
-              : latest
-                ? { runId: latest.id }
-                : undefined;
+          const organizeTarget = card.project
+            ? card.project.permissions.member
+              ? { projectId: card.project.id }
+              : undefined
+            : latest
+              ? { runId: latest.id }
+              : undefined;
           return (
             <article class="research-overview-card" key={card.id} data-overview-card={card.id}>
               <div class="research-overview-meta">
@@ -581,7 +544,7 @@ export function ResearchOverview(props: ResearchOverviewProps) {
       </div>
       {!cards.length && !loading && (
         <p class="research-overview-note">
-          {normalized || filter !== 'all' || organization !== 'current' || tag || model.cards.length > 0
+          {queryActive || filter !== 'all' || organization !== 'current' || tag || model.cards.length > 0
             ? tx('没有匹配的研究。', 'No matching research.')
             : tx(
                 '第一道题的对话、研究和后续版本会保存在这里。',
@@ -591,8 +554,4 @@ export function ResearchOverview(props: ResearchOverviewProps) {
       )}
     </section>
   );
-}
-
-export function renderResearchOverview(root: HTMLElement, props: ResearchOverviewProps) {
-  render(<ResearchOverview key={props.owner} {...props} />, root);
 }

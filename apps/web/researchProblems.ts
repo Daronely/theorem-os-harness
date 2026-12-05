@@ -7,7 +7,7 @@ import type { WebResearchWorkspace } from './researchWorkspace';
 import type { WebConversation } from './conversationTypes';
 import type { ResearchBrief } from './researchWorkspaceTypes';
 import type { ResearchProblem, ResearchStageConclusion, ResearchStageReference } from './researchProblemTypes';
-import { researchStatementIdentity } from './client/researchOverviewModel';
+import { researchStatementIdentity } from './researchStatementIdentity';
 import { researchProblemRunState } from './researchProblemStatus';
 
 const stageSchema = z

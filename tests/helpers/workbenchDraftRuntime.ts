@@ -13,6 +13,7 @@ import { setGuidanceOutcomeRuntime } from '../../apps/web/client/guidanceOutcome
 import { setFirstResearchBudgetRuntime } from '../../apps/web/client/firstResearchBudgetValidation';
 import { setProblemDraftLifecycleRuntime } from '../../apps/web/client/problemDraftLifecycle';
 import { setPersonalApprovalRuntime } from '../../apps/web/client/personalApprovalStore';
+import { setResearchOverviewRuntime } from '../../apps/web/client/researchOverviewModel';
 import { setResearchDiscussionRuntime } from '../../apps/web/client/researchDiscussionDraft';
 import { setResearchDraftStoreRuntime } from '../../apps/web/client/researchDraftStore';
 import { setResearchTransportRuntime } from '../../apps/web/client/researchTransport';
@@ -36,6 +37,7 @@ type Runtime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setFirstResearchBudgetRuntime>[0] &
   Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
   Parameters<typeof setPersonalApprovalRuntime>[0] &
+  Parameters<typeof setResearchOverviewRuntime>[0] &
   Parameters<typeof setResearchDiscussionRuntime>[0] &
   Parameters<typeof setResearchDraftStoreRuntime>[0] &
   Parameters<typeof setResearchTransportRuntime>[0] &
@@ -70,6 +72,7 @@ setGuidanceOutcomeRuntime(runtime);
 setFirstResearchBudgetRuntime(runtime);
 setProblemDraftLifecycleRuntime(runtime);
 setPersonalApprovalRuntime(runtime);
+setResearchOverviewRuntime(runtime);
 setResearchDiscussionRuntime(runtime);
 setResearchDraftStoreRuntime(runtime);
 setResearchTransportRuntime(runtime);

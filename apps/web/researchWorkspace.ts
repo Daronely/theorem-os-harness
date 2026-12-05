@@ -6,8 +6,7 @@ import type { WebResearchProjects } from './researchProjects';
 import type { WebResearchAssets } from './researchAssets';
 import type { WebKnowledgeService } from './knowledgeService';
 import type { ResearchProjectDetail } from './researchProjectTypes';
-import type { ResearchOverviewData } from './researchOverviewTypes';
-import { buildResearchOverview } from './client/researchOverviewModel';
+import { groupCompatibilityUsage } from './researchOverviewCompatibility';
 import type { WebConversation } from './conversationTypes';
 import type { WebFormalization } from './formalizationTypes';
 import type { WebRun } from './shared';
@@ -378,12 +377,8 @@ export class WebResearchWorkspace {
   ledger(viewer: string): ResearchUsageLedger {
     const data = this.records(viewer),
       rates = this.rates(viewer);
-    const research: ResearchOverviewData = {
+    const cards = groupCompatibilityUsage({
       projects: data.projects.filter(project => project.permissions.member),
-      notifications: [],
-    };
-    const overview = buildResearchOverview({
-      research,
       runs: data.runs.map(view => view.run),
       conversations: data.conversations.map(item => ({ ...item, answering: false })),
       formalizations: data.formalizations,
@@ -401,7 +396,7 @@ export class WebResearchWorkspace {
           }
         : entry;
     };
-    const groups: ResearchUsageLedger['groups'] = overview.cards
+    const groups: ResearchUsageLedger['groups'] = cards
       .map(card => {
         const entries: ResearchUsageEntry[] = [];
         for (const record of card.formalizations)

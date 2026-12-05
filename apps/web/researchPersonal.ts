@@ -16,7 +16,7 @@ import type {
 } from './researchPersonalTypes';
 import type { ResearchDecisionDraft } from './researchPersonalTypes';
 import type { ResearchProjectDetail } from './researchProjectTypes';
-import { researchStatementIdentity } from './client/researchOverviewModel';
+import { researchStatementIdentity } from './researchStatementIdentity';
 import { canRecordFeedbackDecision, feedbackDecisionStatuses } from './client/researchFeedbackModel';
 import { researchModulePlanDraftSchema } from '../../src/solver/modules/policy';
 import type { ResearchDiscussionContext } from './researchProjectTypes';

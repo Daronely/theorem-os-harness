@@ -231,8 +231,34 @@ try {
         0,
         'Saved research mounts after the reader asks for it',
       );
+      if (locale === 'en' && width === 390) {
+        await actor.route(
+          '**/api/research/overview',
+          route =>
+            route.fulfill({
+              status: 503,
+              json: { error: 'Fixture overview temporarily unavailable' },
+            }),
+          { times: 2 },
+        );
+      }
       await savedResearch.locator(':scope > summary').click();
       await actor.locator('[data-research-overview]').waitFor();
+      if (locale === 'en' && width === 390) {
+        const retry = actor.locator('[data-research-overview]').getByRole('button', { name: 'Try again' });
+        await retry.waitFor();
+        const requested = actor.waitForResponse(
+          response => new URL(response.url()).pathname === '/api/research/overview' && response.ok(),
+        );
+        await retry.click();
+        await requested;
+        await retry.waitFor({ state: 'detached' });
+        const refreshed = actor.waitForResponse(
+          response => new URL(response.url()).pathname === '/api/research/overview' && response.ok(),
+        );
+        await actor.evaluate(() => window.dispatchEvent(new Event('focus')));
+        await refreshed;
+      }
       const budget = await openChatBudget(actor);
       await actor.locator('.chat-start h1').scrollIntoViewIfNeeded();
       await settled(actor);

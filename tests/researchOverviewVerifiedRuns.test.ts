@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import { buildResearchOverview, researchVerifiedRuns } from '../apps/web/client/researchOverviewModel';
 import type { WebRun } from '../apps/web/shared';

@@ -4,7 +4,7 @@ import { WebStorage, WebStorageError } from './storage';
 import type { WebResearchProblems } from './researchProblems';
 import type { WebResearchWorkspace } from './researchWorkspace';
 import type { ResearchBudgetView, ResearchProblemBudget, ResearchBudgetSource } from './researchBudgetTypes';
-import { researchStatementIdentity } from './client/researchOverviewModel';
+import { researchStatementIdentity } from './researchStatementIdentity';
 
 const inputSchema = z
   .object({
