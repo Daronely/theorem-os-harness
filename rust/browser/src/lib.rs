@@ -431,6 +431,8 @@ mod workbench_source_search;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_evidence;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_task_inspector;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_source;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_axis;

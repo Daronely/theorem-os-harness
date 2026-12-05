@@ -5,6 +5,7 @@ import { setRichProseRuntime } from './explainText';
 import { setTrajectoryRuntime, type TrajectoryRuntime } from './trajectory';
 import { setTaskEvidenceRuntime, type TaskEvidenceRuntime } from './taskEvidence';
 import { setTaskSourceRuntime, type TaskSourceRuntime } from './taskSourceComparison';
+import { setTaskInspectorRuntime, type TaskInspectorRuntime } from './ui/TaskInspector';
 import type { DraftRuntime } from './workbenchDraftRuntime';
 
 export type SourceSelection = { start: number; end: number };
@@ -81,6 +82,7 @@ type WorkbenchBrowser = SourceDiffRuntime &
   TrajectoryRuntime &
   TaskEvidenceRuntime &
   TaskSourceRuntime &
+  TaskInspectorRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
     lean_token_offsets: RustTokens;
@@ -107,6 +109,7 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       setTrajectoryRuntime(module);
       setTaskEvidenceRuntime(module);
       setTaskSourceRuntime(module);
+      setTaskInspectorRuntime(module);
       return module;
     })
     .catch(() => {

@@ -801,6 +801,14 @@ fn run() -> io::Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         [repo] => build(Path::new(repo)),
+        [command, repo, output] if command == "browser" => {
+            let temporary = tempfile::tempdir()?;
+            browser(
+                &Path::new(repo).canonicalize()?,
+                Path::new(output),
+                temporary.path(),
+            )
+        }
         [command, repo] if command == "dependencies" => dependencies::install(Path::new(repo)),
         [site, command, repo] if site == "site" && command == "build" => {
             public_site::build(Path::new(repo))
@@ -809,7 +817,7 @@ fn run() -> io::Result<()> {
             public_site::export::run(Path::new(repo), Path::new(target))
         }
         _ => Err(io::Error::other(
-            "Usage: theoremos-web-assets REPO | dependencies REPO | site build REPO | site export REPO TARGET",
+            "Usage: theoremos-web-assets REPO | browser REPO OUTPUT | dependencies REPO | site build REPO | site export REPO TARGET",
         )),
     }
 }

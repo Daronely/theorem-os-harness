@@ -141,7 +141,7 @@ function observation(id: string, empty: boolean): WebObservation {
       runId: snapshot.runId,
       snapshot,
       evidence: 'recorded-not-replayed',
-      phase: 'cooperative',
+      phase: 'independent',
       problem: {
         id: 'task-browser-fixture',
         statement: 'Prove the frozen original theorem',
@@ -152,8 +152,9 @@ function observation(id: string, empty: boolean): WebObservation {
       configuration: {
         model: 'fixture',
         effort: 'low',
-        workers: 2,
-        coordination: 'cooperative',
+        workers: 1,
+        coordination: 'independent',
+        researchMode: 'legacy',
         buildDigest: mathDigest('task-browser-build'),
         environmentDigest,
       },
@@ -309,8 +310,9 @@ const input: WebRunInput = {
   task: 'Inspect mathematical task browsing',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 2,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const map = '.collab-map',
   list = '[data-collab-task-list]',
@@ -673,6 +675,7 @@ try {
       await view(page, 'list');
       await page.locator('[data-collab-jump="deliveries"]').click();
       await page.locator('[data-delivery-id="old-a5-delivery"]').click();
+      await page.locator('[data-delivery-detail] [data-delivery-identity] > summary').click();
       await page.locator(`[data-delivery-detail] [data-collab-task="a5"][data-task-version="${oldA5Version}"]`).click();
       await expectSelected(page, 'a5', oldA5Version);
       await visibleInspector(page);
@@ -732,6 +735,11 @@ try {
         await fit(page);
         assert.ok((await page.locator(`${inspector} pre`).allTextContents()).includes(longType));
         await page.screenshot({ path: path.join(output, `inspector-${width}.png`) });
+        const objective = page.locator(`${inspector} .collab-objective-toggle`);
+        const premises = page.locator(`${inspector} details[data-detail-key^="premises-"]`);
+        await objective.click();
+        await premises.locator('summary').click();
+        await page.locator('[data-inspected-task-heading]').focus();
         controls.get(run.id)!.observation.inspection.tasks.find(task => task.id === 'a5')!.attempts++;
         controls.get(run.id)!.emit();
         await poll(page);
@@ -740,6 +748,10 @@ try {
           true,
           'same-version inspector updates preserve the reader focus',
         );
+        assert.equal(await objective.getAttribute('aria-expanded'), 'true');
+        assert.equal(await premises.evaluate(node => (node as HTMLDetailsElement).open), true);
+        await objective.click();
+        assert.equal(await objective.getAttribute('aria-expanded'), 'false');
         await page.locator(back).click();
         await settled(page);
         assert.equal(await isFocused(page, card('a5')), true);

@@ -43,7 +43,7 @@ import { taskNames } from './agentRoute';
 import { AgentActivity } from './agentActivity';
 import { renderAgentRoute } from './ui/AgentRoute';
 import { renderProgressSummary, type Meter } from './ui/ProgressSummary';
-import { renderTaskInspector } from './ui/TaskInspector';
+import { createTaskInspector } from './ui/TaskInspector';
 import { CollaborationSurface } from './ui/CollaborationSurface';
 import { Detail, Facts, Host, renderOptions, renderSection } from './ui/Section';
 import { locale, localizeText, t } from '../i18n';
@@ -76,6 +76,7 @@ type ViewState = {
   active: boolean;
   artifactRequest: number;
   sourceComparison?: TaskSourceComparison;
+  inspector?: ReturnType<typeof createTaskInspector>;
   scrollTop: number;
   scrollLeft: number;
   viewport?: HTMLElement;
@@ -211,6 +212,7 @@ export class CollaborationView {
       view.navigation.disconnect();
       view.artifactRequest++;
       this.clearSourceComparison(view);
+      view.inspector?.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       view.element.remove();
     }
@@ -285,6 +287,7 @@ export class CollaborationView {
       // this run's surface; callbacks on its detached view cannot replace the next round's content.
       view.artifactRequest++;
       this.clearSourceComparison(view);
+      view.inspector?.free();
       view.navigation.disconnect();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
@@ -1530,9 +1533,9 @@ export class CollaborationView {
     const guide = view.element.querySelector<HTMLButtonElement>('[data-collab-guide-task]')!;
     guide.disabled = !this.canGuideTask(view);
     const root = view.element.querySelector<HTMLElement>('[data-collab-inspector]')!;
+    const inspector = (view.inspector ??= createTaskInspector(root));
     if (!observation || !task) {
-      renderTaskInspector(
-        root,
+      inspector.update(
         view.selectedVersion !== undefined
           ? { mode: 'missing', id: view.selectedTask, version: view.selectedVersion, hasCurrent: Boolean(current) }
           : { mode: 'empty' },
@@ -1589,7 +1592,7 @@ export class CollaborationView {
       id: `${id}-${task.id}-${task.version}`,
     });
     const state = taskState(task);
-    renderTaskInspector(root, {
+    inspector.update({
       mode: 'task',
       task: {
         id: task.id,

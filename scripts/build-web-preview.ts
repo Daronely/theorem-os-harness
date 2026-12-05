@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -8,6 +9,24 @@ import { build } from 'esbuild';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'out/web-preview');
 fs.mkdirSync(path.join(output, 'assets/fonts'), { recursive: true });
+execFileSync(
+  'cargo',
+  [
+    'run',
+    '--quiet',
+    '--locked',
+    '--release',
+    '-p',
+    'theoremos-web',
+    '--bin',
+    'theoremos-web-assets',
+    '--',
+    'browser',
+    root,
+    output,
+  ],
+  { cwd: root, stdio: 'inherit' },
+);
 await build({
   entryPoints: [path.join(root, 'apps/web/preview/preview.tsx')],
   outfile: path.join(output, 'preview.js'),

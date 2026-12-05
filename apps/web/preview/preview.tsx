@@ -2,8 +2,9 @@ import { render, type ComponentChildren } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { locale, localeStorageKey, t } from '../i18n';
 import { compareSources } from '../client/sourceDiff';
+import { loadLeanSource } from '../client/sourceText';
 import { installTermHints } from '../client/termHints';
-import { layoutTaskGraph } from '../client/taskGraphLayout';
+import { layoutTaskGraph, loadTaskGraphLayout } from '../client/taskGraphLayout';
 import { renderAgentCards } from '../client/ui/AgentCards';
 import { CollaborationSurface } from '../client/ui/CollaborationSurface';
 import { createCommandPalette } from '../client/ui/CommandPalette';
@@ -16,7 +17,7 @@ import { renderRunHeader, type RunHeaderProps } from '../client/ui/RunHeader';
 import { renderRunMonitor } from '../client/ui/RunMonitor';
 import { Code, Detail, DiffRows, Empty, Facts } from '../client/ui/Section';
 import { renderTaskGraph, renderTaskList, type TaskCard } from '../client/ui/TaskBoard';
-import { renderTaskInspector } from '../client/ui/TaskInspector';
+import { createTaskInspector } from '../client/ui/TaskInspector';
 import { TermHint } from '../client/ui/TermHint';
 import { renderTopbar } from '../client/ui/Topbar';
 
@@ -233,13 +234,12 @@ function drawResult(kind: 'passed' | 'live' | 'failed') {
 
 const before = lean('  induction b with\n  | zero => simp\n  | succ n ih => sorry'),
   after = lean('  induction b with\n  | zero => simp\n  | succ n ih => omega');
-const comparison = compareSources(before, after);
-const layout = layoutTaskGraph(
-  cards.map(item => item.id),
-  graphEdges,
-);
 
 function drawCollaboration(root: HTMLElement) {
+  const layout = layoutTaskGraph(
+    cards.map(item => item.id),
+    graphEdges,
+  );
   // The specimen shows the full layer; the simple layer is covered by test:web-collaboration-layers.
   root.className = 'collab-surface';
   root.dataset.detail = 'full';
@@ -301,7 +301,8 @@ function drawCollaboration(root: HTMLElement) {
     cards.map(item => ({ ...item, dependencies: item.id === 'G' ? 'T1, T2' : '—' })),
   );
   part('[data-collab-task-count]').textContent = t('显示 {0} / {1} 个任务', cards.length, cards.length);
-  renderTaskInspector(part('[data-collab-inspector]'), {
+  const inspector = createTaskInspector(part('[data-collab-inspector]'));
+  inspector.update({
     mode: 'task',
     task: {
       id: 'T2',
@@ -327,6 +328,9 @@ function drawCollaboration(root: HTMLElement) {
       ],
       hasChecks: false,
     },
+  });
+  addEventListener('pagehide', event => {
+    if (!event.persisted) inspector.free();
   });
   renderAgentCards(part('[data-collab-agents]'), [
     {
@@ -370,6 +374,7 @@ const specimens = [
 ] as const;
 
 function Preview() {
+  const comparison = compareSources(before, after);
   const switchTo = locale === 'en' ? 'zh' : 'en';
   return (
     <>
@@ -602,4 +607,8 @@ function Preview() {
   );
 }
 
-render(<Preview />, document.querySelector<HTMLElement>('#preview')!);
+void loadLeanSource().then(async runtime => {
+  if (!runtime) throw new Error('Could not load the workbench browser module');
+  await loadTaskGraphLayout();
+  render(<Preview />, document.querySelector<HTMLElement>('#preview')!);
+});

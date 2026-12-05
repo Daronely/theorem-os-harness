@@ -23,6 +23,7 @@ await fs.mkdir(output, { recursive: true });
 const types: Record<string, string> = {
   '.html': 'text/html',
   '.js': 'text/javascript',
+  '.wasm': 'application/wasm',
   '.css': 'text/css',
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
@@ -40,7 +41,8 @@ const server = http.createServer(async (request, response) => {
     response
       .writeHead(200, {
         'content-type': types[path.extname(file)] ?? 'application/octet-stream',
-        'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:",
+        'content-security-policy':
+          "default-src 'self'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:",
       })
       .end(body);
   } catch {
@@ -52,7 +54,7 @@ const port = await freePort(),
 const specimens = ['foundations', 'sections', 'topbar', 'conversation', 'monitor', 'header', 'result', 'collaboration'];
 // Ids the workbench renders once per page; the preview mounts several variants of the same component side by side.
 const repeatedIds =
-  /^(open-history|open-settings|workbench-home|topbar-draft|open-classics|current-model|open-glossary|locale-switch|connection-status|open-account|detail-tab-[a-z]+|result-[a-z]+-heading)$/u;
+  /^(open-history|open-settings|workbench-home|workbench-navigation-panel|topbar-draft|open-classics|current-model|open-glossary|locale-switch|connection-status|open-account|detail-tab-[a-z]+|result-[a-z]+-heading)$/u;
 const han = /[㐀-鿿]/u;
 
 const browser = await startBrowser(server, port);
@@ -71,7 +73,14 @@ try {
         if (message.type() === 'error') errors.push(message.text());
       });
       await page.goto(origin);
-      await page.locator('[data-specimen="collaboration"] [data-collab-task]').first().waitFor({ state: 'attached' });
+      await page
+        .locator('[data-specimen="collaboration"] [data-collab-task]')
+        .first()
+        .waitFor({ state: 'attached' })
+        .catch(error => {
+          if (errors.length) throw new Error(errors.join('\n'), { cause: error });
+          throw error;
+        });
       assert.equal(await page.locator('html').getAttribute('lang'), locale === 'en' ? 'en' : 'zh-CN');
       for (const id of specimens) {
         const stage = page.locator(`[data-specimen="${id}"] .preview-stage`);
