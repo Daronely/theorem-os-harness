@@ -2,19 +2,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mathDigest, readMathJson, readMathText, writeMathJsonDurable } from '../../src/math/mathRuntimeIo';
 import { assertMathCanonicalPath, isMathPathWithin } from '../../src/math/paths';
-import { assertAgentTeamProcessesStopped } from '../../src/solver/agentTeam';
 import { readSolverRunState, type SolverRunState } from '../../src/solver/archive';
 import {
   MAX_CONTINUATION_ATTACHMENT_BYTES,
   MAX_CONTINUATION_ATTACHMENTS,
   MAX_CONTINUATION_TOTAL_BYTES,
+  readContinuationContents,
   readContinuationInput,
   type ContinuationAttachmentKind,
+  type ContinuationIdentity,
 } from '../../src/solver/continuationInput';
 import { requestedLibraryPack, type LibraryAccess, type LibraryRequest } from '../../src/solver/libraryAccess';
 import type { LibrarySelection } from '../../src/solver/libraryCatalog';
 import { nativeApprovalPlanBrief, planApprovalStatus } from '../../src/solver/planApproval';
 import { git, readSolverProblem } from '../../src/solver/problem';
+import { assertProofWriterStopped } from '../../src/solver/proofWriter';
 import { aggregateUsage, buildTokenBudget } from '../../src/solver/usageBudget';
 import { prepareWebProblem } from './formalizationSeed';
 import { summarizeWebLibraryUsage } from './libraryUsage';
@@ -91,7 +93,7 @@ function packResearch(materials: Attachment[]): Attachment[] {
 }
 
 /** Library changes create new receipts. Prior proof work is carried only as advisory reading material. */
-function writeResearchContinuation(directory: string, seed: Seed, materials: Attachment[]) {
+function writeResearchContinuation(directory: string, identity: ContinuationIdentity, materials: Attachment[]) {
   if (!materials.length) return;
   const attachments = packResearch(materials).map(({ text, ...item }, index) => {
     const file = `research-${index}.txt`;
@@ -99,10 +101,6 @@ function writeResearchContinuation(directory: string, seed: Seed, materials: Att
     return { id: `research-${index}`, path: file, ...item };
   });
   const file = path.join(directory, 'continuation-input.json');
-  const identity = {
-    taskDigest: mathDigest(readMathText(seed.taskFile)),
-    problemReceiptDigest: readSolverProblem(seed.workspaceRoot, seed.activeProblemPath).receiptDigest,
-  };
   writeMathJsonDurable(file, { schema: 'theorem-os.continuation-input.v1', ...identity, attachments });
   // Apply the same attachment limits and byte checks as the next solver before publishing the transition.
   readContinuationInput(file, identity);
@@ -124,47 +122,24 @@ function readAdvisoryFile(file: string, maxBytes: number, optional = false) {
   }
 }
 
-function roundParticipants(state: SolverRunState) {
-  const nativeTeam = state.agentTeam?.transport === 'native-agent-control' ? state.agentTeam : undefined;
-  const workers = nativeTeam?.workers ?? state.workers ?? [];
-  return {
-    native: Boolean(nativeTeam),
-    trees: [...new Set([state.worktree, ...workers.map(worker => worker.worktree)])],
-    usageRecords: nativeTeam || !workers.length ? [state, ...workers] : workers,
+function collectResearch(state: SolverRunState, remember: (item: Material) => void) {
+  const tree = state.worktree;
+  assertMathCanonicalPath(tree);
+  const provenance: Material['provenance'] = {
+    source: 'Library continuation from the saved proof workspace',
+    evidence: 'recorded-not-replayed',
+    runId: state.runId,
+    commit: git(tree, ['rev-parse', 'HEAD']),
   };
-}
-
-function collectResearch(
-  state: SolverRunState,
-  directory: string,
-  participants: ReturnType<typeof roundParticipants>,
-  remember: (item: Material) => void,
-) {
-  if (participants.native) assertAgentTeamProcessesStopped(state);
   const files = state.problem.ownedFiles.filter(file => !state.problem.frozenFiles?.[file]);
-  for (const [index, tree] of participants.trees.entries()) {
-    if (!isMathPathWithin(directory, tree)) throw new Error('math_library_request_worktree_outside_run');
-    assertMathCanonicalPath(tree);
-    const member = participants.native && tree !== state.worktree;
-    // A native spawn can be recorded before the host creates its worktree.
-    if (member && !fs.existsSync(tree)) continue;
-    const commit = git(tree, ['rev-parse', 'HEAD']);
-    const provenance: Material['provenance'] = {
-      source: `Library continuation, worker ${index}; saved draft, not proof evidence`,
-      evidence: 'recorded-not-replayed',
-      runId: state.runId,
-      commit,
-    };
-    // Writers have all stopped. Keep saved drafts as well as committed work, without copying frozen library modules.
-    for (const file of files) {
-      const full = path.join(tree, state.problem.projectRelative, file);
-      const header = `-- Saved file: ${file}\n`;
-      const text = readAdvisoryFile(full, MAX_CONTINUATION_ATTACHMENT_BYTES - Buffer.byteLength(header), member);
-      if (text !== undefined) remember({ kind: 'proof-source', text: header + text, provenance });
-    }
-    const notes = readAdvisoryFile(path.join(tree, 'RESEARCH.md'), MAX_CONTINUATION_ATTACHMENT_BYTES, true);
-    if (notes) remember({ kind: 'research-notes', text: notes, provenance });
+  for (const file of files) {
+    const full = path.join(tree, state.problem.projectRelative, file);
+    const header = `-- Saved file: ${file}\n`;
+    const text = readAdvisoryFile(full, MAX_CONTINUATION_ATTACHMENT_BYTES - Buffer.byteLength(header));
+    if (text !== undefined) remember({ kind: 'proof-source', text: header + text, provenance });
   }
+  const notes = readAdvisoryFile(path.join(tree, 'RESEARCH.md'), MAX_CONTINUATION_ATTACHMENT_BYTES, true);
+  if (notes) remember({ kind: 'research-notes', text: notes, provenance });
 }
 
 /** Supervise child runs with one total budget and the exact original problem across all library installations. */
@@ -192,16 +167,8 @@ export async function runWebLibraryResearch(options: {
     planApproval: options.request.input.planApproval,
   };
   const materials: Attachment[] = [];
-  if (options.continuationFile) {
-    const input = readContinuationInput(options.continuationFile, {
-      taskDigest: mathDigest(readMathText(options.seed.taskFile)),
-      problemReceiptDigest: readSolverProblem(options.seed.workspaceRoot, options.seed.activeProblemPath).receiptDigest,
-    });
-    for (const { sha256, bytes, kind, provenance } of input.manifest.attachments)
-      materials.push({ sha256, bytes, kind, provenance, text: input.contents.get(sha256)! });
-  }
-  const materialDigests = new Set(materials.map(item => item.sha256));
-  let remainingBytes = MAX_CONTINUATION_TOTAL_BYTES - materials.reduce((total, item) => total + item.bytes, 0);
+  const materialDigests = new Set<string>();
+  let remainingBytes = MAX_CONTINUATION_TOTAL_BYTES;
   const remember = (item: Material) => {
     const bytes = Buffer.byteLength(item.text);
     if (bytes > remainingBytes || bytes > MAX_CONTINUATION_ATTACHMENT_BYTES) return;
@@ -214,7 +181,8 @@ export async function runWebLibraryResearch(options: {
   let turns = 0,
     solveWallMs = 0,
     solveExecutionMs = 0;
-  const records: ReturnType<typeof roundParticipants>['usageRecords'][number][] = [];
+  const records: SolverRunState[] = [];
+  const reportFile = path.join(options.directory, 'library-research.json');
   const rounds: {
     round: number;
     runId?: string;
@@ -232,7 +200,8 @@ export async function runWebLibraryResearch(options: {
     await options.run(current);
     const raw = readMathJson(current.output) as Record<string, unknown>;
     const problem = readSolverProblem(current.seed.workspaceRoot, current.seed.activeProblemPath);
-    const stateFile = `${current.output}.runtime/state.json`;
+    const runtimeDirectory = `${current.output}.runtime`;
+    const stateFile = path.join(runtimeDirectory, 'state.json');
     const state = fs.existsSync(stateFile) ? readSolverRunState(stateFile) : undefined;
     if (state && (state.runId !== raw.runId || state.problem.receiptDigest !== problem.receiptDigest))
       throw new Error('math_library_request_run_identity_changed');
@@ -255,8 +224,7 @@ export async function runWebLibraryResearch(options: {
     turns += usedTurns;
     solveWallMs += usedMs;
     solveExecutionMs += executedMs;
-    const participants = state && roundParticipants(state);
-    if (participants) records.push(...participants.usageRecords);
+    if (state) records.push(state);
     rounds.push({
       round: current.round,
       runId: state?.runId,
@@ -269,34 +237,30 @@ export async function runWebLibraryResearch(options: {
       installedModules: Object.keys(problem.frozenFiles ?? {}).sort(),
     });
     const tokenBudget = buildTokenBudget(allowance.maxTotalTokens, records);
+    const research = { schema: 'theorem-os.library-research.v1', rounds };
+    const consumption = { turns, solveWallMs, solveExecutionMs };
     const finish = (result = raw) => {
       const report: Record<string, unknown> = {
         ...result,
-        turns,
-        solveWallMs,
-        solveExecutionMs,
+        ...consumption,
         solveWaitingMs: solveWallMs - solveExecutionMs,
         ...(state ? { usage: aggregateUsage(records), tokenBudget } : {}),
         ...(options.libraryCatalog
           ? { libraryUsage: summarizeWebLibraryUsage(problem, options.libraryCatalog, result, current.round) }
           : {}),
-        libraryResearch: { schema: 'theorem-os.library-research.v1', rounds },
+        libraryResearch: research,
       };
-      writeMathJsonDurable(path.join(options.directory, 'library-research.json'), report);
-      return { seed: current.seed, output: current.output, raw: report };
+      writeMathJsonDurable(reportFile, report);
+      return { seed: current.seed, output: current.output, state, raw: report };
     };
     if (raw.status !== 'library_requested') return finish();
-    if (!options.libraryCatalog || !state || !participants || !state.solveStartedAt || !state.solveFinishedAt)
+    if (!options.libraryCatalog || !state || !state.solveStartedAt || !state.solveFinishedAt)
       throw new Error('math_library_request_run_incomplete');
     const value = raw.libraryRequest as { request?: unknown; worktree?: unknown } | undefined;
-    if (
-      !value ||
-      typeof value.worktree !== 'string' ||
-      !participants.trees.includes(value.worktree) ||
-      !isMathPathWithin(options.directory, value.worktree)
-    )
+    if (!value || value.worktree !== state.worktree || !isMathPathWithin(options.directory, value.worktree))
       throw new Error('math_library_request_worker_changed');
     const initialNativeApproval = options.request.input.nativeTeamCapacity && current.planApproval;
+    let approvedRoute: Material | undefined;
     if (initialNativeApproval) {
       const approved = state.cooperation?.planApproval;
       if (
@@ -309,7 +273,7 @@ export async function runWebLibraryResearch(options: {
       const text =
         `This route was approved before proof work began. Continue the research with the installed library.\n` +
         nativeApprovalPlanBrief(state.cooperation.tasks);
-      remember({
+      approvedRoute = {
         kind: 'research-notes',
         text,
         provenance: {
@@ -317,8 +281,9 @@ export async function runWebLibraryResearch(options: {
           evidence: 'recorded-not-replayed',
           runId: state.runId,
         },
-      });
+      };
     }
+    assertProofWriterStopped(state);
     const next = requestedLibraryPack(problem, value.request, options.libraryCatalog, value.worktree);
     Object.assign(rounds.at(-1)!, { libraryRequest: next.request, librarySelection: next.selection });
     const limits: Limits = {
@@ -338,26 +303,40 @@ export async function runWebLibraryResearch(options: {
           ? 'math_run_stopped'
           : tokenBudget.reason;
     if (reason) return finish({ ...raw, status: 'limit_reached', run_outcome: 'limit_reached', reason });
-    collectResearch(state, options.directory, participants, remember);
+    if (current.round === 0 && state.continuationDigest) {
+      // Carry forward what the solver froze, with the original attachments taking priority.
+      const { snapshot, contents } = readContinuationContents(
+        path.join(runtimeDirectory, 'continuation.json'),
+        state.continuationDigest,
+        { taskDigest: state.taskDigest, problemReceiptDigest: problem.receiptDigest },
+      );
+      for (const { sha256, bytes, kind, provenance } of snapshot.manifest.attachments) {
+        materials.push({ sha256, bytes, kind, provenance, text: contents.get(sha256)! });
+        materialDigests.add(sha256);
+        remainingBytes -= bytes;
+      }
+    }
+    if (approvedRoute) remember(approvedRoute);
+    collectResearch(state, remember);
     const round = current.round + 1,
       directory = path.join(options.directory, 'rounds', String(round));
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const seed = prepareWebProblem(directory, options.request, { libraryPack: next.pack });
-    const original = readSolverProblem(options.seed.workspaceRoot, options.seed.activeProblemPath);
     const continued = readSolverProblem(seed.workspaceRoot, seed.activeProblemPath);
     if (
-      continued.contract.formalStatement !== original.contract.formalStatement ||
-      continued.contract.informalStatement !== original.contract.informalStatement ||
-      readMathText(seed.taskFile) !== readMathText(options.seed.taskFile)
+      continued.contract.formalStatement !== problem.contract.formalStatement ||
+      continued.contract.informalStatement !== problem.contract.informalStatement ||
+      mathDigest(readMathText(seed.taskFile)) !== state.taskDigest
     )
       throw new Error('math_library_request_original_changed');
-    const continuationFile = writeResearchContinuation(directory, seed, materials);
-    writeMathJsonDurable(path.join(options.directory, 'library-research.json'), {
-      schema: 'theorem-os.library-research.v1',
-      rounds,
-      turns,
-      solveWallMs,
-      solveExecutionMs,
+    const continuationFile = writeResearchContinuation(
+      directory,
+      { taskDigest: state.taskDigest, problemReceiptDigest: continued.receiptDigest },
+      materials,
+    );
+    writeMathJsonDurable(reportFile, {
+      ...research,
+      ...consumption,
       tokenBudget,
       pending: {
         round,

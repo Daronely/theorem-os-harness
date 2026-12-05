@@ -113,7 +113,6 @@
     "test:web-admin": "bun scripts/frontend.ts run bash -c 'bun scripts/e2e/test-web-admin.ts'",
     "smoke:web-precheck": "bun scripts/smoke-web-precheck.ts",
     "test": "vitest run",
-    "test:codex-backend": "bun scripts/test-codex-backend.ts",
     "test:solver-reliability": "THEOREMOS_TEST_REQUIRE_LEAN=1 vitest run --maxWorkers=4 tests/leanTestEnvironment.test.ts tests/continuationInput.test.ts tests/continuationContext.test.ts tests/continuationSearch.test.ts tests/taskSourceProjection.test.ts tests/taskTypePreflight.test.ts tests/leanTypeDiagnostics.test.ts tests/leanTypeDiagnosticsEnvironment.test.ts tests/verificationCheckpoint.test.ts tests/proofReuseEnvironment.test.ts",
     "test:formalization": "bun scripts/test-formalization.ts",
     "typecheck": "tsc --noEmit",

@@ -7,7 +7,6 @@ import { bootstrapLeanTask } from '../src/math/leanTask';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { MAX_LEAN_EXPECTED_TYPE_BYTES } from '../src/math/leanSyntax';
 import type { MathematicsVerifierBatchRequest } from '../src/math/verifier';
-import { checkAgentTeamProofDelivery, integrateAgentTeamProofDelivery } from '../src/solver/agentTeamProof';
 import { writeSolverRunState } from '../src/solver/archive';
 import {
   checkDeclarationArtifacts,
@@ -20,12 +19,11 @@ import {
   writeDeclarationArtifacts,
   type DeclarationArtifact,
 } from '../src/solver/declarationArtifacts';
-import { landVerifiedHelpers } from '../src/solver/incrementalHelpers';
 import { buildTheoremKnowledge, getKnowledgeConsumers } from '../src/solver/theoremKnowledge';
 import { createKnowledgeRelationIndex } from '../src/solver/theoremKnowledgeRelations';
 import { importKnowledgeRuns, importTeamKnowledgeDeliveries } from './helpers/nativeKnowledgeImport';
 import { knowledgeTypeExpression } from '../src/solver/theoremKnowledgeSearch';
-import { commitSolverSources, git, readSolverProblem, withSolverWorktree } from '../src/solver/problem';
+import { commitSolverSources, git, readSolverProblem } from '../src/solver/problem';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';
 import { solverState } from './helpers/solver';
 import { temporaryDirectory } from './helpers/files';
@@ -535,35 +533,36 @@ describe('independent declaration checks with the real verifier and Lean', () =>
 
   async function archiveStandaloneHelper(f: Awaited<ReturnType<typeof realFixture>>, type: string) {
     const { file, name } = f.declaration;
-    const { worktree, env, signal } = f.options,
-      seedCommit = f.state.problem.baseCommit;
-    const landed = await landVerifiedHelpers({
-      state: f.state,
-      worktree,
-      sourceWorktree: worktree,
-      sourceCommit: f.commit,
-      seedCommit,
-      expectedCommit: seedCommit,
-      declarations: [{ file, name, type }],
-      env,
-      signal,
-    });
+    const { worktree } = f.options;
+    const seedCommit = f.state.problem.baseCommit;
+    const declarations = [{ file, name, type }];
     const runtime = path.join(f.directory, 'runtime'),
       evidenceDirectory = path.join(runtime, 'agent-team', 'proofs');
-    const delivery = await withSolverWorktree(worktree, landed.commit, checkout =>
-      checkAgentTeamProofDelivery({
-        state: f.state,
-        worktree: checkout,
-        agentId: 'producer',
-        seedCommit,
-        env,
-        signal,
-        declarations: landed.declarations,
-        inferredHelperTypes: ['Submission.lean\0Artifact.reusable'],
-        evidenceDirectory,
-        assertWriterStopped: () => {},
-      }),
-    );
+    const artifacts = await checkDeclarationArtifacts({
+      ...f.options,
+      declarations,
+    });
+    const record = {
+      schema: 'theorem-os.agent-team-proof-delivery.v1',
+      runId: f.state.runId,
+      environmentDigest: f.state.environmentDigest,
+      problemReceiptDigest: f.state.problem.receiptDigest,
+      agentId: 'producer',
+      sourceWorktree: worktree,
+      commit: f.commit,
+      seedCommit,
+      sourceDigest: artifacts[0]!.proof.sourceDigest,
+      declarations,
+      artifacts,
+      changes: [],
+      imports: [],
+    };
+    const delivery = { ...record, id: mathDigest(canonicalMathJson(record)) };
+    const deliveryDirectory = path.join(evidenceDirectory, 'deliveries');
+    const deliveryPath = path.join(deliveryDirectory, delivery.id + '.json');
+    fs.mkdirSync(deliveryDirectory, { recursive: true });
+    git(worktree, ['clone', '--quiet', '--bare', worktree, path.join(evidenceDirectory, 'sources.git')]);
+    fs.writeFileSync(deliveryPath, canonicalMathJson(delivery));
     f.state.agentTeam = {
       schema: 'theorem-os.agent-team.v1',
       transport: 'native-agent-control',
@@ -577,7 +576,7 @@ describe('independent declaration checks with the real verifier and Lean', () =>
           taskId: 'helper',
           agentId: 'producer',
           kind: 'helpers',
-          path: path.join(evidenceDirectory, 'deliveries', delivery.id + '.json'),
+          path: deliveryPath,
         },
       ],
     };
@@ -618,46 +617,20 @@ describe('independent declaration checks with the real verifier and Lean', () =>
     ).resolves.toHaveLength(1);
   }, 60_000);
 
-  it('checks and adopts root-qualified declaration names while preserving their receipt identity', async () => {
+  it('checks root-qualified declaration names while preserving their receipt identity', async () => {
     const f = await realFixture('theorem reusable (n : Nat) : n = n := by rfl\n');
     fs.writeFileSync(f.file, f.source.replace('by sorry', 'by trivial'));
-    const { state, worktree, env, signal } = f.options,
-      seedCommit = state.problem.baseCommit;
+    const { state, worktree } = f.options;
     const commit = commitSolverSources(state.problem, worktree);
     const declarations = [
       { file: 'Submission.lean', name: '_root_.Artifact.original', type: 'True' },
       { file: 'Submission.lean', name: '_root_.Artifact.reusable', type: '_root_.Artifact.reusable (n : Nat) : n = n' },
     ];
-    const common = {
-      state,
-      env,
-      signal,
-      evidenceDirectory: path.join(f.directory, 'proofs'),
-      assertWriterStopped: () => {},
-    };
-    const delivery = await withSolverWorktree(worktree, commit, checkout =>
-      checkAgentTeamProofDelivery({
-        ...common,
-        worktree: checkout,
-        agentId: 'producer',
-        seedCommit,
-        declarations,
-      }),
+    const artifacts = await checkDeclarationArtifacts({ ...f.options, commit, declarations });
+    expect(artifacts.map(artifact => artifact.proof.verification.results[0])).toEqual(
+      declarations.map(({ name }) => expect.objectContaining({ theoremName: name, status: 'kernel_verified' })),
     );
-    const adoption = await withSolverWorktree(worktree, seedCommit, checkout =>
-      integrateAgentTeamProofDelivery({
-        ...common,
-        worktree: checkout,
-        expectedCommit: seedCommit,
-        delivery,
-      }),
-    );
-    for (const artifacts of [delivery.artifacts, adoption.artifacts]) {
-      expect(artifacts.map(artifact => artifact.proof.verification.results[0])).toEqual(
-        declarations.map(({ name }) => expect.objectContaining({ theoremName: name, status: 'kernel_verified' })),
-      );
-      expect(artifacts.map(artifact => artifact.references?.root.name)).toEqual(declarations.map(({ name }) => name));
-    }
+    expect(artifacts.map(artifact => artifact.references?.root.name)).toEqual(declarations.map(({ name }) => name));
   }, 60_000);
 
   it('joins archived proof references to a root-qualified entry in both directions', async () => {

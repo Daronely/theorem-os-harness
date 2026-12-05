@@ -1,5 +1,13 @@
 import type { MathAgentSession } from '../runtime/agentSession';
 import type { SolverRunState } from './archive';
+import { confirmHarnessProcessStopped } from '../runtime/harnessProcess';
+
+/** Refuse to reuse a proof workspace while its previous writer may still be running. */
+export function assertProofWriterStopped(state: Pick<SolverRunState, 'writerProcess' | 'writerStopUnconfirmed'>) {
+  if (state.writerStopUnconfirmed) throw new Error('math_writer_stop_unconfirmed:lead');
+  if (state.writerProcess && confirmHarnessProcessStopped(state.writerProcess).status !== 'stopped')
+    throw new Error('math_writer_stop_unconfirmed:lead:previous-process-active');
+}
 
 /** Opening can fail before the caller has a session to stop. */
 export function recordUnconfirmedWriterStartup(

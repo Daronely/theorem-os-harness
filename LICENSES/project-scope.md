@@ -32,7 +32,7 @@ On 2026-11-23, the project maintainer confirmed authority to publish the contrib
 ## Materials with separate terms
 
 - The [44 enumerated Lean modules and their listed adaptations](../resources/theorem-os-library/REDISTRIBUTION.md) have a separate AGPL-3.0-only grant. It does not relicense other contents of the upstream library, cited papers, or a research archive containing copies.
-- DeepScientist and AionUi credits, the Apache-licensed files, and the modified OpenAI Codex backend retain their applicable notices. See [NOTICE](../NOTICE) and the [Codex backend attribution](../scripts/codex-backend/README.md).
+- DeepScientist and AionUi credits, the Apache-licensed files, and the modified OpenAI Codex backend retain their applicable notices. See [NOTICE](../NOTICE) and the Codex backend notices on `archive/isolated-codex-teams`.
 - Problems, datasets, proofs supplied by third parties, fonts, icons and third-party packages remain subject to their respective terms. A recorded source URL, checksum, or author name identifies provenance; it does not itself grant redistribution rights.
 
 When distributing copies or operating a modified network-accessible version, consult the license, particularly sections 4–6 and 13, for notice and corresponding-source obligations. Forks may identify their origin; they should not claim official endorsement.

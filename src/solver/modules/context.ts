@@ -42,14 +42,11 @@ import {
   prepareSkillResearchContext,
   skillResearchContinuationSection,
 } from '../skillResearchContext';
-import type { AgentTeamAssignment, AgentTeamRole } from '../agentTeamContext';
 import { researchSkillIdentity } from '../researchSkill';
 import { buildResearchToolGuide, longCommandGuidance, researchToolCommand } from '../researchToolGuide';
 import type { ResearchToolHelp } from '../researchToolHelp';
 
 export type ContextAccess = Readonly<{
-  teamRole?: AgentTeamRole;
-  teamAssignment?: AgentTeamAssignment;
   /** Dispatch-time observations; execution and request admission remain host enforced. */
   executionLimits?: Readonly<{ turnTimeoutMs?: number; turnCheckpointMs?: number; remainingRunMs(): number }>;
   root: string;
@@ -229,7 +226,7 @@ export function buildResearchContext(
       throw new Error('math_research_skill_changed');
   }
   // A native team's approval record uses the historical cooperation shape for storage only.
-  const nativeTeam = state.researchDelegation?.mode === 'team';
+  const nativeTeam = state.agentTeam?.transport === 'codex-shared';
   const cooperation = nativeTeam ? undefined : state.cooperation;
   if (Boolean(access.continuation) !== Boolean(state.continuationDigest))
     throw new Error('math_continuation_identity_missing');
@@ -491,7 +488,6 @@ ${access.corpusFile ? `For library lookup, run ${command} search-lean --workspac
     environmentDigest: state.environmentDigest,
     mandatory: [
       ...(attachments ? [attachments] : []),
-      ...(singleSkill?.teamObservation ? [singleSkill.teamObservation] : []),
       ...(skillWorkflow && !state.compactSoloResearch
         ? [
             {

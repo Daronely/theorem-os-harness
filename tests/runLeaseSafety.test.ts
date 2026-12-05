@@ -2,14 +2,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readSolverRunState } from '../src/solver/archive';
+import { readSolverRunState, writeSolverRunState } from '../src/solver/archive';
 import { directSolverModules } from '../src/solver/modules';
 import { runSolver } from '../src/solver/run';
 import { localExample } from './helpers/solver';
 
 const host = vi.hoisted(() => ({ run: vi.fn() }));
 let beforePublish: ((file: string) => void) | undefined;
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: vi.fn() }));
+vi.mock('../src/math/mathBuildManifest', async () => ({
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
+}));
 vi.mock('../src/math/leanDiagnostics', async original => ({
   ...(await original<typeof import('../src/math/leanDiagnostics')>()),
   runLeanDiagnostics: async () => ({ exitCode: 0, timedOut: false, phases: [] }),
@@ -94,6 +97,33 @@ afterEach(() => {
 });
 
 describe('run failure checkpoint ownership', () => {
+  it('leaves resume configuration to the lease holder', async () => {
+    const current = fixture();
+    expect(await runSolver([...current.args, '--startup-only'], current.directory, modules)).toBe(0);
+    const retired = readSolverRunState(current.stateFile);
+    retired.workerCount = 2;
+    writeSolverRunState(current.stateFile, retired);
+    const saved = fs.readFileSync(current.stateFile);
+    const output = fs.readFileSync(current.output);
+    const resume = [...current.args, '--resume'];
+    const onRejected = vi.fn();
+    const lock = fs.openSync(current.lockPath, 'r+');
+    try {
+      // flock transfers ownership to the inherited descriptor, which this fixture keeps open.
+      expect(
+        spawnSync('/usr/bin/flock', ['--nonblock', '3'], { stdio: ['ignore', 'ignore', 'ignore', lock] }).status,
+      ).toBe(0);
+      expect(await runSolver(resume, current.directory, modules, undefined, { onRejected })).toBe(1);
+      expect(onRejected).toHaveBeenCalledWith('math_runtime_lease_busy');
+    } finally {
+      fs.closeSync(lock);
+    }
+    await expect(runSolver(resume, current.directory, modules)).rejects.toThrow('math_legacy_collaboration_retired');
+    expect(fs.readFileSync(current.stateFile)).toEqual(saved);
+    expect(fs.readFileSync(current.output)).toEqual(output);
+    expect(host.run).not.toHaveBeenCalled();
+  });
+
   it('retains the real run lock while publishing failure state and output', async () => {
     const current = fixture(),
       writes: string[] = [];

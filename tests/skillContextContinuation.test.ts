@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mathDigest } from '../src/math/mathRuntimeIo';
-import type { MathTools } from '../src/math/mathTools';
 import { readMathAgentSkill } from '../src/runtime/codexSkills';
 import { buildResearchContext, finalizeResearchDispatch, type ContextBundle } from '../src/solver/modules/context';
 import { researchSkillIdentity } from '../src/solver/researchSkill';
 import { buildSkillResearchContext, teamTurnTiming } from '../src/solver/skillResearchContext';
-import { localExample, peerWorker, solverState } from './helpers/solver';
+import { localExample, solverState } from './helpers/solver';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -83,244 +82,20 @@ it('shows standard-library tactic availability only for a solo solver with a sta
     );
 });
 
-it('gives both native roles their own Lean command and keeps the complete tool catalog in worktree help', () => {
-  const f = fixture(),
-    peer = peerWorker(f, 'analyst'),
-    message = 'Find a concrete input for the inference.';
-  const sourceCommit = f.problem.baseCommit;
-  f.state.researchDelegation = { mode: 'team', maxAgents: 2 };
-  f.state.agentTeam = {
-    schema: 'theorem-os.agent-team.v1',
-    transport: 'native-agent-control',
-    workers: [
-      {
-        id: peer.id,
-        role: 'researcher',
-        worktree: peer.worktree,
-        phase: 'running',
-        status: 'running',
-        turns: 1,
-        cursor: 0,
-        seedCommit: sourceCommit,
-        tasks: [{ id: 'witness', status: 'running', message }],
-      },
-    ],
-    events: [],
-    deliveries: [],
-    adoptions: [],
-    operations: [],
-  };
-  const tools: MathTools = {
-    root: '/tools',
-    digest: mathDigest('test manifest'),
-    tools: [
-      { name: 'math-python', version: '1', purpose: 'SymPy for exact arithmetic.', commands: ['math-python'] },
-      { name: 'custom', version: '1', purpose: 'Custom geometry fixture.', commands: ['rare-geometry-tool'] },
-    ],
-  };
-  for (const member of [false, true]) {
-    const worktree = member ? peer.worktree : f.workspace;
-    const access = {
-      ...f.access,
-      worktree,
-      ...(member
-        ? {
-            teamRole: { id: peer.id, role: 'worker' as const },
-            teamAssignment: { taskId: 'witness', message, sourceCommit },
-          }
-        : {}),
-    };
-    const help = () => fs.readFileSync(path.join(worktree, '.scratch/theoremos-help.md'), 'utf8');
-    const plain = buildSkillResearchContext(f.problem, f.state, access);
-    expect(plain.instructions).not.toContain('math-python');
-    expect(help()).not.toContain('## math-tools');
-    const withTools = buildSkillResearchContext(f.problem, f.state, { ...access, mathTools: tools });
-    const check = help()
-      .split('\n')
-      .find(line => line.startsWith('bun ') && line.includes(' check-lean '));
-    expect(check).toContain(`--worktree '${worktree}' --file '${f.problem.targets[0]!.proofPath}'`);
-    expect(help()).toContain('rare-geometry-tool');
-    for (const continuation of [false, true]) {
-      const { instructions } = finalizeResearchDispatch(withTools, { continuation });
-      expect(instructions).toContain(check!);
-      expect(instructions).toContain('math-python');
-      expect(instructions).not.toContain('rare-geometry-tool');
-    }
-  }
-});
-
-it('retains source research and failure feedback on native continuation with a saved coordination presentation', () => {
-  const f = fixture();
-  f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
-  f.state.agentTeam = {
-    schema: 'theorem-os.agent-team.v1',
-    transport: 'native-agent-control',
-    workers: [],
-    events: [],
-    deliveries: [],
-    adoptions: [],
-    operations: [],
-    coordination: {
-      decision: 'continue',
-      reason: 'Inspect a direct proof.',
-      nextStep: 'Check the saved candidate.',
-      revision: 1,
-      at: 1,
-      startedRequests: 0,
-      eventSequence: 0,
-      observationRevision: 0,
-    },
-    coordinationObservation: {
-      revision: 1,
-      at: 2,
-      key: 'failed-check',
-      kind: 'proof-feedback',
-      failed: true,
-      description: 'The saved candidate still has an unresolved proof obligation.',
-    },
-    coordinationPresentation: {
-      at: 3,
-      reason: 'research-update',
-      decisionRevision: 1,
-      eventSequence: 0,
-      observationRevision: 1,
-      startedRequests: 1,
-    },
-  };
-  const feedback = f.state.agentTeam.coordinationObservation!.description;
-  const context = buildSkillResearchContext(f.problem, f.state, {
-    ...f.access,
-    sourceFeedback: feedback,
-    teamRole: { id: 'lead', role: 'lead' },
-  });
-  const dispatch = finalizeResearchDispatch(context, { continuation: true });
-  expect(dispatch.message).toContain(feedback);
-  expect(dispatch.message).toContain('Read current Lean sources and worktree-root RESEARCH.md');
-  expect(dispatch.message.match(/RESEARCH\.md/gu)).toHaveLength(1);
-  expect(dispatch.manifest!.included).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ id: 'saved-work', kind: 'sources', required: true }),
-      expect.objectContaining({ id: 'same-thread-skill-research', kind: 'continuation', required: true }),
-      expect.objectContaining({ id: 'host-feedback', kind: 'feedback', required: true }),
-    ]),
-  );
-  expect(dispatch.message).not.toContain('Address the pending collaboration decision');
-  expect(dispatch.message).not.toContain('After ordinary tools resume');
-  expect(dispatch.message).not.toContain('Resume original research after addressing');
-  expect(dispatch.message).not.toContain('before extended proof work');
-  expect(dispatch.message).not.toContain(f.taskText);
-});
-
-it('compiles the current child assignment and inbox inside both full and continuation context budgets', () => {
-  const f = fixture(),
-    sourceCommit = 'a'.repeat(40),
-    deliveryBaseCommit = 'b'.repeat(40);
-  const objective = 'Profiles: D041, prover\n研究当前不等式并独立验证假设；明确报告反例或可复用的 Lean 声明。';
-  f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
-  f.state.agentTeam = {
-    schema: 'theorem-os.agent-team.v1',
-    transport: 'native-agent-control',
-    deliveries: [],
-    adoptions: [],
-    operations: [],
-    coordinationPresentation: { at: 1, reason: 'opening', decisionRevision: 0, eventSequence: 0 },
-    events: [
-      {
-        sequence: 1,
-        from: 'lead',
-        to: 'child',
-        kind: 'message',
-        at: 1,
-        text: 'An additional boundary case to inspect.',
-      },
-    ],
-    workers: [
-      {
-        id: 'child',
-        role: 'researcher',
-        worktree: f.workspace,
-        phase: 'running',
-        status: 'running',
-        turns: 1,
-        cursor: 0,
-        seedCommit: sourceCommit,
-        tasks: [{ id: 'current-task', message: objective, status: 'running', seedCommit: deliveryBaseCommit }],
-      },
-    ],
-  };
-  const context = buildSkillResearchContext(f.problem, f.state, {
-    ...f.access,
-    teamRole: { id: 'child', role: 'worker' },
-    teamAssignment: { taskId: 'current-task', message: objective, sourceCommit },
-    executionLimits: { ...teamTurnTiming(300_000), remainingRunMs: () => 1_200_000 },
-  });
-  for (const continuation of [false, true]) {
-    const dispatch = finalizeResearchDispatch(context, { continuation });
-    expect(dispatch.message).not.toContain('Address the pending collaboration decision');
-    expect(dispatch.message).not.toContain('After ordinary tools resume');
-    expect(dispatch.message).not.toContain('"currentStage"');
-    expect(dispatch.instructions).toContain('Only Lead dispatches and adopts.');
-    expect(dispatch.instructions).toContain('Do not spawn subteams or interrupt peers.');
-    expect(dispatch.manifest!.included.find(item => item.id === 'agent-team-assignment')).toMatchObject({
-      kind: 'assignment',
-      required: true,
-    });
-    expect(dispatch.manifest!.included.find(item => item.id === 'agent-team-profiles')).toMatchObject({
-      kind: 'assignment',
-      required: true,
-    });
-    expect(
-      JSON.parse(
-        dispatch.message
-          .split('\n')
-          .find(line => line.startsWith('{"schema":"theorem-os.agent-team-profile-evidence.v1"'))!,
-      ),
-    ).toMatchObject({ skillDigest: f.access.researchSkill.digest, loaded: ['D041', 'prover'], unresolved: [] });
-    expect(dispatch.message).toContain('references/domain-materials/analysis.md#real-analysis');
-    expect(dispatch.manifest!.usedBytes).toBe(
-      Buffer.byteLength(dispatch.instructions) + Buffer.byteLength(dispatch.message),
-    );
-    const envelope = JSON.parse(dispatch.message.split('\n')[1]!);
-    expect(envelope).toMatchObject({
-      agentId: 'child',
-      coordinator: 'lead',
-      taskId: 'current-task',
-      objective,
-      sourceCommit,
-      deliveryBaseCommit,
-      inbox: { through: 1, events: [{ text: 'An additional boundary case to inspect.' }] },
-    });
-    expect(JSON.parse(dispatch.message.split('\n').find(line => line.startsWith('{"remainingRunMs"'))!)).toEqual({
-      remainingRunMs: 1_200_000,
-      turnCheckpointMs: 240_000,
-      turnTimeoutMs: 300_000,
-    });
-  }
-  expect(() =>
-    buildSkillResearchContext(f.problem, f.state, {
-      ...f.access,
-      teamRole: { id: 'child', role: 'worker' },
-      teamAssignment: { taskId: 'other-task', message: objective, sourceCommit },
-    }),
-  ).toThrow('math_team_assignment_changed');
-  const help = fs.readFileSync(path.join(f.workspace, '.scratch/theoremos-help.md'), 'utf8');
-  expect(help).not.toContain('research-observe');
-  expect(help).toContain('check-lean --worktree');
-  expect(() =>
-    buildSkillResearchContext(f.problem, f.state, {
-      ...f.access,
-      teamRole: { id: 'child', role: 'worker' },
-      teamAssignment: { taskId: 'current-task', message: objective, sourceCommit },
-      maxContextBytes: 2000,
-    }),
-  ).toThrow('math_context_mandatory_overflow');
-});
-
 describe('same-thread Skill context', () => {
   it('refreshes execution time on continuation and retains it as required context', () => {
     const f = fixture();
     f.state.researchSkillWorkflow = 'full';
     f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
+    f.state.agentTeam = {
+      schema: 'theorem-os.agent-team.v1',
+      transport: 'codex-shared',
+      workers: [],
+      events: [],
+      deliveries: [],
+      adoptions: [],
+      operations: [],
+    };
     let remainingRunMs = 1_200_000;
     const context = buildResearchContext(f.problem, f.state, {
       ...f.access,
@@ -434,37 +209,5 @@ describe('same-thread Skill context', () => {
     );
     expect(continued.manifest?.maxBytes).toBe(full.manifest?.maxBytes);
     expect(finalizeResearchDispatch(context, { continuation: false }).message).toBe(full.message);
-  });
-
-  it('delivers team state and messages in both restart and continuation contexts', () => {
-    const f = fixture();
-    f.state.researchSkillWorkflow = 'full';
-    f.state.researchDelegation = { mode: 'team', maxAgents: 3 };
-    f.state.agentTeam = {
-      schema: 'theorem-os.agent-team.v1',
-      workers: [],
-      deliveries: [],
-      adoptions: [],
-      operations: [],
-      events: [
-        {
-          sequence: 1,
-          from: 'child',
-          to: 'lead',
-          kind: 'message',
-          at: 1,
-          text: 'A durable question sent between native turns.',
-        },
-      ],
-    };
-    const context = buildResearchContext(f.problem, f.state, { ...f.access, teamRole: { id: 'lead', role: 'lead' } });
-    for (const continuation of [false, true]) {
-      const dispatch = finalizeResearchDispatch(context, { continuation });
-      expect(dispatch.instructions).toContain('the Lead of a flat mathematical research team');
-      expect(dispatch.instructions).toContain('theoremos_team');
-      expect(dispatch.instructions).not.toContain('native child agents are not enabled');
-      expect(dispatch.message).toContain('A durable question sent between native turns.');
-      if (!continuation) expect(dispatch.manifest?.included.map(item => item.id)).toContain('agent-team');
-    }
   });
 });

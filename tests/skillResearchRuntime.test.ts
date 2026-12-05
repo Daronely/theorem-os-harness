@@ -102,7 +102,7 @@ describe('skill research runtime', () => {
             researchDelegation: { mode: 'team', maxAgents: 2 },
             agentTeam: {
               schema: 'theorem-os.agent-team.v1',
-              transport: 'native-agent-control',
+              transport: 'codex-shared',
               workers: [],
               events: [],
               deliveries: [],
@@ -550,7 +550,7 @@ describe('skill research runtime', () => {
     expect(host.verify).not.toHaveBeenCalled();
   });
 
-  it('checks a Lead declaration submission after native completion without a coordination checkpoint', async () => {
+  it('saves shared team sources without processing a solo declaration request', async () => {
     const current = fixture(
       [
         f => {
@@ -567,16 +567,15 @@ describe('skill research runtime', () => {
       true,
     );
     expect(await current.completion).toBeUndefined();
-    expect(current.events.some(item => item.event === 'team_coordination_checkpoint')).toBe(false);
-    expect(current.events.some(item => item.event === 'team_coordination_continued')).toBe(false);
     expect(current.stops).toHaveBeenCalledOnce();
-    expect(host.declarations).toHaveBeenCalledOnce();
-    expect(current.stops.mock.invocationCallOrder[0]).toBeLessThan(host.declarations.mock.invocationCallOrder[0]);
-    expect(fs.existsSync(current.requestFile)).toBe(false);
+    expect(current.events.some(item => item.event === 'research_saved')).toBe(true);
+    expect(host.declarations).not.toHaveBeenCalled();
+    expect(host.verify).not.toHaveBeenCalled();
+    expect(fs.existsSync(current.requestFile)).toBe(true);
     expect(current.state.check).toBeUndefined();
   });
 
-  it('accepts a completed native original proof only after writer shutdown', async () => {
+  it('accepts a completed shared team proof only after writer shutdown', async () => {
     const current = fixture(
       [
         f => {
@@ -589,13 +588,11 @@ describe('skill research runtime', () => {
       true,
     );
     expect((await current.completion)?.check.passed).toBe(true);
-    expect(current.events.some(item => item.event === 'team_coordination_checkpoint')).toBe(false);
-    expect(current.events.some(item => item.event === 'team_coordination_continued')).toBe(false);
     expect(current.stops).toHaveBeenCalledOnce();
     expect(current.stops.mock.invocationCallOrder[0]).toBeLessThan(host.verify.mock.invocationCallOrder[0]);
   });
 
-  it('returns invalid-source feedback after native completion without accepting the source', async () => {
+  it('rejects invalid shared team source after writer shutdown', async () => {
     const current = fixture(
       [
         f => {
@@ -608,8 +605,6 @@ describe('skill research runtime', () => {
       true,
     );
     expect(await current.completion).toBeUndefined();
-    expect(current.events.some(item => item.event === 'team_coordination_checkpoint')).toBe(false);
-    expect(current.events.some(item => item.event === 'team_coordination_continued')).toBe(false);
     expect(current.events.some(item => item.event === 'source_rejected')).toBe(true);
     expect(current.stops).toHaveBeenCalledOnce();
     expect(host.verify).not.toHaveBeenCalled();

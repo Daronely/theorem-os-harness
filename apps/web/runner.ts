@@ -880,15 +880,15 @@ export class DockerWebRunner implements WebRunner {
         'image',
         'inspect',
         '--format',
-        '{{index .Config.Labels "org.theoremos.native-agent-control"}}|{{index .Config.Labels "org.theoremos.team-profile-preferences"}}|{{index .Config.Labels "org.theoremos.team-expert-cards"}}|{{index .Config.Labels "org.theoremos.worker-control"}}|{{index .Config.Labels "org.theoremos.native-team-workflow"}}|{{.Id}}',
+        '{{index .Config.Labels "org.theoremos.team-profile-preferences"}}|{{index .Config.Labels "org.theoremos.team-expert-cards"}}|{{index .Config.Labels "org.theoremos.worker-control"}}|{{index .Config.Labels "org.theoremos.native-team-workflow"}}|{{.Id}}',
         this.config.workerImage,
       ],
       { timeout: 5_000, maxBuffer: 4096 },
     ).catch(() => undefined);
     const ready = Boolean(metadata);
-    const [team, preferences, expertCards, workerControl, workflow, id] = metadata?.stdout.trim().split('|') ?? [];
+    const [preferences, expertCards, workerControl, workflow, id] = metadata?.stdout.trim().split('|') ?? [];
     const imageId = /^sha256:[a-f0-9]{64}$/u.test(id ?? '') ? id : undefined;
-    const nativeTeam = team === 'v1' && workflow === 'v1' && Boolean(imageId);
+    const nativeTeam = workflow === 'v2' && Boolean(imageId);
     const result = {
       ready,
       nativeTeam,
@@ -908,7 +908,7 @@ export class DockerWebRunner implements WebRunner {
       await this.readiness();
       const capability = this.cached;
       if (!capability?.result.nativeTeam || !capability.imageId)
-        throw new Error('当前运行镜像未安装支持原生团队与路线审批的 worker，请更新运行镜像。');
+        throw new Error('当前运行镜像不支持共享工作区团队与路线审批，请更新运行镜像。');
       // Launch the checked image even if a local tag changes while the run is queued.
       workerImage = capability.imageId;
       signal.throwIfAborted();
@@ -1094,107 +1094,11 @@ export class DockerWebRunner implements WebRunner {
     onMessage: (message: WorkerExplanationMessage) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    signal.throwIfAborted();
-    const name = `theoremos-explain-${input.id}`,
-      mathlib = input.environment === 'mathlib';
-    const memory = mathlib ? '12g' : '4g';
-    const remove = () =>
-      execute('docker', ['rm', '--force', '--volumes', name], { timeout: 15_000 }).then(
-        () => {},
-        () => {},
-      );
-    try {
-      await execute(
-        'docker',
-        [
-          'create',
-          '--interactive',
-          '--pull=never',
-          '--name',
-          name,
-          '--add-host=host.docker.internal:host-gateway',
-          '--log-driver=none',
-          '--read-only',
-          '--cap-drop=ALL',
-          '--security-opt=no-new-privileges',
-          '--security-opt=seccomp=unconfined',
-          '--security-opt=apparmor=unconfined',
-          '--security-opt=systempaths=unconfined',
-          '--cpus=2',
-          `--memory=${memory}`,
-          `--memory-swap=${memory}`,
-          '--pids-limit=512',
-          '--tmpfs',
-          '/work:rw,nosuid,nodev,size=67108864,uid=10001,gid=10001,mode=0700',
-          '--tmpfs',
-          '/tmp:rw,exec,nosuid,nodev,size=134217728,mode=1777',
-          '--ulimit',
-          'nofile=4096:4096',
-          '--mount',
-          'type=volume,destination=/var/tmp',
-          ...(mathlib ? ['--device=/dev/fuse:/dev/fuse:rw'] : []),
-          this.config.workerImage,
-          input.environment,
-          'explain',
-        ],
-        { timeout: 30_000, maxBuffer: 8_192 },
-      );
-    } catch {
-      await remove();
-      throw new Error('explanation_container_failed');
-    }
-    try {
-      signal.throwIfAborted();
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn('docker', ['start', '--attach', '--interactive', name], {
-          stdio: ['pipe', 'pipe', 'ignore'],
-        });
-        let buffer = '',
-          finished = false,
-          received = false;
-        const finish = (error?: Error) => {
-          if (finished) return;
-          finished = true;
-          clearTimeout(timer);
-          signal.removeEventListener('abort', abort);
-          if (error) {
-            child.kill('SIGKILL');
-            reject(error);
-          } else resolve();
-        };
-        const abort = () => finish(new Error('explanation_cancelled'));
-        const timer =
-          input.maxRunSeconds === 0
-            ? undefined
-            : setTimeout(
-                () => finish(new Error('explanation_timeout')),
-                (input.maxRunSeconds + (mathlib ? 1_200 : 600)) * 1_000,
-              );
-        signal.addEventListener('abort', abort, { once: true });
-        child.stdout.setEncoding('utf8');
-        child.stdout.on('data', chunk => {
-          if (finished) return;
-          buffer += chunk;
-          for (let newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
-            const line = buffer.slice(0, newline);
-            if (Buffer.byteLength(line) > maxExplanationMessageBytes)
-              return finish(new Error('explanation_output_too_large'));
-            const message = parseExplanationMessage(line);
-            buffer = buffer.slice(newline + 1);
-            if (message?.type === 'result') received = true;
-            if (message && !finished) onMessage(message);
-          }
-          if (buffer.length > maxExplanationMessageBytes) finish(new Error('explanation_output_too_large'));
-        });
-        child.stdin.on('error', () => {});
-        child.once('error', () => finish(new Error('explanation_container_failed')));
-        child.once('close', () => finish(received ? undefined : new Error('explanation_worker_exited')));
-        // Credentials travel over the private input pipe, never Docker args, env or logs.
-        child.stdin.end(JSON.stringify(input) + '\n');
-      });
-    } finally {
-      await remove();
-    }
+    return this.runModelWorker('explain', input, signal, line => {
+      const message = parseExplanationMessage(line);
+      if (message) onMessage(message);
+      return message?.type === 'result';
+    });
   }
 
   /** Foreground generation and background review have separate container lifetimes. */
@@ -1203,36 +1107,39 @@ export class DockerWebRunner implements WebRunner {
     onMessage: (message: WorkerFormalizationMessage) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    return this.formalizationContainer(
-      input,
-      message => {
-        if (message.type === 'progress' || message.type === 'activity' || message.type === 'result') onMessage(message);
-      },
-      signal,
-    );
+    return this.runModelWorker('formalize', input, signal, line => {
+      const message = parseFormalizationMessage(line);
+      if (message?.type === 'progress' || message?.type === 'activity' || message?.type === 'result')
+        onMessage(message);
+      return message?.type === 'result';
+    });
   }
   async auditFormalization(
     input: WorkerFormalizationAuditInput,
     onMessage: (message: WorkerFormalizationAuditMessage) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    return this.formalizationContainer(
-      input,
-      message => {
-        if (message.type === 'audit-progress' || message.type === 'audit-result' || message.type === 'audit-error')
-          onMessage(message);
-      },
-      signal,
-    );
+    return this.runModelWorker('formalize', input, signal, line => {
+      const message = parseFormalizationMessage(line);
+      if (message?.type === 'audit-progress') onMessage(message);
+      if (message?.type !== 'audit-result' && message?.type !== 'audit-error') return false;
+      onMessage(message);
+      return true;
+    });
   }
-  private async formalizationContainer(
-    input: WorkerFormalizationInput | WorkerFormalizationAuditInput,
-    onMessage: (message: WorkerFormalizationMessage | WorkerFormalizationAuditMessage) => void,
+  private async runModelWorker(
+    operation: 'explain' | 'formalize',
+    input: WorkerExplanationInput | WorkerFormalizationInput | WorkerFormalizationAuditInput,
     signal: AbortSignal,
+    readLine: (line: string) => boolean,
   ): Promise<void> {
     signal.throwIfAborted();
-    const name = `theoremos-formalize-${'operation' in input ? 'audit-' : ''}${input.id}`,
+    const name = `theoremos-${operation}-${'operation' in input ? 'audit-' : ''}${input.id}`,
       mathlib = input.environment === 'mathlib';
+    const explains = operation === 'explain';
+    const errorPrefix = explains ? 'explanation' : 'formalization';
+    const fail = (reason: string) => new Error(`${errorPrefix}_${reason}`);
+    const maxMessageBytes = explains ? maxExplanationMessageBytes : 32 * 1024 * 1024;
     const memory = mathlib ? '12g' : '4g';
     const remove = () =>
       execute('docker', ['rm', '--force', '--volumes', name], { timeout: 15_000 }).then(
@@ -1271,13 +1178,13 @@ export class DockerWebRunner implements WebRunner {
           ...(mathlib ? ['--device=/dev/fuse:/dev/fuse:rw'] : []),
           this.config.workerImage,
           input.environment,
-          'formalize',
+          operation,
         ],
         { timeout: 30_000, maxBuffer: 8_192 },
       );
     } catch {
       await remove();
-      throw new Error('formalization_container_failed');
+      throw fail('container_failed');
     }
     try {
       signal.throwIfAborted();
@@ -1298,34 +1205,27 @@ export class DockerWebRunner implements WebRunner {
             reject(error);
           } else resolve();
         };
-        const abort = () => finish(new Error('formalization_cancelled'));
+        const abort = () => finish(fail('cancelled'));
         const timer =
           input.maxRunSeconds === 0
             ? undefined
-            : setTimeout(
-                () => finish(new Error('formalization_timeout')),
-                (input.maxRunSeconds + (mathlib ? 1_200 : 600)) * 1_000,
-              );
+            : setTimeout(() => finish(fail('timeout')), (input.maxRunSeconds + (mathlib ? 1_200 : 600)) * 1_000);
         signal.addEventListener('abort', abort, { once: true });
         child.stdout.setEncoding('utf8');
         child.stdout.on('data', chunk => {
+          if (finished) return;
           buffer += chunk;
-          for (let newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
-            const message = parseFormalizationMessage(buffer.slice(0, newline));
+          for (let newline = buffer.indexOf('\n'); !finished && newline >= 0; newline = buffer.indexOf('\n')) {
+            const line = buffer.slice(0, newline);
+            if (explains && Buffer.byteLength(line) > maxMessageBytes) return finish(fail('output_too_large'));
             buffer = buffer.slice(newline + 1);
-            if (
-              'operation' in input
-                ? message?.type === 'audit-result' || message?.type === 'audit-error'
-                : message?.type === 'result'
-            )
-              received = true;
-            if (message && !finished) onMessage(message);
+            if (readLine(line)) received = true;
           }
-          if (buffer.length > 32 * 1024 * 1024) finish(new Error('formalization_output_too_large'));
+          if (buffer.length > maxMessageBytes) finish(fail('output_too_large'));
         });
         child.stdin.on('error', () => {});
-        child.once('error', () => finish(new Error('formalization_container_failed')));
-        child.once('close', () => finish(received ? undefined : new Error('formalization_worker_exited')));
+        child.once('error', () => finish(fail('container_failed')));
+        child.once('close', () => finish(received ? undefined : fail('worker_exited')));
         // Credentials travel over the private input pipe, never Docker args, env or logs.
         child.stdin.end(JSON.stringify(input) + '\n');
       });

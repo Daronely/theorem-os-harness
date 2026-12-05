@@ -1,11 +1,13 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
-import { leanDeclarationKeys } from '../math/leanSource';
 import type { SolverRunState } from './archive';
-import { deliveredDeclarationChange, teamDeclarationForwarding } from './agentTeamForwarding';
-import { committedSource, git } from './problem';
-import { locateKnowledgeDeclaration } from './theoremKnowledge';
+import {
+  committedDeclarationVersions,
+  deliveredDeclarationChange,
+  teamDeclarationForwarding,
+} from './agentTeamForwarding';
+import { git } from './problem';
 import type { ProofCheck } from './modules/evidence';
 
 const target = z.object({
@@ -117,23 +119,8 @@ export function buildAgentTeamContributions(state: SolverRunState, evaluation: R
           ],
     ),
   };
-  const sources = new Map<string, string>(),
-    worktree = state.problem.workspace;
-  function version(at: string, file: string, qualified: string) {
-    const key = at + '\0' + file;
-    const source =
-      sources.get(key) ?? committedSource(worktree, at, path.posix.join(state.problem.projectRelative, file));
-    sources.set(key, source);
-    try {
-      const loc = locateKnowledgeDeclaration(source, qualified);
-      if (loc.qualifiedName !== qualified.replace(/^_root_\./u, '')) return;
-      const body = source.slice(source.lastIndexOf('\n', loc.startOffset - 1) + 1, loc.endOffset).trimEnd() + '\n';
-      return { digest: mathDigest(body), key: leanDeclarationKeys(source).get(loc.startOffset) };
-    } catch (err) {
-      if (err instanceof Error && err.message === 'math_knowledge_declaration_missing_or_ambiguous') return;
-      throw err;
-    }
-  }
+  const worktree = state.problem.workspace;
+  const version = committedDeclarationVersions(worktree, state.problem.projectRelative);
   const unresolved = new Map<Row, string>();
   const transfers = teamDeclarationForwarding(state, path.join(path.dirname(state.worktree), 'agent-team/proofs'));
   for (const ref of team.deliveries) {

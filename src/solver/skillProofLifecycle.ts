@@ -51,8 +51,8 @@ export function createSkillProofLifecycle(input: {
   signal: AbortSignal;
   proofTimeoutMs?: number;
   writerStopped: () => boolean;
+  checkHelpers?: boolean;
   sourceFeedback: () => string | undefined;
-  exclusiveCheck: <T>(check: () => Promise<T>) => Promise<T>;
   checkWhole: (candidate?: ResearchCandidate) => Promise<void>;
   save: () => void;
   emit: (event: string, details?: Record<string, unknown>) => void;
@@ -100,7 +100,7 @@ export function createSkillProofLifecycle(input: {
     assertMathAgentSkillsCurrent([skill]);
     setPhase('checking');
     try {
-      await input.exclusiveCheck(() => input.checkWhole(candidate));
+      await input.checkWhole(candidate);
       // Acceptance deliberately aborts the research loop; its pending cleanup must still finish.
       state.pendingProofCheck = undefined;
     } finally {
@@ -147,28 +147,23 @@ export function createSkillProofLifecycle(input: {
       try {
         let artifacts: Awaited<ReturnType<typeof checkDeclarationArtifacts>>;
         try {
-          // A Lead may have nothing of its own to publish while teammates work.
-          const submission = readDeclarationSubmission(worktree, {
-            allowEmpty: state.researchDelegation?.mode === 'team',
-          });
+          const submission = readDeclarationSubmission(worktree);
           if (!submission) {
             consumed = true;
             return;
           }
-          artifacts = await input.exclusiveCheck(() =>
-            checkDeclarationArtifacts({
-              state,
-              worktree,
-              commit,
-              declarations: submission.declarations,
-              env: environment,
-              signal,
-              timeoutMs: input.proofTimeoutMs,
-              assertWriterStopped: () => {
-                if (!input.writerStopped()) throw new Error('math_writer_stop_unconfirmed');
-              },
-            }),
-          );
+          artifacts = await checkDeclarationArtifacts({
+            state,
+            worktree,
+            commit,
+            declarations: submission.declarations,
+            env: environment,
+            signal,
+            timeoutMs: input.proofTimeoutMs,
+            assertWriterStopped: () => {
+              if (!input.writerStopped()) throw new Error('math_writer_stop_unconfirmed');
+            },
+          });
         } catch (error) {
           signal.throwIfAborted();
           if (error instanceof VerificationCheckpointError) throw error;
@@ -243,7 +238,7 @@ export function createSkillProofLifecycle(input: {
     if (wholeProofReady) rememberWholeProof(commit);
     // With no declaration submission, journal the proof check and clear the freeze in one write.
     // Declaration processing journals both checkpoints before it starts its own check.
-    await checkDeclarations(commit);
+    if (input.checkHelpers !== false) await checkDeclarations(commit);
     state.pendingResearchFreeze = undefined;
     save();
     return { commit, wholeProofReady };

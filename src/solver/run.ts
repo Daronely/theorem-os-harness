@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { VerificationCheckpointError, withVerificationCheckpoints } from './verificationCheckpoint';
 import { parseRunOptions, resolveRunStrategy, resolveRunLimits, frozenRunConfiguration } from './runOptions';
-import { readMathBuildManifest, readMathBuildManifestDigest } from '../math/mathBuildManifest';
+import { readMathBuildManifestDigest } from '../math/mathBuildManifest';
 import { MathGitError } from '../math/mathGit';
 import { scheduleMathTimeout } from '../math/mathTimers';
 import {
@@ -19,12 +19,9 @@ import {
   projectMathematicsRuntimeEnvironment,
   resolveMathematicsRuntimeEnvironment,
 } from '../math/mathRuntimeEnvironment';
-import { checkResolvedLeanToolchainReadiness } from '../math/leanToolchainReadiness';
-import { prepareMathProofEnvironment, MATH_PROOF_ENVIRONMENT_ENV } from '../math/mathProofEnvironment';
-import { DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT } from '../math/mathProofEnvironmentCache';
-import { DEFAULT_LEAN_LIBRARY_CACHE_ROOT } from '../math/leanCompilationCache';
+import type { prepareMathProofEnvironment } from '../math/mathProofEnvironment';
 import { resolveMathematicsLakePackagesCache } from '../math/verifier';
-import { bindLeanPackages, prepareLeanDiagnosticOverrides, runLeanDiagnostics } from '../math/leanDiagnostics';
+import { bindLeanPackages } from '../math/leanDiagnostics';
 import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
 import { git, readSolverProblem, assertSolverSources } from './problem';
 import { solverSourceFeedback } from './feedback';
@@ -52,9 +49,10 @@ import { evaluateSolverProof } from './evaluation';
 import { solverProofIsCurrent } from './modules/evidence';
 import { checkCodexProviderConnectivity } from '../runtime/codexConnectivity';
 import { buildTokenBudget } from './usageBudget';
-import { selectedDeepSeekProfile } from '../runtime/deepseek';
-import { WESTLAKE_NATIVE_TEAM_UNSUPPORTED, selectedWestlakeProfile } from '../runtime/westlake';
-import { selectedSub2apiProfile } from '../runtime/sub2api';
+import { DEEPSEEK_PROVIDER } from '../runtime/deepseek';
+import { WESTLAKE_NATIVE_TEAM_UNSUPPORTED, WESTLAKE_PROVIDER } from '../runtime/westlake';
+import { SUB2API_PROVIDER } from '../runtime/sub2api';
+import { selectedProviderProfile } from '../runtime/providerProfile';
 import { copyKnowledgeSnapshot } from './theoremKnowledgeStore';
 import { readAuthorizedKnowledgeCatalog } from './theoremKnowledgeAuthorization';
 import { ExecutionDeadline } from '../runtime/executionDeadline';
@@ -77,37 +75,43 @@ import type { SolverExplanations } from './automaticExplanations';
 import { readMathAgentSkill } from '../runtime/agentSkills';
 import { prepareResearchSkill, researchSkillIdentity } from './researchSkill';
 import { prepareWorkerProject } from './workerProject';
+import { prepareSolverLean } from './prepareSolverLean';
 import { prepareSolverRuntimeEnvironment } from './environment';
 import { assertResearchHarnessCurrent, bindResearchHarness, requireCodexHarness } from '../runtime/researchHarness';
 import { planMathAgentSession } from '../runtime/agentSessionPlan';
-import { SingleSolverProofHandoff } from './singleSolverProofHandoff';
-import { assertAgentTeamProcessesStopped } from './agentTeam';
-import { buildAgentTeamContributions } from './agentTeamContributions';
+import { assertProofWriterStopped } from './proofWriter';
 
-const runSummary = (state: SolverRunState | undefined) => {
-  const workers = state?.agentTeam
-    ? [
-        { ...state, id: 'lead', role: 'lead', turns: state.usageAccounting?.startedTurns ?? 0 },
-        ...state.agentTeam.workers,
-      ]
-    : undefined;
+function runResultFields(stateFile: string, state: SolverRunState | undefined, clock?: ExecutionDeadline) {
   return {
+    schema: 'deepscientist.math.run.v2',
+    stateFile,
+    runId: state?.runId,
+    problemId: state?.problem.contract.problemId,
+    ...(state?.solveStartedAt && state.solveFinishedAt
+      ? { solveWallMs: state.solveFinishedAt - state.solveStartedAt }
+      : {}),
+    ...(clock ? { solveExecutionMs: clock.executionMs(), solveWaitingMs: clock.waitingMs() } : {}),
     turns: state?.turns,
     dispatchCounts: state?.dispatchCounts,
     ...(state?.originalTacticAttempt ? { originalTacticAttempt: state.originalTacticAttempt } : {}),
     ...(state?.verifierFailure ? { verifierFailure: state.verifierFailure } : {}),
-    usage: state?.teamUsage ?? state?.usage,
+    usage: state?.usage,
     tokenBudget: state?.tokenBudget,
-    workers: workers?.map(worker => ({
-      id: worker.id,
-      role: worker.role,
-      turns: worker.turns,
-      dispatchCounts: worker.dispatchCounts,
-      usage: worker.usage,
-      error: worker.error,
-    })),
+    workers:
+      state?.agentTeam?.transport === 'codex-shared'
+        ? [
+            {
+              id: 'lead',
+              role: 'lead',
+              turns: state.usageAccounting?.startedTurns ?? 0,
+              dispatchCounts: state.dispatchCounts,
+              usage: state.usage,
+              error: state.error,
+            },
+          ]
+        : undefined,
   };
-};
+}
 
 export async function runSolver(
   args: string[],
@@ -133,7 +137,7 @@ export async function runSolver(
       '--knowledge-base FILE attaches an immutable saved-theorem catalog. Resume requires the same catalog digest. Historical knowledge never grants proof acceptance.',
     );
     console.log(
-      `New Codex runs start one Lead who can delegate up to ${DEFAULT_TEAM_AGENTS - 1} members as needed. Use --agent-team N to set the total capacity (2..8 including Lead), or --workers 1 to disable delegation. Native collaboration requires the pinned Codex team backend and a compatible provider profile.`,
+      `New Codex runs start one Lead who can delegate up to ${DEFAULT_TEAM_AGENTS - 1} members as needed. Use --agent-team N to set the total capacity (2..8 including Lead), or --workers 1 to disable delegation. Team members use native Codex delegation in one shared proof worktree.`,
     );
     console.log(
       'New proof runs default to --effort high. Resume retains the saved effort when --effort is omitted; an explicit effort must match the frozen run.',
@@ -161,13 +165,13 @@ export async function runSolver(
       'Use --codex FILE or --harness-executable FILE to select a Codex binary. Resume retains the frozen launch settings.',
     );
     console.log(
-      'Codex Lead delegates and communicates with native tools. theoremos_team handles route approval, saved-result lookup and checked proof handoffs. Configured limits are shared. Reproduce host scheduling experiments with their pinned historical revision.',
+      'Codex Lead delegates and communicates with native tools. Lead assigns files to members. The host checks all original targets after the entire team stops. Reproduce host scheduling experiments with their pinned historical revision.',
     );
     console.log(
       '--skill-preferred-profiles engineer,D011 optionally suggests member work roles and domain specialties from the pinned Skill to the team Lead. The Lead chooses actual assignments and may use other profiles. Omit for no preference on a new run; resume retains the saved selection.',
     );
     console.log(
-      '--skill-expert-cards-file FILE freezes user-selected expert cards for a team run. Lead sees their catalogue and can select asset:<assetId> in a member assignment. Resume reuses the saved cards.',
+      '--skill-expert-cards-file FILE freezes user-selected expert cards for a team run. Lead can use the local tool help to select relevant cards for a member assignment. Resume reuses the saved cards.',
     );
     console.log(
       'Team mode makes an early collaboration decision and exposes remaining run time and turn deadlines to every member. A finite --max-turn-seconds remains a hard ceiling; at 80% the host requests a checkpoint at the next model-request boundary, allowing the current response and tools to finish first. The overall deadline and cancellation remain hard stops; missing usage still blocks finite-budget continuation.',
@@ -181,39 +185,36 @@ export async function runSolver(
   requireCurrentScheduler(values.scheduler!);
   const specified = (key: string) => args.some(arg => arg === '--' + key || arg.startsWith('--' + key + '='));
   const publicRun = entryPoint !== 'internal';
-  let savedConfiguration: SolverRunState | undefined;
-  if (values.resume && values.output) {
-    try {
-      savedConfiguration = readSolverRunState(`${path.resolve(values.output)}.runtime/state.json`);
-    } catch {
-      /* The authoritative read under the run lease reports invalid resume state. */
+  const resolveConfiguration = (saved?: SolverRunState) => {
+    if (saved) {
+      assertActiveResearchState(saved);
+      requireCodexHarness(saved.agentHarness?.id ?? 'codex');
     }
-  }
-  if (savedConfiguration) assertActiveResearchState(savedConfiguration);
-  const strategyValues =
-    publicRun && !values.resume && values['research-mode'] === undefined
-      ? { ...values, 'research-mode': 'skill' }
-      : values;
-  const options = resolveRunStrategy(strategyValues, savedConfiguration, specified('model'), Boolean(customModules));
-  values.model = options.model;
-  const { coordination, researchMode, skillLoading, delegationMode, maxAgents } = options;
-  if (publicRun && values.workers === '1' && delegationMode === 'team')
-    throw new Error('--workers 1 requires a solo run. Use --agent-team N for a new team or omit --workers on resume.');
-  const skillMode = researchMode === 'skill';
-  const configured = configuredRuntimeModules(values.method!, values.scheduler!);
-  const modulePlan =
-    values['module-plan'] &&
-    (researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan);
-  if (modulePlan) requireCurrentScheduler(modulePlan.scheduler);
-  const modules = modulePlan ? configurableRuntimeModules(modulePlan, coordination, 1) : (customModules ?? configured);
+    const strategyValues =
+      publicRun && !values.resume && values['research-mode'] === undefined
+        ? { ...values, 'research-mode': 'skill' }
+        : values;
+    const strategy = resolveRunStrategy(strategyValues, saved, specified('model'), Boolean(customModules));
+    if (publicRun && values.workers === '1' && strategy.delegationMode === 'team')
+      throw new Error(
+        '--workers 1 requires a solo run. Use --agent-team N for a new team or omit --workers on resume.',
+      );
+    const configured = configuredRuntimeModules(values.method!, values.scheduler!);
+    const modulePlan =
+      values['module-plan'] &&
+      (researchModulePlanSchema.parse(readMathJson(values['module-plan'])) as ResearchModulePlan);
+    if (modulePlan) requireCurrentScheduler(modulePlan.scheduler);
+    const modules = modulePlan
+      ? configurableRuntimeModules(modulePlan, strategy.coordination, 1)
+      : (customModules ?? configured);
+    return { strategy, modules, limits: resolveRunLimits(values, strategy, Boolean(saved?.planApproval)) };
+  };
+  const newRunConfiguration = values.resume ? undefined : resolveConfiguration();
   const required = (key: keyof typeof values): string => {
     const value = values[key];
     if (typeof value !== 'string' || !value.trim()) throw new Error(`--${key} is required`);
     return value;
   };
-  const { maxRunMs, proofTimeoutMs, preparationMs, maxTurnMs, maxTurns, evaluatorMs, tokenLimit, planApproval } =
-    resolveRunLimits(values, options, Boolean(savedConfiguration?.planApproval));
-  let maxTotalTokens = tokenLimit;
   const tokenLimitSpecified = specified('max-total-tokens');
   const effortSpecified = specified('effort');
   const workspace = fs.realpathSync(required('workspace'));
@@ -228,6 +229,9 @@ export async function runSolver(
   if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid()))
     throw new Error('math_state_directory_not_private');
   const stateFile = path.join(directory, 'state.json');
+  const requestedContinuationSource =
+    values['continuation-source-run'] && continuationSourceStateFile(values['continuation-source-run']);
+  let continuationSourceRun = requestedContinuationSource;
   const controller = new AbortController();
   const abort = () => controller.abort();
   const hostAbort = () => controller.abort(hostSignal?.reason);
@@ -236,16 +240,12 @@ export async function runSolver(
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
   const preparationStarted = Date.now();
+  let preparationTimer = newRunConfiguration && scheduleMathTimeout(abort, newRunConfiguration.limits.preparationMs);
+  const cancelPreparation = () => preparationTimer?.();
   let preparing = true;
-  let deadline = Infinity;
   let executionClock: ExecutionDeadline | undefined;
-  const cancelPreparation = scheduleMathTimeout(abort, preparationMs);
   let ownedState: SolverRunState | undefined;
   let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
-  let continuationSeeding = false;
-  const requestedContinuationSource =
-    values['continuation-source-run'] && continuationSourceStateFile(values['continuation-source-run']);
-  let continuationSourceRun = requestedContinuationSource;
   let ownsRun = false;
   let publishedExit: number | undefined;
   const emit = (event: string, details = {}) =>
@@ -273,24 +273,42 @@ export async function runSolver(
     proofEnvironment = undefined;
     await environment?.dispose();
   };
-  const runWithLease = async (lease: MathLease): Promise<number> => {
+  const runWithLease = async (lease: MathLease): Promise<number | { configurationError: unknown }> => {
+    let resumedState: SolverRunState | undefined;
+    if (values.resume) {
+      try {
+        resumedState = readSolverRunState(stateFile);
+      } catch (error) {
+        reportRejection(error);
+        return 1;
+      }
+    }
+    let configuration: ReturnType<typeof resolveConfiguration>;
+    try {
+      configuration = newRunConfiguration ?? resolveConfiguration(resumedState);
+    } catch (configurationError) {
+      // Preserve thrown configuration errors after releasing the lock.
+      return { configurationError };
+    }
+    const { strategy, limits, modules } = configuration;
+    const { coordination, researchMode, skillLoading, delegationMode, maxAgents, model } = strategy;
+    const { maxRunMs, proofTimeoutMs, preparationMs, maxTurnMs, maxTurns, evaluatorMs, tokenLimit, planApproval } =
+      limits;
+    const skillMode = researchMode === 'skill';
+    let maxTotalTokens = tokenLimit;
+    const preparationDeadline = preparationStarted + preparationMs;
+    const timeToPrepare = preparationDeadline - Date.now();
+    if (timeToPrepare <= 0) abort();
+    lease.signal.throwIfAborted();
+    preparationTimer ??= scheduleMathTimeout(abort, timeToPrepare);
     const execute = async (): Promise<number> => {
       const signal = lease.signal;
-      const resumedState = values.resume ? readSolverRunState(stateFile) : undefined;
-      if (resumedState) {
-        assertActiveResearchState(resumedState);
-        requireCodexHarness(resumedState.agentHarness?.id ?? 'codex');
-      }
       const buildFile = fs.realpathSync(required('build-manifest'));
       const bundleRoot = path.join(root, 'out', 'main');
-      const readBuildDigest = () => {
-        if (autoLibrary)
-          return readMathBuildManifestDigest(buildFile, root, bundleRoot, undefined, 'runtime', {
-            expectedTextDigest: autoLibrary.expectedBuild,
-          });
-        readMathBuildManifest(buildFile, root, bundleRoot, 'runtime');
-        return mathDigest(fs.readFileSync(buildFile));
-      };
+      const readBuildDigest = (expectedDigest?: string) =>
+        readMathBuildManifestDigest(buildFile, root, bundleRoot, expectedDigest, 'runtime', {
+          expectedTextDigest: autoLibrary?.expectedBuild,
+        });
       const buildDigest = readBuildDigest();
       const task = fs.readFileSync(required('task-file'), 'utf8');
       const receiptFile = values['receipt-file'] || path.join(workspace, 'active-problem.json');
@@ -329,13 +347,18 @@ export async function runSolver(
       const profile = profileArgument
         ? fs.realpathSync(profileArgument)
         : process.env.CODEX_HOME || path.join(os.homedir(), '.config/deepscientist/math-sol-codex');
-      const codexWestlake = selectedWestlakeProfile(profile);
-      // Historical runs keep the transport frozen by their existing checkpoint.
-      const nativeTeamRun =
-        delegationMode === 'team' && (!values.resume || resumedState?.agentTeam?.transport === 'native-agent-control');
+      const usesBuiltInCodex = modules.M1.open === directRuntimeModules.M1.open;
+      const selectedProfile = selectedProviderProfile(
+        profile,
+        usesBuiltInCodex ? [DEEPSEEK_PROVIDER.id, SUB2API_PROVIDER.id, WESTLAKE_PROVIDER.id] : [WESTLAKE_PROVIDER.id],
+      );
+      const codexWestlake = selectedProfile?.id === WESTLAKE_PROVIDER.id;
+      const providerProfile = usesBuiltInCodex ? selectedProfile : undefined;
+      const sharedTeamRun =
+        delegationMode === 'team' && (!values.resume || resumedState?.agentTeam?.transport === 'codex-shared');
       const westlakeTeamError =
         WESTLAKE_NATIVE_TEAM_UNSUPPORTED + ': select a native-compatible Codex profile such as the Responses gateway.';
-      if (!values.resume && codexWestlake && nativeTeamRun) throw new Error(westlakeTeamError);
+      if (!values.resume && codexWestlake && sharedTeamRun) throw new Error(westlakeTeamError);
       const preparedEnvironment = prepareSolverRuntimeEnvironment(process.env);
       let { environment: env, corpusFile, corpusBytes, corpus } = preparedEnvironment;
       const { mathTools } = preparedEnvironment;
@@ -343,24 +366,15 @@ export async function runSolver(
         values['harness-executable'] ??
         values.codex ??
         resumedState?.agentHarness?.executable ??
-        (nativeTeamRun
-          ? process.env.THEOREMOS_CODEX_BACKEND_EXECUTABLE || path.join(root, 'out/codex-backend/codex')
-          : process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE || 'codex');
+        (process.env.DEEPSCIENTIST_MATH_CODEX_EXECUTABLE || 'codex');
       const pinHarness =
         (publicRun && !values.resume && specified('codex')) ||
         specified('harness-executable') ||
         specified('harness-profile') ||
         Boolean(resumedState?.agentHarness) ||
-        nativeTeamRun;
+        sharedTeamRun;
       const agentHarness = pinHarness ? bindResearchHarness('codex', executable, profile) : undefined;
       const assertHarnessCurrent = agentHarness ? () => assertResearchHarnessCurrent(agentHarness) : undefined;
-      const sub2apiProfile =
-        modules.M1.open === directRuntimeModules.M1.open ? selectedSub2apiProfile(profile) : undefined;
-      const westlakeProfile = modules.M1.open === directRuntimeModules.M1.open ? codexWestlake : undefined;
-      const providerProfile =
-        modules.M1.open === directRuntimeModules.M1.open
-          ? (selectedDeepSeekProfile(profile) ?? sub2apiProfile ?? westlakeProfile)
-          : undefined;
       const knowledge = values['knowledge-base']
         ? readAuthorizedKnowledgeCatalog(
             values['knowledge-base'],
@@ -399,17 +413,17 @@ export async function runSolver(
         : publicRun && skillMode && !delegationMode && !specified('skill-loading');
       const sessionSkill = compactSoloResearch ? undefined : loadedSkill;
       const plannedSession = planMathAgentSession({
-        ...(sessionSkill ? { skills: [sessionSkill] } : {}),
-        completedOutput: new SingleSolverProofHandoff(problem, worktree, () => {}).output,
+        skills: sessionSkill ? [sessionSkill] : undefined,
+        completedOutput: !sharedTeamRun,
       });
       const identity = {
-        taskDigest: mathDigest(task),
+        taskDigest: continuationIdentity.taskDigest,
         buildDigest,
         providerProfile: providerProfile?.profile,
         providerProfileDigest: providerProfile?.digest,
         environmentDigest: preparedEnvironment.environmentDigest,
         evaluatorDigest: mathDigest(values['evaluator-command'] || 'host-default'),
-        model: values.model!,
+        model,
         effort: resumedState && !effortSpecified ? resumedState.effort : values.effort!,
         methodDigest: solverMethodDigest(modules, coordination),
         knowledgeDigest: knowledge?.digest,
@@ -421,25 +435,18 @@ export async function runSolver(
         const previous = result.explanations as SolverExplanations | undefined;
         const language =
           (values['explanation-language'] as 'zh' | 'en' | undefined) ?? (previous?.language === 'en' ? 'en' : 'zh');
-        if (values['no-explanations']) {
-          if (!previous) {
-            result.explanations = {
-              status: 'disabled',
-              language,
-              directory: path.join(directory, 'explanations', language),
-              targets: [],
-            };
-            try {
-              lease.assertOwned();
-              writeMathJsonDurable(output, result);
-            } catch {
-              emit('explanation_failed', { reason: 'automatic_explanation_failed', output });
-            }
-          }
-          return;
-        }
-        cancelPreparation();
+        const explanationDirectory = path.join(directory, 'explanations', language);
+        const publish = (summary: SolverExplanations) => {
+          lease.assertOwned();
+          result.explanations = summary;
+          writeMathJsonDurable(output, result);
+        };
         try {
+          if (values['no-explanations']) {
+            if (!previous) publish({ status: 'disabled', language, directory: explanationDirectory, targets: [] });
+            return;
+          }
+          cancelPreparation();
           await disposeProofEnvironment();
           const { generateSolverExplanations } = await import('./automaticExplanations');
           await generateSolverExplanations({
@@ -459,34 +466,28 @@ export async function runSolver(
             env: explanationEnv,
             signal,
             onEvent: emit,
-            onUpdate: summary => {
-              lease.assertOwned();
-              result.explanations = summary;
-              writeMathJsonDurable(output, result);
-            },
+            onUpdate: publish,
           });
         } catch {
           // The accepted result was saved first. A generation or persistence error never invalidates that proof.
           const failed = result.explanations as SolverExplanations | undefined;
-          if (!failed || failed.status === 'running') {
-            result.explanations = {
-              status: signal.aborted ? 'stopped' : 'error',
-              language,
-              directory: path.join(directory, 'explanations', language),
-              targets: (failed?.targets ?? []).map(target =>
-                target.status === 'pending' || target.status === 'running'
-                  ? { ...target, status: signal.aborted ? 'stopped' : 'error', reason: 'automatic_explanation_failed' }
-                  : target,
-              ),
-            };
+          const reason = 'automatic_explanation_failed';
+          if (!values['no-explanations'] && (!failed || failed.status === 'running')) {
+            const status = signal.aborted ? 'stopped' : 'error';
             try {
-              lease.assertOwned();
-              writeMathJsonDurable(output, result);
+              publish({
+                status,
+                language,
+                directory: explanationDirectory,
+                targets: (failed?.targets ?? []).map(target =>
+                  target.status === 'pending' || target.status === 'running' ? { ...target, status, reason } : target,
+                ),
+              });
             } catch {
               /* Keep the already-persisted accepted proof result. */
             }
           }
-          emit('explanation_failed', { reason: 'automatic_explanation_failed', output });
+          emit('explanation_failed', { reason, output });
         }
       };
       const moduleConfiguration = solverModuleConfiguration(modules);
@@ -510,7 +511,7 @@ export async function runSolver(
           canContinueSeed && state.pendingContinuationSource
             ? continuationSourceStateFile(state.pendingContinuationSource)
             : undefined;
-        assertAgentTeamProcessesStopped(state);
+        assertProofWriterStopped(state);
         const frozen = frozenRunConfiguration(state, {
           agentHarness,
           researchMode,
@@ -569,7 +570,7 @@ export async function runSolver(
             return result.status === 'evaluated_passed' ? 0 : 2;
           }
         }
-        if (codexWestlake && nativeTeamRun) throw new Error(westlakeTeamError);
+        if (codexWestlake && sharedTeamRun) throw new Error(westlakeTeamError);
         // Older runtimes could record a new seed request on a run that was already underway.
         if (state.pendingContinuationSource && !continuationSourceRun) {
           delete state.pendingContinuationSource;
@@ -601,11 +602,11 @@ export async function runSolver(
             ? { originalTacticsEnabled: true as const }
             : {}),
           ...(researchDelegation ? { researchDelegation } : {}),
-          ...(nativeTeamRun
+          ...(sharedTeamRun
             ? {
                 agentTeam: {
                   schema: 'theorem-os.agent-team.v1' as const,
-                  transport: 'native-agent-control' as const,
+                  transport: 'codex-shared' as const,
                   workers: [],
                   events: [],
                   deliveries: [],
@@ -627,7 +628,7 @@ export async function runSolver(
           tokenBudget: buildTokenBudget(
             maxTotalTokens,
             [],
-            westlakeProfile ? 'provider-observed-upstream-request-limit' : undefined,
+            usesBuiltInCodex && codexWestlake ? 'provider-observed-upstream-request-limit' : undefined,
           ),
         };
         git(workspace, ['worktree', 'add', '--detach', state.worktree, problem.baseCommit]);
@@ -636,19 +637,12 @@ export async function runSolver(
       }
       ownsRun = true;
       ownedState = state;
-      state.tokenBudget = buildTokenBudget(
-        maxTotalTokens,
-        [state, ...(state.agentTeam?.workers ?? [])],
-        state.tokenBudget?.enforcement,
-      );
+      if (state.agentTeam?.transport === 'codex-shared')
+        state.agentTeam.hostLimits = { maxTurns: Number.isFinite(maxTurns) ? maxTurns : null, maxTotalTokens };
+      state.tokenBudget = buildTokenBudget(maxTotalTokens, [state], state.tokenBudget?.enforcement);
       const save = () => {
         lease.assertOwned();
         writeSolverRunState(stateFile, state);
-      };
-      const prepareProject = (worktree: string) => {
-        const project = prepareWorkerProject(worktree, state.problem);
-        if (sourcePackages) bindLeanPackages(project, sourcePackages);
-        return project;
       };
       const sourceProject = path.join(workspace, problem.projectRelative);
       const sourcePackages = resolveMathematicsLakePackagesCache(sourceProject, env);
@@ -666,131 +660,41 @@ export async function runSolver(
           throw new Error('math_lake_packages_unavailable');
         }
       }
-      const project = prepareProject(state.worktree);
+      const project = prepareWorkerProject(state.worktree, state.problem);
+      if (sourcePackages) bindLeanPackages(project, sourcePackages);
       if (!values.resume) sourceFeedback = solverSourceFeedback(state.problem, state.worktree);
       if (sourceFeedback) {
         state.check = undefined;
         save();
       }
       if (values['startup-only'] && !autoLibrary?.leanOnly) {
-        const connectivity =
-          modules.M1.open === directRuntimeModules.M1.open
-            ? await checkCodexProviderConnectivity({ env, signal, profile })
-            : {
-                status: 'not-required',
-                diagnostics: 'The custom execution component does not use the built-in Codex provider.',
-              };
+        const connectivity = usesBuiltInCodex
+          ? await checkCodexProviderConnectivity({ env, signal, profile })
+          : {
+              status: 'not-required',
+              diagnostics: 'The custom execution component does not use the built-in Codex provider.',
+            };
         writeMathJsonDurable(path.join(directory, 'provider-connectivity.json'), connectivity);
         if (connectivity.status === 'unavailable') {
           emit('preparation_failed', { workerId: 'solver', diagnostics: connectivity.diagnostics });
           throw new Error('math_codex_provider_unreachable');
         }
       }
-      const readiness = checkResolvedLeanToolchainReadiness({ projectRoot: project, env, timeoutMs: 180_000 });
-      writeMathJsonDurable(path.join(directory, 'toolchain-readiness.json'), readiness);
-      if (readiness.status !== 'ready') {
-        emit('preparation_failed', { workerId: 'solver', diagnostics: readiness.diagnostics });
-        throw new Error('math_lean_toolchain_unavailable');
-      }
-      if (sourcePackages) {
-        // Model-side path overrides are regenerated after binding the frozen packages.
-        // Their worktree-specific paths must not invalidate the preparation cache on resume.
-        const overrides = path.join(project, '.lake', 'package-overrides.json');
-        assertMathCanonicalPath(overrides);
-        fs.rmSync(overrides, { force: true });
-        proofEnvironment = await prepareMathProofEnvironment(project, sourcePackages, {
-          env,
-          signal,
-          deadlineAt: preparationStarted + preparationMs,
-          cacheRoot: values['proof-environment-cache-dir'] || DEFAULT_MATH_PROOF_ENVIRONMENT_CACHE_ROOT,
-          onProgress: phase => emit('proof_environment', { phase }),
-        });
-        env = { ...env, [MATH_PROOF_ENVIRONMENT_ENV]: proofEnvironment.environmentValue };
-      }
-      const checkDependencies = async (
-        workerId: string,
-        projectRoot: string,
-        timeoutMs = preparationMs - (Date.now() - preparationStarted),
-      ) => {
-        if (sourcePackages) prepareLeanDiagnosticOverrides(projectRoot);
-        const diagnostics = await runLeanDiagnostics({
-          projectRoot,
-          files: [...new Set(problem.targets.map(target => target.proofPath))],
-          dependenciesOnly: true,
-          excludedFiles: problem.ownedFiles,
-          env,
-          signal,
-          timeoutMs,
-          onProgress: file => emit('dependency_check', { workerId, file }),
-        });
-        writeMathJsonDurable(
-          path.join(directory, workerId === 'solver' ? 'preparation-diagnostics.json' : `preparation-${workerId}.json`),
-          diagnostics,
-        );
-        if (diagnostics.exitCode !== 0 || diagnostics.timedOut) {
-          emit('preparation_failed', {
-            workerId,
-            timedOut: diagnostics.timedOut,
-            diagnostics: (diagnostics.stderr || diagnostics.stdout || 'Lean dependency check did not finish.').slice(
-              0,
-              2000,
-            ),
-          });
-          throw new Error('math_lean_dependencies_failed');
-        }
-        return diagnostics;
-      };
-      const diagnostics = await checkDependencies('solver', project);
-      const checkSources = modules.M2.checkPreparedSources?.bind(undefined, problem.baseCommit) ?? runLeanDiagnostics;
-      // Library-pack modules are only advisory until Lean accepts them in this environment, without sorry.
-      if (problem.frozenFiles && Object.keys(problem.frozenFiles).length) {
-        emit('library_pack_check', { files: Object.keys(problem.frozenFiles).length });
-        const library = await checkSources({
-          projectRoot: project,
-          files: Object.keys(problem.frozenFiles),
-          env,
-          signal,
-          timeoutMs: preparationMs - (Date.now() - preparationStarted),
-          onProgress: file => emit('library_pack_check', { file }),
-          sharedLibraryCache: { root: DEFAULT_LEAN_LIBRARY_CACHE_ROOT, files: problem.frozenFiles },
-          onSharedCache: (phase, file) => emit('library_pack_cache', { phase, ...(file ? { file } : {}) }),
-        });
-        writeMathJsonDurable(path.join(directory, 'library-pack-diagnostics.json'), library);
-        const sorry =
-          'messages' in library &&
-          library.messages?.find(message => /declaration uses '?sorry'?/u.test(message.message));
-        if (library.exitCode !== 0 || library.timedOut || sorry) {
-          emit('preparation_failed', {
-            workerId: 'solver',
-            timedOut: library.timedOut,
-            diagnostics: (sorry
-              ? `${sorry.file ?? ''} ${sorry.message}`
-              : library.stderr || library.stdout || 'Library-pack check did not finish.'
-            ).slice(0, 2000),
-          });
-          throw new Error('math_library_pack_failed');
-        }
-      }
-      // A generated statement (auto-library spec) must elaborate before any model turn tries to prove it.
-      if (values['check-statement']) {
-        const statement = await checkSources({
-          projectRoot: project,
-          files: [...new Set(problem.targets.map(target => target.proofPath))],
-          env,
-          signal,
-          timeoutMs: preparationMs - (Date.now() - preparationStarted),
-          onProgress: file => emit('statement_check', { file }),
-        });
-        writeMathJsonDurable(path.join(directory, 'statement-diagnostics.json'), statement);
-        if (statement.exitCode !== 0 || statement.timedOut) {
-          emit('preparation_failed', {
-            workerId: 'solver',
-            timedOut: statement.timedOut,
-            diagnostics: (statement.stderr || statement.stdout || 'Statement check did not finish.').slice(0, 2000),
-          });
-          throw new Error('math_statement_check_failed');
-        }
-      }
+      const preparedLean = await prepareSolverLean({
+        problem,
+        project,
+        sourcePackages,
+        env,
+        signal,
+        deadlineAt: preparationDeadline,
+        directory,
+        cacheRoot: values['proof-environment-cache-dir'],
+        checkStatement: values['check-statement'],
+        checkPreparedSources: modules.M2.checkPreparedSources,
+        emit,
+      });
+      env = preparedLean.env;
+      proofEnvironment = preparedLean.proofEnvironment;
       let corpusCreated = false;
       if (!corpusFile && sourcePackages && fs.existsSync(path.join(sourcePackages, 'mathlib', 'Mathlib'))) {
         corpusFile = path.join(project, '.lake', 'retrieval-corpus.json');
@@ -838,114 +742,82 @@ export async function runSolver(
             routeFindings: knowledge.base.routeFindings,
           },
         });
-      const prepareAccess = (
-        workerId: string,
-        workerRoot: string,
-        workerProject: string,
-        workerCorpus: string | undefined,
-        pinnedSkill: WorkerAccess['researchSkill'],
-      ): WorkerAccess => {
-        const workerContinuation = continuation && copyContinuationSnapshot(continuation, workerProject);
-        assertHostProblemCurrent();
-        let knowledgeFile: string | undefined;
-        if (knowledge) {
-          if (knowledge.base.libraryAuthorization)
-            readAuthorizedKnowledgeCatalog(
-              values['knowledge-base']!,
-              workspace,
-              values['receipt-file'] || path.join(workspace, 'active-problem.json'),
-              knowledge.digest,
-            );
-          knowledgeFile = path.join(workerProject, '.lake', 'theorem-knowledge.json');
-          copyKnowledgeSnapshot(knowledge, values['knowledge-base']!, knowledgeFile);
-        }
-        const environmentFile = path.join(directory, `environment-${workerId}.json`);
-        const environment = {
-          ...env,
-          DEEPSCIENTIST_MATH_ENV_FILE: environmentFile,
-          DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS: workerCorpus,
-        };
-        writeMathJsonDurable(environmentFile, projectMathematicsRuntimeEnvironment(environment), 0o400);
-        return {
-          environment: resolveMathematicsRuntimeEnvironment(environment),
-          corpusFile: workerCorpus,
-          ...(assertHarnessCurrent ? { assertHarnessCurrent } : {}),
-          ...(pinnedSkill ? { researchSkill: pinnedSkill } : {}),
-          retrievalRoot: corpus?.projectSubdirectory ? workerRoot : workerProject,
-          ...(mathTools ? { mathTools } : {}),
-          ...(installedLibrary ? { installedLibrary } : {}),
-          ...(libraryCatalog
-            ? {
-                libraryCatalog: {
-                  file: path.resolve(values['library-catalog']!),
-                  digest: libraryCatalog.identity.catalogDigest,
-                },
-              }
-            : {}),
-          ...(workerContinuation ? { continuation: workerContinuation } : {}),
-          ...(problem.libraryBinding?.hostConfiguration
-            ? {
-                assertKnowledgeCurrent: () => {
-                  if (knowledge)
-                    readAuthorizedKnowledgeCatalog(knowledgeFile!, workspace, receiptFile, knowledge.digest);
-                  else assertHostProblemCurrent();
-                },
-              }
-            : {}),
-          ...(knowledge ? { knowledgeFile, knowledgeDigest: knowledge.digest, knowledgeSnapshot } : {}),
-        };
-      };
-      let leadAccess = prepareAccess('solver', state.worktree, project, corpusFile, leadSkill);
-      const prepareTeamWorker = async (workerId: string, workerWorktree: string): Promise<WorkerAccess> => {
-        signal.throwIfAborted();
-        const accessId = 'team-' + workerId;
-        const workerProject = prepareProject(workerWorktree);
-        const lake = path.join(workerProject, '.lake');
-        await checkDependencies(accessId, workerProject, Math.min(preparationMs, executionClock!.remainingMs()));
-        let workerCorpusFile: string | undefined;
-        if (corpusFile) {
-          workerCorpusFile = path.join(lake, 'retrieval-corpus.json');
-          assertMathCanonicalPath(workerCorpusFile);
-          if (fs.existsSync(workerCorpusFile)) {
-            if (mathDigest(readMathText(workerCorpusFile)) !== env.DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256)
-              throw new Error('math_corpus_identity_changed');
-          } else fs.writeFileSync(workerCorpusFile, corpusBytes!, { mode: 0o400, flag: 'wx' });
-        }
-        return prepareAccess(accessId, workerWorktree, workerProject, workerCorpusFile, prepareSkill(workerWorktree));
-      };
-      if (continuationSourceRun) {
-        continuationSeeding = true;
-        await seedSingleSolverContinuation({
-          sourceRun: continuationSourceRun,
-          run: stateFile,
-          root,
-          buildManifest: buildFile,
-          buildScope: 'runtime',
-          signal,
-          lease,
-          preparedEnvironment: env,
-          timeoutMs: maxRunMs === Infinity ? Infinity : Math.max(1, preparationMs - (Date.now() - preparationStarted)),
-          deferChecks: values['startup-only'],
-          onProgress: emit,
-          onSeeded: seeded => {
-            state = ownedState = seeded;
-          },
-        });
-        continuationSeeding = false;
-        if (!state.continuationDigest) throw new Error('math_continuation_identity_missing');
-        continuation = readContinuationSnapshot(
-          path.join(directory, 'continuation.json'),
-          state.continuationDigest,
-          continuationIdentity,
-        );
-        leadAccess = prepareAccess('solver', state.worktree, project, corpusFile, leadSkill);
+      const knowledgeFile = knowledge && path.join(project, '.lake', 'theorem-knowledge.json');
+      if (knowledge && knowledgeFile) {
+        if (knowledge.base.libraryAuthorization)
+          readAuthorizedKnowledgeCatalog(values['knowledge-base']!, workspace, receiptFile, knowledge.digest);
+        copyKnowledgeSnapshot(knowledge, values['knowledge-base']!, knowledgeFile);
       }
+      // Continuation seeding checks the frozen solver environment before replaying saved helpers.
+      const environmentFile = path.join(directory, 'environment-solver.json');
+      const environment = {
+        ...env,
+        DEEPSCIENTIST_MATH_ENV_FILE: environmentFile,
+        DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS: corpusFile,
+      };
+      writeMathJsonDurable(environmentFile, projectMathematicsRuntimeEnvironment(environment), 0o400);
+      if (continuationSourceRun) {
+        try {
+          await seedSingleSolverContinuation({
+            sourceRun: continuationSourceRun,
+            run: stateFile,
+            root,
+            buildManifest: buildFile,
+            buildScope: 'runtime',
+            signal,
+            lease,
+            preparedEnvironment: env,
+            timeoutMs: maxRunMs === Infinity ? Infinity : Math.max(1, preparationDeadline - Date.now()),
+            deferChecks: values['startup-only'],
+            onProgress: emit,
+            onSeeded: (seeded, snapshot) => {
+              state = ownedState = seeded;
+              continuation = snapshot;
+            },
+          });
+        } catch (error) {
+          // The seed can save resumable progress before handing over the new state.
+          ownedState = readSolverRunState(stateFile);
+          throw error;
+        }
+      }
+      const worktreeContinuation = continuation && copyContinuationSnapshot(continuation, project);
+      const leadAccess: WorkerAccess = {
+        environment: resolveMathematicsRuntimeEnvironment(environment),
+        corpusFile,
+        ...(assertHarnessCurrent ? { assertHarnessCurrent } : {}),
+        ...(leadSkill ? { researchSkill: leadSkill } : {}),
+        retrievalRoot,
+        ...(mathTools ? { mathTools } : {}),
+        ...(installedLibrary ? { installedLibrary } : {}),
+        ...(libraryCatalog
+          ? {
+              libraryCatalog: {
+                file: path.resolve(values['library-catalog']!),
+                digest: libraryCatalog.identity.catalogDigest,
+              },
+            }
+          : {}),
+        ...(worktreeContinuation ? { continuation: worktreeContinuation } : {}),
+        ...(problem.libraryBinding?.hostConfiguration
+          ? {
+              assertKnowledgeCurrent: () => {
+                if (knowledge) readAuthorizedKnowledgeCatalog(knowledgeFile!, workspace, receiptFile, knowledge.digest);
+                else assertHostProblemCurrent();
+              },
+            }
+          : {}),
+        ...(knowledge ? { knowledgeFile, knowledgeDigest: knowledge.digest, knowledgeSnapshot } : {}),
+      };
       emit('ready', {
         runId: state.runId,
         worktree: state.worktree,
         workers: [{ id: 'solver', role: 'lead', worktree: state.worktree, ownedFiles: state.problem.ownedFiles }],
       });
-      emit('preparation_finished', { durationMs: Date.now() - preparationStarted, dependencies: diagnostics.phases });
+      emit('preparation_finished', {
+        durationMs: Date.now() - preparationStarted,
+        dependencies: preparedLean.dependencies,
+      });
       if (values['startup-only']) {
         writeMathJsonDurable(output, {
           schema: 'deepscientist.math.run.v2',
@@ -964,16 +836,16 @@ export async function runSolver(
       state.solveStartedAt = Date.now();
       state.solveFinishedAt = undefined;
       state.solveWaitingMs = 0;
-      deadline = state.solveStartedAt + maxRunMs;
-      executionClock = new ExecutionDeadline(maxRunMs, abort);
+      const deadline = state.solveStartedAt + maxRunMs;
+      const clock = (executionClock = new ExecutionDeadline(maxRunMs, abort));
       const executionBudget = {
-        remainingMs: () => executionClock!.remainingMs(),
+        remainingMs: () => clock.remainingMs(),
         setWaiting: (waiting: boolean) => {
-          const previous = executionClock!.waiting;
-          executionClock!.setWaiting(waiting);
-          state.solveWaitingMs = executionClock!.waitingMs();
-          if (previous !== executionClock!.waiting)
-            emit(executionClock!.waiting ? 'plan_approval_wait_started' : 'plan_approval_wait_ended');
+          const previous = clock.waiting;
+          clock.setWaiting(waiting);
+          state.solveWaitingMs = clock.waitingMs();
+          if (previous !== clock.waiting)
+            emit(clock.waiting ? 'plan_approval_wait_started' : 'plan_approval_wait_ended');
         },
       };
       emit('solve_started', { budgetMs: maxRunMs, maxTurnMs });
@@ -1003,26 +875,23 @@ export async function runSolver(
             maxTurnMs,
             maxTotalTokens,
             proofTimeoutMs,
-            prepareTeamWorker,
             save,
             emit,
           }),
       );
-      executionClock.stop();
-      state.solveWaitingMs = executionClock.waitingMs();
+      clock.stop();
+      state.solveWaitingMs = clock.waitingMs();
       state.solveFinishedAt = Date.now();
       let evaluation: Record<string, unknown> = { status: 'skipped', reason: 'proof_incomplete' };
       if (winner?.check.passed) {
         state.phase = 'evaluating';
         save();
-        if (readBuildDigest() !== buildDigest) throw new Error('math_build_manifest_changed');
+        readBuildDigest(buildDigest);
         const evaluationStarted = Date.now();
         emit('evaluation_started', { workerId: state.winningWorker ?? 'solver' });
         evaluation = await evaluateSolverProof(state.problem, winner.check, env, signal, {
           command: values['evaluator-command'],
           timeoutMs: evaluatorMs,
-          teamContributions:
-            state.agentTeam?.transport === 'native-agent-control' && state.agentTeam.deliveries.length > 0,
         });
         emit('evaluation_finished', { status: evaluation.status, durationMs: Date.now() - evaluationStarted });
       }
@@ -1034,25 +903,15 @@ export async function runSolver(
         limited: Boolean(state.tokenBudget?.reason),
       });
       const result = {
-        schema: 'deepscientist.math.run.v2',
-        runId: state.runId,
-        problemId: state.problem.contract.problemId,
+        ...runResultFields(stateFile, state, clock),
         status,
         run_outcome: status,
         solution_commit: state.check?.passed ? state.check.commit : null,
         solver_ready_receipt_valid: state.check?.passed === true,
         completion_signal_valid: evaluation.status === 'passed',
         evaluator: evaluation,
-        ...runSummary(state),
-        ...(state.agentTeam?.transport === 'native-agent-control'
-          ? { teamContributions: buildAgentTeamContributions(state, evaluation) }
-          : {}),
         ...(status === 'runtime_error' && typeof evaluation.reason === 'string' ? { reason: evaluation.reason } : {}),
         ...(status === 'limit_reached' && state.tokenBudget?.reason ? { reason: state.tokenBudget.reason } : {}),
-        solveWallMs: state.solveFinishedAt - state.solveStartedAt,
-        solveExecutionMs: executionClock.executionMs(),
-        solveWaitingMs: state.solveWaitingMs,
-        stateFile,
         winningWorker: state.winningWorker,
       };
       writeMathJsonDurable(output, result);
@@ -1080,63 +939,39 @@ export async function runSolver(
       const checkpoint = error instanceof VerificationCheckpointError;
       const libraryRequest = error instanceof LibraryInstallationRequested ? error : undefined;
       executionClock?.stop();
-      const status =
-        controller.signal.aborted || checkpoint
-          ? 'limit_reached'
-          : libraryRequest
-            ? 'library_requested'
-            : 'runtime_error';
-      // Initialization owns durable progress before its final in-memory handoff.
-      if (continuationSeeding) ownedState = readSolverRunState(stateFile);
+      const stopped = controller.signal.aborted;
+      const limited = stopped || checkpoint;
+      const status = limited ? 'limit_reached' : libraryRequest ? 'library_requested' : 'runtime_error';
+      const errorReason = error instanceof Error ? error.message : 'math_runtime_error';
       if (ownedState) {
         // A zero-turn continuation can retry any preparation step, including
         // snapshot distribution and startup-only output after the seed handoff.
         if (!(preparing && continuationSourceRun && ownedState.phase === 'prepared')) ownedState.phase = 'finished';
         if (ownedState.solveStartedAt && !ownedState.solveFinishedAt) ownedState.solveFinishedAt = Date.now();
         if (executionClock) ownedState.solveWaitingMs = executionClock.waitingMs();
-        ownedState.error =
-          controller.signal.aborted || checkpoint || libraryRequest
-            ? undefined
-            : error instanceof Error
-              ? error.message
-              : 'math_runtime_error';
+        ownedState.error = status === 'runtime_error' ? errorReason : undefined;
         const verification = verifierFailureDiagnostic(error);
         if (verification) ownedState.verifierFailure = verification;
         writeSolverRunState(stateFile, ownedState);
       }
       writeMathJsonDurable(output, {
-        schema: 'deepscientist.math.run.v2',
+        ...runResultFields(stateFile, ownedState, executionClock),
         status,
         run_outcome: status,
-        reason: controller.signal.aborted
-          ? preparing
-            ? 'math_preparation_stopped'
-            : 'math_run_stopped'
-          : error instanceof Error
-            ? error.message
-            : 'math_runtime_error',
-        runId: ownedState?.runId,
-        problemId: ownedState?.problem.contract.problemId,
-        ...runSummary(ownedState),
-        ...(ownedState?.solveStartedAt && ownedState.solveFinishedAt
-          ? { solveWallMs: ownedState.solveFinishedAt - ownedState.solveStartedAt }
-          : {}),
-        ...(executionClock
-          ? { solveExecutionMs: executionClock.executionMs(), solveWaitingMs: executionClock.waitingMs() }
-          : {}),
+        reason: stopped ? (preparing ? 'math_preparation_stopped' : 'math_run_stopped') : errorReason,
         ...(libraryRequest
           ? { libraryRequest: { request: libraryRequest.request, worktree: libraryRequest.worktree } }
           : {}),
         evaluator: { status: 'skipped' },
-        stateFile,
       });
-      publishedExit = controller.signal.aborted || checkpoint ? 4 : 1;
+      publishedExit = limited ? 4 : 1;
       emit('finished', { status, output, ...(error instanceof MathGitError ? { git: error.diagnostic } : {}) });
       return publishedExit;
     }
   };
+  let outcome: Awaited<ReturnType<typeof runWithLease>>;
   try {
-    return await withMathRuntimeLease(
+    outcome = await withMathRuntimeLease(
       {
         lockPath: path.join(directory, 'run.lock'),
         flockExecutable: '/usr/bin/flock',
@@ -1157,4 +992,6 @@ export async function runSolver(
     process.removeListener('SIGINT', abort);
     process.removeListener('SIGTERM', abort);
   }
+  if (typeof outcome === 'number') return outcome;
+  throw outcome.configurationError;
 }

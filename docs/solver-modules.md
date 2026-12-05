@@ -24,7 +24,7 @@ M1–M5 表示运行时的决策边界，不是五个依次执行的解题步骤
 | `src/solver/skillProofLifecycle.ts` | 管理单人 Skill 工作区的停写、源码冻结与待检查证明恢复 |
 | `src/solver/researchUsage.ts` | 管理当前模型轮次和会话的用量事件、请求准入与收据结算 |
 | `src/solver/usageBudget.ts` | 计算累计用量与共享预算状态，不执行模型或证明检查 |
-| `src/solver/agentTeam.ts` | 把 Codex 原生团队连接到各自的隔离工作树和证明交付，保存任务与成果来源 |
+| `src/runtime/codexSession.ts` | 启动 Codex 原生团队，成员使用同一个求解工作区 |
 | `src/math/verifier.ts` | 核对固定源码与目标身份，执行 Lean 检查和官方验收，生成回执 |
 | `src/math/verifierCheckout.ts` | 负责验证工作树的创建与回收；失败、异常和取消均进入同一清理路径 |
 
@@ -159,7 +159,7 @@ seed 中没有可复用的已证声明时，M2 的可选 `closeTask` 会在模�
 
 ## 提案如何进入证明
 
-当前原生团队由 Codex Lead 分工，成员通过[团队接口](../src/solver/agentTeam.ts)交付研究结果；[研究产物实现](../src/solver/agentTeamResearch.ts)负责保存与读取研究笔记。完整流程见[原生团队协议](codex-skill-runtime.md#agent-organized-proof-writing-team)。
+当前原生团队由 Codex Lead 按文件分工。成员在共享工作区编辑、检查源码并通过 Codex 报告结果。完整流程见[原生团队协议](codex-skill-runtime.md#agent-organized-proof-writing-team)。
 
 下面的 `lemmaRequests` 与 `handoffDecisions` 描述历史宿主调度协议，用于解读旧档案。旧提案处理器 `researchHandoffs.ts` 已在提交 `5d8643b4` 中移除；复现这套流程请使用对应运行固定的历史版本。
 

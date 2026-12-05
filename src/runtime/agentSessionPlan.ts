@@ -1,6 +1,8 @@
 import type { MathAgentOptions, MathAgentSessionPlan } from './agentSession';
 
-type Request = Pick<MathAgentOptions, 'skills' | 'readIsolation' | 'outputSchema' | 'completedOutput'>;
+type Request = Pick<MathAgentOptions, 'skills' | 'readIsolation' | 'outputSchema'> & {
+  completedOutput?: MathAgentOptions['completedOutput'] | boolean;
+};
 
 export function planMathAgentSession(request: Request): MathAgentSessionPlan {
   if (request.readIsolation && request.skills?.length) throw new Error('math_codex_skill_read_isolation_unsupported');

@@ -98,7 +98,7 @@ else if (args[0] === 'create') {
           },
         };
       const signal = new AbortController().signal;
-      fs.writeFileSync(metadata, `v1|v1|v1|v1|<no value>|${imageId}\n`);
+      fs.writeFileSync(metadata, `v1|v1|v1|<no value>|${imageId}\n`);
       const old = new DockerWebRunner(config);
       await expect(
         old.run({ ...request, input: { ...request.input, workers: 2, coordination: 'cooperative' } }, () => {}, signal),
@@ -115,15 +115,26 @@ else if (args[0] === 'create') {
       await expect(old.run(request, () => {}, signal)).rejects.toThrow('路线审批');
       expect(fs.existsSync(created)).toBe(false);
 
-      fs.writeFileSync(metadata, `v1|v1|v1|v1|v1|${imageId}\n`);
-      const current = new DockerWebRunner(config);
-      expect(await current.readiness()).toMatchObject({
+      fs.writeFileSync(metadata, `v1|v1|v1|v1|${imageId}\n`);
+      const isolated = new DockerWebRunner(config);
+      expect(await isolated.readiness()).toMatchObject({
+        ready: true,
+        nativeTeam: false,
+        nativeTeamPreferences: false,
+        nativeTeamExpertCards: false,
+      });
+      await expect(isolated.run(request, () => {}, signal)).rejects.toThrow('共享工作区团队');
+      expect(fs.existsSync(created)).toBe(false);
+
+      fs.writeFileSync(metadata, `v1|v1|v1|v2|${imageId}\n`);
+      const shared = new DockerWebRunner(config);
+      expect(await shared.readiness()).toMatchObject({
         nativeTeam: true,
         nativeTeamPreferences: true,
         nativeTeamExpertCards: true,
       });
-      fs.writeFileSync(metadata, `v1|v1|v1|v1|<no value>|sha256:${'b'.repeat(64)}\n`);
-      await expect(current.run(request, () => {}, signal)).rejects.toThrow('无法创建隔离运行环境');
+      fs.writeFileSync(metadata, `v1|v1|v1|<no value>|sha256:${'b'.repeat(64)}\n`);
+      await expect(shared.run(request, () => {}, signal)).rejects.toThrow('无法创建隔离运行环境');
       expect(fs.readFileSync(created, 'utf8')).toBe(imageId);
     } finally {
       vi.unstubAllEnvs();
@@ -577,7 +588,7 @@ const fs = require('node:fs'), path = require('node:path');
 const args = process.argv.slice(2), root = __dirname;
 fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
 async function main() {
-  if (args[0] === 'image') process.stdout.write('v1|v1|v1|<no value>|v1|sha256:' + 'a'.repeat(64) + '\\n');
+  if (args[0] === 'image') process.stdout.write('v1|v1|<no value>|v2|sha256:' + 'a'.repeat(64) + '\\n');
   else if (args[0] === 'create') fs.writeFileSync(path.join(root, 'container'), 'waiting');
   else if (args[0] === 'start') {
     for await (const _chunk of process.stdin) {}

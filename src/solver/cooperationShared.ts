@@ -2,7 +2,6 @@ import { parseCooperationPlan, type CooperationPlanProblem } from './tasks';
 import { assertPlanTaskTypeContracts } from './taskTypeContract';
 import { type ProofCheck } from './modules/evidence';
 import { readMathResponse as block, type DeliveryRecord } from './deliveries';
-import type { LandedHelper } from './incrementalHelpers';
 import { type TaskProof } from './cooperativeProof';
 import { type StatementReview } from './statementReview';
 import { type DeliveryArtifactManifest } from './deliveryArtifacts';
@@ -124,7 +123,15 @@ export type CooperationState = {
   leadSeedCommit?: string;
   review?: ReviewRecord;
   error?: string;
-  landedHelpers?: (LandedHelper & { producer?: string })[];
+  /** Helpers recorded by the historical host adoption workflow. */
+  landedHelpers?: {
+    file: string;
+    qualifiedName: string;
+    commit: string;
+    type: string;
+    kind?: 'definition';
+    producer?: string;
+  }[];
   /** Context-only notes actually delivered to this worker; decisions remain separate from proof state. */
   humanGuidance?: HumanGuidanceRecord[];
   /** Context-only reverse uses, projected from the full archive without expanding execution visibility. */

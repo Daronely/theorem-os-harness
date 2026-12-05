@@ -305,7 +305,6 @@ export async function checkSolverProof(
   signal?: AbortSignal,
   previous?: ProofCheck,
   timeoutMs = 180_000,
-  collectDirectProofReferences = false,
 ): Promise<ProofCheck> {
   signal?.throwIfAborted();
   const commit = commitSolverSources(problem, worktree);
@@ -362,7 +361,6 @@ export async function checkSolverProof(
         signal,
         prepareLocalDependencies: problem.kind === 'lean-eval',
         collectDeclarationReferences: true,
-        collectDirectProofReferences,
       },
     );
   // Advisory scratch and diagnostic logs stay in the worker. The strict verifier receives

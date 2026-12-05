@@ -2,13 +2,15 @@
 
 Version: v1
 Status: Implemented（隔离分支的本地功能验收；未启用真实求解）
-Updated: 2026-12-03
+Updated: 2026-12-05
 
 ## 已确认的目标
 
 核心是多个 Agent 围绕同一冻结原题持续协作、共同产出证明。Lead 自主拆题、派工和调整路线，共享的固定版本 Skill 约定研究方法与交付方式；宿主负责隔离、预算、持久化和独立 Lean 验收。
 
 依据：[决策 0001](decisions/0001-agent-led-skill-multiagent.md)、[决策 0002](decisions/0002-persistent-proof-workers.md)。
+
+新团队共享每道题的求解工作区。Lead 按文件分工，成员直接保存源码并用 Lean 检查。宿主在全队停写后冻结源码、独立验收全部原始目标。以下逐成员工作区、交付和采纳协议适用于历史团队。见[决策 0016](decisions/0016-no-per-agent-worktree.md)。
 
 新版解题协作使用 Codex 原生团队，默认由 Lead 自主推进。开启人工路线审核时，Lead 发布固定初始路线，获得这一版本的批准后才开工。宿主仍核验全部原始 Lean 目标。旧调度的档案继续可读，续跑和对照实验使用各自固定的历史版本。见[决策 0010](decisions/0010-native-team-runtime-only.md)。
 
@@ -17,7 +19,7 @@ Updated: 2026-12-03
 | 对象 | 职责与含义 |
 | --- | --- |
 | Lead Agent | 决定数学分解、分工、后续任务、路线调整及成果采纳。 |
-| 子 Agent | 在独立隔离工作区持续研究、编写 Lean、保存笔记并交付成果；可以继续接收后续任务。 |
+| 子 Agent | 在本题共享工作区中按 Lead 分配的文件研究、编写 Lean、保存笔记并通过原生消息汇报；可以继续接收后续任务。 |
 | 宿主 | 执行 Agent 提出的合法协作操作，保存状态并检查源码、预算和交付证据；独立检查后整合成果和验收原题。 |
 | 异步交付 | 一份成果就绪后即可向 Lead 提供，无需等待同批其他 Agent 全部结束。 |
 | 共同研究摘要 | Lead 发布的带修订号和时间的路线、判断及缺口摘要，向成员通知并在上下文中明确标为 advisory；不是已检查的数学结论。 |
@@ -58,9 +60,9 @@ Updated: 2026-12-03
 
 数学工具的首轮功能验收在本地原生团队进行：检查 Lead 和成员能否按任务选用当前环境中的工具、实际执行并使用结果。Web worker 的依赖与部署单独验收；本地协议回放也不能说明真实模型的选用质量。另以两道不点名工具的新题观察真实模型，一题适合精确计算、一题直接 Lean 证明即可，分别报告自主选用与整题验收。见[决策 0006](decisions/0006-local-native-math-tools-first.md)、[决策 0007](decisions/0007-blind-local-tool-selection.md)。
 
-当前先验收协作功能。以下场景由已确认目标和既有验收保证导出；本地验证使用受控会话和实际协议进程，不调用真实模型。
+当前先验收协作功能。新团队的成员共享一个工作区，文件写入由 Lead 分配，整队停止后由宿主独立验收。以下场景由已确认目标和既有验收保证导出；本地验证使用受控会话和实际协议进程，不调用真实模型。
 
-1. Lead 可派发至少两个并行研究任务；子 Agent 有各自的会话和可写工作区，能保存不同的 Lean 证明。
+1. Lead 可派发至少两个并行研究任务；子 Agent 有各自的会话，在共享工作区中按文件独占写入，能保存并检查 Lean 证明。
 2. 一个子 Agent 先完成时，Lead 可接收它的交付并安排后续工作，另一子 Agent 可继续研究。
 3. 子 Agent 能接收后续消息或任务并继续工作；已保存源码、笔记和交付状态支持恢复。
 4. 一个子 Agent 的成果经当前检查后可供另一个 Agent 继续使用，最终由宿主整合并验收原题。
@@ -74,13 +76,15 @@ Updated: 2026-12-03
 
 下一轮求证流程比较以自主完成整题为主。求证从冻结题面和固定的通用环境开始，由宿主独立验收全部原始 Lean 目标。首条经检查且可复用的引理及其耗时用于定位瓶颈。题目的现成证明、证书与定向提示留作离线对照。依据[决策 0008](decisions/0008-autonomous-full-proof-endpoint.md)。
 
-## 实现与接口
+## 历史实现与接口
+
+以下接口说明保留用于读取旧档案和历史回放。新团队使用原生 Codex 的 spawn_agent、send_message、followup_task、wait_agent 和 interrupt_agent，并在共享工作区写入。
 
 新增 `--research-mode skill --skill-delegation team --skill-max-agents 3`，总容量含 Lead，接受 2–8、CLI 默认 4；最多 1 名 Lead 与 7 名成员。该路径使用一个宿主 Lead（`--workers 1 --coordination independent`），当前依赖 Codex 动态工具和 Linux bubblewrap。既有 cooperative 和 read-only 调查路径继续独立保留。
 
 `theoremos_team` 有十六个操作：`spawn`、`assign`、`budget`、`resume`、`cancel`、`publish`、`message`、`poll`、`wait`、`history`、`inspect`、`inspect-research`、`submit`、`yield`、`adopt`、`stop`。Lead 可用十四个（除 submit/yield），子 Agent 可用八个（message/poll/wait/history/inspect/inspect-research/submit/yield），仍不能派工或自行采纳。完整参数见[固定 Skill 协作约定](../skills/theoremos-research/references/parallel-work.md)，运行入口见[运行文档](../docs/codex-skill-runtime.md)。
 
-子 Agent 保留独立 Git worktree、原生 thread、任务与消息；每次交付均先停止写者，再冻结源码、检查精确 theorem/lemma 声明并保存证据。Lead 可以查看交付的声明、源码片段和检查证据，再选择采纳到自己或空闲子 Agent。Lead 采纳在其返回并释放写者后执行，整合使用临时 worktree 和新的 Lean 检查，不覆盖正在写入的工作区。采纳到空闲子 Agent 也先排队返回，由该成员的安全工作循环完成整合后再派下一任务，慢检查期间消息和取消操作仍可处理。此操作不授予整题验收。
+历史 AgentControl 团队的独立 Git worktree、交付和采纳协议保存在 archive/isolated-codex-teams 分支。新团队使用共享工作区，Lead 按文件分配唯一写者，成员就地检查并汇报。整队停写后，宿主冻结源码并独立验收全部原始目标。历史协议不适用于新团队，也不授予整题验收。
 
 `yield(reason)` 保存当前任务后请求停写，确认停止后才进入 paused。Lead 用 `resume(agentId,taskId)` 恢复同一任务，区别于 assign 新建后续任务和 cancel 撤销旧任务。spawn/assign 可带 `budget:{tokens?,turns?}`；Lead 用 budget 替换任务额度或 `leadReserve:{tokens?,turns?}`，已消耗量按原 taskId 累计，调整额度不会自动恢复任务。提供的额度对象整体替换旧值，空对象解除该局部限制或保留量。总运行额度仍适用，token 限制依据已观察回执控制后续请求准入，已准入请求可能超出额度。观察投影区分实际额度、累计用量和回执不可用，不把资源暂停当作数学失败。
 

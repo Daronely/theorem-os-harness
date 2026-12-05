@@ -170,19 +170,24 @@ jobs:
       - name: Install Lean 4.33.0 for historical source recovery fixtures
         if: matrix.lean == '4.36.0'
         run: elan toolchain install leanprover/lean4:v4.33.0
-      - name: Verify recovery, proof checking and Codex team handoffs without models
+      - name: Verify recovery, proof checking and historical source recovery without models
         if: matrix.lean == '4.36.0'
         run: |
           THEOREMOS_TEST_REFERENCE_LEAN=1 bunx vitest run tests/informalizationLean.test.ts
           THEOREMOS_TEST_RECOVERY_LEAN=1 bunx vitest run tests/recovery.test.ts
           THEOREMOS_TEST_SEED_LEAN=1 bunx vitest run tests/singleContinuationSeed.test.ts
-          bunx vitest run tests/agentTeamWorkspace.test.ts tests/agentTeamNativeControl.test.ts tests/agentTeamNativeLifecycle.test.ts tests/agentTeamSourceRecovery.test.ts
-          bunx vitest run tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/exactSourceIntegration.test.ts tests/leanDeclarationIdentity.test.ts tests/agentTeamProof.test.ts tests/solverSourceRecovery.test.ts
+          bunx vitest run tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/exactSourceIntegration.test.ts tests/leanDeclarationIdentity.test.ts tests/declarationArtifacts.test.ts tests/solverSourceRecovery.test.ts
       - name: Verify dependency snapshots and receipt cache bindings
         run: bunx vitest run --maxWorkers=4 tests/verifierSealedEnvironmentCache.test.ts tests/mathProofEnvironment.test.ts tests/leanProbeSnapshot.test.ts
+      - name: Install the standard Codex CLI used by the Web worker
+        if: matrix.lean == '4.36.0'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex" @openai/codex@0.172.0
+          "$RUNNER_TEMP/codex/node_modules/.bin/codex" --version
+          echo "THEOREMOS_TEST_STOCK_CODEX=$RUNNER_TEMP/codex/node_modules/.bin/codex" >> "$GITHUB_ENV"
       - name: Verify sealed roles, native team sessions and historical inspection without models
         if: matrix.lean == '4.36.0'
-        run: bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/codexSessionAgentControl.test.ts
+        run: bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/agentTeamSolver.test.ts tests/codexSessionCheckpoint.test.ts
       - name: Verify projected proof contracts and retained source contexts
         run: bunx vitest run --maxWorkers=4 tests/taskTypeContract.test.ts tests/projectionNotation.test.ts tests/taskSourceImplicitInstances.test.ts tests/taskSourceMacroProjection.test.ts tests/taskSourceNotationHints.test.ts tests/taskSourceNotationContext.test.ts
       - name: Verify search tools, failure reuse and completed research delivery

@@ -11,7 +11,6 @@ import type { NativeBudgetObservation, TokenBudget } from '../solver/usageBudget
 import type { NativeTeamBudgetInput, AgentTeamBudgetProjection } from '../solver/agentTeamBudget';
 
 import type { RunValues, Strategy } from '../solver/runOptions';
-import type { TeamMemberInputs, TeamMemberStep } from '../solver/teamMemberSchedule';
 import type { ResearchObservation, ResearchStep } from '../solver/researchLoop';
 import type { FinalEvaluationPolicy } from '../solver/evaluation';
 
@@ -357,14 +356,7 @@ type NativeProcess = Readonly<{
     handoff(thread: string, indices: number[]): number;
     confirm(thread: string, sequence: number, ack: unknown, connected: boolean, indices: number[]): void;
   };
-  teamSessionBinding(event: Record<string, unknown>): unknown;
   prepareWorkerProject(worktree: string, problem: SolverProblem): string;
-  teamTurnCallback(params: Record<string, unknown>): string | null;
-  TeamTurnHandoff: new () => {
-    acknowledge(operation: string, reply: Record<string, unknown>): void;
-    ready(interrupted: boolean): boolean;
-  };
-  nextTeamMember(input: TeamMemberInputs): TeamMemberStep;
   saveTeamResearchCheckpoint(input: {
     directory: string;
     worktree: string;
@@ -377,12 +369,6 @@ type NativeProcess = Readonly<{
     summary: string;
     status: import('../solver/agentTeamResearch').AgentTeamResearchArtifactStatus;
   }): import('../solver/agentTeamResearch').AgentTeamResearchArtifactReference;
-  teamWorkspace(
-    request:
-      | { action: 'import'; source: string; target: string; commit: string }
-      | { action: 'archive'; directory: string; source: string; commits: readonly string[] }
-      | { action: 'prepare'; sourceWorktree: string; worktree: string; seedCommit: string; migrationDirectory: string },
-  ): void;
   nextResearchStep(event: ResearchObservation): ResearchStep;
   projectMathEnvironment(source: NodeJS.ProcessEnv): Record<string, string>;
   resolveMathEnvironment(source: NodeJS.ProcessEnv, file: string, homes: string[]): NodeJS.ProcessEnv;
@@ -837,18 +823,10 @@ type NativeProcess = Readonly<{
     metadataOnly: boolean,
     settings: Record<string, unknown>,
     tools?: readonly unknown[],
-    bootstrap?: Record<string, unknown>,
   ): {
     method: string;
     params: Record<string, unknown>;
   };
-  codexMemberInput(
-    envelope: Record<string, unknown>,
-    threadId: string,
-    message: string,
-    first: boolean,
-    skills: readonly { name: string; path: string; loading: string }[],
-  ): Record<string, unknown>;
   codexTurnDispatch(spec: unknown): Record<string, unknown>;
   codexBindThread(spec: unknown, result: Record<string, unknown>): string;
   CodexChild: new (

@@ -10,11 +10,11 @@ import type { WebRunInput, WorkerInput } from '../apps/web/shared';
 import { formalizationDigest, readFormalizationArtifact } from '../src/math/formalization';
 import { LIBRARY_PACK_SCHEMA, type LibraryPack } from '../src/math/libraryPacks';
 import { mathDigest, readMathJson, readMathText, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
-import type { AgentTeamWorker } from '../src/solver/agentTeamState';
 import { writeSolverRunState } from '../src/solver/archive';
 import {
   MAX_CONTINUATION_ATTACHMENT_BYTES,
   MAX_CONTINUATION_TOTAL_BYTES,
+  freezeContinuationInput,
   readContinuationInput,
 } from '../src/solver/continuationInput';
 import { writeLibraryCatalog } from '../src/solver/libraryCatalog';
@@ -110,6 +110,7 @@ function finishRound(f: Fixture, round: WebLibraryRound, names?: string[], used:
   const usage = used.tokens === null ? undefined : { totalTokens: used.tokens ?? 100 };
   const state = solverState(problem, round.seed.workspaceRoot, {
     runId: `solver-round-${round.round}`,
+    taskDigest: mathDigest(readMathText(round.seed.taskFile)),
     phase: 'finished',
     workerCount: 1,
     coordination: 'cooperative',
@@ -126,6 +127,13 @@ function finishRound(f: Fixture, round: WebLibraryRound, names?: string[], used:
   });
   const stateFile = `${round.output}.runtime/state.json`;
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  if (round.continuationFile) {
+    const attachment = readContinuationInput(round.continuationFile, {
+      taskDigest: state.taskDigest,
+      problemReceiptDigest: problem.receiptDigest,
+    });
+    state.continuationDigest = freezeContinuationInput(attachment, path.dirname(stateFile)).digest;
+  }
   writeSolverRunState(stateFile, state);
   const raw = {
     runId: state.runId,
@@ -322,6 +330,8 @@ describe('Web library research supervision without provider calls', () => {
           fs.writeFileSync(path.join(original.workspace, original.projectRelative, 'Submission.lean'), draft);
           fs.writeFileSync(path.join(original.workspace, 'RESEARCH.md'), notes);
           finishRound(f, round, ['Research.desired']);
+          fs.unlinkSync(continuationFile);
+          fs.unlinkSync(path.join(f.directory, 'original-reference.txt'));
           return;
         }
         const current = readSolverProblem(round.seed.workspaceRoot, round.seed.activeProblemPath);
@@ -410,7 +420,7 @@ describe('Web library research supervision without provider calls', () => {
     expect(readMathJson(path.join(f.directory, 'library-research.json'))).toEqual(result.raw);
   });
 
-  it('passes the remaining total turn, wall-time and worker token allowance to each later round', async () => {
+  it('passes the remaining total turn, wall-time and token allowance to each later round', async () => {
     const f = fixture({ maxRunSeconds: 12 }),
       calls: WebLibraryRound[] = [];
     const result = await runWebLibraryResearch({
@@ -427,19 +437,6 @@ describe('Web library research supervision without provider calls', () => {
             { turns: 1, solveWallMs: 1000, tokens: 50 },
           ][round.round],
         );
-        // A cooperative state reports totals at both levels; count the worker records exactly once.
-        saved.state.workers = [
-          {
-            id: 'solver',
-            role: 'lead',
-            worktree: saved.state.worktree,
-            phase: 'finished',
-            turns: saved.state.turns,
-            usage: saved.state.usage,
-            usageAccounting: saved.state.usageAccounting,
-          },
-        ];
-        writeSolverRunState(saved.stateFile, saved.state);
         if (round.round === 2)
           expect(Object.keys(saved.problem.frozenFiles).sort()).toEqual([initial, base, feature, extra].sort());
       },
@@ -609,46 +606,20 @@ describe('Web library research supervision without provider calls', () => {
     });
   });
 
-  it('charges native members against the shared allowance and carries their saved research into the next library round', async () => {
+  it('carries the shared proof workspace and team token usage into the next library round', async () => {
     const f = fixture({ ...webAgentTeamPreset(), maxTotalTokens: 100 });
-    const memberTree = path.join(f.directory, 'member');
-    const draft = source + '\n-- Research saved by the team member only.\n';
+    const draft = source + '\n-- Research saved in the shared workspace.\n';
     const notes = 'Investigate using the requested declaration for the original goal.';
     const run = vi.fn(async (round: WebLibraryRound) => {
       const saved = finishRound(f, round, [round.round === 0 ? 'Research.desired' : 'Research.final_hint'], {
-        tokens: 10,
+        tokens: 50,
       });
       const { state, stateFile, problem } = saved;
-      const member: AgentTeamWorker = {
-        id: 'member',
-        role: 'researcher',
-        worktree: memberTree,
-        phase: 'finished',
-        status: 'stopped',
-        turns: 1,
-        usage: { totalTokens: 40 },
-        usageAccounting: { startedTurns: 1, reportedTurns: 1, pending: false, incomplete: false },
-        seedCommit: problem.baseCommit,
-        tasks: [],
-        cursor: 0,
-      };
       state.researchDelegation = { mode: 'team', maxAgents: 3 };
       state.agentTeam = {
         schema: 'theorem-os.agent-team.v1',
-        transport: 'native-agent-control',
-        workers: [
-          member,
-          {
-            ...member,
-            id: 'unprepared',
-            worktree: path.join(f.directory, 'unprepared'),
-            phase: 'prepared',
-            status: 'preparing',
-            turns: 0,
-            usage: undefined,
-            usageAccounting: undefined,
-          },
-        ],
+        transport: 'codex-shared',
+        workers: [],
         events: [],
         deliveries: [],
         adoptions: [],
@@ -656,9 +627,8 @@ describe('Web library research supervision without provider calls', () => {
       };
       writeSolverRunState(stateFile, state);
       if (round.round === 0) {
-        git(state.worktree, ['worktree', 'add', '--quiet', '--detach', memberTree, problem.baseCommit]);
-        fs.writeFileSync(path.join(memberTree, problem.projectRelative, 'Submission.lean'), draft);
-        fs.writeFileSync(path.join(memberTree, 'RESEARCH.md'), notes);
+        fs.writeFileSync(path.join(state.worktree, problem.projectRelative, 'Submission.lean'), draft);
+        fs.writeFileSync(path.join(state.worktree, 'RESEARCH.md'), notes);
       } else {
         const continued = readContinuationInput(round.continuationFile!, {
           taskDigest: mathDigest(readMathText(round.seed.taskFile)),
@@ -678,6 +648,18 @@ describe('Web library research supervision without provider calls', () => {
       usage: { totalTokens: 100 },
       tokenBudget: { status: 'exhausted', reportedTotalTokens: 100, usageComplete: true },
     });
+  });
+
+  it('refuses a library restart if the shared proof writer did not stop', async () => {
+    const f = fixture(webAgentTeamPreset());
+    const run = vi.fn(async (round: WebLibraryRound) => {
+      const { state, stateFile } = finishRound(f, round, ['Research.desired']);
+      state.writerStopUnconfirmed = { at: Date.now(), reason: 'Fixture writer may still be active' };
+      writeSolverRunState(stateFile, state);
+    });
+    await expect(runWebLibraryResearch({ ...f, run })).rejects.toThrow('math_writer_stop_unconfirmed');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(path.join(f.directory, 'rounds'))).toBe(false);
   });
 
   it.each([

@@ -8,7 +8,10 @@ import { runSolver } from '../src/solver/run';
 import { VerificationCheckpointError } from '../src/solver/verificationCheckpoint';
 
 const host = vi.hoisted(() => ({ evaluate: vi.fn(), research: vi.fn(), prepare: vi.fn() }));
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: vi.fn() }));
+vi.mock('../src/math/mathBuildManifest', async () => ({
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
+}));
 vi.mock('../src/math/leanDiagnostics', async original => ({
   ...(await original<typeof import('../src/math/leanDiagnostics')>()),
   runLeanDiagnostics: host.prepare,

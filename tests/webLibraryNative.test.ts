@@ -19,7 +19,10 @@ import { newestLeanBinary } from './helpers/lean';
 
 // This test exercises real preparation, M2 checks, references and independent S3 acceptance.
 // The build identity gate is checked by the separate headless build; no model or provider is contacted here.
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: vi.fn() }));
+vi.mock('../src/math/mathBuildManifest', async () => ({
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
+}));
 const lean = newestLeanBinary();
 const roots: string[] = [];
 afterEach(() => {

@@ -51,11 +51,9 @@ export function buildResearchToolGuide(
     | 'knowledgeFile'
     | 'knowledgeDigest'
     | 'libraryCatalog'
-    | 'teamRole'
     | 'assignment'
   >,
   environmentDigest: string,
-  team = false,
   soloWorkspace = false,
 ) {
   const command = researchToolCommand(access.root, access.tools);
@@ -89,18 +87,13 @@ export function buildResearchToolGuide(
     'lean',
     (file && leanCheckCommand
       ? `${leanCheckCommand}\n` +
-        `Edit ${quote(path.join(problem.projectRelative, file))} from the worktree root; pass ${quote(file)} to --file. ` +
-        (team
-          ? 'To test a peer result, append --candidate followed by its actual message:, research: or delivery: reference to this single-file check. '
-          : '')
+        `Edit ${quote(path.join(problem.projectRelative, file))} from the worktree root; pass ${quote(file)} to --file. `
       : '') +
       'Pass project-relative paths. Repeat --file to check multiple sources. Preserve the Lean exit status. ' +
       'Use --brief for positions and goals, or the default JSON output for firstBlocking and diagnosticArtifacts. ' +
       `On an infrastructure error, save your work and run ${command} check-lean --worktree ${quote(access.worktree)} --health.\n` +
       `Look up local declarations with rg -F -- 'NAME' ${quote(path.join(access.worktree, DECLARATION_INDEX_FILE))}. Read the declaration in its source before using it.\n` +
-      (team
-        ? 'Share a useful probe result or blocker through native send_message, with its saved source path and exact diagnostic.'
-        : 'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.'),
+      'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.',
     '',
   );
   if (access.corpusFile)
@@ -132,10 +125,8 @@ export function buildResearchToolGuide(
       `${command} library search --worktree ${quote(access.worktree)} --query 'NAME_OR_DESCRIPTION' --goal 'EXACT_LEAN_CONTEXT'\n` +
         `${command} library get --worktree ${quote(access.worktree)} --name 'QUALIFIED_NAME' --max-bytes 16000\n` +
         'Follow nextOffset until the source is complete. Import installed-frozen names; do not copy library sources. ' +
-        (access.teamRole?.role === 'worker'
-          ? 'If a needed declaration is not installed, send Lead its qualified name, intended application and required premises with native send_message. Lead requests installation for the team.'
-          : `${command} library request --worktree ${quote(access.worktree)} --name 'QUALIFIED_NAME' --reason 'EXACT_USE_AND_PREMISES'\n` +
-            'A request saves the current run for host-controlled continuation; it does not mutate frozen dependencies or accept a proof.'),
+        `${command} library request --worktree ${quote(access.worktree)} --name 'QUALIFIED_NAME' --reason 'EXACT_USE_AND_PREMISES'\n` +
+        'A request saves the current run for host-controlled continuation; it does not mutate frozen dependencies or accept a proof.',
       '',
     );
   help.section(

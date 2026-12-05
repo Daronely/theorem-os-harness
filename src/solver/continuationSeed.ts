@@ -1,7 +1,7 @@
 import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import type { SolverRunState } from './archive';
-import type { TaskProof } from './cooperativeProof';
+import type { ContinuationSnapshot } from './continuationInput';
 import { committedSource, git, type SolverProblem } from './problem';
 import { researchCheckpointOutputDigest, type ResearchCheckpoint } from './researchCheckpoints';
 import { isAdvisoryTask, isFinalCandidateReview, taskVersion, type CooperativeTask, type TaskRecord } from './tasks';
@@ -16,9 +16,10 @@ export type ContinuationSeedOptions = {
   timeoutMs?: number;
   onProgress?: (event: string, details: Record<string, unknown>) => void;
   lease?: import('../math/mathRuntimeIo').MathLease;
+  /** Set only after the caller has prepared and bound the destination Lean environment. */
   preparedEnvironment?: NodeJS.ProcessEnv;
   deferChecks?: boolean;
-  onSeeded?: (state: SolverRunState, freshChecks: TaskProof[]) => void;
+  onSeeded?: (state: SolverRunState, snapshot: ContinuationSnapshot) => void;
 };
 
 export type ContinuationSeedReport = {

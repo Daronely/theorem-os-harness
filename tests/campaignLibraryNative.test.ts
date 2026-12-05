@@ -19,6 +19,7 @@ import { solverState } from './helpers/solver';
 vi.mock(import('../src/math/mathBuildManifest'), async original => ({
   ...(await original()),
   readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
 }));
 const lean = newestLeanBinary(),
   roots: string[] = [];

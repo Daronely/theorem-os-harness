@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
-import { NativeAgentControlInputError } from '../runtime/nativeAgentControl';
 import { mathDigest } from '../math/mathRuntimeIo';
 import type { ContextSection } from './contextCompiler';
 import type { FrozenPersonalExpert } from './personalExpertSchema';
@@ -157,33 +156,6 @@ export function agentTeamProfileSelection(message: string): string[] {
         .filter(Boolean) ?? [],
     ),
   ];
-}
-
-/** New assignments must load every explicit selection; historical records remain readable below. */
-export function resolveNewMemberProfiles(
-  skill: MathAgentSkill,
-  message: string,
-  cards?: readonly FrozenPersonalExpert[],
-) {
-  const selected = agentTeamProfileSelection(message);
-  if (selected.includes('lead'))
-    throw new NativeAgentControlInputError(
-      'math_team_profile_reserved: lead belongs to the coordinator. Replace it in Profiles: with a member specialty ' +
-        '(e.g. prover, researcher or engineer) for the assigned gap, or omit the header.',
-    );
-  if (selected.length) assertMathAgentSkillsCurrent([skill]);
-  const profiles = resolveProfiles(skill, selected, false, cards);
-  const emptyHeader = !selected.length && message.trimStart().startsWith('Profiles:');
-  if (emptyHeader || profiles.evidence.unresolved.length)
-    throw new NativeAgentControlInputError(
-      'math_team_profile_unresolved: ' +
-        (emptyHeader ? 'empty Profiles: header' : JSON.stringify(profiles.evidence.unresolved)) +
-        '. Use only comma-separated IDs or slugs from the pinned Skill (references/team-roles.md or references/domain-experts.md)' +
-        (cards?.length ? " or asset:<assetId> from this run's personal expert catalogue" : '') +
-        '. ' +
-        'Put "Profiles: prover" on its own line before the assignment, after the optional Route: line in native messages. The Profiles: line is optional. Describe custom expertise in the body.',
-    );
-  return profiles;
 }
 
 export function resolveAgentTeamLeadProfile(skill: MathAgentSkill) {

@@ -88,7 +88,7 @@ export async function evaluateSolverProof(
   receipt: ProofCheck,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
-  options: { command?: string; timeoutMs: number; teamContributions?: boolean },
+  options: { command?: string; timeoutMs: number },
 ): Promise<Record<string, unknown>> {
   const deadline = Date.now() + options.timeoutMs;
   const controller = new AbortController();
@@ -121,7 +121,6 @@ export async function evaluateSolverProof(
       evaluationSignal,
       undefined,
       options.timeoutMs,
-      options.teamContributions,
     );
     assertActive();
     const method = policy.integrated(finalCheck.passed, finalCheck.commit, finalCheck.sourceDigest);
@@ -145,7 +144,6 @@ export async function evaluateSolverProof(
         method,
         official: false,
         result,
-        ...(options.teamContributions ? { verification: finalCheck } : {}),
       };
     }
     if (method === 'official-comparator') {
@@ -167,7 +165,6 @@ export async function evaluateSolverProof(
         method,
         official: true,
         comparison,
-        ...(options.teamContributions ? { verification: finalCheck } : {}),
       };
     }
     return { status: 'passed', method, official: false, verification: finalCheck };
