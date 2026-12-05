@@ -23,6 +23,7 @@ import { createTaskSourceComparison, taskSourceKey, type TaskSourceComparison } 
 import { GuidanceComposer } from './guidanceComposer';
 import { recordedTask, ResearchProgressView } from './researchProgressView';
 import { taskCheckKey, taskCheckMarkup } from './taskEvidence';
+import { createTaskBrowser } from './taskBrowser';
 import { MathematicalChangesView } from './mathematicalChangesView';
 import { ReviewView } from './reviewView';
 import { CollaborationNavigation, type CollaborationSection } from './collaborationNavigation';
@@ -45,7 +46,7 @@ import { renderAgentRoute } from './ui/AgentRoute';
 import { renderProgressSummary, type Meter } from './ui/ProgressSummary';
 import { createTaskInspector } from './ui/TaskInspector';
 import { CollaborationSurface } from './ui/CollaborationSurface';
-import { Detail, Facts, Host, renderOptions, renderSection } from './ui/Section';
+import { Detail, Facts, Host, renderSection } from './ui/Section';
 import { locale, localizeText, t } from '../i18n';
 
 type Task = WebObservation['inspection']['tasks'][number];
@@ -77,6 +78,7 @@ type ViewState = {
   artifactRequest: number;
   sourceComparison?: TaskSourceComparison;
   inspector?: ReturnType<typeof createTaskInspector>;
+  taskBrowser?: ReturnType<typeof createTaskBrowser>;
   scrollTop: number;
   scrollLeft: number;
   viewport?: HTMLElement;
@@ -123,10 +125,6 @@ const statusLabel: Record<string, string> = {
   failed: t('失败'),
 };
 const label = (value: string) => statusLabel[value] ?? value;
-const routeConnectionLabel: Record<string, string> = {
-  'closed-by-original-check': t('已由原题检查连通'),
-  'awaiting-original-check': t('等待原题检查连通'),
-};
 const taskState = (task: Task) => (task.control === 'active' ? task.status : task.control);
 const usageCount = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
@@ -167,21 +165,6 @@ const taskStates = [
   'paused',
   'stopped',
 ];
-const dependencyClosure = (ids: readonly string[], tasks: readonly Task[]) => {
-  const byId = new Map(tasks.map(task => [task.id, task]));
-  const selected = new Set(ids);
-  const visit = (id: string) => {
-    const task = byId.get(id);
-    for (const dependency of task?.plannedDependencies ?? [])
-      if (!selected.has(dependency)) {
-        selected.add(dependency);
-        visit(dependency);
-      }
-  };
-  ids.forEach(visit);
-  return selected;
-};
-
 export class CollaborationView {
   private views = new Map<string, ViewState>();
   private run?: WebRun;
@@ -213,6 +196,7 @@ export class CollaborationView {
       view.artifactRequest++;
       this.clearSourceComparison(view);
       view.inspector?.free();
+      view.taskBrowser?.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       view.element.remove();
     }
@@ -288,6 +272,7 @@ export class CollaborationView {
       view.artifactRequest++;
       this.clearSourceComparison(view);
       view.inspector?.free();
+      view.taskBrowser?.free();
       view.navigation.disconnect();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
@@ -1066,29 +1051,10 @@ export class CollaborationView {
       ...(task ? { task: { id: task.id, version: task.version, goal: task.type ?? task.objective } } : {}),
     });
   }
-  private visibleTasks(view: ViewState) {
-    const observation = view.observation;
-    if (!observation) return [];
-    const tasks = observation.inspection.tasks,
-      route = observation.plan?.proofRoutes?.find(route => route.id === view.route);
-    const ids = route
-      ? dependencyClosure([route.targetTaskId, route.closingTaskId, ...route.prerequisiteTaskIds], tasks)
-      : undefined;
-    if (view.route && !route) return [];
-    const query = view.element
-      .querySelector<HTMLInputElement>('[data-collab-task-search]')!
-      .value.toLocaleLowerCase()
-      .trim();
-    const state = view.element.querySelector<HTMLSelectElement>('[data-collab-task-state]')!.value;
-    return tasks.filter(
-      task =>
-        (!ids || ids.has(task.id)) &&
-        (!state || taskState(task) === state) &&
-        (!query ||
-          `${task.id}\n${task.objective}\n${task.type ?? ''}\n${task.owner ?? ''}\n${task.group}`
-            .toLocaleLowerCase()
-            .includes(query)),
-    );
+  private visibleTasks(view: ViewState, renderControls = false) {
+    if (!view.observation) return [];
+    const browser = (view.taskBrowser ??= createTaskBrowser(view.element));
+    return browser.visible(view.observation, view.route, renderControls);
   }
   private scheduleTaskRender(view: ViewState) {
     if (view.taskRenderFrame !== undefined) return;
@@ -1102,82 +1068,10 @@ export class CollaborationView {
       cancelAnimationFrame(view.taskRenderFrame);
       view.taskRenderFrame = undefined;
     }
-    const tasks = this.visibleTasks(view),
-      observation = view.observation;
+    const observation = view.observation;
     if (!observation) return;
-    const routes = (observation.plan?.proofRoutes ?? []).filter(route => !view.route || route.id === view.route);
-    const routeSelect = view.element.querySelector<HTMLSelectElement>('[data-collab-route]')!;
-    const missingRoute = Boolean(view.route && !routes.length);
-    // Tasks are named by the lemma they prove, as on the cards; a task without one keeps its plan id.
-    const theorems = taskNames(observation.inspection.tasks),
-      named = (ids: readonly string[]) => ids.map(id => theorems.get(id) ?? id).join(t('、'));
-    renderOptions(
-      routeSelect,
-      [
-        ['', t('全部路线')],
-        ...(observation.plan?.proofRoutes ?? []).map(
-          route => [route.id, `${route.id} → ${named([route.targetTaskId])}`] as const,
-        ),
-        ...(missingRoute ? [[view.route, t('{0} · 已移除', view.route)] as const] : []),
-      ],
-      view.route,
-    );
-    const count = view.element.querySelector('[data-collab-task-count]')!,
-      countText = t('显示 {0} / {1} 个任务', tasks.length, observation.inspection.tasks.length);
-    if (count.textContent !== countText) count.textContent = countText;
-    const filtered = Boolean(
-      view.route ||
-      view.element.querySelector<HTMLSelectElement>('[data-collab-task-state]')!.value ||
-      view.element.querySelector<HTMLInputElement>('[data-collab-task-search]')!.value.trim(),
-    );
-    view.element.querySelector<HTMLButtonElement>('[data-collab-task-reset]')!.hidden = !filtered;
-    const empty = view.element.querySelector<HTMLElement>('[data-collab-task-empty]')!;
-    empty.hidden = tasks.length > 0;
-    renderSection(
-      empty,
-      observation.inspection.tasks.length ? (
-        <>
-          <strong>{t('没有匹配的任务')}</strong>
-          <p>{t('可以调整关键词、路线或状态，或清除筛选查看全部任务。')}</p>
-        </>
-      ) : (
-        <>
-          <strong>{t('尚无数学任务')}</strong>
-          <p>{t('运行生成任务计划后会显示在这里。')}</p>
-        </>
-      ),
-    );
-    view.element.querySelector<HTMLElement>('.collab-map')!.dataset.taskEmpty = String(!tasks.length);
+    const tasks = this.visibleTasks(view, true);
     this.renderTaskSelection(view, tasks, observation.inspection.tasks);
-    // Routes read as a chain of lemma names; a plan without alternative routes needs no line here (the graph shows its dependencies).
-    const routeSummary = view.element.querySelector<HTMLElement>('[data-collab-routes]')!;
-    routeSummary.hidden = !missingRoute && !routes.length;
-    renderSection(
-      routeSummary,
-      missingRoute ? (
-        <span>{t('所选路线 {0} 已从当前计划移除，请选择其他路线或清除筛选。', view.route)}</span>
-      ) : routes.length ? (
-        <>
-          {routes.map(route => {
-            const recorded = observation.inspection.mathematics.snapshot.routes.find(item => item.routeId === route.id);
-            const progress = recorded
-              ? ` · ${recorded.ready ? t('前置已就绪') : t('等待 {0}', named(recorded.remainingPrerequisiteTaskIds) || label(recorded.closingStatus))} · ${routeConnectionLabel[recorded.connection] ?? t('连接 {0}', recorded.connection)}`
-              : '';
-            const chain = [
-              ...(route.prerequisiteTaskIds.length ? [named(route.prerequisiteTaskIds)] : []),
-              named([route.closingTaskId]),
-              named([route.targetTaskId]),
-            ].join(' → ');
-            return (
-              <span key={route.id}>
-                <strong>{t('路线 {0}', route.id)}</strong>
-                {t('：{0}{1}', chain, progress)}
-              </span>
-            );
-          })}
-        </>
-      ) : null,
-    );
     this.renderTaskCards(view, tasks, mode);
   }
   private renderTaskSelection(view: ViewState, tasks: readonly Task[], currentTasks: readonly Task[]) {

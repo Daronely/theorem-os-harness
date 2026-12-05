@@ -8,6 +8,7 @@ use web_sys::{Element, FocusOptions, HtmlElement, ResizeObserver};
 
 mod observation;
 use observation::Observation;
+pub(super) use observation::state_label;
 
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]

@@ -102,7 +102,7 @@ fn format_usage(usage: &Usage, translate: &Function, format_count: &Function) ->
     Some(parts.join(" · "))
 }
 
-fn state_label(translate: &Function, state: &str) -> String {
+pub(crate) fn state_label(translate: &Function, state: &str) -> String {
     translated(
         translate,
         match state {

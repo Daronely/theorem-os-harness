@@ -429,6 +429,8 @@ mod workbench_source_indent;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_source_search;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_task_browser;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_evidence;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_inspector;

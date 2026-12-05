@@ -464,3 +464,5 @@ Rust WebAssembly links research deliveries to saved sources and Lean receipts. I
 The collaboration task inspector and its component preview use the same Rust WebAssembly view. The inspector keeps the expanded objective, open details and keyboard focus when fresh observations update the same task version. It reports when the selected historical contract is missing. Run `bun run test:web-task-browser` after building the Web assets. The preview build also uses the workbench's Rust WebAssembly target and `wasm-bindgen`.
 
 The inspector resolves the selected contract in Rust and prepares its facts, token usage and saved evidence. It matches proof consumers and blockers to the exact task version. Historical contracts omit scheduling facts and show only the sources and receipts recorded for that version.
+
+Rust WebAssembly filters the collaboration task graph and list by route, state and search text. It follows each route's transitive prerequisites and keeps a removed route selected until the reader changes or clears it. Rust renders route names, recorded progress and task counts for both views.
