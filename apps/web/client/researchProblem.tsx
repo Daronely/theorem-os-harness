@@ -1,22 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { locale } from '../i18n';
-import type { ResearchBrief, ResearchUsageLedger } from '../researchWorkspaceTypes';
-import type { ResearchProblem, ResearchStageConclusion } from '../researchProblemTypes';
+import type { ResearchUsageLedger } from '../researchWorkspaceTypes';
+import type { ResearchProblem } from '../researchProblemTypes';
 import type { ResearchFeedback, ResearchFeedbackTarget } from '../researchProjectTypes';
 import { Rich, RichProse } from './richText';
 import { SolutionRouteGraph } from './ui/SolutionRouteGraph';
-import { compareProblemRoutes, problemSolutionRoute, problemOutcomeLabel } from './researchProblemModel';
+import { ProblemComparison, problemSolutionRoute } from './researchProblemRoutes';
 import {
   base,
   enc,
   Empty,
   ErrorBox,
-  Field,
-  MutationState,
   Panel,
   stamp,
   tx,
-  useMutation,
   useResource,
   type Item,
   type ResearchContext,
@@ -26,88 +23,77 @@ import { FeedbackWorkspace, type FeedbackFocus } from './researchFeedback';
 import { CollaborationIssues } from './collaborationFlow';
 import { Discussion } from './researchTheorems';
 import { BriefPreview } from './researchBriefPreview';
-import { evidenceStatus } from './researchWorkspace';
 import { formatTokens } from '../presentation';
-import { ProblemAttention, ProblemDecisionEvidence, ProblemTaskEvidence } from './researchProblemEvidenceView';
+import { ProblemAttention, ProblemDecisionEvidence } from './researchProblemEvidenceView';
 import { problemTaskOwners } from './researchProblemModel';
 import { ProblemOrganization } from './researchPersonal';
 import { ResearchProblemBudget } from './researchBudget';
-import { ResearchJourneyView, ResearchJourneyTaskSource, ResearchChangesSinceRead } from './researchJourney';
+import { ResearchJourneyView } from './researchJourney';
+import { ResearchJourneyTaskSource } from './researchJourneySource';
+import { ResearchChangesSinceRead } from './researchChangesSinceRead';
 import { ResearchInlineActions } from './researchInlineActions';
 import { ProjectFromProblem } from './researchProjectStart';
 import { ResearchOutcomeDelivery } from './researchOutcomeDelivery';
 import { LibraryTrialHistory } from './researchLibraryTrialHistory';
-import { StageProjectReference } from './researchStageReference';
+import { ProblemStages } from './researchStageReference';
 import { ProblemRunStatus } from './researchRunStatus';
 import { ResearchCheckDetails } from './researchCheckDetails';
 import { ResearchEvolutionPicker } from './researchEvolution';
 import type { ResearchJourneyEvolution, ResearchObservationRef } from '../researchJourneyTypes';
 
-const labels = {
-  overview: ['题目与结果', 'Problem and result'],
-  route: ['解题过程', 'Proof process'],
-  compare: ['历次尝试', 'Attempts'],
-  discussion: ['讨论', 'Discussion'],
-  outcomes: ['用量与成果', 'Usage and outcomes'],
-  stages: ['研究记录', 'Research notes'],
-  brief: ['预览与导出', 'Preview and export'],
-} as const;
-type Tab = keyof typeof labels;
-const primarySections: Tab[] = ['overview', 'route', 'discussion'];
-const recordSections: Tab[] = ['compare', 'stages', 'outcomes', 'brief'];
-const initial = () => {
-  const query = new URLSearchParams(location.search),
-    tab = query.get('tab') ?? '';
-  return {
-    run: query.get('run') ?? '',
-    project: query.get('project') ?? '',
-    tab: tab in labels ? (tab as Tab) : ('overview' as Tab),
-    task: query.get('task') ?? '',
-    taskVersion: query.get('taskVersion') ?? '',
-    commit: query.get('commit') ?? '',
-    compare: query.get('compare') ?? '',
-    decision: query.get('decision') ?? '',
-    version: query.get('version') ?? '',
-    snapshot: query.get('snapshot') ?? '',
-    changeRecord: query.get('changeRecord') ?? '',
-    feedback: query.get('feedback') ?? (location.hash.startsWith('#feedback-') ? location.hash.slice(10) : ''),
-    map: query.get('map') === 'global' && !query.has('annotation') ? ('global' as const) : ('attempt' as const),
-    annotation: query.get('annotation') ?? '',
-    accountDraft: query.get('accountDraft') ?? '',
-    draftVersion: query.get('draftVersion') ?? '',
-    at: query.get('at') ?? '',
-    atState: query.get('atState') ?? '',
-  };
+type Tab = 'overview' | 'route' | 'discussion' | 'compare' | 'stages' | 'outcomes' | 'brief';
+type Selection = Record<
+  | 'run'
+  | 'project'
+  | 'task'
+  | 'taskVersion'
+  | 'commit'
+  | 'compare'
+  | 'decision'
+  | 'version'
+  | 'feedback'
+  | 'snapshot'
+  | 'changeRecord'
+  | 'annotation'
+  | 'accountDraft'
+  | 'draftVersion'
+  | 'at'
+  | 'atState',
+  string
+> & { tab: Tab; map: 'attempt' | 'global' };
+type ProblemNavigation = {
+  mount_sections(root: HTMLElement): void;
+  unmount_sections(): void;
+  update(changes: Partial<Selection>, push: boolean): void;
+  choose_attempt(run: string, project?: string): void;
+  choose_moment(sequence: string, digest: string): void;
+  select_task(id: string, version: string, commit: string, run?: string, project?: string): void;
+  restore(owner: string, ledger: ResearchUsageLedger): void;
+  remember(owner: string): void;
+  free(): void;
 };
-type Selection = ReturnType<typeof initial>;
-const problemUrl = (value: Selection) => {
-  const query = new URLSearchParams({ run: value.run, tab: value.tab, lang: locale });
-  for (const field of [
-    'project',
-    'task',
-    'taskVersion',
-    'commit',
-    'compare',
-    'decision',
-    'version',
-    'feedback',
-    'snapshot',
-    'changeRecord',
-    'map',
-    'annotation',
-    'accountDraft',
-    'draftVersion',
-    'at',
-    'atState',
-  ] as const)
-    if (value[field]) query.set(field, value[field]);
-  return `problem.html?${query}${value.tab === 'discussion' && value.feedback ? `#feedback-${encodeURIComponent(value.feedback)}` : value.tab === 'overview' && value.changeRecord ? '#research-changes' : ''}`;
+type NavigationRuntime = {
+  read_problem_address(): Selection;
+  ProblemNavigation: new (language: string, change: (address: Selection) => void) => ProblemNavigation;
 };
-const briefEndpoint = (run: string, project?: string) =>
-  `${base}/workspace/brief/${enc(run)}${project ? `?project=${enc(project)}` : ''}`;
+
+let navigationRuntime: NavigationRuntime;
+export function setProblemNavigation(runtime: NavigationRuntime) {
+  navigationRuntime = runtime;
+}
 
 export function ProblemPage({ context }: { context: ResearchContext }) {
-  const [selection, setSelection] = useState<Selection>(initial);
+  const [selection, setSelection] = useState(() => navigationRuntime.read_problem_address());
+  const navigation = useRef<ProblemNavigation>();
+  const sections = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const view = new navigationRuntime.ProblemNavigation(locale, setSelection);
+    navigation.current = view;
+    return () => {
+      navigation.current = undefined;
+      view.free();
+    };
+  }, []);
   const ledger = useResource<ResearchUsageLedger>(
     context.session.authenticated ? `${base}/workspace/usage` : undefined,
   );
@@ -151,63 +137,22 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
   const [checkId, setCheckId] = useState(''),
     [approvalRequest, setApprovalRequest] = useState(0);
   const [routeFocus, setRouteFocus] = useState<{ token: string; node: string }>();
-  const owner = webDraftOwner(context.web),
-    memoryKey = `theoremos.problem-view.v1:${owner}`,
-    restored = useRef(false);
-  const current = useRef(selection);
-  current.current = selection;
-  const navigate = (next: Partial<Selection>, push = true) => {
-    const updated = { ...current.current, ...next };
-    current.current = updated;
-    setSelection(updated);
-    history[push ? 'pushState' : 'replaceState'](null, '', problemUrl(updated));
-  };
+  const owner = webDraftOwner(context.web);
+  const navigate = (next: Partial<Selection>, push = true) => navigation.current?.update(next, push);
+  useLayoutEffect(() => {
+    const view = navigation.current;
+    if (!view || !sections.current) return;
+    view.mount_sections(sections.current);
+    return () => {
+      if (navigation.current === view) view.unmount_sections();
+    };
+  }, [Boolean(problem)]);
   useEffect(() => {
-    const back = () => setSelection(initial());
-    window.addEventListener('popstate', back);
-    return () => window.removeEventListener('popstate', back);
-  }, []);
+    if (ledger.data) navigation.current?.restore(owner, ledger.data);
+  }, [ledger.data, owner]);
   useEffect(() => {
-    if (restored.current || !ledger.data) return;
-    restored.current = true;
-    if (selection.run) return;
-    let saved: Partial<Selection> | undefined;
-    try {
-      saved = JSON.parse(localStorage.getItem(memoryKey) ?? 'null');
-    } catch {
-      /* The address still keeps this selection. */
-    }
-    const entries = ledger.data.groups
-      .flatMap(group => group.entries)
-      .filter(entry => entry.stage === 'proof')
-      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
-    const entry = entries.find(entry => entry.id === `proof:${saved?.run}`) ?? entries.at(-1);
-    if (!entry) return;
-    const href = new URL(entry.href, location.href);
-    navigate(
-      {
-        task: typeof saved?.task === 'string' ? saved.task : '',
-        taskVersion: typeof saved?.taskVersion === 'string' ? saved.taskVersion : '',
-        commit: typeof saved?.commit === 'string' ? saved.commit : '',
-        compare: typeof saved?.compare === 'string' ? saved.compare : '',
-        decision: typeof saved?.decision === 'string' ? saved.decision : '',
-        version: typeof saved?.version === 'string' ? saved.version : '',
-        feedback: typeof saved?.feedback === 'string' ? saved.feedback : '',
-        run: entry.id.slice(6),
-        project: href.searchParams.get('id') ?? '',
-        tab: saved?.tab && saved.tab in labels ? saved.tab : 'overview',
-      },
-      false,
-    );
-  }, [ledger.data]);
-  useEffect(() => {
-    if (!problem) return;
-    try {
-      localStorage.setItem(memoryKey, JSON.stringify(selection));
-    } catch {
-      /* The address remains shareable within the account. */
-    }
-  }, [problem?.key, selection, memoryKey]);
+    if (problem) navigation.current?.remember(owner);
+  }, [problem?.key, selection, owner]);
   useEffect(() => {
     if (problem && selection.feedback && selection.tab === 'discussion')
       setFocus(previous => ({ id: selection.feedback, request: (previous?.request ?? 0) + 1 }));
@@ -256,56 +201,21 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
     if (task) {
       setRouteFocus({ token: `${selection.run}:${task.id}:${task.version}`, node });
       setCheckId(node.startsWith('check:') ? node.slice(6) : '');
-      navigate(
-        {
-          task: id,
-          taskVersion: task.version,
-          commit: task.commit ?? '',
-          decision: '',
-          annotation: '',
-          feedback: '',
-          accountDraft: '',
-          draftVersion: '',
-        },
-        false,
-      );
+      navigation.current?.select_task(id, task.version, task.commit ?? '');
     }
   };
-  const runChoice = (run: string, project = selection.project) => {
+  const runChoice = (run: string, project?: string) => {
     setFocus(undefined);
     setIssue(undefined);
     setCheckId('');
     setSourceKey('');
-    navigate({
-      run,
-      project,
-      at: '',
-      atState: '',
-      task: '',
-      taskVersion: '',
-      commit: '',
-      decision: '',
-      feedback: '',
-      annotation: '',
-      accountDraft: '',
-      draftVersion: '',
-      compare: project !== selection.project || selection.compare === run ? '' : selection.compare,
-    });
+    navigation.current?.choose_attempt(run, project);
   };
   const chooseMoment = (moment?: ResearchObservationRef) => {
     setCheckId('');
     setSourceKey('');
     setRouteFocus(undefined);
-    navigate({
-      at: moment ? String(moment.sequence) : '',
-      atState: moment?.stateDigest ?? '',
-      task: '',
-      taskVersion: '',
-      commit: '',
-      decision: '',
-      annotation: '',
-      feedback: '',
-    });
+    navigation.current?.choose_moment(moment ? String(moment.sequence) : '', moment?.stateDigest ?? '');
   };
   const reviewPlan = () => {
     navigate({ tab: 'route', map: 'attempt', at: '', atState: '', task: '', taskVersion: '', commit: '' });
@@ -336,25 +246,6 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
     resource.refresh();
     ledger.refresh();
   };
-  const sectionLink = (id: Tab) => (
-    <a
-      key={id}
-      href={problemUrl({ ...selection, tab: id })}
-      aria-current={selection.tab === id ? 'page' : undefined}
-      onClick={event => {
-        if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        navigate({ tab: id });
-        const details = event.currentTarget.closest('details');
-        if (details) {
-          details.open = false;
-          details.querySelector('summary')?.focus({ preventScroll: true });
-        }
-      }}
-    >
-      {tx(labels[id][0], labels[id][1])}
-    </a>
-  );
   if (!context.session.authenticated)
     return (
       <Panel title={tx('登录后继续这道题', 'Sign in to continue this problem')}>
@@ -429,26 +320,7 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
               ↗
             </a>
           </section>
-          <nav class="problem-tabs" aria-label={tx('题目内容', 'Problem sections')}>
-            {primarySections.map(sectionLink)}
-            <details
-              class="problem-records-menu"
-              data-problem-records-menu
-              onKeyDown={event => {
-                if (event.key !== 'Escape') return;
-                event.preventDefault();
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector('summary')?.focus({ preventScroll: true });
-              }}
-            >
-              <summary data-current={recordSections.includes(selection.tab) || undefined}>
-                {recordSections.includes(selection.tab)
-                  ? tx(labels[selection.tab][0], labels[selection.tab][1])
-                  : tx('记录与导出', 'Records and export')}
-              </summary>
-              <div>{recordSections.map(sectionLink)}</div>
-            </details>
-          </nav>
+          <nav class="problem-tabs" ref={sections} />
           <div class="problem-content">
             {selection.task && !selected && (
               <p class="research-status" role="status">
@@ -516,7 +388,7 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
                 </Panel>
                 {problem.stages.length > 0 && (
                   <Panel title={tx('最近一次人工总结', 'Latest human conclusion')}>
-                    <StageView stage={problem.stages.at(-1)!} problem={problem} refresh={resource.refresh} />
+                    <ProblemStages problem={problem} context={context} refresh={resource.refresh} latestOnly />
                     <button class="text-button" type="button" onClick={() => navigate({ tab: 'stages' })}>
                       {tx('查看历次阶段结论', 'View all stage conclusions')}
                     </button>
@@ -602,22 +474,12 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
                         if (runId !== selection.run) runChoice(runId, projectId ?? '');
                       }}
                       onTaskSelection={({ runId, projectId, task }) =>
-                        navigate(
-                          {
-                            run: runId,
-                            project: projectId ?? '',
-                            ...(runId !== selection.run ? { at: '', atState: '' } : {}),
-                            ...((projectId ?? '') !== selection.project ? { compare: '' } : {}),
-                            task: task.id,
-                            taskVersion: task.version,
-                            commit: task.commit ?? '',
-                            decision: '',
-                            annotation: '',
-                            feedback: '',
-                            accountDraft: '',
-                            draftVersion: '',
-                          },
-                          false,
+                        navigation.current?.select_task(
+                          task.id,
+                          task.version,
+                          task.commit ?? '',
+                          runId,
+                          projectId ?? '',
                         )
                       }
                     />
@@ -815,7 +677,9 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
             {selection.tab === 'compare' && (
               <ProblemComparison
                 problem={problem}
-                selected={selection}
+                run={selection.run}
+                comparison={selection.compare}
+                task={selection.task}
                 choose={id => navigate({ compare: id })}
                 onTask={selectTask}
               />
@@ -1000,399 +864,5 @@ export function ProblemPage({ context }: { context: ResearchContext }) {
         </>
       )}
     </div>
-  );
-}
-
-function ProblemComparison({
-  problem,
-  selected,
-  choose,
-  onTask,
-}: {
-  problem: ResearchProblem;
-  selected: Selection;
-  choose(id: string): void;
-  onTask(id: string): void;
-}) {
-  const beforeId = selected.compare || problem.brief.attempts.filter(attempt => attempt.id !== selected.run).at(-1)?.id;
-  const before = useResource<Item<ResearchBrief>>(beforeId ? briefEndpoint(beforeId, problem.project?.id) : undefined);
-  const comparison = useMemo(
-    () => (before.data ? compareProblemRoutes(before.data.item, problem.brief) : undefined),
-    [before.data, problem.brief],
-  );
-  const [task, setTask] = useState(selected.task);
-  const [routeFocus, setRouteFocus] = useState<Record<string, string>>({});
-  const focusTask = (id: string) => {
-    setTask(id);
-    setRouteFocus({ ...(beforeId ? { [beforeId]: `task:${id}` } : {}), [selected.run]: `task:${id}` });
-  };
-  const comparedTask =
-    task || comparison?.tasks.find(change => change.kind !== 'unchanged')?.id || comparison?.after.tasks[0]?.id || '';
-  const changedLabels = {
-    statement: tx('陈述或前提', 'Statement or premises'),
-    dependencies: tx('依赖', 'Dependencies'),
-    derivation: tx('推导', 'Derivation'),
-    proof: tx('证明版本或状态', 'Proof version or state'),
-    checks: tx('检查证据', 'Check evidence'),
-    feedback: tx('反馈与阻碍', 'Feedback and blockers'),
-  };
-  return (
-    <Panel title={tx('比较两次研究的路线与证据', 'Compare routes and evidence')}>
-      <label class="research-field">
-        {tx('对照尝试', 'Compare with')}
-        <select data-problem-compare value={beforeId ?? ''} onChange={event => choose(event.currentTarget.value)}>
-          <option value="">{tx('选择一次尝试', 'Choose an attempt')}</option>
-          {problem.brief.attempts
-            .filter(attempt => attempt.id !== selected.run)
-            .map(attempt => (
-              <option key={attempt.id} value={attempt.id}>
-                {attempt.title} · {stamp(attempt.createdAt)}
-              </option>
-            ))}
-        </select>
-      </label>
-      <ErrorBox message={before.error} />
-      {!beforeId && (
-        <Empty>
-          {tx('同一道题有两次尝试后，可以并排比较路线。', 'Two attempts of this problem are needed to compare routes.')}
-        </Empty>
-      )}
-      {comparison && (
-        <>
-          <p>
-            {comparison.comparable
-              ? tx(
-                  '标记说明任务、依赖和检查记录的变化；检查只属于各自保存的版本。',
-                  'Changes refer to recorded tasks, dependencies and checks. Each check belongs to its own saved version.',
-                )
-              : tx(
-                  '两次尝试的陈述、题意或环境不同，或缺少完整环境身份，以下分别展示，不计算进展增量。',
-                  'The statement, meaning or environment differs, or a complete environment identity is missing. The attempts are shown separately without progress deltas.',
-                )}
-          </p>
-          {comparison.comparable && (
-            <div class="problem-changes">
-              {comparison.tasks.map(change => {
-                const current =
-                  comparison.after.tasks.find(item => item.id === change.id) ??
-                  comparison.before.tasks.find(item => item.id === change.id)!;
-                return (
-                  <button
-                    class="problem-change"
-                    data-change={change.kind}
-                    aria-pressed={comparedTask === change.id}
-                    key={change.id}
-                    type="button"
-                    onClick={() => {
-                      focusTask(change.id);
-                      onTask(change.id);
-                    }}
-                  >
-                    <span>
-                      {
-                        {
-                          added: tx('新增', 'Added'),
-                          removed: tx('撤回', 'Removed'),
-                          changed: tx('调整', 'Changed'),
-                          unchanged: tx('未变', 'Unchanged'),
-                        }[change.kind]
-                      }
-                    </span>
-                    <strong>
-                      <Rich text={current.title} />
-                    </strong>
-                    <small>{change.changes.map(kind => changedLabels[kind]).join(' · ')}</small>
-                  </button>
-                );
-              })}
-              {comparison.edges
-                .filter(edge => edge.kind !== 'unchanged')
-                .map(edge => (
-                  <p key={`${edge.from}:${edge.to}`}>
-                    {edge.kind === 'added' ? tx('新增依赖', 'Added dependency') : tx('撤回依赖', 'Removed dependency')}:{' '}
-                    <code>
-                      {edge.from} → {edge.to}
-                    </code>
-                  </p>
-                ))}
-            </div>
-          )}
-          {comparison.comparable && comparedTask && (
-            <div class="problem-evidence-comparison" data-problem-attempt-task-comparison>
-              {[comparison.before, comparison.after].map((brief, index) => (
-                <section key={brief.selectedRunId}>
-                  <h3>
-                    {index === 0
-                      ? tx('对照尝试的这一步', 'This step in the earlier attempt')
-                      : tx('当前尝试的这一步', 'This step in the current attempt')}
-                  </h3>
-                  <ProblemTaskEvidence task={brief.tasks.find(item => item.id === comparedTask)} tasks={brief.tasks} />
-                </section>
-              ))}
-            </div>
-          )}
-          <div class="problem-comparison">
-            {[comparison.before, comparison.after].map((brief, index) => {
-              const route = problemSolutionRoute(brief, locale);
-              const requested = routeFocus[brief.selectedRunId] ?? (comparedTask ? `task:${comparedTask}` : 'problem');
-              const selectedNode = route.nodes.some(node => node.id === requested) ? requested : 'problem';
-              return (
-                <section key={brief.selectedRunId}>
-                  <h3>{index === 0 ? tx('对照尝试', 'Earlier attempt') : tx('当前尝试', 'Current attempt')}</h3>
-                  <p>
-                    <Rich text={brief.title} /> ·{' '}
-                    {brief.accepted ? tx('Lean 陈述证明通过', 'Lean statement accepted') : evidenceStatus(brief.status)}
-                  </p>
-                  {comparedTask && !brief.tasks.some(item => item.id === comparedTask) && (
-                    <p role="status">
-                      {tx(
-                        '这次尝试没有该节点，显示整道题。',
-                        'This attempt has no matching node. Showing the whole problem.',
-                      )}
-                    </p>
-                  )}
-                  <SolutionRouteGraph
-                    model={{
-                      ...route,
-                      id: `problem-comparison:${comparison.before.selectedRunId}:${comparison.after.selectedRunId}:${brief.selectedRunId}`,
-                      initial: selectedNode,
-                    }}
-                    selection={selectedNode}
-                    onSelect={id => {
-                      if (id.startsWith('task:')) focusTask(id.slice(5));
-                      else setRouteFocus(previous => ({ ...previous, [brief.selectedRunId]: id }));
-                    }}
-                    onOpen={id => {
-                      const match = brief.tasks.find(item => item.id === id);
-                      if (match) location.assign(match.href);
-                    }}
-                  />
-                </section>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </Panel>
-  );
-}
-
-function StageView({
-  stage,
-  problem,
-  refresh,
-}: {
-  stage: ResearchStageConclusion;
-  problem: ResearchProblem;
-  refresh(): void;
-}) {
-  return (
-    <article class="problem-stage" data-stage-id={stage.id}>
-      <header>
-        <h3>
-          <Rich text={stage.title} />
-        </h3>
-        <time>{stamp(stage.createdAt)}</time>
-      </header>
-      {[
-        [tx('已确认的结论', 'Confirmed conclusion'), stage.conclusion],
-        [tx('适用条件与边界', 'Conditions and boundaries'), stage.boundaries],
-        [tx('未解决的问题', 'Unresolved questions'), stage.unresolved],
-        [tx('下一步', 'Next step'), stage.next],
-      ].map(
-        ([label, text]) =>
-          text && (
-            <section key={label}>
-              <h4>{label}</h4>
-              <RichProse text={text} />
-            </section>
-          ),
-      )}
-      <details>
-        <summary>{tx('定稿时的路线与证据', 'Frozen route and evidence')}</summary>
-        <p>
-          <code>{stage.evidenceDigest}</code>
-        </p>
-        <RichProse text={stage.snapshot.statement} />
-        <p>
-          {tx('独立验收记录', 'Recorded acceptance')}: {problemOutcomeLabel(stage.snapshot.acceptance.status, locale)}
-        </p>
-        <SolutionRouteGraph
-          model={{ ...problemSolutionRoute(stage.snapshot, locale), id: `stage:${stage.id}` }}
-          onOpen={id => {
-            const task = stage.snapshot.tasks.find(item => item.id === id);
-            if (task) location.assign(task.href);
-          }}
-        />
-        {stage.snapshot.tasks.map(task => (
-          <p key={task.id}>
-            <Rich text={task.title} /> · <code>{task.version}</code>
-            {task.commit && (
-              <>
-                {' '}
-                · <code>{task.commit}</code>
-              </>
-            )}
-            {task.checks.map(check => (
-              <span key={check.id}>
-                {' '}
-                · {check.passed ? tx('检查通过', 'Check passed') : tx('检查未过', 'Check failed')}{' '}
-                <code>{check.id}</code>
-              </span>
-            ))}
-          </p>
-        ))}
-      </details>
-      <StageProjectReference
-        stage={stage}
-        project={problem.project}
-        references={problem.collaboration?.issues}
-        refresh={refresh}
-      />
-      <a
-        href={`problem.html?${new URLSearchParams({ run: stage.snapshot.selectedRunId, tab: 'route', ...(stage.projectId ? { project: stage.projectId } : {}) })}`}
-      >
-        {tx('查看所引用的运行', 'Open the referenced run')}
-      </a>
-    </article>
-  );
-}
-
-function ProblemStages({
-  problem,
-  context,
-  refresh,
-}: {
-  problem: ResearchProblem;
-  context: ResearchContext;
-  refresh(): void;
-}) {
-  const empty = {
-    title: '',
-    conclusion: '',
-    boundaries: '',
-    unresolved: '',
-    next: '',
-    evidenceDigest: problem.evidenceDigest,
-  };
-  const key = `theoremos.stage-draft.v1:${webDraftOwner(context.web)}:${problem.key}:${problem.brief.selectedRunId}`;
-  const [draft, setDraft] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key) ?? 'null');
-      if (saved && Object.keys(empty).every(field => typeof saved[field] === 'string')) return saved as typeof empty;
-    } catch {
-      /* Saving below reports unavailable storage. */
-    }
-    return empty;
-  });
-  const [storageNotice, setStorageNotice] = useState(''),
-    action = useMutation();
-  useEffect(() => {
-    try {
-      if (draft.title || draft.conclusion || draft.boundaries || draft.unresolved || draft.next)
-        localStorage.setItem(key, JSON.stringify(draft));
-      else localStorage.removeItem(key);
-    } catch {
-      setStorageNotice(
-        tx(
-          '此浏览器无法保存草稿，请在离开前定稿。',
-          'This browser cannot save drafts. Save the conclusion before leaving.',
-        ),
-      );
-    }
-  }, [draft, key]);
-  const changed = draft.evidenceDigest !== problem.evidenceDigest;
-  return (
-    <>
-      <Panel title={tx('记录研究判断', 'Record a research note')}>
-        <p>
-          {tx(
-            '由你定稿，保存当前引用的路线与检查版本。它记录研究判断，证明结果仍读取独立验收。',
-            'Your conclusion saves the route and check versions you reviewed. Proof status continues to come from independent acceptance.',
-          )}
-        </p>
-        <form
-          class="research-form"
-          onSubmit={event => {
-            event.preventDefault();
-            if (changed) return;
-            const submitted = draft;
-            void action.run<Item<ResearchStageConclusion>>(
-              'POST',
-              `${base}/workspace/problem/${enc(problem.brief.selectedRunId)}/stages${problem.project ? `?project=${enc(problem.project.id)}` : ''}`,
-              submitted,
-              () => {
-                setDraft(previous =>
-                  previous === submitted ? { ...empty, evidenceDigest: problem.evidenceDigest } : previous,
-                );
-                refresh();
-              },
-            );
-          }}
-        >
-          <Field
-            label={tx('阶段名称', 'Stage title')}
-            value={draft.title}
-            required
-            maxLength={200}
-            onInput={title => setDraft(previous => ({ ...previous, title }))}
-          />
-          {(['conclusion', 'boundaries', 'unresolved', 'next'] as const).map(field => (
-            <Field
-              key={field}
-              label={
-                {
-                  conclusion: tx('已确认的结论', 'Confirmed conclusion'),
-                  boundaries: tx('适用条件与边界', 'Conditions and boundaries'),
-                  unresolved: tx('未解决的问题', 'Unresolved questions'),
-                  next: tx('下一步', 'Next step'),
-                }[field]
-              }
-              value={draft[field]}
-              required={field === 'conclusion'}
-              multiline
-              maxLength={8000}
-              onInput={value => setDraft(previous => ({ ...previous, [field]: value }))}
-            />
-          ))}
-          <p class="research-status" role="status">
-            {storageNotice ||
-              (draft.title || draft.conclusion
-                ? tx('草稿已保存在此浏览器', 'Draft saved in this browser')
-                : tx('定稿后保存在你的账号中', 'Saved to your account when finalized'))}
-          </p>
-          {changed && (
-            <p role="status">
-              {tx(
-                '研究证据已有更新，文字草稿已保留。请核对路线与检查后继续。',
-                'Research evidence changed. Your text is preserved. Review the route and checks before continuing.',
-              )}{' '}
-              <button
-                type="button"
-                class="text-button"
-                onClick={() => setDraft(previous => ({ ...previous, evidenceDigest: problem.evidenceDigest }))}
-              >
-                {tx('已核对最新证据', 'I reviewed the latest evidence')}
-              </button>
-            </p>
-          )}
-          <MutationState action={action} />
-          <button type="submit" class="button button-primary" disabled={action.busy || changed}>
-            {tx('保存阶段结论', 'Save stage conclusion')}
-          </button>
-        </form>
-      </Panel>
-      <Panel title={tx('研究记录', 'Research notes')}>
-        {problem.stages
-          .slice()
-          .reverse()
-          .map(stage => (
-            <StageView key={stage.id} stage={stage} problem={problem} refresh={refresh} />
-          ))}
-        {!problem.stages.length && (
-          <Empty>{tx('还没有人工定稿的阶段结论。', 'No human stage conclusion has been saved yet.')}</Empty>
-        )}
-      </Panel>
-    </>
   );
 }

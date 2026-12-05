@@ -111,7 +111,6 @@ async function draft(page: Page) {
     model: 'fixture-recovery-model',
     'max-turns': '3',
     'max-seconds': '90',
-    workers: '2',
   };
   // The source and task are written in the Lean composer; the rest are run settings.
   await fillConfig(page, 'source', values.source);
@@ -360,6 +359,7 @@ try {
   );
 
   await scenario('A fallback poll settling after pagehide cannot restart the stopped polling timer', async h => {
+    await h.page.clock.install();
     await h.page.route('**/api/runs/stream', route =>
       route.fulfill({
         status: 503,
@@ -388,7 +388,8 @@ try {
     const listCount = count(h, 'GET', '/api/runs');
     release.resolve();
     await settled.promise;
-    await h.page.waitForTimeout(5600);
+    // An idle workbench polls every 12 seconds when the stream is unavailable.
+    await h.page.clock.fastForward(13_000);
     assert.equal(count(h, 'GET', '/api/runs'), listCount, 'late completion restarted polling after pagehide');
     const restoredList = h.page.waitForResponse(
       response => new URL(response.url()).pathname === '/api/runs' && response.status() === 200,
@@ -396,7 +397,11 @@ try {
     await transition(h.page, 'pageshow');
     await restoredList;
     await h.page.waitForFunction(() => !(document.querySelector('#submit-run') as HTMLButtonElement).disabled);
-    await h.page.waitForTimeout(5600);
+    const fallbackPoll = h.page.waitForResponse(
+      response => new URL(response.url()).pathname === '/api/runs' && response.request().method() === 'GET',
+    );
+    await h.page.clock.fastForward(13_000);
+    await fallbackPoll;
     assert.ok(count(h, 'GET', '/api/runs') >= listCount + 2, 'pageshow must restore initial list fetch and polling');
   });
 

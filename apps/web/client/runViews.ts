@@ -6,6 +6,6 @@ export { loadRecordedSolutionRoute } from './solutionRoute';
 export { TrajectoryView } from './trajectoryView';
 export { ActivityReader } from './activityReader';
 export { ModuleView } from './moduleView';
-export { renderDetailPanel } from './ui/DetailPanel';
+export { renderDetailPanel, unmountDetailPanel } from './ui/DetailPanel';
 export { renderAgentRoute, unmountAgentRoute } from './ui/AgentRoute';
 export { renderLiveWorkspace } from './ui/LiveWorkspace';

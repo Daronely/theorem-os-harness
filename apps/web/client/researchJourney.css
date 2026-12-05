@@ -117,7 +117,7 @@
   text-align: start;
 }
 .journey-task-detail > section,
-.journey-reading-record > section {
+.journey-reading-record [data-change-record-body] > section {
   margin-block: 1rem;
 }
 .journey-task-detail details,

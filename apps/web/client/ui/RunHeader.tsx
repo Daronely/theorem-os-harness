@@ -45,13 +45,10 @@ export type RunHeaderProps = {
   /** Set while the run's first plan waits for its owner (先审计划); no Agent works on it until they approve it. */
   approval?: PlanApprovalProps;
   budgetAttempt?: ResearchBudgetAttemptProps;
-  guidanceAvailable?: boolean;
   libraryProposalAttempt?: ResearchLibraryProposalAttemptProps;
 };
 export type PlanApprovalProps = {
   /** The visible plan is the exact version awaiting this decision. */ reviewable?: boolean;
-  /** Tasks in the plan waiting for approval. */ tasks: number;
-  nativeTeam?: boolean;
   /** The Lead is revising the plan after a note from the owner; approving waits for the revised version. */ revising: boolean;
   /** The owner's approval was sent and the run has not answered yet. */ busy: boolean;
   /** Why the owner's last approval did not take effect. */ error?: string;
@@ -339,7 +336,7 @@ function Actions(props: RunHeaderProps) {
   );
 }
 
-/** The plan waits for its owner: approve it as it is, change it first, or ask the Lead to revise it. */
+/** The team waits for the owner to approve its initial plan. */
 function ApprovalBanner({ approval, connected }: { approval: PlanApprovalProps; connected: boolean }) {
   const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
   return (
@@ -352,19 +349,11 @@ function ApprovalBanner({ approval, connected }: { approval: PlanApprovalProps; 
         <p>
           {approval.revising
             ? t('修改完成后可以再看一遍再批准。')
-            : approval.nativeTeam
-              ? tx(
-                  '请核对 Lead 的初始路线，批准后团队开始证明。',
-                  'Review the Lead’s initial route, then approve it to start proving.',
-                )
-              : t(
-                  'Lead 把题目拆成了 {0} 项任务。批准后 Agent 才开始工作；也可以先改计划，或给 Lead 留言让它修改。',
-                  approval.tasks,
-                )}
+            : tx(
+                '请核对 Lead 的初始路线，批准后团队开始证明。',
+                'Review the Lead’s initial route, then approve it to start proving.',
+              )}
         </p>
-        {!approval.nativeTeam && (
-          <p class="run-approval-note">{t('等待确认不计入证明预算；拟定和修改计划正常计时。')}</p>
-        )}
         {approval.error && (
           <p class="run-approval-error" role="alert">
             {approval.error}
@@ -430,18 +419,6 @@ function ApprovalBanner({ approval, connected }: { approval: PlanApprovalProps; 
             <Icon name="network" />
             {t('查看计划')}
           </button>
-          {!approval.nativeTeam && (
-            <>
-              <button type="button" class="button" data-action="edit-plan" disabled={!connected || approval.busy}>
-                <Icon name="square-pen" />
-                {t('修改计划')}
-              </button>
-              <button type="button" class="text-button" data-action="guide-lead" disabled={!connected || approval.busy}>
-                <Icon name="message-square" />
-                {t('给 Lead 留言')}
-              </button>
-            </>
-          )}
         </div>
       </div>
     </section>
@@ -528,12 +505,6 @@ function RunHeader(props: RunHeaderProps) {
         <div class="run-stall" role="status" data-run-stall>
           <Icon name="hourglass" />
           <p>{t('近 {0} 分钟没有新进展：没有新的 Lean 检查通过，也没有新的结果集成。', props.stalled)}</p>
-          {props.guidanceAvailable !== false && (
-            <button type="button" class="text-button" data-action="guide-run">
-              <Icon name="message-square" />
-              {t('提供指导')}
-            </button>
-          )}
         </div>
       )}
       <div class="inline-error" data-detail-error role="alert" hidden={!props.error}>

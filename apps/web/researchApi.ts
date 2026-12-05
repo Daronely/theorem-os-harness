@@ -470,24 +470,8 @@ export class WebResearchApi {
       writable();
       return value;
     };
-    // The hosted dispatcher may read project data for these workflows. Rust owns
-    // every update to the shared project, profile and release records.
-    if (
-      this.rustHosted &&
-      !(
-        (section === 'personal' && id === 'drafts' && method !== 'GET') ||
-        section === 'library-discovery' ||
-        section === 'library-trials' ||
-        (section === 'workspace' &&
-          id === 'problem' &&
-          (ref === 'changes' || (ref === 'journey' && subaction === 'record'))) ||
-        (section === 'library' &&
-          action === 'releases' &&
-          parts.length === 5 &&
-          ((subaction === 'trial-targets' && method === 'GET') || (subaction === 'trials' && method === 'POST')))
-      )
-    )
-      fail(404, '研究接口不存在。');
+    // The Rust listener owns the research routes in hosted mode.
+    if (this.rustHosted) fail(404, '研究接口不存在。');
     const journey = await this.journey(url, method, viewer, body);
     if (journey) return journey;
     const annotations = await handleResearchAnnotations(url, method, viewer, body, this.projects);

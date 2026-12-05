@@ -5,7 +5,7 @@ use crate::{
     archive_export::download_archive_text, browser::Listener, markup_text::escape_html as escape,
 };
 use js_sys::Function;
-use markup::{Markup, iso_time};
+use markup::Markup;
 use model::{CATEGORIES, Observation, State};
 use std::{cell::RefCell, collections::HashMap, fmt::Write, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -26,7 +26,6 @@ impl WorkbenchMathematicalChanges {
         run_id: &str,
         translator: Function,
         observed_time: Function,
-        append_reference: Function,
     ) -> Result<Self, JsValue> {
         let document = web_sys::window()
             .and_then(|window| window.document())
@@ -62,12 +61,11 @@ impl WorkbenchMathematicalChanges {
               <div class="collab-math-detail" data-math-detail></div>
             </div>
             <div class="collab-math-actions">
-              <button type="button" class="button" data-math-reference>{}</button>
               <button type="button" class="button" data-math-download>{}</button>
               <p class="collab-help" data-math-status role="status"></p>
             </div>"#,
             t("数学变化"), t("变化类型"), t("关联任务"), t("检索"), t("搜索版本、路线或阻塞机制"),
-            t("清除筛选"), t("本次观察保留的数学变化"), t("加入指导草稿"), t("下载所选记录"),
+            t("清除筛选"), t("本次观察保留的数学变化"), t("下载所选记录"),
         ));
         let view = Rc::new(View {
             list: node(&root, "[data-math-list]")?,
@@ -78,13 +76,11 @@ impl WorkbenchMathematicalChanges {
             category: node(&root, "[data-math-category]")?,
             task: node(&root, "[data-math-task]")?,
             query: node(&root, "[data-math-query]")?,
-            reference: node(&root, "[data-math-reference]")?,
             download: node(&root, "[data-math-download]")?,
             status: node(&root, "[data-math-status]")?,
             root,
             translator,
             observed_time,
-            append_reference,
             state: RefCell::default(),
             rows: RefCell::default(),
             tasks_markup: RefCell::default(),
@@ -183,12 +179,10 @@ struct View {
     category: HtmlSelectElement,
     task: HtmlSelectElement,
     query: HtmlInputElement,
-    reference: HtmlButtonElement,
     download: HtmlButtonElement,
     status: Element,
     translator: Function,
     observed_time: Function,
-    append_reference: Function,
     state: RefCell<State>,
     rows: RefCell<HashMap<String, Row>>,
     tasks_markup: RefCell<String>,
@@ -232,8 +226,6 @@ impl View {
             state.query.clear();
             drop(state);
             self.filter()?;
-        } else if button.has_attribute("data-math-reference") {
-            self.reference_selected()?;
         } else if button.has_attribute("data-math-download") {
             self.download_selected()?;
         }
@@ -287,7 +279,6 @@ impl View {
         }
         self.render_rows(&items, &state.selected, total)?;
         let selected = state.selected();
-        self.reference.set_disabled(selected.is_none());
         self.download.set_disabled(selected.is_none());
         let detail = match (state.observation.as_ref(), selected) {
             (Some(observation), Some(receipt)) => markup.details(observation, receipt),
@@ -445,40 +436,6 @@ impl View {
         }
         self.detail.set_scroll_top(top);
         self.detail.set_scroll_left(left);
-        Ok(())
-    }
-
-    fn reference_selected(&self) -> Result<(), JsValue> {
-        let markup = self.markup();
-        let message = {
-            let state = self.state.borrow();
-            let (Some(observation), Some(receipt)) = (&state.observation, state.selected()) else {
-                return Ok(());
-            };
-            let before = receipt.raw["beforeDigest"]
-                .as_str()
-                .map(str::to_owned)
-                .unwrap_or_else(|| markup.t("无（观察基线）", &[]));
-            markup.t(
-                "[数学变化记录 · 历史观察，未重新执行 Lean]\nWeb 研究：{0}\nSolver 研究：{1}\n记录时间：{2}\n{3}\n变化前快照：{4}\n变化后快照：{5}\n依据观察 #{6} · {7}",
-                &[
-                    &observation.web_run_id, &observation.solver_run_id, &iso_time(receipt.at),
-                    &receipt.summary, &before, receipt.raw["afterDigest"].as_str().unwrap_or_default(),
-                    &observation.sequence.to_string(), &observation.state_digest,
-                ],
-            )
-        };
-        let added = self
-            .append_reference
-            .call1(&JsValue::UNDEFINED, &message.into())?
-            .as_bool()
-            == Some(true);
-        let status = if added {
-            "所选变化的身份与摘要已加入本地指导草稿，尚未发送。"
-        } else {
-            "指导草稿长度不足以容纳完整引用，未加入；请缩短草稿后重试。"
-        };
-        set_text(&self.status, &markup.t(status, &[]));
         Ok(())
     }
 

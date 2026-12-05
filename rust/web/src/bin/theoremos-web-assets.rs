@@ -299,6 +299,7 @@ fn finish(output: &Path, repo: &Path) -> io::Result<()> {
             "bun.lock",
             "rust/web",
             "rust/browser",
+            "rust/shared",
             "Cargo.lock",
         ],
     )
@@ -645,6 +646,20 @@ fn hosted_page_entries(output: &Path) -> io::Result<()> {
             "main",
             "暂时无法打开研究邀请。",
             "Could not open the invitation.",
+        ),
+        (
+            "workspace.js",
+            "mount_research_workspace",
+            "main",
+            "暂时无法打开个人研究空间。",
+            "Could not open your research workspace.",
+        ),
+        (
+            "people.js",
+            "mount_research_people",
+            "main",
+            "暂时无法打开数学家目录。",
+            "Could not open the mathematician directory.",
         ),
         (
             "share.js",

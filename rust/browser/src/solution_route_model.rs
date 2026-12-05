@@ -1,8 +1,11 @@
+#[cfg(target_arch = "wasm32")]
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
+#[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct Input {
     id: String,
@@ -15,6 +18,7 @@ struct Input {
     partial: Option<bool>,
 }
 
+#[cfg(target_arch = "wasm32")]
 #[wasm_bindgen]
 pub fn build_solution_route(input: &str) -> Result<String, JsValue> {
     let input: Input =

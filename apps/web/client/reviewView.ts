@@ -11,12 +11,7 @@ type NativeReviewView = {
 };
 
 export type ReviewViewRuntime = {
-  WorkbenchReviewView: new (
-    runId: string,
-    translate: typeof t,
-    localize: typeof localizeText,
-    appendReference: (text: string) => boolean,
-  ) => NativeReviewView;
+  WorkbenchReviewView: new (runId: string, translate: typeof t, localize: typeof localizeText) => NativeReviewView;
 };
 
 let runtime: ReviewViewRuntime;
@@ -31,24 +26,17 @@ export class ReviewView {
   private observed?: WebObservation;
   private serialized = '';
 
-  constructor(runId: string, appendReference: (text: string) => boolean) {
-    this.native = new runtime.WorkbenchReviewView(runId, t, localizeText, appendReference);
+  constructor(runId: string) {
+    this.native = new runtime.WorkbenchReviewView(runId, t, localizeText);
     this.element = this.native.element;
   }
 
   update(observation: WebObservation, run: WebRun) {
     if (this.observed !== observation) {
-      const { webRunId, solverRunId, sequence, snapshot, observedAt, evidence, acceptance, inspection, history } =
-        observation;
+      const { sequence, inspection, history } = observation;
       const contracts = (tasks: typeof inspection.tasks) => tasks.map(({ id, version }) => ({ id, version }));
       this.serialized = JSON.stringify({
-        webRunId,
-        solverRunId,
         sequence,
-        stateDigest: snapshot.stateDigest,
-        observedAt,
-        evidence,
-        acceptance,
         statementReviews: inspection.statementReviews,
         review: inspection.review,
         tasks: contracts(inspection.tasks),

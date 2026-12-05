@@ -360,6 +360,22 @@ try {
     async ({ page }) => {
       const run = await create(page),
         control = controls.get(run.id)!;
+      const linkedSource = new URLSearchParams({
+        run: run.id,
+        view: 'source',
+        task: historical.taskId,
+        taskVersion: historical.taskVersion,
+        commit: historical.commit,
+      });
+      await page.goto(`${origin}/?${linkedSource}`);
+      const pinned = page.locator('dialog[open] [data-frozen-task]');
+      const pinnedCode = pinned.locator('pre > code');
+      await pinnedCode.waitFor();
+      assert.equal(await pinnedCode.textContent(), historical.source);
+      assert.ok((await pinned.locator('dl code').allTextContents()).includes(historical.commit));
+      await pinned.getByRole('button', { name: '关闭', exact: true }).click();
+      await pinned.waitFor({ state: 'hidden' });
+      await selectHistoryRun(page, run.id, 'collaboration');
       await openSource(page, currentB);
       assert.equal(await page.locator('[data-task-source-code]').textContent(), currentB.source);
       await compare(page, historical, currentB);

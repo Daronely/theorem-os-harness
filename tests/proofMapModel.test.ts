@@ -257,11 +257,10 @@ describe('proof map model', () => {
   });
 
   it.each<ProcessTone>(['done', 'active', 'pending', 'failed', 'stopped', 'skipped'])(
-    'preserves the exact live tone %s and guidance availability',
+    'preserves the exact live tone %s',
     tone => {
       const model = buildProofMap({ process: processFixture({ tasks: [liveTask('lemma', 'lemma', tone)] }) });
       expect(model.nodes[0]!.tone).toBe(tone);
-      expect(model.nodes[0]!.canGuide).toBe(tone !== 'done' && tone !== 'skipped');
       expect(model.nodes[0]!.note).toBeUndefined();
     },
   );
@@ -376,9 +375,7 @@ describe('proof map model', () => {
     expect(model.mode).toBe('pipeline');
     expect(model.stages.map(stage => stage.number)).toEqual(['01', '02', '03']);
     expect(model.nodes.map(node => node.id)).toEqual(['stage-0', 'stage-1', 'stage-2']);
-    expect(model.nodes.every(node => node.taskId === undefined && node.kind === 'pipeline' && !node.canGuide)).toBe(
-      true,
-    );
+    expect(model.nodes.every(node => node.taskId === undefined && node.kind === 'pipeline')).toBe(true);
     expect(model.nodes.map(node => node.tone)).toEqual(['done', 'active', 'pending']);
     expect(model.edges.map(edge => [edge.from, edge.to])).toEqual([
       ['stage-0', 'stage-1'],

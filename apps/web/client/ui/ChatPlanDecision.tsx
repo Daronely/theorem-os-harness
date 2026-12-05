@@ -4,9 +4,9 @@ import { t } from '../../i18n';
 import { DecisionSummary, usePreviousDecisionPlan } from '../decisionSummary';
 import type { ChatThreadProps } from './ChatWorkspace';
 
-type Props = Pick<ChatThreadProps, 'run' | 'planDecision' | 'onArtifact' | 'onGuidance'> & { simple: boolean };
+type Props = Pick<ChatThreadProps, 'run' | 'planDecision' | 'onArtifact'> & { simple: boolean };
 type View = {
-  update(run: Props['run'], decision: Props['planDecision'], canGuide: boolean): void;
+  update(run: Props['run'], decision: Props['planDecision']): void;
   free(): void;
 };
 type Runtime = {
@@ -30,7 +30,6 @@ function PlanDecisionCard({
   run,
   planDecision,
   onArtifact,
-  onGuidance,
   previousPlan,
   runtime: module,
 }: Props & { previousPlan: ReturnType<typeof usePreviousDecisionPlan>; runtime: Runtime }) {
@@ -50,7 +49,7 @@ function PlanDecisionCard({
     };
   }, [module]);
   useLayoutEffect(() => {
-    view.current?.update(run, planDecision, !!onGuidance);
+    view.current?.update(run, planDecision);
     const plan = run?.observation?.plan;
     if (summary.current) {
       render(
@@ -65,7 +64,7 @@ function PlanDecisionCard({
         summary.current,
       );
     }
-  }, [run, planDecision, onGuidance, previousPlan, onArtifact]);
+  }, [run, planDecision, previousPlan, onArtifact]);
   return (
     <section
       ref={root}
@@ -76,8 +75,6 @@ function PlanDecisionCard({
         const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button');
         if (!button || button.disabled) return;
         if (button.hasAttribute('data-chat-review-plan')) planDecision?.onReview();
-        else if (button.hasAttribute('data-chat-edit-plan')) planDecision?.onEdit?.();
-        else if (button.hasAttribute('data-research-guidance')) onGuidance?.();
         else if (button.hasAttribute('data-chat-approve-plan')) planDecision?.onApprove();
         else if (button.hasAttribute('data-chat-check-plan-approval')) planDecision?.approval?.onCheck?.();
         else if (button.hasAttribute('data-chat-review-current-plan')) planDecision?.approval?.onReviewCurrent?.();

@@ -1,4 +1,3 @@
-import { webSkillWithoutCooperation } from '../researchMode';
 import { DEFAULT_TEAM_AGENTS } from '../../../src/solver/teamCapacity';
 import { renderPersonalExpertPicker, renderTeamProfilePicker } from './teamProfilePicker';
 import type { WebTeamProfile } from '../shared';
@@ -63,9 +62,9 @@ import type {
   WebPrecheckDiagnostic,
   WebProofOutline,
   WebRun,
-  WebRunRequest,
   WebSavedKey,
   WebSession,
+  WebTemplate,
 } from '../shared';
 import { accountLogin, loginHref, retiredResearchCoordinationCode } from '../shared';
 import { webTaskEnvironment } from '../environment';
@@ -75,7 +74,6 @@ import type {
   ResearchLibraryAttemptPreparation,
   ResearchLibraryPersonalAttemptPreparation,
 } from '../researchLibraryTrialTypes';
-import { consumeResearchEntry, readResearchEntry } from './researchEntry';
 import { openFrozenTask } from './frozenTaskView';
 import { renderResearchBudgetDraft } from './researchBudgetDraft';
 import { renderResearchStartCost } from './researchStartCost';
@@ -107,8 +105,14 @@ import {
   type RecoveryAction,
 } from '../presentation';
 import { nextSteps, summarizeGoals, summarizeReport, summarizeStuck } from '../report';
-import { filterRuns, ownerFirst, type RunFilter } from './history';
-import { loadWorkbenchDrafts, type DraftAutosave } from './workbenchDraftRuntime';
+import { historyCategory } from './history';
+import { waitsForOwner } from './runAwareness';
+import {
+  loadWorkbenchDrafts,
+  type DraftAutosave,
+  type WorkbenchDraftRecovery,
+  type WorkbenchTaskImport,
+} from './workbenchDraftRuntime';
 import { chatDraftStorage } from './chatDraft';
 import { looksLikeLeanSource, readLeanFile } from './sourceFile';
 import {
@@ -117,10 +121,14 @@ import {
   selectSourceDiagnostic,
   type RunUpdates,
   type WorkbenchEditor,
+  type WorkbenchHistoryTarget,
+  type WorkbenchNavigation,
+  type WorkbenchRunHistory,
+  type WorkbenchRunWrites,
   type SourceSelection,
 } from './sourceText';
 import { diagnosticText, renderSourceCheck, SourceCheck } from './sourceCheck';
-import { editableTaskDraft, encodeTaskDraft, readTaskDraftFile, type TaskDraft } from './draft';
+import { editableTaskDraft, encodeTaskDraft, type TaskDraft } from './draft';
 import { compareSources, type SourceComparison } from './sourceDiff';
 import { submissionFields, submissionIssues, tokenCap, type SubmissionField, type SubmissionIssue } from './submission';
 import { SourceReader } from './sourceReader';
@@ -141,7 +149,7 @@ import { MIN_TEAM_AGENTS } from '../../../src/solver/teamCapacity';
 import { draftOwnerStorageKey, OwnedDrafts, researchEntryStorageKey, webDraftOwner } from './ownedDrafts';
 import { SubmissionIdentity } from './submissionIdentity';
 import { automaticExplanationSettings } from './automaticExplanation';
-import { DraftRecovery, type ReplacementReason } from './draftRecovery';
+import type { ReplacementReason } from './draftRecovery';
 import {
   animateEntrance,
   arriveRow,
@@ -172,23 +180,11 @@ import {
   type ChatArtifactTarget,
 } from './chatArtifactNavigation';
 import { createCommandPalette, type PaletteCommand } from './ui/CommandPalette';
-import {
-  renderFacts,
-  renderGlyph,
-  renderGlyphLabel,
-  renderHistoryEmpty,
-  renderHistoryGroup,
-  renderHistoryRow,
-} from './ui/Controls';
+import { renderGlyph, renderGlyphLabel } from './ui/Controls';
+import { iconElement } from './ui/Icon';
 import { renderConnecting, renderDraftPreview as drawDraftPreview } from './ui/DraftPreview';
 import { renderOptions } from './ui/Section';
-import type {
-  CompareProps,
-  OutlineState,
-  ReportPanelProps,
-  ResultPanelProps,
-  SourcePanelProps,
-} from './ui/DetailPanel';
+import type { CompareProps, OutlineState, ReportPanelProps, ResultPanelProps } from './ui/DetailPanel';
 import { leanFileName, leanOutline, writtenNames, type LeanHeading } from './leanOutline';
 import { renderConversation as drawConversation } from './ui/Conversation';
 import type { renderAgentRoute as RenderAgentRoute, unmountAgentRoute as UnmountAgentRoute } from './ui/AgentRoute';
@@ -231,12 +227,7 @@ import { relatedResearchRuns, type ContinuationPreview } from './productFlow';
 import type { InstalledLibraryDetail } from '../installedLibraryTypes';
 import { libraryReferenceKeys, readLibraryReference } from './installedLibraryReference';
 import { readEditedProblemId } from './chatDraft';
-import {
-  clearResearchProblemDraft,
-  loadResearchProblemDraft,
-  readResearchProblemDraft,
-  researchProblemDraftKeys,
-} from './researchProblemDraft';
+import { loadResearchProblemDraft, readResearchProblemDraft } from './researchProblemDraft';
 import { renderResearchProblemDraft } from './ui/ResearchProblemDraft';
 import {
   checkPersonalApproval,
@@ -354,15 +345,12 @@ const state = {
   runs: [] as WebRun[],
   selectedId: '',
   selectedRun: undefined as WebRun | undefined,
-  query: '',
-  filter: 'all' as RunFilter,
   tab: 'result' as DetailTab,
   sourceView: 'proof' as 'proof' | 'input' | 'diff',
   submitting: false,
   cancelling: new Set<string>(),
   draftView: 'source' as 'source' | 'modules',
   foldUnchanged: true,
-  diffChange: 0,
   reportMode: 'summary' as 'summary' | 'json',
   deleting: new Set<string>(),
   /** UI state only; unresolved approval identities are shared with the route page in owner/run storage. */
@@ -373,14 +361,13 @@ const state = {
   detailError: '',
   listGeneration: 0,
   runsEtag: '',
-  listSignature: '',
   panelSignature: '',
   connected: false,
   refreshing: false,
   connectionEpoch: 0,
   /** The connection failed since the page loaded; until then, not being connected only means it is still connecting. */
   lost: false,
-  composing: false,
+  composing: true,
   conversationSignature: '',
   finishedRuns: new Set<string>(),
   resumed: false,
@@ -388,30 +375,13 @@ const state = {
   sample: undefined as WebRun | undefined,
 };
 const entryStorageKey = researchEntryStorageKey;
-const productEntrySearch = location.search,
-  productEntry = readResearchEntry(productEntrySearch);
+const productEntrySearch = location.search;
 const productTarget = new URLSearchParams(productEntrySearch);
-const problemDraftId = productTarget.get('accountDraft'),
-  problemDraftVersion = productTarget.get('draftVersion');
-let problemDraftTarget =
-  problemDraftId && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(problemDraftId)
-    ? {
-        id: problemDraftId,
-        ...(problemDraftVersion && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(problemDraftVersion)
-          ? { version: problemDraftVersion }
-          : {}),
-      }
-    : undefined;
+let navigation: WorkbenchNavigation | undefined;
+let problemDraftTarget: { id: string; version?: string } | undefined;
 function clearProblemDraftTarget(replaceAddress = true) {
   problemDraftTarget = undefined;
-  productTarget.delete('accountDraft');
-  productTarget.delete('draftVersion');
-  if (!replaceAddress) return;
-  const address = new URL(location.href);
-  if (!address.searchParams.has('accountDraft') && !address.searchParams.has('draftVersion')) return;
-  address.searchParams.delete('accountDraft');
-  address.searchParams.delete('draftVersion');
-  history.replaceState(null, '', address);
+  navigation?.clear_problem_draft(replaceAddress);
 }
 let productEntryHandled = false;
 let libraryProposalHandled = false;
@@ -419,19 +389,6 @@ let libraryTrialHandled = false;
 let budgetDraftHandled = false;
 let sharedDraftHandled = false;
 let recoveryEntryHandled = false;
-function withAddressLanguage(search: string) {
-  const language = new URLSearchParams(location.search).get('lang');
-  const parameters = new URLSearchParams(search);
-  if (language === 'zh' || language === 'en') parameters.set('lang', language);
-  if (!search && problemDraftTarget) {
-    parameters.set('accountDraft', problemDraftTarget.id);
-    if (problemDraftTarget.version) parameters.set('draftVersion', problemDraftTarget.version);
-  }
-  const classic = readClassicId(new URLSearchParams(location.search)) ?? draftClassicOrigin?.id;
-  if (classic && !parameters.has('run') && !parameters.has('chat') && !parameters.has('editProblem'))
-    parameters.set('fromClassic', classic);
-  return parameters.size ? `?${parameters}` : '';
-}
 let researchEntry: 'natural' | 'lean' = 'natural';
 // Fresh visits begin with a problem; same-owner drafts can resume their selected editor after loading.
 document.body.dataset.entry = researchEntry;
@@ -501,21 +458,14 @@ async function loadNaturalResearch() {
       if (linkedLibraryReference && (mode === 'push' || linkedLibraryReference.chat !== id))
         linkedLibraryReference = undefined;
       if (linkedProblemDraft && (mode === 'push' || id)) dismissProblemDraft();
-      const parameters = new URLSearchParams(id ? { chat: id } : {});
-      if (editedProblem) parameters.set('editProblem', editedProblem);
-      if (linkedLibraryReference && linkedLibraryReference.chat === id) {
-        parameters.set('libraryModule', linkedLibraryReference.file);
-        parameters.set('libraryCatalog', linkedLibraryReference.catalogDigest);
-        parameters.set('libraryDeclaration', linkedLibraryReference.declaration);
-        if (linkedLibraryReference.editedProblem) parameters.set('editProblem', linkedLibraryReference.editedProblem);
-      }
-      if (linkedProblemDraft) {
-        const original = new URLSearchParams(location.search);
-        for (const key of researchProblemDraftKeys) if (original.has(key)) parameters.set(key, original.get(key)!);
-      }
-      const search = withAddressLanguage(parameters.size ? `?${parameters}` : '');
-      if (location.search !== search)
-        history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', location.pathname + search);
+      navigation?.navigate_chat(
+        id,
+        editedProblem,
+        linkedLibraryReference,
+        Boolean(linkedProblemDraft),
+        mode === 'push',
+        draftClassicOrigin?.id,
+      );
       // The live workspace belongs to the task, not to one of its stages: a task moving from its statement to its proof keeps it open.
       if (!id || document.body.dataset.chatArtifact !== 'live') {
         document.body.dataset.chatArtifact = '';
@@ -569,15 +519,9 @@ async function loadNaturalResearch() {
       chooseEntry('lean');
       startDraft();
     },
-    onGuidance: (run, text?: string, taskId?: string) => openGuidance(run, text, undefined, taskId),
     planApproval: approvalProps,
     onApprovePlan: run => void approvePlan(run),
-    onPlan: async (run, edit) => {
-      await openChatArtifact('plan');
-      if (currentRun()?.id !== run.id || document.body.dataset.chatArtifact !== 'plan') return;
-      if (edit && !collaborationView?.editPlan(run.id))
-        element('#detail-tab-collaboration').focus({ preventScroll: true });
-    },
+    onPlan: () => void openChatArtifact('plan'),
     onCancelRun: openCancellation,
     isSample,
   });
@@ -593,6 +537,7 @@ async function loadNaturalResearch() {
         `/api/research/library/installed/module?${new URLSearchParams({ file: reference.file, catalogDigest: reference.catalogDigest })}`,
       );
       const { libraryReference } = await import('./installedLibraryReferenceValue');
+      const resolved = await libraryReference(item, reference.declaration);
       if (
         !sameSession(session) ||
         workspace !== chatWorkspace ||
@@ -600,7 +545,7 @@ async function loadNaturalResearch() {
         workspace.editingProblem !== reference.editedProblem
       )
         return;
-      if (!workspace.includeLibraryReference(libraryReference(item, reference.declaration)))
+      if (!workspace.includeLibraryReference(resolved))
         throw new Error(t('暂时无法加入引用，原有输入已保留。请重新打开此接口。'));
       linkedLibraryReference = undefined;
       const next = new URL(location.href);
@@ -622,9 +567,7 @@ function dismissProblemDraft() {
   linkedProblemDraft = undefined;
   problemDraftRevision++;
   renderResearchProblemDraft(element('#research-problem-draft'));
-  const next = new URL(location.href);
-  clearResearchProblemDraft(next.searchParams);
-  history.replaceState(null, '', next);
+  navigation?.clear_problem_origin();
 }
 async function showProblemDraft() {
   const reference = linkedProblemDraft,
@@ -782,26 +725,13 @@ async function openNaturalResearch(reset = false) {
   chatWorkspace?.focus();
 }
 const baseTitle = document.title;
-// A link from the completion mail or the address bar (/?run=<id>) opens that run, also after the login page sends the reader back.
-// The address then follows the open run (syncAddress), so it can be bookmarked and Back returns to the run before.
 const runIdPattern = /^[a-f0-9-]{1,36}$/u;
-const linkedRun = new URLSearchParams(location.search).get('run');
-// The sample has an address of its own (/?sample), so Back from a run returns to it and a reload keeps it open.
-const sampleAddress = '?sample';
-const initialAddress = new URLSearchParams(location.search);
-initialAddress.delete('lang');
-let sampleLink = initialAddress.size === 1 && initialAddress.get('sample') === '';
-let formalizationLink = new URLSearchParams(location.search).get('formalization');
+let linkedRun: string | null = null;
+let sampleLink = false;
+let formalizationLink: string | null = null;
 // When the session ends, the login page keeps the run or conversation open now (login.html?run=<id>, ?chat=<id>) and
 // returns to it.
 const loginAddress = () => loginHref(location.pathname + location.search + location.hash);
-// The root address opens a new problem; explicit run and sample links still open their records.
-state.composing = !!linkedProblemDraft || (!linkedRun && !sampleLink);
-if (linkedRun !== null && runIdPattern.test(linkedRun))
-  saveResume(() => localStorage, {
-    selectedId: linkedRun,
-    seenAt: readResume(() => localStorage)?.seenAt ?? new Date().toISOString(),
-  });
 type RunNotifications = {
   sync(owner: string, runs: WebRun[], selected: string, open: string): void;
   mark_seen(): void;
@@ -831,6 +761,7 @@ let sourceRevision = 0;
 let deletionTarget: { id: string; title: string; csrfToken: string } | undefined;
 /** The active run the cancel confirmation names; confirming acts on this id even if the selection moved meanwhile. */
 let cancellationTarget: { id: string; title: string; csrfToken: string } | undefined;
+let runWrites: WorkbenchRunWrites | undefined;
 let sharing: { id: string; link?: WebShareLink | null; busy: boolean } | undefined;
 let submissionSequence = 0;
 let draftAutosave: DraftAutosave | undefined;
@@ -896,10 +827,9 @@ function setDraftTeamProfiles(profiles: string[] = []) {
   });
 }
 let replacingDraft = false;
-let restoringDraft = false;
 const ownedDrafts = new OwnedDrafts(() => sessionStorage);
 const submissionIdentity = new SubmissionIdentity(ownedDrafts);
-const draftRecovery = new DraftRecovery(() => ownedDrafts);
+let draftRecovery: WorkbenchDraftRecovery | undefined;
 const problemDraftHost = document.createElement('div');
 problemDraftHost.id = 'lean-problem-drafts';
 problemDraftHost.hidden = true;
@@ -933,18 +863,16 @@ function clearOwnedDrafts() {
   problemDraftHost.hidden = true;
   researchSelection.reset();
   serverModulePlans.setKnowledgeCatalogs();
-  collaborationView?.clearPlanDrafts();
   submissionSequence++;
   if (draftAutosave) draftAutosave.ready = false;
   latestDraft = undefined;
-  pendingImport = undefined;
-  taskImportSequence++;
+  taskImport?.reset();
   draftAutoExplain = true;
   draftExplanationLanguage = locale;
   setDraftTeamProfiles();
   draftContinuation = undefined;
   submissionIdentity.clear();
-  draftRecovery.clear();
+  draftRecovery?.clear();
   ownedDrafts.clear();
   forgetRememberedKey();
   clearProblemDraftTabMemory();
@@ -966,10 +894,7 @@ function clearOwnedDrafts() {
   }
 }
 
-let taskImportSequence = 0;
-let pendingImport: { draft: TaskDraft; revision: number } | undefined;
-let sourceComparison:
-  { runId: string; before: string; after: string; folded: boolean; result: SourceComparison } | undefined;
+let taskImport: WorkbenchTaskImport | undefined;
 /** 对比代码 between a run and a later one, kept while their code and the folding stay the same. */
 let runComparison: { before: string; after: string; folded: boolean; result: SourceComparison } | undefined;
 let proofHeadings: { source: string; headings: LeanHeading[] } | undefined;
@@ -1003,6 +928,8 @@ const sourceReader = new SourceReader(() => {
 let activityReader: ActivityReader | undefined;
 let moduleView: ModuleView | undefined;
 let renderDetailPanel: typeof import('./ui/DetailPanel').renderDetailPanel | undefined;
+let unmountDetailPanel: typeof import('./ui/DetailPanel').unmountDetailPanel | undefined;
+let runSource: import('./sourceText').RunSourceView | undefined;
 let renderAgentRoute: typeof RenderAgentRoute | undefined, unmountAgentRoute: typeof UnmountAgentRoute | undefined;
 const modulePlanEditor = new ModulePlanEditor(element('#module-plan'), icons, () => draftChanged());
 // Each run's events and Agent actions for the route maps of the result and collaboration tabs, read once for both.
@@ -1015,20 +942,21 @@ let runViewsError = '';
 function loadRunViews() {
   return (runViewsLoading ??= import('./runViews')
     .then(async views => {
-      await Promise.all([
-        loadLeanSource().then(runtime => {
-          if (!runtime) throw new Error(t('请求失败，请稍后重试。'));
-        }),
+      const [runtime] = await Promise.all([
+        loadLeanSource(),
         views.loadTaskGraphLayout(),
         views.loadResearchRoadmapRuntime(),
         views.loadRecordedSolutionRoute(),
       ]);
+      if (!runtime) throw new Error(t('请求失败，请稍后重试。'));
+      runSource = new runtime.WorkbenchRunSource(t);
       activityReader = new views.ActivityReader(
         at => timestamp(at, true),
         (filename, text) => download(filename, text, 'application/json'),
       );
       moduleView = new views.ModuleView();
       renderDetailPanel = views.renderDetailPanel;
+      unmountDetailPanel = views.unmountDetailPanel;
       renderAgentRoute = views.renderAgentRoute;
       unmountAgentRoute = views.unmountAgentRoute;
       collaborationView = new views.CollaborationView(
@@ -1044,10 +972,8 @@ function loadRunViews() {
         },
         agentActivity,
       );
-      // The trajectory's line "+" adds that line to the run's guidance draft, addressed to the attempt's task, in 协作.
       trajectoryView = new views.TrajectoryView(
         api,
-        (run, text, taskId) => openGuidance(run, text, t('代码行已加入本地指导草稿，尚未发送'), taskId),
         {
           allowed: run => !isSample(run),
           start: (run, from) => reuseRun(run, 'retry', from),
@@ -1187,10 +1113,9 @@ const conversationScroll = { top: 0 };
 const historyQuery = window.matchMedia('(max-width:850px)');
 // A touch screen's keyboard covers half the page: focus moves into a text field only when the reader is about to type.
 const touchQuery = window.matchMedia('(pointer: coarse)');
-let historyCriteria = '';
+let runHistory: WorkbenchRunHistory | undefined;
 /** Runs that reached the list since it was last drawn (submitted here, or by another tab); they unfold into it. */
 const arrivals = new Set<string>();
-let historyReading: { top: number; anchors: Array<{ id: string; offset: number }> } = { top: 0, anchors: [] };
 
 // Edge limits can apply to one route. The workbench's own address limit covers all API requests.
 const routeCooldowns = new Map<string, ApiError>();
@@ -2302,25 +2227,7 @@ async function restoreProblemDraft(value: ProblemDraftValue, beforeApply: () => 
   renderAccountProblemDraft();
 }
 function renderDraftRecovery() {
-  const recovery = draftRecovery.current;
-  element('#draft-recovery').hidden = !recovery;
-  for (const id of ['restore-draft', 'restore-draft-settings']) {
-    const button = element<HTMLButtonElement>(`#${id}`);
-    button.hidden = !recovery;
-    button.disabled = state.submitting || restoringDraft;
-  }
-  if (!recovery) return;
-  const labels: Record<ReplacementReason, string> = {
-    template: t('已切换示例'),
-    reset: t('已重置草稿'),
-    reuse: t('已复用任务'),
-    import: t('已载入任务文件'),
-    source: t('已导入 Lean 文件'),
-    edit: t('已应用源码编辑'),
-    paste: t('粘贴的 Lean 代码已设为原始题目'),
-  };
-  patchText(element('#draft-recovery-text'), labels[recovery.reason]);
-  element('#draft-recovery-local').hidden = recovery.persisted;
+  draftRecovery?.update(state.submitting);
 }
 function replaceDraft(reason: ReplacementReason, change: () => void) {
   const before = latestDraft ?? captureDraft();
@@ -2357,77 +2264,29 @@ function replaceDraft(reason: ReplacementReason, change: () => void) {
     replacingDraft = nested;
   }
   if (track) {
-    draftRecovery.remember(before, captureDraft(), reason, libraries);
-    renderDraftRecovery();
+    draftRecovery?.remember(before, captureDraft(), reason, libraries);
   }
 }
-async function recoverDraft() {
-  const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
-  const recovery = draftRecovery.current;
-  if (!recovery || !state.session || state.submitting || restoringDraft) return;
-  const owner = ownerOfSession(state.session),
-    revision = draftRevision,
-    identity = JSON.stringify(recovery);
-  const selectedId = state.selectedId,
-    composing = state.composing,
-    librariesBefore = JSON.stringify(selectedProblemLibraries());
-  const fromSettings = element<HTMLDialogElement>('#run-settings').open;
-  restoringDraft = true;
-  renderDraftRecovery();
-  try {
-    const draft = editableTaskDraft(
-      recovery.draft,
-      submissionIdentity.unresolved,
-      recovery.libraries?.length ? recovery.draft.environment : undefined,
-    );
-    const selected = recovery.libraries?.length
-      ? await researchSelection.prepare(recovery.libraries, draft.environment, Boolean(draft.nativeTeamCapacity))
-      : undefined;
-    if (
-      !state.session ||
-      ownerOfSession(state.session) !== owner ||
-      state.submitting ||
-      draftRevision !== revision ||
-      selectedId !== state.selectedId ||
-      composing !== state.composing ||
-      librariesBefore !== JSON.stringify(selectedProblemLibraries()) ||
-      identity !== JSON.stringify(draftRecovery.current)
-    ) {
-      toast(
-        tx(
-          '核对依赖期间草稿已变化，请重新选择撤销。',
-          'The draft changed while checking its dependencies. Choose Undo again.',
-        ),
-      );
-      return;
-    }
-    draftRecovery.clear();
-    document.querySelector('[data-classic-origin]')?.remove();
-    const address = new URL(location.href);
-    address.searchParams.delete('fromClassic');
-    history.replaceState(null, '', address);
-    applyTaskDraft(draft, selected?.configuration.environment);
-    if (recovery.libraries) {
-      if (selected) researchSelection.adopt(selected);
-      else researchSelection.clear();
-    }
-    startDraft();
-    draftChanged();
-    saveDraft();
-    if (fromSettings) openSettings('source');
-    else focusProofInstructions(true);
-    toast(t('已恢复替换前的草稿，请重新填写 API Key'));
-  } catch (error) {
-    toast(
-      tx(
-        '暂时无法恢复固定依赖，两份草稿均已保留，请重新撤销。',
-        'Could not restore the fixed dependencies. Your drafts are preserved; retry Undo. ',
-      ) + message(error),
-    );
-  } finally {
-    restoringDraft = false;
-    renderDraftRecovery();
+function applyRecoveredDraft(
+  draft: TaskDraft,
+  selected: Awaited<ReturnType<ResearchSelection['prepare']>> | undefined,
+  restoreLibraries: boolean,
+  fromSettings: boolean,
+) {
+  document.querySelector('[data-classic-origin]')?.remove();
+  const address = new URL(location.href);
+  address.searchParams.delete('fromClassic');
+  history.replaceState(null, '', address);
+  applyTaskDraft(draft, selected?.configuration.environment);
+  if (restoreLibraries) {
+    if (selected) researchSelection.adopt(selected);
+    else researchSelection.clear();
   }
+  startDraft();
+  draftChanged();
+  saveDraft();
+  if (fromSettings) openSettings('source');
+  else focusProofInstructions(true);
 }
 const planApprovalAvailable = () =>
   field('research-mode').value === 'native-team' && Boolean(state.session?.runtime.nativeTeam);
@@ -2481,7 +2340,7 @@ function draftChanged(persist = true) {
   latestDraft = captureDraft();
   modulePlanLibrary.sync();
   draftRevision++;
-  renderImportState();
+  taskImport?.update();
   sourceCheck.schedule();
   renderSourceCheckView();
   renderComposerSummary();
@@ -2556,98 +2415,23 @@ function applyTaskDraft(draft: TaskDraft, fixedEnvironment?: WebEnvironment) {
   element('#form-error').hidden = true;
   element('#draft-error').hidden = true;
 }
-function renderImportState() {
-  if (!pendingImport) return;
-  const notice =
-    pendingImport.revision !== draftRevision
-      ? t('草稿已变化，请重新选择文件。')
-      : state.submitting
-        ? t('正在提交任务，请稍后再载入。')
-        : '';
-  element('#import-notice').textContent = notice;
-  element('#import-notice').hidden = !notice;
-  element<HTMLButtonElement>('#confirm-import').disabled = Boolean(notice) || !state.session;
-}
-async function importTaskFile(file: File) {
-  if (!state.session || state.submitting) return;
-  const sequence = ++taskImportSequence,
-    revision = draftRevision;
-  element('#draft-error').hidden = true;
-  try {
-    const fileDraft = await readTaskDraftFile(file);
-    const unresolved = submissionIdentity.unresolved;
-    const draft = editableTaskDraft(fileDraft, unresolved);
-    if (sequence !== taskImportSequence) return;
-    if (revision !== draftRevision || state.submitting) {
-      toast(t('草稿已变化，未导入文件'));
-      return;
-    }
-    pendingImport = { draft, revision };
-    element('#import-filename').textContent = file.name;
-    const provider = state.session?.providers.find(provider => provider.id === draft.providerId);
-    const portable = Boolean(provider?.harness && provider.harness !== 'codex');
-    const nativeTeam = unresolved
-      ? Boolean(draft.nativeTeamCapacity)
-      : Boolean(provider && !portable && state.session.runtime.nativeTeam);
-    const teamSize = draft.nativeTeamCapacity ?? DEFAULT_TEAM_AGENTS;
-    const workers = unresolved ? draft.workers : '1';
-    const plan = draft.modulePlan;
-    const schedulerLabels = {
-      plan: t('按研究计划'),
-      'critical-path': t('优先关键路径'),
-      continuation: t('延续证明前沿'),
-    };
-    const planSummary = [
-      schedulerLabels[plan?.scheduler ?? 'plan'],
-      plan?.context === 'essential' ? t('精简研究上下文') : t('完整研究上下文'),
-      t('启用 {0} / {1} 条自定义规则', plan?.custom.filter(rule => rule.enabled).length ?? 0, plan?.custom.length ?? 0),
-    ].join(' · ');
-    renderFacts(element('#import-facts'), [
-      [t('证明环境'), environmentName(draft.environment)],
-      [t('服务商'), provider?.name ?? t('{0} · 当前不可用', draft.providerId || t('未选择'))],
-      [t('模型'), draft.model || t('未填写'), true],
-      [t('推理强度'), effortLabels[draft.effort] ?? draft.effort],
-      [t('轮次上限'), Number(draft.maxTurns) ? draft.maxTurns : t('不限')],
-      [t('解题预算 / 秒'), Number(draft.maxRunSeconds) ? draft.maxRunSeconds : t('不限')],
-      [
-        nativeTeam ? t('团队人数上限（含 Lead）') : t('Agent 数量'),
-        nativeTeam ? String(teamSize) : workers || t('未填写'),
-      ],
-      ...(nativeTeam && draft.nativeTeamPreferredProfiles?.length
-        ? [[t('角色偏好（可选）'), draft.nativeTeamPreferredProfiles.join(', ')] as [string, string]]
-        : []),
-      [t('用量上限 / 万 Token'), Number(draft.maxTotalTokens) ? draft.maxTotalTokens! : t('不限')],
-      ...(!nativeTeam && unresolved && plan ? [[t('模块方案'), planSummary] as [string, string]] : []),
-      [
-        t('研究方式'),
-        nativeTeam
-          ? t('Codex 原生团队')
-          : workers === '1'
-            ? t('单 Agent 研究')
-            : draft.coordination === 'cooperative'
-              ? t('任务协作')
-              : t('独立并行'),
-      ],
-      ...(draft.planApproval && (nativeTeam || unresolved)
-        ? [[t('先审路线再开工'), t('开启')] as [string, string]]
-        : []),
-    ]);
-    element('#import-task-preview').textContent = draft.task || t('未填写');
-    element('#import-source-preview').textContent = draft.source || t('未填写');
-    renderImportState();
-    const dialog = element<HTMLDialogElement>('#import-task-dialog');
-    showDialog(dialog);
-    element('#cancel-import').focus();
-  } catch (error) {
-    if (sequence !== taskImportSequence || revision !== draftRevision) return;
-    element('#draft-error').textContent = message(error);
-    element('#draft-error').hidden = false;
-  }
+function applyImportedTask(draft: TaskDraft) {
+  replaceDraft('import', () => {
+    applyTaskDraft(draft);
+    saveDraft();
+  });
+  element<HTMLDialogElement>('#import-task-dialog').close();
+  startDraft();
+  openSettings('api-key');
+  toast(t('研究任务已载入'));
 }
 function applyTemplate(id: string) {
   const template = state.session?.templates.find(
     item => item.id === id && item.environment === field('environment').value,
   );
+  applyTemplateContent(template);
+}
+function applyTemplateContent(template: WebTemplate | undefined) {
   replaceDraft('template', () => {
     if (template) {
       field('source').value = template.source;
@@ -2753,12 +2537,11 @@ function renderRuntime() {
   element<HTMLFieldSetElement>('#inline-problem-fields').disabled =
     !session || state.submitting || researchEntry !== 'lean';
   element<HTMLButtonElement>('#reset-form').disabled = !session || state.submitting;
-  element<HTMLButtonElement>('#import-task').disabled = !session || state.submitting;
   element<HTMLButtonElement>('#export-draft').disabled = !session || state.submitting;
   element<HTMLButtonElement>('#new-research').disabled = !session || state.submitting;
   renderDraftRecovery();
   renderRunMonitor();
-  renderImportState();
+  taskImport?.update();
   renderDeleteState();
   renderCancelState();
   renderConversation();
@@ -2840,179 +2623,33 @@ function renderRunMonitor() {
     element('#open-history').focus({ preventScroll: true });
   renderShell();
 }
-function rememberHistoryScroll() {
-  const list = element('#run-list');
-  if (!list.getClientRects().length) return;
-  const top = list.getBoundingClientRect().top + list.clientTop;
-  const rows = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-history-id]'), row => {
-    const bounds = row.getBoundingClientRect();
-    return { id: row.dataset.historyId!, offset: bounds.top - top, bottom: bounds.bottom - top };
-  });
-  const firstVisible = rows.findIndex(row => row.bottom > 0);
-  // Keep a surviving row at its previous offset when entries above it change.
-  const ordered =
-    firstVisible < 0 ? rows.toReversed() : [...rows.slice(firstVisible), ...rows.slice(0, firstVisible).reverse()];
-  historyReading = { top: list.scrollTop, anchors: ordered.map(({ id, offset }) => ({ id, offset })) };
-}
-function restoreHistoryScroll() {
-  const list = element('#run-list');
-  if (!list.getClientRects().length) return;
-  const rows = new Map(
-    Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-history-id]'), row => [row.dataset.historyId, row]),
-  );
-  const anchor = historyReading.anchors.find(anchor => rows.has(anchor.id));
-  if (historyReading.top && anchor) {
-    const top = list.getBoundingClientRect().top + list.clientTop;
-    list.scrollTop += rows.get(anchor.id)!.getBoundingClientRect().top - top - anchor.offset;
-  } else list.scrollTop = historyReading.top;
-  rememberHistoryScroll();
-}
 function closeHistoryDialog() {
-  rememberHistoryScroll();
+  runHistory?.remember();
   element<HTMLDialogElement>('#history-dialog').close();
 }
-function renderRunList(force = false) {
+function renderRunList() {
   renderRunMonitor();
   chatWorkspace?.updateOverview();
   // The readiness line warns at the record limit, so it follows the record count too.
   if (recordsFull() !== readinessFull) renderPreparation();
-  // Plans waiting for the owner's approval stand in their own group above the rest; nothing in them runs until approved.
-  const groups = ownerFirst(filterRuns(state.runs, state.query, state.filter)),
-    runs = [...groups.waiting, ...groups.others];
-  const filtered = Boolean(state.query.trim() || state.filter !== 'all');
-  const criteria = JSON.stringify([state.query, state.filter]);
-  const signature = JSON.stringify([
-    state.selectedId,
-    criteria,
-    groups.waiting.length,
-    runs.map(run => [run.id, run.title, run.model, run.createdAt, environmentName(run.environment), status(run)]),
-  ]);
-  patchText(element('#run-count'), filtered ? `${runs.length}/${state.runs.length}` : String(state.runs.length));
-  element('#clear-run-search').hidden = !state.query;
-  // With no records at all there is nothing to search or filter; a search that matches nothing keeps its tools.
-  element('.history-tools').hidden = !state.runs.length && !filtered;
-  // The phone list repeats model and environment under every title; when every run used the same pair it says nothing.
-  element('#run-list').toggleAttribute(
-    'data-uniform',
-    new Set(state.runs.map(run => `${run.model}\n${run.environment}`)).size <= 1,
-  );
-  if (!force && signature === state.listSignature) return;
-  state.listSignature = signature;
-  const list = element('#run-list'),
-    sameCriteria = criteria === historyCriteria;
-  if (sameCriteria) rememberHistoryScroll();
-  else historyReading = { top: 0, anchors: [] };
-  historyCriteria = criteria;
-  // Where the selection was, so it can slide to the row chosen now; a changed search or filter moves every row instead.
-  const chosen = sameCriteria
-    ? list.querySelector<HTMLElement>(':scope > [data-history-id] > .run-row.selected')
-    : null;
-  const chosenBox = selectionBox(chosen),
-    chosenId = chosen?.dataset.runId;
-  const focused =
-    document.activeElement instanceof HTMLElement && list.contains(document.activeElement)
-      ? document.activeElement
-      : undefined;
-  const rows = new Map(
-    Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-history-id]'), row => [row.dataset.historyId!, row]),
-  );
-  const focusedIndex = Array.from(rows.keys()).indexOf(focused?.dataset.runId ?? '');
-  const ids = new Set(runs.map(run => run.id));
-  const headed = groups.waiting.length > 0;
-  const headings = new Map(
-    Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-history-group]'), row => [
-      row.dataset.historyGroup!,
-      row,
-    ]),
-  );
-  for (const child of Array.from(list.children)) {
-    const row = child as HTMLElement;
-    if (
-      row.hasAttribute('data-history-group')
-        ? !headed || (row.dataset.historyGroup === 'others' && !groups.others.length)
-        : !ids.has(row.dataset.historyId ?? '') && (runs.length || !row.hasAttribute('data-history-empty'))
-    )
-      row.remove();
-  }
-  let cursor = list.firstElementChild;
-  const heading = (group: 'waiting' | 'others', label: string, count?: number) => {
-    let row = headings.get(group);
-    if (!row) {
-      row = document.createElement('div');
-      row.className = 'history-group';
-      row.dataset.historyGroup = group;
-      row.setAttribute('aria-hidden', 'true');
-    }
-    renderHistoryGroup(row, label, count);
-    if (row !== cursor) list.insertBefore(row, cursor);
-    cursor = row.nextElementSibling;
-  };
-  const tabbable = runs.some(run => run.id === state.selectedId) ? state.selectedId : runs[0]?.id;
-  for (const run of runs) {
-    // The headings only repeat what each row's badge says, so screen readers keep the plain list of runs.
-    if (headed && run === groups.waiting[0]) heading('waiting', t('等你处理'), groups.waiting.length);
-    if (headed && run === groups.others[0]) heading('others', t('其他运行'));
-    let row = rows.get(run.id);
-    if (!row) {
-      row = document.createElement('div');
-      row.setAttribute('role', 'listitem');
-      row.dataset.historyId = run.id;
-      rows.set(run.id, row);
-    }
-    const value = status(run);
-    renderHistoryRow(row, {
-      id: run.id,
-      title: run.title,
-      model: run.model,
-      environment: environmentName(run.environment),
-      selected: run.id === state.selectedId,
-      tabbable: run.id === tabbable,
-      tone: value.tone,
-      symbol: value.symbol,
-      label: value.label,
-      createdAt: run.createdAt,
-      time: timestamp(run.createdAt),
-    });
-    if (row !== cursor) list.insertBefore(row, cursor);
-    cursor = row.nextElementSibling;
-  }
-  if (!runs.length) {
-    let empty = list.querySelector<HTMLElement>('[data-history-empty]');
-    if (!empty) {
-      empty = document.createElement('div');
-      empty.className = 'empty-state compact';
-      empty.dataset.historyEmpty = '';
-      empty.setAttribute('role', 'status');
-      list.append(empty);
-    }
-    renderHistoryEmpty(empty, filtered);
-  }
-  restoreHistoryScroll();
-  // A record that just arrived unfolds into a list read from its top; further down, rows stay where the reader left them.
-  const unfolding = sameCriteria && list.scrollTop === 0 ? runs.filter(run => arrivals.has(run.id)) : [];
+  if (!runHistory) return;
+  const runs = state.runs.map(run => ({
+    id: run.id,
+    title: run.title,
+    task: run.task,
+    model: run.model,
+    source: run.source,
+    environmentId: run.environment,
+    environment: environmentName(run.environment),
+    searchableEnvironment: run.environment === 'mathlib' ? t('Mathlib 数学库') : t('Lean 标准库'),
+    category: historyCategory(run),
+    waiting: waitsForOwner(run),
+    ...status(run),
+    createdAt: run.createdAt,
+    time: timestamp(run.createdAt),
+  }));
+  runHistory.update(JSON.stringify(runs), state.selectedId, [...arrivals]);
   arrivals.clear();
-  for (const run of unfolding) arriveRow(rows.get(run.id)!);
-  const selected = rows.get(state.selectedId)?.querySelector<HTMLElement>('.run-row');
-  if (chosenBox && chosenId !== state.selectedId && selected && !unfolding.length)
-    glideSelection(list, chosenBox, selected);
-  if (focused && document.activeElement !== focused && list.getClientRects().length) {
-    const fallback = rows
-      .get(runs[Math.min(Math.max(focusedIndex, 0), runs.length - 1)]?.id ?? '')
-      ?.querySelector<HTMLButtonElement>('button');
-    (focused.isConnected ? focused : (fallback ?? field('run-search'))).focus({ preventScroll: true });
-  }
-}
-/** The runs the history lists, in its order: the group waiting for the owner first, so arrow keys follow the rows. */
-const visibleRuns = () => {
-  const { waiting, others } = ownerFirst(filterRuns(state.runs, state.query, state.filter));
-  return [...waiting, ...others];
-};
-function clearFilters() {
-  state.query = '';
-  state.filter = 'all';
-  field('run-search').value = '';
-  field('run-filter').value = 'all';
-  renderRunList();
 }
 const isSample = (run?: WebRun) => Boolean(run && run.id === state.session?.sample?.id);
 const sampleSelected = () => Boolean(state.selectedId && state.selectedId === state.session?.sample?.id);
@@ -3274,41 +2911,37 @@ const candidateSource = (run: WebRun) => run.result?.proof || run.artifact?.sour
 const displayedSource = (run: WebRun) =>
   state.sourceView !== 'input' && candidateSource(run) ? candidateSource(run) : run.source;
 function sourceContent(run: WebRun) {
-  const hasProof = Boolean(candidateSource(run));
+  const candidate = candidateSource(run);
+  const hasProof = Boolean(candidate);
   const showingProof = hasProof && state.sourceView !== 'input';
   const verified = Boolean(run.result?.proof && passed(run));
   const proofLabel = verified ? t('验收证明') : t('候选源码');
-  const source = displayedSource(run);
-  const lineCount = source.split(/\r\n|\r|\n/).length;
   const author = showingProof && !run.result?.proof ? run.artifact?.workerId : undefined;
-  const props: SourcePanelProps = {
-    hasProof,
-    proofLabel,
-    view: state.sourceView,
-    showingProof,
-    verified,
-    ...(verified && isStatementReviewed(run) ? { explainRun: run.id } : {}),
-    status: showingProof
-      ? verified
-        ? run.formalization
-          ? acceptedTitle(run)
-          : t('完整原题已通过验收')
-        : isRejectedRun(run)
-          ? t('候选 · 验收未通过')
-          : t('候选 · 尚未验收通过')
-      : activeRun(run) && !hasProof
-        ? t('原始题目 · 等待候选')
-        : t('原始题目'),
-    tone: showingProof ? (verified ? 'verified' : 'candidate') : '',
-    ...(author
-      ? { origin: t('来自 {0}', workerNames(run.observation?.inspection.workers).get(author) ?? author) }
-      : {}),
-  };
   return {
-    props,
-    diff: hasProof && state.sourceView === 'diff',
-    source: source.replace(/\r\n?/g, '\n'),
-    numbers: Array.from({ length: lineCount }, (_, index) => index + 1).join('\n'),
+    before: run.source,
+    after: candidate,
+    props: {
+      run: run.id,
+      folded: state.foldUnchanged,
+      proofLabel,
+      view: state.sourceView,
+      verified,
+      ...(verified && isStatementReviewed(run) ? { explainRun: run.id } : {}),
+      status: showingProof
+        ? verified
+          ? run.formalization
+            ? acceptedTitle(run)
+            : t('完整原题已通过验收')
+          : isRejectedRun(run)
+            ? t('候选 · 验收未通过')
+            : t('候选 · 尚未验收通过')
+        : activeRun(run) && !hasProof
+          ? t('原始题目 · 等待候选')
+          : t('原始题目'),
+      ...(author
+        ? { origin: t('来自 {0}', workerNames(run.observation?.inspection.workers).get(author) ?? author) }
+        : {}),
+    },
   };
 }
 function updateSourceReader() {
@@ -3344,38 +2977,6 @@ function updateSourceReader() {
         }
       : undefined,
   );
-}
-function sourceDiff(run: WebRun): SourcePanelProps['diff'] {
-  const before = run.source,
-    after = candidateSource(run);
-  const sourceChanged =
-    sourceComparison?.runId !== run.id || sourceComparison.before !== before || sourceComparison.after !== after;
-  if (sourceChanged || sourceComparison?.folded !== state.foldUnchanged) {
-    sourceComparison = {
-      runId: run.id,
-      before,
-      after,
-      folded: state.foldUnchanged,
-      result: compareSources(before, after, state.foldUnchanged, false),
-    };
-    if (sourceChanged) state.diffChange = 0;
-  }
-  return { comparison: sourceComparison!.result, folded: state.foldUnchanged, accepted: passed(run) };
-}
-function updateDiffNavigation(move = 0, align = false) {
-  const scroll = document.querySelector<HTMLElement>('#detail-panel .diff-scroll');
-  if (!scroll) return;
-  const changes = Array.from(scroll.querySelectorAll<HTMLElement>('[data-change-start]'));
-  state.diffChange = Math.max(0, Math.min(state.diffChange + move, changes.length - 1));
-  element<HTMLButtonElement>('[data-action="diff-prev"]').disabled = !changes.length || state.diffChange === 0;
-  element<HTMLButtonElement>('[data-action="diff-next"]').disabled = state.diffChange >= changes.length - 1;
-  element('#diff-position').textContent = `${changes.length ? state.diffChange + 1 : 0}/${changes.length}`;
-  changes.forEach((row, index) => row.classList.toggle('diff-change-current', index === state.diffChange));
-  if ((move || align) && changes[state.diffChange]) {
-    const headerHeight = scroll.querySelector('thead')?.getBoundingClientRect().height ?? 0;
-    scroll.scrollTop +=
-      changes[state.diffChange].getBoundingClientRect().top - scroll.getBoundingClientRect().top - headerHeight;
-  }
 }
 function reportProps(run: WebRun): ReportPanelProps {
   if (!run.result)
@@ -3454,7 +3055,7 @@ function renderPanel(force = false) {
     run.id,
     state.tab,
     content
-      ? [state.foldUnchanged, content.source, content.props]
+      ? [content.before, content.after, content.props]
       : state.tab === 'result'
         ? [
             state.reportMode,
@@ -3526,17 +3127,15 @@ function renderPanel(force = false) {
   if (!samePanel || state.tab !== 'collaboration') collaborationView?.update();
   if (!samePanel || (state.tab !== 'trajectory' && state.tab !== 'result')) trajectoryView?.update();
   const tab = state.tab;
-  renderDetailPanel!(
-    panel,
-    content
-      ? { tab: 'source', source: content.diff ? { ...content.props, diff: sourceDiff(run) } : content.props }
-      : tab === 'result'
-        ? { tab, result: resultProps(run) }
-        : { tab: tab as Exclude<DetailTab, 'source' | 'result'> },
-  );
-  if (content && !content.diff) {
-    patchText(panel.querySelector('.source-line-numbers')!, content.numbers);
-    patchText(panel.querySelector('.source-code code')!, content.source);
+  if (content) {
+    if (!samePanel) unmountDetailPanel!(panel);
+    runSource!.render(panel, JSON.stringify(content.props), content.before, content.after);
+  } else {
+    runSource?.detach();
+    renderDetailPanel!(
+      panel,
+      tab === 'result' ? { tab, result: resultProps(run) } : { tab: tab as Exclude<DetailTab, 'source' | 'result'> },
+    );
   }
   panel.dataset.renderRunId = run.id;
   panel.dataset.tab = state.tab;
@@ -3578,7 +3177,7 @@ function renderPanel(force = false) {
   if (state.tab === 'modules')
     moduleView?.update(panel.querySelector<HTMLElement>('.module-workspace')!, moduleInput(run));
   if (state.tab === 'result') renderResultRoute(run);
-  updateDiffNavigation(0, !sameView);
+  if (content) runSource?.navigate(0, !sameView);
   // Only on arriving at the result tab: switching the report keeps the reader where they were.
   if (navigating) animateEntrance(panel, 'panel', switchingTab);
   updateSourceReader();
@@ -3718,8 +3317,8 @@ function renderDetail(force = false) {
   const run = currentRun();
   const conversation = element('#research-conversation-panel');
   conversation.hidden = !run && researchEntry !== 'natural';
-  if (sourceComparison && sourceComparison.runId !== run?.id) sourceComparison = undefined;
   if (!run) {
+    runSource?.detach();
     collaborationView?.update();
     trajectoryView?.update();
     activityReader?.update();
@@ -3744,6 +3343,7 @@ function renderDetail(force = false) {
   const focusAction = focused?.dataset.action;
   const newDetail = detail.dataset.renderRunId !== run.id || !detail.querySelector('#detail-panel');
   if (newDetail) {
+    runSource?.detach();
     collaborationView?.update();
     moduleView?.update();
     finishMotion(detail);
@@ -3792,7 +3392,6 @@ function renderRunHeader(run: WebRun) {
     download: run.result || !activeRun(run) ? downloadUrl(run.id) : undefined,
     shareable: !isSample(run) && isAcceptedRun(run) && isStatementReviewed(run) && Boolean(run.result?.proof),
     sample: isSample(run),
-    guidanceAvailable: !webSkillWithoutCooperation(run),
     ...(stalledMinutes(run) !== undefined ? { stalled: stalledMinutes(run)! } : {}),
     ...(run.formalizationId ? { formalizationId: run.formalizationId } : {}),
     ...(run.budgetOrigin && !isSample(run) ? { budgetAttempt: { run, request: api } } : {}),
@@ -3973,7 +3572,7 @@ async function checkWorkbenchApproval(run: WebRun, retry = true) {
 }
 /** The banner also stays available to reconcile an older decision after the current plan changes. */
 function approvalProps(run: WebRun): RunHeaderProps['approval'] {
-  if (!run.nativeTeamCapacity && webSkillWithoutCooperation(run)) return;
+  if (!run.nativeTeamCapacity) return;
   const approval = planAwaitingApproval(run),
     observation = run.observation;
   if (
@@ -3990,8 +3589,6 @@ function approvalProps(run: WebRun): RunHeaderProps['approval'] {
   );
   const error = identity?.error ?? view?.error;
   return {
-    tasks: observation.plan?.tasks.length ?? observation.inspection.tasks.length,
-    nativeTeam: Boolean(run.nativeTeamCapacity),
     revising: approval?.leadRevising ?? false,
     busy: !identity?.owner || Boolean(view?.pending || view?.storageError || needsReview || view?.busy),
     checking: identity?.loading || view?.busy,
@@ -4087,18 +3684,10 @@ async function approvePlan(run: WebRun) {
     if (sameSession(session) && personalApprovalIdentity === identity) renderDetail();
   }
 }
-/** Opens the guidance composer in the collaboration tab, optionally with a line of text added to its draft. */
 function closeProofViewer() {
   state.proofViewer = '';
   renderPanel(true);
   document.querySelector<HTMLElement>('#detail-panel [data-action="view-proof"]')?.focus({ preventScroll: true });
-}
-function openGuidance(run: WebRun, text?: string, notice?: string, taskId?: string) {
-  state.tab = 'collaboration';
-  setMobileView('runs');
-  renderDetail(true);
-  if (!collaborationView?.guide(run.id, text, notice, taskId))
-    element('#detail-tab-collaboration').focus({ preventScroll: true });
 }
 function openCollaborationSection(run: WebRun, section: CollaborationSection, taskId?: string) {
   state.tab = 'collaboration';
@@ -4110,34 +3699,24 @@ function openCollaborationSection(run: WebRun, section: CollaborationSection, ta
       : collaborationView?.showSection(run.id, section);
   if (!shown) element('#detail-tab-collaboration').focus({ preventScroll: true });
 }
-/** How the next address change is recorded: a run the reader chose adds a history entry, anything automatic replaces it. */
-let addressMode: 'push' | 'replace' = 'replace';
 function syncAddress() {
-  const mode = addressMode;
-  addressMode = 'replace';
-  // Until the first list arrives the selection is not known yet, and a ?run= or ?sample link must survive until it is.
-  if (
+  const run = currentRun();
+  const retained = Boolean(
     !state.resumed ||
     sampleLink ||
     formalizationLink ||
     linkedLibraryReference ||
     linkedProblemDraft ||
     chatWorkspace?.id ||
-    chatWorkspace?.editingProblem ||
-    ((new URLSearchParams(location.search).has('chat') || readEditedProblemId(new URLSearchParams(location.search))) &&
-      !chatWorkspace)
-  )
-    return;
-  const run = currentRun(),
-    search = withAddressLanguage(!run ? '' : isSample(run) ? sampleAddress : `?run=${encodeURIComponent(run.id)}`);
-  if (location.search === search) return;
-  history[mode === 'push' ? 'pushState' : 'replaceState'](null, '', location.pathname + search + location.hash);
+    chatWorkspace?.editingProblem,
+  );
+  navigation?.sync_run(run?.id, isSample(run), retained, Boolean(chatWorkspace), draftClassicOrigin?.id);
 }
 function selectRun(id: string, closeHistory = true, address: 'push' | 'replace' = 'push') {
   if (!state.runs.some(run => run.id === id)) return;
   // Opened deliberately (not browsed with the arrow keys or Back), another run's document is set down in place of the last.
   const switching = address === 'push' && (id !== state.selectedId || state.composing);
-  addressMode = address;
+  navigation?.set_next_push(address === 'push');
   state.composing = false;
   state.selectedId = id;
   state.selectedRun = state.runs.find(run => run.id === id);
@@ -4147,7 +3726,7 @@ function selectRun(id: string, closeHistory = true, address: 'push' | 'replace' 
   state.reportMode = 'summary';
   state.detailError = '';
   state.panelSignature = '';
-  state.diffChange = 0;
+  runSource?.reset_navigation();
   state.compare = undefined;
   renderRunList();
   renderDetail(true);
@@ -4196,7 +3775,7 @@ async function openSample(address: 'push' | 'replace' = 'push') {
       return;
   }
   state.composing = false;
-  addressMode = address;
+  navigation?.set_next_push(address === 'push');
   state.selectedId = sample.id;
   state.selectedRun = state.sample;
   state.tab = 'result';
@@ -4204,7 +3783,7 @@ async function openSample(address: 'push' | 'replace' = 'push') {
   state.reportMode = 'summary';
   state.detailError = '';
   state.panelSignature = '';
-  state.diffChange = 0;
+  runSource?.reset_navigation();
   state.compare = undefined;
   renderRunList();
   renderDetail(true);
@@ -4216,7 +3795,7 @@ function startDraft(reset = false, address: 'push' | 'replace' = 'push') {
   chatWorkspace?.home(false);
   const leaving = !state.composing;
   state.composing = true;
-  addressMode = address;
+  navigation?.set_next_push(address === 'push');
   state.selectedId = '';
   state.selectedRun = undefined;
   state.tab = 'source';
@@ -5111,6 +4690,41 @@ function initialize(): Promise<void> {
       }
       const browser = await source;
       if (!currentConnection(epoch)) return;
+      if (browser && !navigation) {
+        navigation = new browser.WorkbenchNavigation(
+          productEntrySearch,
+          () =>
+            state.resumed && !state.submitting
+              ? {
+                  composing: state.composing,
+                  selectedId: state.selectedId,
+                  runs: state.runs.map(run => run.id),
+                  sampleAvailable: Boolean(state.session?.sample),
+                  sampleSelected: sampleSelected(),
+                }
+              : undefined,
+          openHistoryTarget,
+        );
+        const target = navigation.initial_target();
+        linkedRun = target.run;
+        sampleLink = target.sample;
+        formalizationLink = target.formalization;
+        problemDraftTarget = target.accountDraft;
+        state.composing = !!linkedProblemDraft || (!linkedRun && !sampleLink);
+        if (linkedRun !== null && target.rememberRun)
+          saveResume(() => localStorage, {
+            selectedId: linkedRun,
+            seenAt: readResume(() => localStorage)?.seenAt ?? new Date().toISOString(),
+          });
+      }
+      const productEntry = browser?.resolve_public_research_entry(productEntrySearch, session.templates);
+      if (!runWrites && browser) {
+        runWrites = new browser.WorkbenchRunWrites({
+          request: api,
+          errorStatus: error => (error instanceof ApiError ? error.status : undefined),
+          sessionFailure,
+        });
+      }
       if (!runUpdates && browser) {
         runUpdates = new browser.RunUpdates(version => {
           if (pageActive && state.connected && !document.hidden && version !== state.runsEtag) requestRunsRefresh();
@@ -5118,6 +4732,41 @@ function initialize(): Promise<void> {
       }
       if (!draftAutosave && browser) {
         draftAutosave = new browser.DraftAutosave(ownedDrafts, captureDraft, t, element('#draft-status'));
+      }
+      if (!draftRecovery && browser) {
+        draftRecovery = new browser.WorkbenchDraftRecovery(
+          element('#draft-recovery'),
+          locale === 'en',
+          () => ownedDrafts,
+          () => ({
+            owner: state.session && ownerOfSession(state.session),
+            revision: draftRevision,
+            selectedId: state.selectedId,
+            composing: state.composing,
+            submitting: state.submitting,
+            libraries: selectedProblemLibraries(),
+            unresolved: submissionIdentity.unresolved,
+          }),
+          (libraries, environment, nativeTeam) => researchSelection.prepare(libraries, environment, nativeTeam),
+          applyRecoveredDraft,
+          toast,
+          () => focusProofInstructions(true),
+        );
+      }
+      if (!taskImport && browser) {
+        taskImport = new browser.WorkbenchTaskImport(
+          element<HTMLDialogElement>('#import-task-dialog'),
+          locale === 'en',
+          () => ({
+            revision: draftRevision,
+            submitting: state.submitting,
+            session: state.session,
+            unresolved: submissionIdentity.unresolved,
+          }),
+          showDialog,
+          applyImportedTask,
+          toast,
+        );
       }
       if (!editor && NativeWorkbenchEditor) {
         editor = new NativeWorkbenchEditor(
@@ -5197,7 +4846,7 @@ function initialize(): Promise<void> {
           restoredTaskDraft = draftAutosave.restore(applyTaskDraft);
           draftAutosave.ready = true;
         }
-        draftRecovery.load();
+        draftRecovery?.load();
         renderDraftRecovery();
       }
       if (restoredTaskDraft) {
@@ -5263,48 +4912,38 @@ function initialize(): Promise<void> {
       await openRecoveryEntry();
       if (!productEntryHandled) {
         productEntryHandled = true;
-        if (productEntry) {
+        if (browser && productEntry) {
           await naturalPage;
-          consumeResearchEntry(productEntrySearch, session.templates, {
-            statement: draft => {
-              chooseEntry('natural');
-              startDraft(false, 'replace');
-              chatWorkspace?.prepareOriginal(draft.statement, draft.environment);
-            },
-            lean: draft => {
-              chooseEntry('lean');
-              startDraft(false, 'replace');
-              field('environment').value = draft.environment;
-              renderTemplates(draft.template);
-              applyTemplate(draft.template);
-              updateEnvironment();
-              updateCounts();
-              saveDraft();
-            },
-          });
-          const cleaned = new URL(location.href);
-          for (const key of ['entry', 'template', 'environment']) cleaned.searchParams.delete(key);
-          cleaned.searchParams.set('lang', productEntry.language);
-          history.replaceState(null, '', cleaned);
+          if (!currentConnection(epoch)) return;
+          if (productEntry.kind === 'statement') {
+            chooseEntry('natural');
+            startDraft(false, 'replace');
+            chatWorkspace?.prepareOriginal(productEntry.statement, productEntry.template.environment);
+          } else if (productEntry.kind === 'lean') {
+            chooseEntry('lean');
+            startDraft(false, 'replace');
+            field('environment').value = productEntry.template.environment;
+            renderTemplates(productEntry.template.id);
+            applyTemplateContent(productEntry.template);
+            updateEnvironment();
+            updateCounts();
+            saveDraft();
+          }
+          browser.complete_public_research_entry(productEntry.language);
         } else if (productTarget.has('message') || productTarget.has('view') || productTarget.has('task')) {
           await naturalPage;
-          const chat = productTarget.get('chat'),
-            messageId = productTarget.get('message');
-          if (chat && messageId && chatWorkspace?.id === chat) chatWorkspace.revealMessage(messageId);
-          const run = currentRun(),
-            taskId = productTarget.get('task'),
-            version = productTarget.get('taskVersion'),
-            commit = productTarget.get('commit');
-          if (run && run.id === productTarget.get('run')) {
-            if (taskId && version && commit) openFrozenTask(api, run.id, { taskId, version, commit });
-            else if (
-              taskId &&
-              (!version ||
-                run.observation?.inspection.tasks.some(task => task.id === taskId && task.version === version))
-            )
-              openChatArtifact('roadmap', { taskId });
-            else if (taskId) toast(t('此任务版本已更新，可从资料夹打开保存的源码。'));
-            else openChatArtifact(productTarget.get('view') === 'source' ? 'source' : 'roadmap');
+          if (!currentConnection(epoch)) return;
+          for (const target of navigation?.initial_artifacts(chatWorkspace?.id, currentRun()) ?? []) {
+            if (target.kind === 'message') chatWorkspace?.revealMessage(target.id);
+            else if (target.kind === 'frozenTask')
+              openFrozenTask(api, target.run, {
+                taskId: target.taskId,
+                version: target.version,
+                commit: target.commit,
+              });
+            else if (target.kind === 'task') openChatArtifact('roadmap', { taskId: target.taskId });
+            else if (target.kind === 'outdatedTask') toast(t('此任务版本已更新，可从资料夹打开保存的源码。'));
+            else openChatArtifact(target.kind);
           }
         }
       }
@@ -5333,7 +4972,7 @@ function initialize(): Promise<void> {
     } catch (error) {
       if (currentConnection(epoch)) {
         disconnected(t('{0}。未提交内容已保留。', clause(message(error))));
-        if (!state.session) renderRunList(true);
+        if (!state.session) renderRunList();
       }
     }
   })().finally(() => {
@@ -5677,11 +5316,11 @@ function placeHistory() {
     docked = historyDocked();
   const host = element(docked ? '#history-sidebar' : '#history-dialog');
   if (history.parentElement === host) return;
-  rememberHistoryScroll();
+  runHistory?.remember();
   if (docked && element<HTMLDialogElement>('#history-dialog').open)
     element<HTMLDialogElement>('#history-dialog').close();
   host.append(history);
-  restoreHistoryScroll();
+  runHistory?.restore();
 }
 let historyFolding: ReturnType<typeof setTimeout> | undefined;
 function setHistoryCollapsed(collapsed: boolean) {
@@ -5700,7 +5339,7 @@ function setHistoryCollapsed(collapsed: boolean) {
     /* The choice lasts for this page only. */
   }
   renderShell();
-  if (!collapsed) restoreHistoryScroll();
+  if (!collapsed) runHistory?.restore();
 }
 function toggleHistory() {
   if (!historyDocked()) {
@@ -5713,7 +5352,7 @@ function openHistory() {
   if (historyDocked()) {
     if (historyCollapsed()) setHistoryCollapsed(false);
   } else showDialog(element<HTMLDialogElement>('#history-dialog'));
-  restoreHistoryScroll();
+  runHistory?.restore();
   if (!touchQuery.matches && state.runs.length) field('run-search').focus();
 }
 /** An explicit new research starts with an empty natural-language input. */
@@ -5915,7 +5554,7 @@ function paletteCommands(): PaletteCommand[] {
         keywords: 'archive records 归档 记录',
         run: () => openCollaborationSection(run, 'records'),
       },
-      !webSkillWithoutCooperation(run) && {
+      Boolean(run.observation?.guidance.length) && {
         id: 'run-guidance-history',
         group: t('当前研究'),
         label: t('指导记录'),
@@ -6143,68 +5782,37 @@ element<HTMLFormElement>('#run-form').addEventListener('submit', async event => 
           leanProblemDraft(capturedDraft, selectedProblemLibraries()),
         )
       : undefined;
-    const input: WebRunRequest = {
-      providerId: field('provider').value,
-      apiKey: field('api-key').value.trim(),
-      model: field('model').value.trim(),
-      effort: field('effort').value as WebEffort,
-      environment: field('environment').value as WebEnvironment,
-      source: field('source').value,
-      task: field('task').value,
-      autoExplain: capturedDraft.autoExplain,
-      explanationLanguage: capturedDraft.explanationLanguage,
-      maxTurns: Number(field('max-turns').value),
-      maxRunSeconds: Number(field('max-seconds').value),
-      ...(tokenCap(field('max-tokens').value, session.limits.maxTotalTokens)
-        ? { maxTotalTokens: tokenCap(field('max-tokens').value, session.limits.maxTotalTokens) }
-        : {}),
-      workers: Number(capturedDraft.workers),
-      coordination: capturedDraft.coordination,
-      ...(capturedDraft.nativeTeamCapacity ? { nativeTeamCapacity: capturedDraft.nativeTeamCapacity } : {}),
-      ...(capturedDraft.nativeTeamPreferredProfiles?.length
-        ? { nativeTeamPreferredProfiles: capturedDraft.nativeTeamPreferredProfiles }
-        : {}),
-      ...(capturedDraft.researchMode
-        ? { researchMode: capturedDraft.researchMode, skillLoading: capturedDraft.skillLoading }
-        : {}),
-      ...(capturedDraft.planApproval ? { planApproval: true } : {}),
-      ...(capturedDraft.modulePlan ? { modulePlan: capturedDraft.modulePlan } : {}),
-      ...(capturedDraft.knowledgeDigest !== undefined ? { knowledgeDigest: capturedDraft.knowledgeDigest } : {}),
-      ...(draftContinuation ? { continueFrom: draftContinuation } : {}),
-      ...(capturedDraft.problemBudget?.projectId
-        ? {
-            budgetOrigin: {
-              runId: capturedDraft.problemBudget.runId,
-              projectId: capturedDraft.problemBudget.projectId,
-            },
-          }
-        : {}),
-      ...(capturedDraft.libraryProposalOrigin ? { libraryProposalOrigin: capturedDraft.libraryProposalOrigin } : {}),
-      ...(draftFormalization ? { formalizationId: draftFormalization.id } : {}),
-      ...(researchSelection.value() ? { researchSelection: researchSelection.value() } : {}),
+    const apiKey = field('api-key').value.trim();
+    const saveKey = Boolean(session.account?.keyVault && apiKey && element<HTMLInputElement>('#save-key').checked);
+    const options = {
+      apiKey,
+      saveKey,
+      maxTotalTokens: tokenCap(field('max-tokens').value, session.limits.maxTotalTokens),
+      researchSelection: researchSelection.value(),
     };
-    const saveKey = Boolean(
-      session.account?.keyVault && input.apiKey && element<HTMLInputElement>('#save-key').checked,
-    );
-    if (saveKey) input.saveKey = true;
     syncKeyMemory();
     closeSettings(false);
     state.submitting = true;
     renderRuntime();
-    requestId = input.requestId = await submissionIdentity.prepare(input);
-    if (!currentConnection(epoch)) return;
-    saveDraft();
-    sent = true;
-    // A run arriving through the list before this response must not replace the page that will report the outcome.
-    state.composing = true;
-    modulePlanEditor.clearDeleted();
-    modulePlanLibrary.clearUndo();
-    draftRecovery.clear();
-    renderDraftRecovery();
-    const result = await api<{ run: WebRun; savedKeys?: WebSavedKey[]; keySaveFailed?: boolean }>('/api/runs', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
+    const result = await submissionIdentity.submitLean(
+      capturedDraft,
+      options,
+      id => {
+        requestId = id;
+        if (!currentConnection(epoch)) return false;
+        saveDraft();
+        sent = true;
+        // Keep the composer visible if the run arrives through the list before this response.
+        state.composing = true;
+        modulePlanEditor.clearDeleted();
+        modulePlanLibrary.clearUndo();
+        draftRecovery?.clear();
+        renderDraftRecovery();
+        return true;
+      },
+      api,
+    );
+    if (!result) return;
     if (!currentConnection(epoch)) {
       toast(t('研究已提交，连接已变化，请核对运行记录'));
       void poll();
@@ -6233,8 +5841,9 @@ element<HTMLFormElement>('#run-form').addEventListener('submit', async event => 
     state.sourceView = 'proof';
     state.reportMode = 'summary';
     state.detailError = '';
-    addressMode = 'push';
-    clearFilters();
+    navigation?.set_next_push(true);
+    runHistory?.reset_filters();
+    renderRunList();
     field('task').value = '';
     draftContinuation = undefined;
     draftFormalization = undefined;
@@ -6242,12 +5851,12 @@ element<HTMLFormElement>('#run-form').addEventListener('submit', async event => 
     draftChanged();
     // Persist the consumed draft before dropping its retry identity, including immediate reloads.
     saveDraft();
-    submissionIdentity.clear(input.requestId);
+    submissionIdentity.clear(requestId);
     state.panelSignature = '';
     renderRunList();
     renderDetail(true);
     setMobileView('compose');
-    chatWorkspace?.useRunKey(run.id, input.apiKey);
+    chatWorkspace?.useRunKey(run.id, apiKey);
     schedulePoll();
     requestRunsRefresh();
     toast(
@@ -6336,29 +5945,43 @@ function openCancellation(run: WebRun) {
 }
 async function cancelRun(id: string) {
   const run = runById(id);
-  if (!state.connected || !run || !activeRun(run) || state.cancelling.has(run.id)) return;
+  if (!runWrites || !state.connected || !run || !activeRun(run) || state.cancelling.has(run.id)) return;
   const epoch = state.connectionEpoch;
   const sessionToken = state.session?.csrfToken;
-  const confirmed = () =>
-    state.session?.csrfToken === sessionToken
-      ? state.runs.find(item => item.id === run.id && !activeRun(item))
-      : undefined;
-  const showConfirmed = (latest: WebRun) => toast(latest.status === 'cancelled' ? t('运行已取消') : t('研究已结束'));
+  const currentSession = () => state.session?.csrfToken === sessionToken;
   state.cancelling.add(run.id);
   renderRunMonitor();
   renderDetail();
   try {
-    const result = await api<{ run: WebRun }>(`/api/runs/${encodeURIComponent(run.id)}/cancel`, { method: 'POST' });
-    const latest = confirmed();
-    if (latest) {
-      showConfirmed(latest);
+    const result = await runWrites.cancel(
+      run.id,
+      currentSession,
+      () => currentConnection(epoch),
+      () => (currentSession() ? state.runs.find(item => item.id === run.id)?.status : undefined),
+    );
+    if (result.kind === 'ignore') return;
+    if (result.kind === 'settled') {
+      toast(result.status === 'cancelled' ? t('运行已取消') : t('研究已结束'));
       return;
     }
-    if (!currentConnection(epoch)) {
+    if (result.kind === 'refresh') {
       toast(t('取消请求已送达，请核对运行记录'));
       void poll();
       return;
     }
+    if (result.kind === 'failed') {
+      if (result.current) {
+        if (state.selectedId === run.id)
+          state.detailError = result.uncertain ? t('取消结果尚未确认，请核对最新运行状态。') : message(result.error);
+        if (result.reconnect) {
+          disconnected(t('连接需要恢复，请核对取消结果。'));
+          void initialize();
+        }
+      }
+      toast(result.uncertain ? t('取消结果尚未确认') : t('取消失败：{0}', message(result.error)));
+      return;
+    }
+    if (result.kind !== 'updated') return;
     state.listGeneration++;
     const previous = state.runs.slice();
     const index = state.runs.findIndex(item => item.id === run.id);
@@ -6368,24 +5991,6 @@ async function cancelRun(id: string) {
     rememberFinishedRuns(previous);
     requestRunsRefresh();
     toast(t('已请求取消运行'));
-  } catch (error) {
-    if (state.session?.csrfToken !== sessionToken) return;
-    // A newer GET may already have confirmed the terminal state while the POST response was delayed.
-    const latest = confirmed();
-    if (latest) {
-      showConfirmed(latest);
-      return;
-    }
-    const uncertain = !(error instanceof ApiError) || error.status >= 500;
-    if (currentConnection(epoch)) {
-      if (state.selectedId === run.id)
-        state.detailError = uncertain ? t('取消结果尚未确认，请核对最新运行状态。') : message(error);
-      if (uncertain || sessionFailure(error)) {
-        disconnected(t('连接需要恢复，请核对取消结果。'));
-        void initialize();
-      }
-    }
-    toast(uncertain ? t('取消结果尚未确认') : t('取消失败：{0}', message(error)));
   } finally {
     state.cancelling.delete(run.id);
     renderRunList();
@@ -6431,12 +6036,13 @@ function leaveDeletedChat(id: string | undefined) {
     chatWorkspace.home(true);
 }
 function removeLocalRun(id: string) {
-  const index = visibleRuns().findIndex(run => run.id === id);
+  const visible = runHistory?.visible_ids() ?? [];
+  const index = visible.indexOf(id);
   state.listGeneration++;
   state.runs = state.runs.filter(run => run.id !== id);
   if (state.selectedId === id) {
-    const visible = visibleRuns();
-    state.selectedId = visible[Math.min(Math.max(index, 0), visible.length - 1)]?.id ?? state.runs[0]?.id ?? '';
+    if (index >= 0) visible.splice(index, 1);
+    state.selectedId = visible[Math.min(Math.max(index, 0), visible.length - 1)] ?? state.runs[0]?.id ?? '';
     state.tab = 'result';
     state.sourceView = 'proof';
     state.reportMode = 'summary';
@@ -6452,7 +6058,7 @@ function removeLocalRun(id: string) {
 }
 async function deleteRun() {
   const target = deletionTarget;
-  if (!target || !state.connected || target.csrfToken !== state.session?.csrfToken || state.deleting.has(target.id))
+  if (!runWrites || !target || !state.connected || target.csrfToken !== state.session?.csrfToken || state.deleting.has(target.id))
     return;
   const run = state.runs.find(run => run.id === target.id);
   if (!run || activeRun(run)) {
@@ -6465,22 +6071,19 @@ async function deleteRun() {
   renderDeleteState();
   renderDetail();
   try {
-    await api<{ deletedId: string }>(`/api/runs/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-    if (currentConnection(epoch)) removeLocalRun(target.id);
-    else void poll();
-    element<HTMLDialogElement>('#delete-run-dialog').close();
-    toast(t('运行记录已删除'));
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404 && currentConnection(epoch)) {
-      removeLocalRun(target.id);
+    const result = await runWrites.remove(target.id, () => currentConnection(epoch));
+    if (result.kind !== 'failed') {
+      if (result.kind === 'refresh') void poll();
+      else removeLocalRun(target.id);
       element<HTMLDialogElement>('#delete-run-dialog').close();
-      toast(t('记录已不存在'));
+      toast(result.kind === 'missing' ? t('记录已不存在') : t('运行记录已删除'));
     } else {
-      const uncertain = !(error instanceof ApiError) || error.status >= 500;
-      element('#delete-error').textContent = uncertain ? t('删除结果尚未确认，请核对历史记录。') : message(error);
+      element('#delete-error').textContent = result.uncertain
+        ? t('删除结果尚未确认，请核对历史记录。')
+        : message(result.error);
       element('#delete-error').hidden = false;
-      if (currentConnection(epoch)) {
-        if (uncertain || sessionFailure(error)) {
+      if (result.current) {
+        if (result.reconnect) {
           disconnected(t('连接需要恢复，请核对删除结果。'));
           void initialize();
         } else void poll();
@@ -6987,28 +6590,12 @@ element('#run-detail').addEventListener('click', event => {
     sourceReader.goToLine(Number(target.dataset.line));
     return;
   }
-  if (target.dataset.action === 'guide-run') {
-    openGuidance(run);
-    return;
-  }
   if (target.dataset.action === 'approve-plan') {
     void approvePlan(run);
     return;
   }
-  if (
-    target.dataset.action === 'show-plan' ||
-    target.dataset.action === 'edit-plan' ||
-    target.dataset.action === 'guide-lead'
-  ) {
-    state.tab = 'collaboration';
-    renderDetail(true);
-    const shown =
-      target.dataset.action === 'edit-plan'
-        ? collaborationView?.editPlan(run.id)
-        : target.dataset.action === 'guide-lead'
-          ? collaborationView?.guideLead(run.id)
-          : false;
-    if (!shown) element('#detail-tab-collaboration').focus({ preventScroll: true });
+  if (target.dataset.action === 'show-plan') {
+    openCollaborationSection(run, 'tasks');
     return;
   }
   if (target.dataset.action === 'show-checked-code' && target.dataset.taskId) {
@@ -7035,18 +6622,8 @@ element('#run-detail').addEventListener('click', event => {
     openCollaborationSection(run, 'reviews', target.dataset.taskId);
     return;
   }
-  if (target.dataset.action === 'guide-task' && target.dataset.taskId) {
-    if (
-      !isSample(run) &&
-      run.status === 'running' &&
-      state.connected &&
-      run.observation?.inspection.tasks.some(task => task.id === target.dataset.taskId)
-    )
-      openGuidance(run, undefined, undefined, target.dataset.taskId);
-    return;
-  }
-  if (target.dataset.action === 'diff-prev') updateDiffNavigation(-1);
-  if (target.dataset.action === 'diff-next') updateDiffNavigation(1);
+  if (target.dataset.action === 'diff-prev') runSource?.navigate(-1, false);
+  if (target.dataset.action === 'diff-next') runSource?.navigate(1, false);
   if (target.dataset.action === 'download-proof' && candidateSource(run))
     download(proofFileName(run), candidateSource(run), 'text/plain;charset=utf-8');
   if (target.dataset.action === 'download-report' && run.result)
@@ -7061,16 +6638,7 @@ element('#run-detail').addEventListener('change', event => {
   if ((event.target as HTMLElement).id !== 'diff-changes-only') return;
   state.foldUnchanged = (event.target as HTMLInputElement).checked;
   renderPanel(true);
-  updateDiffNavigation(0, true);
-});
-element('#run-list').addEventListener('click', event => {
-  if ((event.target as Element).closest('[data-clear-filters]')) {
-    clearFilters();
-    field('run-search').focus();
-    return;
-  }
-  const button = (event.target as Element).closest<HTMLElement>('[data-run-id]');
-  if (button?.dataset.runId) selectRun(button.dataset.runId);
+  runSource?.navigate(0, true);
 });
 element('#run-monitor-list').addEventListener('click', event => {
   const target = (event.target as Element).closest<HTMLElement>('[data-monitor-run-id],[data-dismiss-run-notice]');
@@ -7132,21 +6700,6 @@ document.addEventListener('keydown', event => {
             : 'compose',
       true,
     );
-  }
-  const runs = visibleRuns();
-  if (target.matches('[data-run-id]') && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && runs.length) {
-    event.preventDefault();
-    const index = runs.findIndex(run => run.id === target.dataset.runId);
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? runs.length - 1
-          : (index + (event.key === 'ArrowDown' ? 1 : runs.length - 1)) % runs.length;
-    selectRun(runs[next].id, false, 'replace');
-    Array.from(document.querySelectorAll<HTMLButtonElement>('[data-run-id]'))
-      .find(button => button.dataset.runId === state.selectedId)
-      ?.focus();
   }
 });
 field('provider').addEventListener('change', providerAddress);
@@ -7289,13 +6842,6 @@ element<HTMLTextAreaElement>('#task').addEventListener('paste', event => {
   replaceDraft('paste', () => setCustomSource(text.replace(/\r\n?/gu, '\n')));
 });
 element('#expand-source').addEventListener('click', () => openEditor());
-element('#import-task').addEventListener('click', () => element<HTMLInputElement>('#task-file').click());
-element<HTMLInputElement>('#task-file').addEventListener('change', event => {
-  const input = event.target as HTMLInputElement,
-    file = input.files?.[0];
-  input.value = '';
-  if (file) void importTaskFile(file);
-});
 element('#export-draft').addEventListener('click', () => {
   if (!state.session || state.submitting) return;
   element('#draft-error').hidden = true;
@@ -7305,27 +6851,6 @@ element('#export-draft').addEventListener('click', () => {
     element('#draft-error').textContent = message(error);
     element('#draft-error').hidden = false;
   }
-});
-for (const id of ['cancel-import', 'close-import'])
-  element(`#${id}`).addEventListener('click', () => element<HTMLDialogElement>('#import-task-dialog').close());
-element('#import-task-dialog').addEventListener('close', () => {
-  if (element<HTMLDialogElement>('#import-task-dialog').open) return;
-  pendingImport = undefined;
-});
-element('#confirm-import').addEventListener('click', () => {
-  const target = pendingImport;
-  if (!target || !state.session || state.submitting || target.revision !== draftRevision) {
-    renderImportState();
-    return;
-  }
-  replaceDraft('import', () => {
-    applyTaskDraft(target.draft);
-    saveDraft();
-  });
-  element<HTMLDialogElement>('#import-task-dialog').close();
-  startDraft();
-  openSettings('api-key');
-  toast(t('研究任务已载入'));
 });
 element('#create-share').addEventListener('click', () => void changeSharing('POST'));
 element('#stop-share').addEventListener('click', () => void changeSharing('DELETE'));
@@ -7384,37 +6909,17 @@ element('#delete-run-dialog').addEventListener('close', () => {
       : ['#run-list [aria-pressed="true"]', '[data-run-menu]>summary', '#open-draft', '#open-history'],
   );
 });
-field('run-search').addEventListener('input', () => {
-  state.query = field('run-search').value;
-  renderRunList();
-});
-field('run-filter').addEventListener('change', () => {
-  state.filter = field('run-filter').value as RunFilter;
-  renderRunList();
-});
-element('#clear-run-search').addEventListener('click', () => {
-  state.query = '';
-  field('run-search').value = '';
-  renderRunList();
-  field('run-search').focus();
-});
 element('#toggle-key').addEventListener('click', () => {
   const key = element<HTMLInputElement>('#api-key');
   key.type = key.type === 'password' ? 'text' : 'password';
   updateKeyToggle();
 });
 element('#reset-form').addEventListener('click', resetForm);
-for (const id of ['restore-draft', 'restore-draft-settings']) element(`#${id}`).addEventListener('click', recoverDraft);
 element('#clear-continuation').addEventListener('click', () => {
   draftContinuation = undefined;
   draftChanged();
   focusProofInstructions(true);
   toast(t('新运行不再从这一版继续'));
-});
-element('#dismiss-draft-recovery').addEventListener('click', () => {
-  draftRecovery.clear();
-  renderDraftRecovery();
-  focusProofInstructions(true);
 });
 element('#retry-connection').addEventListener('click', () => void initialize());
 element('#refresh-runs').addEventListener('click', () => void poll(true));
@@ -7522,8 +7027,7 @@ document.addEventListener('keydown', event => {
   setHistoryCollapsed(true);
   element('#open-history').focus({ preventScroll: true });
 });
-element('#history-dialog').addEventListener('cancel', rememberHistoryScroll);
-element('#run-list').addEventListener('scroll', rememberHistoryScroll, { passive: true });
+element('#history-dialog').addEventListener('cancel', () => runHistory?.remember());
 for (const id of ['run-settings', 'history-dialog'])
   element(`#${id}`).addEventListener('click', event => {
     const dialog = event.currentTarget as HTMLDialogElement;
@@ -7677,41 +7181,26 @@ async function resumeConnection() {
   if (pageActive && navigator.onLine && !state.connected) await initialize();
 }
 window.addEventListener('online', () => void resumeConnection());
-// Back and Forward open the run the address names, or the new-research page; they never add entries themselves.
-window.addEventListener('popstate', () => {
-  if (!state.resumed || state.submitting) return;
-  const parameters = new URLSearchParams(location.search);
-  parameters.delete('lang');
-  const chatId = parameters.get('chat');
-  const editedProblem = readEditedProblemId(parameters);
-  if (chatId) {
+function openHistoryTarget(target: WorkbenchHistoryTarget) {
+  if (target.kind === 'chat') {
     chooseEntry('natural');
-    void naturalPage?.then(() => chatWorkspace?.open(chatId, 'replace'));
-    return;
-  }
-  if (editedProblem) {
+    void naturalPage?.then(() => chatWorkspace?.open(target.id, 'replace'));
+  } else if (target.kind === 'editProblem') {
     chooseEntry('natural');
-    void naturalPage?.then(() => chatWorkspace?.openEditedProblem(editedProblem, undefined, 'replace'));
-    return;
-  }
-  const id = parameters.get('run') ?? '';
-  if (id && runIdPattern.test(id) && state.runs.some(run => run.id === id)) {
-    if (id !== state.selectedId || state.composing) {
-      selectRun(id, true, 'replace');
-      setMobileView('runs');
-    }
-  } else if (parameters.size === 1 && parameters.get('sample') === '' && state.session?.sample) {
-    if (!sampleSelected()) void openSample('replace');
-  } else if (!id && !parameters.size) {
+    void naturalPage?.then(() => chatWorkspace?.openEditedProblem(target.id, undefined, 'replace'));
+  } else if (target.kind === 'run') {
+    selectRun(target.id, true, 'replace');
+    setMobileView('runs');
+  } else if (target.kind === 'sample') {
+    void openSample('replace');
+  } else if (target.kind === 'home') {
     chooseEntry('natural');
     startDraft(false, 'replace');
     void naturalPage?.then(() => {
-      const currentAddress = new URLSearchParams(location.search);
-      currentAddress.delete('lang');
-      if (!currentRun() && !currentAddress.size) chatWorkspace?.home(false);
+      if (!currentRun() && navigation?.at_home()) chatWorkspace?.home(false);
     });
   } else renderDetail();
-});
+}
 window.addEventListener('storage', event => {
   if (event.key !== 'theorem-os.web-account-left.v1' || !event.newValue || !state.session) return;
   try {
@@ -7783,4 +7272,19 @@ document.querySelectorAll('dialog').forEach(dialog =>
     if (!dialog.open) finishMotion(dialog);
   }),
 );
+void loadLeanSource().then(runtime => {
+  if (!runtime) return;
+  runHistory = new runtime.WorkbenchRunHistory(
+    element('#run-list'),
+    {
+      select: (id, keyboard) => selectRun(id, !keyboard, keyboard ? 'replace' : 'push'),
+      icon: iconElement,
+      selectionBox,
+      glide: glideSelection,
+      arrive: arriveRow,
+    },
+    t,
+  );
+  if (state.session || state.runs.length) renderRunList();
+});
 void initialize();

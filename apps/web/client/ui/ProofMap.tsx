@@ -14,10 +14,8 @@ export type ProofMapProps = {
   variant: 'workspace' | 'conversation';
   idPrefix: string;
   time?: (at: string) => string;
-  onGuide?(taskId: string): void;
   onTask?(taskId: string): void;
   onCheck?(checkId: string): void;
-  onEditPlan?(): void;
   onOpenWorkspace?(): void;
 };
 
@@ -337,12 +335,6 @@ export function ProofMap(props: ProofMapProps) {
             {tx('在右侧工作区展开', 'Open in live workspace')}
           </button>
         )}
-        {workspace && props.onEditPlan && model.mode === 'planned' && (
-          <button type="button" class="pm-action" data-live-edit-plan onClick={props.onEditPlan}>
-            <Icon name="square-pen" />
-            {t('修改任务与依赖')}
-          </button>
-        )}
       </header>
 
       {bridge && (
@@ -652,32 +644,18 @@ export function ProofMap(props: ProofMapProps) {
                                 </p>
                               )}
                               {node.native && <TeamEvidence evidence={node.native} onCheck={props.onCheck} />}
-                              {taskId !== undefined && ((props.onGuide && node.canGuide) || props.onTask) && (
+                              {taskId !== undefined && props.onTask && (
                                 <div class="pm-detail-actions">
-                                  {props.onGuide && node.canGuide && (
-                                    <button
-                                      type="button"
-                                      class="pm-action"
-                                      data-live-guide={workspace ? taskId : undefined}
-                                      data-pm-guide={!workspace ? taskId : undefined}
-                                      onClick={() => props.onGuide!(taskId)}
-                                    >
-                                      <Icon name="message-square-text" />
-                                      {t('指导这项任务')}
-                                    </button>
-                                  )}
-                                  {props.onTask && (
-                                    <button
-                                      type="button"
-                                      class="pm-action"
-                                      data-live-task-roadmap={workspace ? taskId : undefined}
-                                      data-pm-roadmap={!workspace ? taskId : undefined}
-                                      onClick={() => props.onTask!(taskId)}
-                                    >
-                                      <Icon name="network" />
-                                      {t('在路线图中查看')}
-                                    </button>
-                                  )}
+                                  <button
+                                    type="button"
+                                    class="pm-action"
+                                    data-live-task-roadmap={workspace ? taskId : undefined}
+                                    data-pm-roadmap={!workspace ? taskId : undefined}
+                                    onClick={() => props.onTask!(taskId)}
+                                  >
+                                    <Icon name="network" />
+                                    {t('在路线图中查看')}
+                                  </button>
                                 </div>
                               )}
                             </div>

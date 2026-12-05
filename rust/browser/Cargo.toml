@@ -8,7 +8,7 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["workbench"]
-workbench = ["dep:base64", "dep:regex-lite", "web-sys/DomImplementation", "web-sys/HtmlHeadElement", "dep:form_urlencoded", "dep:pulldown-cmark", "dep:theoremos-lean-source", "web-sys/EventSource", "web-sys/FocusEvent", "web-sys/MessageEvent", "web-sys/Selection"]
+workbench = ["dep:base64", "dep:regex-lite", "web-sys/DomImplementation", "web-sys/HtmlHeadElement", "dep:form_urlencoded", "dep:pulldown-cmark", "dep:theoremos-lean-source", "web-sys/EventSource", "web-sys/FocusEvent", "web-sys/File", "web-sys/FileList", "web-sys/MessageEvent", "web-sys/Selection"]
 public-site = []
 proof-figures = ["web-sys/DomMatrix", "web-sys/HtmlOutputElement", "web-sys/SvgGraphicsElement", "web-sys/SvgMatrix"]
 formalization-report = ["dep:regex-lite", "dep:theoremos-lean-source", "web-sys/Selection"]

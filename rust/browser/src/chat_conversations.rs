@@ -1,3 +1,4 @@
+use crate::submission_identity::SubmissionIdentity;
 use js_sys::{
     Array, Error, Function, JSON, JsString, Object, Promise, Reflect, encode_uri_component,
 };
@@ -26,6 +27,13 @@ fn snapshot(conversation: &JsValue, etag: &JsValue) -> Result<Object, JsValue> {
     put(&snapshot, "conversation", conversation)?;
     put(&snapshot, "etag", etag)?;
     Ok(snapshot)
+}
+
+fn item_path(collection: &str, id: &str) -> String {
+    format!(
+        "/api/{collection}/{}",
+        String::from(encode_uri_component(id))
+    )
 }
 
 #[wasm_bindgen]
@@ -130,23 +138,169 @@ impl ChatConversations {
         put(&body, "text", &field(message.as_ref(), "text"))?;
         put(&body, "apiKey", key.as_ref())?;
         put(&body, "requestId", &field(message.as_ref(), "requestId"))?;
-        let options = Object::new();
-        put(&options, "method", &"POST".into())?;
-        put(&options, "body", JSON::stringify(body.as_ref())?.as_ref())?;
-        let url = format!(
-            "/api/conversations/{}/messages",
-            String::from(encode_uri_component(&id))
-        );
-        let promise = self
-            .request
-            .call2(&JsValue::UNDEFINED, &url.into(), options.as_ref())?;
-        let reply = JsFuture::from(Promise::resolve(&promise)).await?;
-        let conversation = field(&reply, "conversation");
-        if conversation.is_truthy() {
-            Ok(conversation)
+        let url = format!("{}/messages", item_path("conversations", &id));
+        self.post(&url, &body, "conversation").await
+    }
+
+    pub async fn stop(&self, id: String) -> Result<JsValue, JsValue> {
+        let url = format!("{}/stop", item_path("conversations", &id));
+        let options = write_options("POST", None)?;
+        let reply = self.request_promise(&url, &options).await?;
+        self.required_reply(&reply, "conversation")
+    }
+
+    pub async fn check_provider(
+        &self,
+        id: String,
+        key: JsString,
+        model: JsString,
+    ) -> Result<JsValue, JsValue> {
+        let body = Object::new();
+        put(&body, "apiKey", key.as_ref())?;
+        put(&body, "model", model.as_ref())?;
+        let url = format!("{}/check", item_path("providers", &id));
+        let options = write_options("POST", Some(&body))?;
+        self.request_promise(&url, &options).await
+    }
+
+    pub async fn change_saved_key(
+        &self,
+        id: String,
+        key: Option<JsString>,
+    ) -> Result<JsValue, JsValue> {
+        let options = if let Some(key) = key {
+            let body = Object::new();
+            put(&body, "apiKey", key.trim().as_ref())?;
+            write_options("PUT", Some(&body))?
         } else {
-            Err(self.missing_response())
+            write_options("DELETE", None)?
+        };
+        let reply = self
+            .request_promise(&item_path("auth/keys", &id), &options)
+            .await?;
+        self.required_reply(&reply, "savedKeys")
+    }
+
+    pub async fn start_research(
+        &self,
+        id: String,
+        evidence: Option<String>,
+        active_key: Function,
+        confirmed: Function,
+    ) -> Result<JsValue, JsValue> {
+        let url = item_path("formalizations", &id);
+        if let Some(evidence) = evidence {
+            let body = Object::new();
+            put(&body, "evidenceSha256", &evidence.into())?;
+            let item = self
+                .post(&format!("{url}/confirm"), &body, "formalization")
+                .await?;
+            if !confirmed.call1(&JsValue::UNDEFINED, &item)?.is_truthy() {
+                return Ok(JsValue::UNDEFINED);
+            }
         }
+        let key = active_key.call0(&JsValue::UNDEFINED)?;
+        if key.is_undefined() {
+            return Ok(JsValue::UNDEFINED);
+        }
+        let body = Object::new();
+        put(&body, "apiKey", &key)?;
+        self.post(&format!("{url}/research"), &body, "formalization")
+            .await
+    }
+
+    pub async fn read_current(&self, id: String, signal: AbortSignal) -> Result<JsValue, JsValue> {
+        let options = Object::new();
+        put(&options, "signal", signal.as_ref())?;
+        let reply = self.task_request("conversations", &id, &options).await?;
+        self.required_reply(&reply, "conversation")
+    }
+
+    pub async fn cancel_task(
+        &self,
+        formalization_id: String,
+        run_id: Option<String>,
+    ) -> Result<Object, JsValue> {
+        let options = write_options("POST", None)?;
+        let cancel = |collection: &str, id: &str| {
+            self.request_promise(&format!("{}/cancel", item_path(collection, id)), &options)
+        };
+        // The linked proof still gets a cancellation request if the formalization call fails.
+        let review = cancel("formalizations", &formalization_id);
+        let proof = run_id.as_ref().map_or_else(
+            || Promise::resolve(&JsValue::UNDEFINED),
+            |id| cancel("runs", id),
+        );
+        let (review, proof) = Promise::all_settled_tuple((review, proof))
+            .await?
+            .into_tuple();
+        let result = Object::new();
+        for (key, settled) in [("formalization", review), ("run", proof)] {
+            if settled.is_rejected() {
+                if !Object::has_own(&result, &"failure".into()) {
+                    let failure = Object::new();
+                    let reason = settled.get_reason().unwrap_or(JsValue::UNDEFINED);
+                    put(&failure, "reason", &reason)?;
+                    put(&result, "failure", failure.as_ref())?;
+                }
+            } else if let Some(reply) = settled.get_value().filter(|reply| !reply.is_undefined()) {
+                put(&result, key, &self.required_reply(&reply, key)?)?;
+            }
+        }
+        Ok(result)
+    }
+
+    pub async fn attach_run(&self, run_id: JsString) -> Result<JsValue, JsValue> {
+        self.attach("runId", run_id.as_ref()).await
+    }
+
+    pub async fn start_problem(
+        &self,
+        identity: &SubmissionIdentity,
+        input: Object,
+        seed: JsValue,
+        current_owner: Function,
+        received: Function,
+    ) -> Result<Option<Object>, JsValue> {
+        let current = || -> Result<bool, JsValue> {
+            Ok(current_owner.call0(&JsValue::UNDEFINED)?.is_truthy())
+        };
+        let mut request_id = JsValue::UNDEFINED;
+        let formalization = if seed.is_truthy() {
+            seed
+        } else {
+            let body = formalization_request(input.as_ref())?;
+            request_id = JsFuture::from(identity.prepare(body.clone().into())?).await?;
+            if !current()? {
+                return Ok(None);
+            }
+            put(&body, "apiKey", &field(input.as_ref(), "apiKey"))?;
+            put(&body, "requestId", &request_id)?;
+            let record = self
+                .post("/api/formalizations", &body, "formalization")
+                .await?;
+            if !current()? {
+                return Ok(None);
+            }
+            // Store the formalization before attaching the conversation, so a failed
+            // attachment can continue from this record.
+            let archive = received.call1(&JsValue::UNDEFINED, &record)?;
+            JsFuture::from(Promise::resolve(&archive)).await?;
+            if !current()? {
+                return Ok(None);
+            }
+            record
+        };
+        let conversation = self
+            .attach("formalizationId", &field(&formalization, "id"))
+            .await?;
+        if !current()? {
+            return Ok(None);
+        }
+        let result = Object::new();
+        put(&result, "conversation", &conversation)?;
+        put(&result, "requestId", &request_id)?;
+        Ok(Some(result))
     }
 
     pub async fn read_task(
@@ -223,11 +377,32 @@ impl ChatConversations {
 }
 
 impl ChatConversations {
+    async fn attach(&self, key: &str, id: &JsValue) -> Result<JsValue, JsValue> {
+        let body = Object::new();
+        put(&body, key, id)?;
+        self.post("/api/conversations", &body, "conversation").await
+    }
+
+    async fn post(&self, url: &str, body: &Object, result_key: &str) -> Result<JsValue, JsValue> {
+        let options = write_options("POST", Some(body))?;
+        let reply = self.request_promise(url, &options).await?;
+        self.required_reply(&reply, result_key)
+    }
+
+    fn required_reply(&self, reply: &JsValue, key: &str) -> Result<JsValue, JsValue> {
+        let result = field(reply, key);
+        if result.is_truthy() {
+            Ok(result)
+        } else {
+            Err(self.missing_response())
+        }
+    }
+
     fn task_request(&self, collection: &str, id: &str, options: &Object) -> Promise {
-        let url = format!(
-            "/api/{collection}/{}",
-            String::from(encode_uri_component(id))
-        );
+        self.request_promise(&item_path(collection, id), options)
+    }
+
+    fn request_promise(&self, url: &str, options: &Object) -> Promise {
         match self
             .request
             .call2(&JsValue::UNDEFINED, &url.into(), options.as_ref())
@@ -258,6 +433,44 @@ impl ChatConversations {
         let _ = put(&error, "status", &0.into());
         error.into()
     }
+}
+
+fn write_options(method: &str, body: Option<&Object>) -> Result<Object, JsValue> {
+    let options = Object::new();
+    put(&options, "method", &method.into())?;
+    if let Some(body) = body {
+        put(&options, "body", JSON::stringify(body.as_ref())?.as_ref())?;
+    }
+    Ok(options)
+}
+
+fn formalization_request(input: &JsValue) -> Result<Object, JsValue> {
+    let body = Object::new();
+    // Retain the property order used by earlier clients' pending request digests.
+    for key in ["original", "providerId"] {
+        put(&body, key, &field(input, key))?;
+    }
+    let model: JsString = field(input, "model").dyn_into()?;
+    put(&body, "model", model.trim().as_ref())?;
+    for key in [
+        "environment",
+        "effort",
+        "autoExplain",
+        "explanationLanguage",
+    ] {
+        put(&body, key, &field(input, key))?;
+    }
+    let research_effort = field(input, "researchEffort");
+    if research_effort != field(input, "effort") {
+        put(&body, "researchEffort", &research_effort)?;
+    }
+    let budgets: Object = field(input, "budgets").dyn_into()?;
+    Object::assign(&body, &budgets);
+    if field(input, "participation") == "guided" {
+        put(&body, "humanReview", &JsValue::TRUE)?;
+    }
+    put(&body, "solve", &JsValue::TRUE)?;
+    Ok(body)
 }
 
 #[wasm_bindgen]

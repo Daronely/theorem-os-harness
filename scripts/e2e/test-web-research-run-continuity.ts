@@ -264,6 +264,10 @@ try {
     await page.locator('[data-problem-open-check="second-failed-check"]').click();
     const reader = page.locator('[data-research-check="second-failed-check"]');
     await reader.locator('[data-check-diagnostics] .research-check-message').waitFor();
+    assert.equal(
+      await reader.getByRole('heading', { level: 3 }).innerText(),
+      language === 'en' ? 'Check and repair details' : '检查与修正线索',
+    );
     assert.match(await reader.locator('[data-check-diagnostics]').innerText(), /unknown identifier missing_lemma/);
     assert.equal(
       await reader.locator('.research-check-raw').evaluate(node => (node as HTMLDetailsElement).open),

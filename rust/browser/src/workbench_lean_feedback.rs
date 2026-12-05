@@ -43,12 +43,12 @@ impl Severity {
 }
 
 #[derive(Serialize)]
-struct Message {
-    file: String,
-    line: u64,
-    column: u64,
-    severity: Severity,
-    text: String,
+pub(crate) struct Message {
+    pub(crate) file: String,
+    pub(crate) line: u64,
+    pub(crate) column: u64,
+    pub(crate) severity: Severity,
+    pub(crate) text: String,
     // Offsets in UTF-16, as used by DOM strings.
     start: usize,
     end: usize,
@@ -92,7 +92,7 @@ fn message_header(line: &str, offset: usize) -> Option<(Message, String)> {
     ))
 }
 
-fn read_messages(output: &str) -> Vec<Message> {
+pub(crate) fn read_messages(output: &str) -> Vec<Message> {
     fn close(open: Option<Message>, messages: &mut Vec<Message>) {
         if let Some(mut message) = open {
             message.text = message.text.trim_matches(js_whitespace).to_owned();
@@ -235,11 +235,55 @@ pub fn workbench_lean_marks(
     ))
 }
 
-struct Diagnostic {
-    label: &'static str,
+pub(crate) struct Diagnostic {
+    pub(crate) label: &'static str,
     theorem: Option<String>,
-    text: String,
-    truncated: bool,
+    pub(crate) text: String,
+    pub(crate) truncated: bool,
+}
+
+pub(crate) fn diagnostic_output(
+    read: impl Fn(&str) -> Result<Option<String>, JsValue>,
+) -> Result<Vec<Diagnostic>, JsValue> {
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    for (name, label, strip_markers) in [
+        ("error", "错误", false),
+        ("stdoutPreview", "标准输出", true),
+        ("stderrPreview", "标准错误", true),
+    ] {
+        let Some(raw) = read(name)? else {
+            continue;
+        };
+        let filtered;
+        let value = if strip_markers {
+            filtered = raw
+                .split('\n')
+                .filter(|line| {
+                    !CHECK_MARKER.with(|marker| marker.test(line.trim_matches(js_whitespace)))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            filtered.trim_matches(js_whitespace)
+        } else {
+            raw.trim_matches(js_whitespace)
+        };
+        if value.is_empty() || !seen.insert(value.to_owned()) {
+            continue;
+        }
+        let mut units = 0;
+        let end = value.char_indices().find_map(|(index, character)| {
+            units += character.len_utf16();
+            (units > MAX_DIAGNOSTIC_UNITS).then_some(index)
+        });
+        entries.push(Diagnostic {
+            label,
+            theorem: None,
+            text: value[..end.unwrap_or(value.len())].to_owned(),
+            truncated: end.is_some(),
+        });
+    }
+    Ok(entries)
 }
 
 fn extract_diagnostics(checks: &Array, ids: &[String]) -> Result<Vec<Diagnostic>, JsValue> {
@@ -270,44 +314,10 @@ fn extract_diagnostics(checks: &Array, ids: &[String]) -> Result<Vec<Diagnostic>
                 }
                 name
             });
-        let mut seen = HashSet::new();
-        for (name, label, strip_markers) in [
-            ("error", "错误", false),
-            ("stdoutPreview", "标准输出", true),
-            ("stderrPreview", "标准错误", true),
-        ] {
-            let Some(raw) = field(&record, name)?.as_string() else {
-                continue;
-            };
-            let filtered;
-            let value = if strip_markers {
-                filtered = raw
-                    .split('\n')
-                    .filter(|line| {
-                        !CHECK_MARKER.with(|marker| marker.test(line.trim_matches(js_whitespace)))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                filtered.trim_matches(js_whitespace)
-            } else {
-                raw.trim_matches(js_whitespace)
-            };
-            if value.is_empty() || !seen.insert(value.to_owned()) {
-                continue;
-            }
-            let mut units = 0;
-            let end = value.char_indices().find_map(|(index, character)| {
-                units += character.len_utf16();
-                (units > MAX_DIAGNOSTIC_UNITS).then_some(index)
-            });
-            let text = value[..end.unwrap_or(value.len())].to_owned();
-            if all_seen.insert(text.clone()) {
-                entries.push(Diagnostic {
-                    label,
-                    theorem: theorem.clone(),
-                    text,
-                    truncated: end.is_some(),
-                });
+        for mut entry in diagnostic_output(|name| Ok(field(&record, name)?.as_string()))? {
+            if all_seen.insert(entry.text.clone()) {
+                entry.theorem = theorem.clone();
+                entries.push(entry);
             }
         }
     }

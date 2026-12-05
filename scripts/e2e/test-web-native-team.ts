@@ -238,16 +238,16 @@ if (process.argv.includes('--serve')) {
       providerId: 'offline',
       model: 'fixture',
       apiKey: 'offline-fixture-key',
-      environment: 'mathlib',
       effort: 'low',
+      environment: 'mathlib',
       source: 'theorem retained : True := by\n  sorry',
       task: 'Keep this Lean draft',
+      autoExplain: true,
+      explanationLanguage: 'zh',
       maxTurns: 6,
       maxRunSeconds: 120,
       workers: 2,
       coordination: 'cooperative',
-      autoExplain: true,
-      explanationLanguage: 'zh',
     } satisfies WebRunInput;
     const { apiKey: _legacyKey, ...visible } = input;
     const draftFromPreviousClient = {
@@ -283,7 +283,7 @@ if (process.argv.includes('--serve')) {
         selectionKeys: [researchSelectionStorageKey, researchEnvironmentStorageKey],
       },
     );
-    async function restoreUncertainLegacySubmission() {
+    async function restoreUncertainLegacySubmission(format: 'original' | 'canonical') {
       await page.goto(origin);
       await ready(page);
       const requestId = crypto.randomUUID();
@@ -292,7 +292,9 @@ if (process.argv.includes('--serve')) {
           .sort()
           .map(key => [key, visible[key as keyof typeof visible]]),
       );
-      const digest = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+      const digest = createHash('sha256')
+        .update(JSON.stringify(format === 'original' ? visible : canonical))
+        .digest('hex');
       const draft = JSON.stringify({ schema: taskDraftSchema, draft: draftFromPreviousClient });
       await page.evaluate(({ seedKey, seed }) => sessionStorage.setItem(seedKey, seed), {
         seedKey,
@@ -307,7 +309,7 @@ if (process.argv.includes('--serve')) {
     }
 
     // A prior version submitted the draft but the reply was lost. An existing run keeps its original identity.
-    const previousId = await restoreUncertainLegacySubmission();
+    const previousId = await restoreUncertainLegacySubmission('original');
     const frozen = service.jobs.create(
       owner,
       { ...input, maxTotalTokens: 0 },
@@ -325,7 +327,7 @@ if (process.argv.includes('--serve')) {
     await page.locator(`.detail-heading[data-run="${frozen.id}"]`).waitFor({ state: 'attached' });
 
     // With no existing run, only the explicit retirement response permits a new request ID.
-    const missingId = await restoreUncertainLegacySubmission();
+    const missingId = await restoreUncertainLegacySubmission('canonical');
     const rejected = await submit();
     assert.equal(rejected.status(), 400, await rejected.text());
     assert.equal(rejected.request().postDataJSON().requestId, missingId);

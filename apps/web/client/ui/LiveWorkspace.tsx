@@ -27,10 +27,6 @@ export type LiveWorkspaceProps = {
   onSelect(id: string | undefined): void;
   onRoadmap?(): void;
   /** Opens the full roadmap at one task. */ onTask?(id: string): void;
-  /** Addresses a guidance message to one task in the composer; absent while the research takes no guidance. */ onGuide?(
-    taskId: string,
-  ): void;
-  /** Opens the plan editor; absent when the reader cannot change the plan. */ onEditPlan?(): void;
   onOriginal?(): void;
 };
 
@@ -314,7 +310,6 @@ function Plan({
   hidden: boolean;
   onCheck(id: string): void;
 }) {
-  const planned = process.tasks.length > 0;
   return (
     <section
       class="live-plan"
@@ -331,9 +326,7 @@ function Plan({
         idPrefix="live-pm"
         time={props.time}
         onCheck={onCheck}
-        {...(props.onGuide ? { onGuide: props.onGuide } : {})}
         {...(props.onTask ? { onTask: props.onTask } : {})}
-        {...(props.onEditPlan && planned ? { onEditPlan: props.onEditPlan } : {})}
       />
     </section>
   );

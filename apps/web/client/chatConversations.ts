@@ -1,8 +1,10 @@
 import type { WebConversation } from '../conversationTypes';
-import type { WebFormalization } from '../formalizationTypes';
+import type { WebFormalization, WebFormalizationRequest } from '../formalizationTypes';
 import { t } from '../i18n';
-import type { WebRun } from '../shared';
+import type { WebRun, WebSavedKey } from '../shared';
 import type { ChatPendingMessage } from './chatDraft';
+import type { NativeSubmissionIdentity } from './submissionIdentity';
+import type { ChatBudgets } from './ui/ChatWorkspace';
 
 export type TaskLinks = Pick<WebConversation, 'runId' | 'formalizationId' | 'followFormalization'>;
 type ReadOptions = RequestInit & { firstResponseTimeoutMs?: number };
@@ -11,6 +13,10 @@ export type ChatRequest = {
   <T>(url: string, init: ReadOptions, etag: (value: string | null) => void): Promise<T | undefined>;
 };
 type Snapshot = { conversation: WebConversation; etag: string | null };
+type ChatProblemInput = Omit<
+  WebFormalizationRequest,
+  'solve' | 'humanReview' | 'requestId' | 'maxRunSeconds' | 'maxTotalTokens' | 'research'
+> & { budgets: ChatBudgets; participation: 'guided' | 'automatic' };
 type ConversationReads = {
   get(id: string): Snapshot | undefined;
   remember(conversation: WebConversation, etag?: string): void;
@@ -18,6 +24,28 @@ type ConversationReads = {
   clear(): void;
   read(id: string, signal: AbortSignal): Promise<Snapshot>;
   send(id: string, message: ChatPendingMessage, key: string): Promise<WebConversation>;
+  stop(id: string): Promise<WebConversation>;
+  check_provider(id: string, key: string, model: string): Promise<{ status: 'available' | 'unknown'; message: string }>;
+  change_saved_key(id: string, key?: string): Promise<WebSavedKey[]>;
+  start_research(
+    id: string,
+    evidence: string | undefined,
+    activeKey: () => string | undefined,
+    confirmed: (formalization: WebFormalization) => boolean,
+  ): Promise<WebFormalization | undefined>;
+  read_current(id: string, signal: AbortSignal): Promise<WebConversation>;
+  cancel_task(
+    formalizationId: string,
+    runId?: string,
+  ): Promise<{ formalization?: WebFormalization; run?: WebRun; failure?: { reason: unknown } }>;
+  attach_run(runId: string): Promise<WebConversation>;
+  start_problem(
+    identity: NativeSubmissionIdentity,
+    input: ChatProblemInput,
+    seed: WebFormalization | undefined,
+    currentOwner: () => boolean,
+    received: (formalization: WebFormalization) => Promise<void>,
+  ): Promise<{ conversation: WebConversation; requestId?: string } | undefined>;
   read_task(
     links: TaskLinks,
     signal: AbortSignal,

@@ -32,18 +32,6 @@ import { RecoveryChoices, RunResearchComparison } from '../productFlowView';
 export type Banner = { tone: string; symbol: string; title: string; description: string };
 export type OutlineState =
   { status: 'loading' } | { status: 'ready'; outline: WebProofOutline } | { status: 'failed'; error: string };
-export type SourcePanelProps = {
-  hasProof: boolean;
-  proofLabel: string;
-  view: 'proof' | 'input' | 'diff';
-  showingProof: boolean;
-  verified: boolean;
-  status: string;
-  tone: string;
-  /** The accepted proof's explanation, including read-only sample runs. */ explainRun?: string;
-  /** Which Agent wrote an unaccepted candidate. */ origin?: string;
-  diff?: { comparison: SourceComparison; folded: boolean; accepted: boolean };
-};
 /** The acceptance report inside the result tab; the verdict above it already states the outcome. */
 export type ReportPanelProps =
   | { kind: 'empty'; active: boolean }
@@ -116,9 +104,7 @@ export type CompareProps = {
 };
 /** The run detail tab. Imperative views own their workspace host; the source text and diff navigation are filled in after rendering. */
 export type DetailView =
-  | { tab: 'source'; source: SourcePanelProps }
-  | { tab: 'result'; result: ResultPanelProps }
-  | { tab: 'events' | 'modules' | 'collaboration' | 'trajectory' };
+  { tab: 'result'; result: ResultPanelProps } | { tab: 'events' | 'modules' | 'collaboration' | 'trajectory' };
 
 const hosts = {
   events: 'activity-workspace',
@@ -130,172 +116,12 @@ export function renderDetailPanel(panel: HTMLElement, view: DetailView) {
   // Keyed by tab so switching tabs mounts fresh nodes instead of reusing another tab's workspace host.
   render(<DetailPanel key={view.tab} {...view} />, panel);
 }
+export function unmountDetailPanel(panel: HTMLElement) {
+  render(null, panel);
+}
 function DetailPanel(view: DetailView) {
-  if (view.tab === 'source') return <SourcePanel {...view.source} />;
   if (view.tab === 'result') return <ResultPanel {...view.result} />;
   return <div class={hosts[view.tab]} />;
-}
-
-function SourcePanel(props: SourcePanelProps) {
-  const copyLabel = t('复制{0}', props.showingProof ? props.proofLabel : t('原始题目'));
-  const switchButton = (view: SourcePanelProps['view'], label: string) => (
-    <button type="button" data-source-view={view} aria-pressed={props.view === view}>
-      {label}
-    </button>
-  );
-  return (
-    <>
-      <div class="panel-topline source-topline">
-        {props.hasProof ? (
-          <div class="source-switch" role="group" aria-label={t('源码版本')}>
-            {switchButton('proof', props.proofLabel)}
-            {switchButton('input', t('原始题目'))}
-            {switchButton('diff', t('差异对比'))}
-          </div>
-        ) : (
-          <h3>Submission.lean</h3>
-        )}
-        <div class="source-actions">
-          {props.explainRun && <ExplanationLink run={props.explainRun} />}
-          <button type="button" class="icon-button" data-action="copy-source" aria-label={copyLabel} title={copyLabel}>
-            <Icon name="copy" />
-          </button>
-          {props.showingProof && (
-            <button
-              type="button"
-              class="icon-button"
-              data-action="download-proof"
-              aria-label={t('下载 Lean')}
-              title={t('下载 Lean')}
-            >
-              <Icon name="download" />
-            </button>
-          )}
-        </div>
-      </div>
-      <div class={`source-status ${props.tone}`}>
-        <span>
-          <Icon
-            name={
-              props.verified && props.showingProof ? 'circle-check' : props.showingProof ? 'file-code-2' : 'clock-3'
-            }
-          />
-          {props.status}
-        </span>
-        {props.origin && <span class="source-origin">{props.origin}</span>}
-      </div>
-      {/* The keys keep the code view's nodes, which SourceReader decorates, apart from the diff table. */}
-      {props.diff ? (
-        <SourceDiff key="diff" {...props.diff} proofLabel={props.proofLabel} />
-      ) : (
-        <Fragment key="code">
-          <div class="source-reader" />
-          <div class="code-scroll source-code-grid" tabIndex={0} aria-label={t('Lean 源码')}>
-            <pre class="source-line-numbers" aria-hidden="true" />
-            <pre class="source-code">
-              <code />
-            </pre>
-          </div>
-        </Fragment>
-      )}
-    </>
-  );
-}
-
-function SourceDiff(props: { comparison: SourceComparison; folded: boolean; accepted: boolean; proofLabel: string }) {
-  const { comparison } = props;
-  const heading = (
-    <div class="diff-heading">
-      <span>{t('原始题目')}</span>
-      <Icon name="arrow-right" />
-      <span>{props.proofLabel}</span>
-    </div>
-  );
-  if (comparison.status === 'identical')
-    return (
-      <>
-        {heading}
-        <div class="empty-state diff-identical" role="status">
-          <Icon name="check-check" />
-          <p>{comparison.lineEndingsChanged ? t('仅换行格式不同') : t('源码内容相同')}</p>
-        </div>
-      </>
-    );
-  if (comparison.status === 'unavailable')
-    return (
-      <>
-        {heading}
-        <div class="empty-state diff-unavailable" role="status">
-          <Icon name="file-code-2" />
-          <p>{t('差异过多，无法生成对比')}</p>
-        </div>
-      </>
-    );
-  // The previous/next buttons, the position and the current change are set by the caller's diff navigation.
-  return (
-    <>
-      {heading}
-      <div class="diff-toolbar">
-        <div class="diff-counts">
-          <span class="diff-count-added" aria-label={t('新增 {0} 行', comparison.added)}>
-            +{comparison.added}
-          </span>
-          <span class="diff-count-removed" aria-label={t('删除 {0} 行', comparison.removed)}>
-            -{comparison.removed}
-          </span>
-        </div>
-        <label class="diff-toggle">
-          <input type="checkbox" id="diff-changes-only" checked={props.folded} />
-          <span>{t('折叠未改动')}</span>
-        </label>
-        <div class="diff-navigation">
-          <button
-            type="button"
-            class="icon-button"
-            data-action="diff-prev"
-            title={t('上一处更改')}
-            aria-label={t('上一处更改')}
-          >
-            <Icon name="chevron-up" />
-          </button>
-          <span id="diff-position" class="mono" aria-live="polite" />
-          <button
-            type="button"
-            class="icon-button"
-            data-action="diff-next"
-            title={t('下一处更改')}
-            aria-label={t('下一处更改')}
-          >
-            <Icon name="chevron-down" />
-          </button>
-        </div>
-        <span class="diff-scroll-hint" role="note">
-          <Icon name="arrow-left-right" />
-          <span>{t('长行可左右滑动查看')}</span>
-        </span>
-      </div>
-      <div class="diff-scroll" tabIndex={0} aria-label={t('源码差异对比')}>
-        <table class="diff-table">
-          <caption class="sr-only">{t('原始题目与{0}的逐行差异', props.proofLabel)}</caption>
-          <thead>
-            <tr>
-              <th scope="col">{t('原始')}</th>
-              <th scope="col">{props.accepted ? t('验收') : t('候选')}</th>
-              <th scope="col">{t('源码')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <DiffRows rows={comparison.rows} />
-          </tbody>
-        </table>
-      </div>
-      {comparison.omittedLines > 0 && (
-        <p class="diff-truncated" role="status">
-          {t('另有 {0} 行未展示', comparison.omittedLines)}
-        </p>
-      )}
-    </>
-  );
 }
 
 const Fact = (props: { label: string; value: string }) => (

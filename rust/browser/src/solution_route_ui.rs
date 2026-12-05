@@ -167,6 +167,13 @@ impl Drop for CaptureListener {
 
 type RichRenderer = Box<dyn Fn(&HtmlElement, &str, bool)>;
 
+#[cfg(feature = "workbench")]
+impl SolutionRouteView {
+    pub(crate) fn select_silently(&self, id: &str) {
+        self.view.borrow_mut().select(id, false);
+    }
+}
+
 #[wasm_bindgen]
 impl SolutionRouteView {
     #[wasm_bindgen(constructor)]

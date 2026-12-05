@@ -27,13 +27,7 @@ const STATES: [(&str, &str); 7] = [
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Observation {
-    web_run_id: String,
-    solver_run_id: String,
     sequence: u64,
-    observed_at: String,
-    state_digest: String,
-    evidence: String,
-    acceptance: String,
     statement_reviews: Vec<Value>,
     review: Option<Candidate>,
     tasks: Vec<Contract>,
@@ -86,23 +80,6 @@ impl Statement {
         ])
         .to_string()
     }
-
-    fn binding(&self) -> Value {
-        let mut value =
-            json!({"taskId": self.task_id, "version": self.version, "status": self.status});
-        for (key, value_to_insert) in [
-            ("id", &self.id),
-            ("snapshotDigest", &self.snapshot_digest),
-            ("environmentDigest", &self.environment_digest),
-            ("commit", &self.commit),
-        ] {
-            if let Some(text) = value_to_insert {
-                value[key] = json!(text);
-            }
-        }
-        add_excerpt(&mut value, self.summary.as_deref());
-        value
-    }
 }
 
 #[derive(Deserialize)]
@@ -114,25 +91,6 @@ struct Candidate {
     worker_id: Option<String>,
     assignment_id: Option<String>,
     summary: Option<String>,
-}
-
-impl Candidate {
-    fn binding(&self) -> Value {
-        let mut value = json!({"commit": self.commit, "sourceDigest": self.source_digest, "status": self.status});
-        if let Some(id) = &self.assignment_id {
-            value["assignmentId"] = json!(id);
-        }
-        add_excerpt(&mut value, self.summary.as_deref());
-        value
-    }
-}
-
-fn add_excerpt(value: &mut Value, summary: Option<&str>) {
-    if let Some(summary) = summary {
-        value["summaryExcerpt"] = json!(String::from_utf16_lossy(
-            &summary.encode_utf16().take(180).collect::<Vec<_>>()
-        ));
-    }
 }
 
 impl Observation {
@@ -150,18 +108,6 @@ impl Observation {
         } else {
             contains(&self.history).then_some(true)
         }
-    }
-
-    fn provenance(&self, review: Value) -> String {
-        pretty(&json!({
-            "webRunId": self.web_run_id,
-            "solverRunId": self.solver_run_id,
-            "observationRef": {"sequence": self.sequence, "stateDigest": self.state_digest},
-            "observedAt": self.observed_at,
-            "evidence": self.evidence,
-            "acceptance": self.acceptance,
-            "review": review,
-        }))
     }
 }
 
@@ -368,15 +314,12 @@ struct ReviewView {
     list: RefCell<Reading>,
     detail: RefCell<Reading>,
     selected_status: Element,
-    reference: Element,
-    message: Element,
     candidate_status: Element,
     candidate: RefCell<Reading>,
     verdict: Element,
     description: Element,
     translate: Function,
     localize: Function,
-    append: Function,
     state: RefCell<State>,
 }
 
@@ -419,12 +362,7 @@ pub struct WorkbenchReviewView {
 #[wasm_bindgen]
 impl WorkbenchReviewView {
     #[wasm_bindgen(constructor)]
-    pub fn new(
-        run_id: &str,
-        translate: Function,
-        localize: Function,
-        append: Function,
-    ) -> Result<Self, JsValue> {
+    pub fn new(run_id: &str, translate: Function, localize: Function) -> Result<Self, JsValue> {
         let document = web_sys::window()
             .and_then(|window| window.document())
             .ok_or_else(|| error("Review document is unavailable"))?;
@@ -466,11 +404,7 @@ impl WorkbenchReviewView {
               <div class="collab-review-list" data-review-list tabindex="0" aria-label="{list}"></div>
               <div class="collab-review-detail" data-review-detail></div>
             </div>
-            <p class="collab-help" data-review-selected-status role="status"></p>
-            <div class="collab-review-actions">
-              <button type="button" class="button" data-review-reference>{reference}</button>
-              <p class="collab-help" data-review-status-message role="status"></p>
-            </div>"#,
+            <p class="collab-help" data-review-selected-status role="status"></p>"#,
             heading = t("原意与 Lean"),
             acceptance = t("完整原题 · 独立验收"),
             separation = t("声明审阅与候选 Reviewer 接受均不替代完整原题的独立 Lean 验收。此处沿用运行的最终验收结果。"),
@@ -483,7 +417,6 @@ impl WorkbenchReviewView {
             placeholder = t("搜索声明、回译或审阅身份"),
             clear = t("清除筛选"),
             list = t("本次观察的声明审阅"),
-            reference = t("加入指导草稿"),
         ));
         let acceptance: Element = child(&root, "[data-review-acceptance]")?;
         let review = Rc::new(ReviewView {
@@ -495,8 +428,6 @@ impl WorkbenchReviewView {
             list: RefCell::new(Reading::new(child(&root, "[data-review-list]")?)),
             detail: RefCell::new(Reading::new(child(&root, "[data-review-detail]")?)),
             selected_status: child(&root, "[data-review-selected-status]")?,
-            reference: child(&root, "[data-review-reference]")?,
-            message: child(&root, "[data-review-status-message]")?,
             candidate_status: child(&root, "[data-review-candidate-status]")?,
             candidate: RefCell::new(Reading::new(child(&root, "[data-review-candidate]")?)),
             verdict: child(&acceptance, "strong")?,
@@ -504,7 +435,6 @@ impl WorkbenchReviewView {
             root,
             translate,
             localize,
-            append,
             state: RefCell::new(State::default()),
         });
         review.render()?;
@@ -543,13 +473,6 @@ impl WorkbenchReviewView {
                 view.state.borrow_mut().selected =
                     button.get_attribute("data-review-key").unwrap_or_default();
                 view.render()?;
-            } else if target.closest("[data-review-reference]")?.is_some() {
-                view.reference(false);
-            } else if target
-                .closest("[data-review-candidate-reference]")?
-                .is_some()
-            {
-                view.reference(true);
             }
             Ok(())
         })?;
@@ -741,12 +664,10 @@ impl ReviewView {
             (Some(item), Some(observation)) => {
                 self.selected_status
                     .set_text_content(Some(&self.selection_status(&item.review)));
-                self.reference.remove_attribute("disabled")?;
                 self.details(item, observation)
             }
             _ => {
                 self.selected_status.set_text_content(None);
-                self.reference.set_attribute("disabled", "")?;
                 let label = if state.selected.is_empty() {
                     "选择一份声明审阅，查看原意、形式声明与回译。"
                 } else {
@@ -1079,10 +1000,6 @@ impl ReviewView {
                 ("分配 ID", candidate.assignment_id.as_deref()),
             ]),
         )));
-        rows.push(row("reference", format!(
-            r#"<button type="button" class="button" data-review-candidate-reference data-focus-key="review-candidate-reference">{}</button>"#,
-            escape(&t("候选审阅加入指导草稿")),
-        )));
         self.candidate.borrow_mut().show(&key, rows)
     }
 
@@ -1105,48 +1022,6 @@ impl ReviewView {
         };
         self.description.set_text_content(Some(&description));
         Ok(())
-    }
-
-    fn reference(&self, candidate: bool) {
-        let (kind, label, provenance) = {
-            let state = self.state.borrow();
-            let Some(observation) = state.observation.as_ref() else {
-                return;
-            };
-            if candidate {
-                let Some(review) = observation.review.as_ref() else {
-                    return;
-                };
-                (
-                    "候选审阅",
-                    "固定候选审阅引用（结论只属于所列 commit 与源码摘要，完整原题以独立验收为准）\n{0}",
-                    observation.provenance(review.binding()),
-                )
-            } else {
-                let Some(item) = state.selected() else { return };
-                (
-                    "声明审阅",
-                    "声明审阅引用（记录材料，完整原题以独立验收为准）\n{0}",
-                    observation.provenance(item.review.binding()),
-                )
-            }
-        };
-        let reference = self.t(label, &[&provenance]);
-        let added = self
-            .append
-            .call1(&JsValue::UNDEFINED, &JsValue::from_str(&reference))
-            .ok()
-            .and_then(|result| result.as_bool())
-            .unwrap_or(false);
-        let notice = if added {
-            self.t("{0}已加入本地指导草稿，尚未发送。", &[&self.t(kind, &[])])
-        } else {
-            self.t(
-                "指导草稿长度不足以容纳完整引用，未加入；请缩短草稿后重试。",
-                &[],
-            )
-        };
-        self.message.set_text_content(Some(&notice));
     }
 }
 

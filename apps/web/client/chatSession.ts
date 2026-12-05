@@ -1,4 +1,4 @@
-import type { WebConversation, WebConversationMessage } from '../conversationTypes';
+import type { WebConversation } from '../conversationTypes';
 import {
   webFormalizationDefaults,
   webFormalizationLimits,
@@ -91,7 +91,6 @@ type Options = {
   agentActivity: AgentActivity;
   formalizationActivity: FormalizationActivityStore;
   onLean(): void;
-  onGuidance(run: WebRun): void;
   planApproval(run: WebRun): PlanApprovalProps | undefined;
   onApprovePlan(run: WebRun): void;
   onPlan(run: WebRun, edit: boolean): void;
@@ -136,13 +135,12 @@ export class ChatSession {
   private loading = false;
   private submitting = false;
   private error = '';
-  // A failed read shows until a later read succeeds; a failed send, stop or guidance keeps `error` until the next action.
+  // A failed read shows until a later read succeeds; a failed send or stop keeps `error` until the next action.
   private readError = '';
   private taskReadError = '';
   private threadRetryAt = 0;
   private guidanceDraft?: ChatGuidanceDraft;
   private pendingGuidance?: ChatPendingGuidance;
-  private guidanceErrorId = '';
   private pendingMessage?: ChatPendingMessage;
   private messageErrorId = '';
   private generation = 0;
@@ -283,15 +281,6 @@ export class ChatSession {
   private get draftId() {
     return this.currentId || (this.editedProblem ? `edit-${this.editedProblem}` : 'home');
   }
-  private get activeGuidance() {
-    return this.guidanceDraft?.active ? this.guidanceDraft : undefined;
-  }
-  private get editorDraftId() {
-    return this.activeGuidance ? `${this.draftId}.guidance` : this.draftId;
-  }
-  private get editorText() {
-    return this.activeGuidance?.text ?? this.draft;
-  }
   private get awaitingDiscussionModel() {
     return Boolean(this.taskRead || this.taskReadError) && !this.run && !this.formalization;
   }
@@ -348,12 +337,6 @@ export class ChatSession {
     this.draw();
     if (scope) void this.start();
   }
-  private post<T>(url: string, body?: unknown) {
-    return this.options.request<T>(url, {
-      method: 'POST',
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  }
   async start(run?: WebRun) {
     const owner = this.ownerRevision;
     const route = this.currentId;
@@ -406,15 +389,14 @@ export class ChatSession {
   private rememberDraft() {
     // Samples and a run whose conversation is still attaching do not own the home draft.
     if (!this.options.draftScope || (this.run && !this.conversation)) return;
-    const id = this.draftId,
-      editorId = this.editorDraftId;
+    const id = this.draftId;
     const quotes = this.draftQuoteBlocks();
-    const editing = this.renderedDraftId === editorId;
+    const editing = this.renderedDraftId === id;
     if (editing) {
       const input = this.composer.querySelector<HTMLTextAreaElement>('textarea');
-      if (!this.editorText || (input && input.value !== this.editorText)) this.draftPositions.delete(editorId);
+      if (!this.draft || (input && input.value !== this.draft)) this.draftPositions.delete(id);
       else if (input)
-        this.draftPositions.set(editorId, {
+        this.draftPositions.set(id, {
           start: input.selectionStart,
           end: input.selectionEnd,
           direction: input.selectionDirection,
@@ -449,8 +431,8 @@ export class ChatSession {
         id,
         draft,
         quotes,
-        editing ? editorId : undefined,
-        editing ? this.draftPositions.get(editorId) : undefined,
+        editing ? id : undefined,
+        editing ? this.draftPositions.get(id) : undefined,
       )
     )
       this.unsavedDrafts.delete(id);
@@ -458,7 +440,7 @@ export class ChatSession {
   }
 
   private downloadDraft() {
-    const text = this.editorText || this.draft || this.guidanceDraft?.text || this.originalBackup?.text || '';
+    const text = this.draft || this.guidanceDraft?.text || this.pendingGuidance?.input.text || this.originalBackup?.text || '';
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
@@ -506,14 +488,13 @@ export class ChatSession {
     this.originalBackup = id === 'home' ? draft?.originalBackup : undefined;
     this.guidanceDraft = draft?.guidanceDraft;
     this.pendingGuidance = draft?.pendingGuidance;
-    this.guidanceErrorId = '';
     this.pendingMessage = draft?.pendingMessage ? { ...draft.pendingMessage } : undefined;
     this.messageErrorId = '';
     return draft?.text ?? '';
   }
   private restoreDraftPosition(id: string) {
     const input = this.composer.querySelector<HTMLTextAreaElement>('textarea');
-    if (!input || !this.editorText) return;
+    if (!input || !this.draft) return;
     let position = this.draftPositions.get(id);
     if (!position) {
       position = chatDraftStorage.position(this.options.draftScope, id);
@@ -569,10 +550,7 @@ export class ChatSession {
     this.keyNotice = '';
     this.draw();
     try {
-      const { savedKeys } = await this.options.request<{ savedKeys: WebSavedKey[] }>(
-        `/api/auth/keys/${encodeURIComponent(providerId)}`,
-        { method, ...(method === 'PUT' ? { body: JSON.stringify({ apiKey: key.trim() }) } : {}) },
-      );
+      const savedKeys = await this.recentConversations.change_saved_key(providerId, method === 'PUT' ? key : undefined);
       if (ownerRevision !== this.ownerRevision || this.options.session()?.draftOwner !== owner) return;
       this.options.onKeysChanged(savedKeys);
       if (generation === this.generation && providerId === this.activeProviderId()) {
@@ -640,9 +618,10 @@ export class ChatSession {
     this.connection = undefined;
     this.draw();
     try {
-      const result = await this.post<{ status: 'available' | 'unknown'; message: string }>(
-        `/api/providers/${encodeURIComponent(this.activeProviderId())}/check`,
-        { apiKey: this.activeKey, model: this.activeModel() },
+      const result = await this.recentConversations.check_provider(
+        this.activeProviderId(),
+        this.activeKey,
+        this.activeModel(),
       );
       if (revision === this.connectionRevision) this.connection = { ...result, message: reason(result.message) };
     } catch (error) {
@@ -678,32 +657,27 @@ export class ChatSession {
     this.error = '';
     this.draw();
     try {
-      if (item.status === 'review') {
-        const { formalization } = await this.post<{ formalization: WebFormalization }>(
-          `/api/formalizations/${item.id}/confirm`,
-          { evidenceSha256: item.report!.evidenceSha256 },
-        );
-        if (generation !== this.generation) return;
+      const update = (formalization: WebFormalization) => {
+        if (generation !== this.generation) return false;
         this.formalization = formalization;
         this.formalizations = this.formalizations.map(record =>
           record.id === formalization.id ? formalization : record,
         );
-        this.draw();
-      }
-      const { formalization } = await this.post<{ formalization: WebFormalization }>(
-        `/api/formalizations/${item.id}/research`,
-        { apiKey: this.activeKey },
+        return true;
+      };
+      const formalization = await this.recentConversations.start_research(
+        item.id,
+        item.status === 'review' ? item.report!.evidenceSha256 : undefined,
+        () => (generation === this.generation ? this.activeKey : undefined),
+        confirmed => {
+          if (!update(confirmed)) return false;
+          this.draw();
+          return true;
+        },
       );
-      if (generation !== this.generation) return;
-      this.formalization = formalization;
-      this.formalizations = this.formalizations.map(record =>
-        record.id === formalization.id ? formalization : record,
-      );
+      if (!formalization || !update(formalization)) return;
       if (this.conversation) {
-        const { conversation } = await this.options.request<{ conversation: WebConversation }>(
-          `/api/conversations/${this.currentId}`,
-          { signal: this.threadReads.signal },
-        );
+        const conversation = await this.recentConversations.read_current(this.currentId, this.threadReads.signal);
         if (generation !== this.generation) return;
         this.setConversation(conversation);
         await this.loadTask(generation);
@@ -733,7 +707,6 @@ export class ChatSession {
     this.seed = undefined;
     this.guidanceDraft = undefined;
     this.pendingGuidance = undefined;
-    this.guidanceErrorId = '';
     this.attachRunId = '';
     this.loading = false;
     this.submitting = false;
@@ -897,13 +870,7 @@ export class ChatSession {
     if (!this.options.draftScope || this.loading || this.submitting || (this.currentId && !this.conversation))
       return false;
     const id = libraryReferenceId(reference);
-    const guidance = this.activeGuidance;
-    const references = [
-      ...(guidance ? (guidance.references ?? []) : this.references).filter(item => libraryReferenceId(item) !== id),
-      reference,
-    ];
-    if (guidance) this.guidanceDraft = { ...guidance, references };
-    else this.references = references;
+    this.references = [...this.references.filter(item => libraryReferenceId(item) !== id), reference];
     this.rememberDraft();
     this.draw();
     this.focus();
@@ -959,18 +926,14 @@ export class ChatSession {
       this.rememberDraft();
     }
     const pending = this.pendingGuidance;
-    const status = pending && this.guidanceMessage(conversation, pending)?.guidance?.receipt?.status;
-    if (pending && ((status && status !== 'unknown') || (conversation.runId && conversation.runId !== pending.runId))) {
+    const status = pending && conversation.messages.find(
+      message => message.guidance?.runId === pending.runId && message.guidance.input.id === pending.input.id,
+    )?.guidance?.receipt?.status;
+    if (pending && (status === 'queued' || status === 'delivered' || status === 'deferred')) {
       this.pendingGuidance = undefined;
-      if (this.guidanceErrorId === pending.input.id) {
-        this.error = '';
-        this.guidanceErrorId = '';
-      }
       const draft = this.guidanceDraft;
       if (
         draft &&
-        status &&
-        ['queued', 'delivered', 'deferred'].includes(status) &&
         draft.runId === pending.runId &&
         draft.taskRef?.id === pending.input.taskRef?.id &&
         draft.taskRef?.version === pending.input.taskRef?.version &&
@@ -1098,9 +1061,7 @@ export class ChatSession {
     this.draw();
     if (this.options.isSample(run)) return;
     try {
-      const { conversation } = await this.post<{ conversation: WebConversation }>('/api/conversations', {
-        runId: run.id,
-      });
+      const conversation = await this.recentConversations.attach_run(run.id);
       if (generation !== this.generation) return;
       this.draft = this.restoredDraft(conversation.id);
       this.setConversation(conversation);
@@ -1281,10 +1242,6 @@ export class ChatSession {
   }
   private async submit(retryText?: string, prepareEditedProblem = false) {
     if (!this.options.draftScope) return;
-    if (this.activeGuidance && retryText === undefined) {
-      await this.sendGuidance();
-      return;
-    }
     if (
       this.loading ||
       (this.currentId && !this.conversation) ||
@@ -1323,7 +1280,6 @@ export class ChatSession {
     this.readRevision++;
     this.submitting = true;
     this.error = '';
-    this.guidanceErrorId = '';
     this.draw();
     try {
       let next: WebConversation;
@@ -1334,41 +1290,38 @@ export class ChatSession {
         this.rememberDraft();
         next = await this.recentConversations.send(conversation.id, message!, key);
       } else {
-        const settings = {
-          providerId: this.providerId,
-          model: this.model.trim(),
-          environment: this.environment,
-          effort: this.effort,
-          autoExplain: this.autoExplain,
-          explanationLanguage: this.explanationLanguage,
-          ...(this.researchEffort !== this.effort ? { researchEffort: this.researchEffort } : {}),
-          ...this.budgets,
-          ...(this.requestedParticipation() === 'guided' ? { humanReview: true } : {}),
-        };
-        const input = { original: text, ...settings, apiKey: key, solve: true };
-        let formalization = seed;
-        if (!formalization) {
-          requestId = await this.submissionIdentity.prepare(input);
-          if (owner !== this.ownerRevision) return;
-          ({ formalization } = await this.post<{ formalization: WebFormalization }>('/api/formalizations', {
-            ...input,
-            requestId,
-          }));
-          if (owner !== this.ownerRevision) return;
-          const createdId = formalization.id;
-          this.formalizations = [formalization, ...this.formalizations.filter(item => item.id !== createdId)];
-          if (generation === this.generation) this.seed = formalization;
-          const archived = await completeProblemDraftSubmission(
-            accountDraft,
-            { kind: 'formalization', id: formalization.id },
-            this.options.request,
-          );
-          if (owner !== this.ownerRevision) return;
-          if (!archived && generation === this.generation) this.error = t('任务已创建，草稿归档待同步。');
-        }
-        ({ conversation: next } = await this.post<{ conversation: WebConversation }>('/api/conversations', {
-          formalizationId: formalization.id,
-        }));
+        const created = await this.recentConversations.start_problem(
+          this.submissionIdentity.requireNative(),
+          {
+            original: text,
+            providerId: this.providerId,
+            model: this.model,
+            environment: this.environment,
+            effort: this.effort,
+            autoExplain: this.autoExplain,
+            explanationLanguage: this.explanationLanguage,
+            researchEffort: this.researchEffort,
+            budgets: this.budgets,
+            participation: this.requestedParticipation(),
+            apiKey: key,
+          },
+          seed,
+          () => owner === this.ownerRevision,
+          async formalization => {
+            const id = formalization.id;
+            this.formalizations = [formalization, ...this.formalizations.filter(item => item.id !== id)];
+            if (generation === this.generation) this.seed = formalization;
+            const archived = await completeProblemDraftSubmission(
+              accountDraft,
+              { kind: 'formalization', id },
+              this.options.request,
+            );
+            if (!archived && owner === this.ownerRevision && generation === this.generation)
+              this.error = t('任务已创建，草稿归档待同步。');
+          },
+        );
+        if (!created) return;
+        ({ conversation: next, requestId } = created);
       }
       if (owner !== this.ownerRevision) return;
       // Persist the originating conversation even if the user has already opened a new one.
@@ -1437,7 +1390,7 @@ export class ChatSession {
     this.submitting = true;
     this.draw();
     try {
-      const { conversation } = await this.post<{ conversation: WebConversation }>(`/api/conversations/${id}/stop`);
+      const conversation = await this.recentConversations.stop(id);
       if (generation === this.generation) this.setConversation(conversation);
     } catch (error) {
       if (generation === this.generation) this.error = reason(error);
@@ -1447,26 +1400,6 @@ export class ChatSession {
         this.draw();
       }
     }
-  }
-  private beginGuidance(text?: string, taskId?: string) {
-    const run = this.run;
-    if (!run || !this.conversation || this.loading || this.submitting) return;
-    this.rememberDraft();
-    const draft = this.guidanceDraft ?? { runId: run.id, text: '', active: false };
-    const alreadyIncluded = text && `\n\n${draft.text}\n\n`.includes(`\n\n${text}\n\n`);
-    const nextText = text && !alreadyIncluded ? [draft.text, text].filter(Boolean).join('\n\n') : draft.text;
-    this.guidanceDraft = { ...draft, active: true, text: nextText };
-    if (taskId !== undefined) this.selectGuidanceTarget(taskId);
-    this.rememberDraft();
-    this.error = '';
-    this.draw();
-    this.focus();
-  }
-  private leaveGuidance() {
-    const draft = this.activeGuidance;
-    if (!draft) return;
-    this.rememberDraft();
-    this.guidanceDraft = draft.text || draft.references?.length ? { ...draft, active: false } : undefined;
   }
   private questionStep(entry: ThinkingStep) {
     const quote = quoteThinkingStep(entry);
@@ -1500,178 +1433,6 @@ export class ChatSession {
       input.scrollTop = input.scrollHeight;
     }
   }
-  private selectGuidanceTarget(id: string) {
-    const run = this.run,
-      draft = this.activeGuidance;
-    if (!run || !draft) return;
-    const task = run.observation?.inspection.tasks.find(task => task.id === id);
-    if (id && !task) return;
-    this.guidanceDraft = {
-      ...draft,
-      runId: run.id,
-      taskRef: task ? { id: task.id, version: task.version } : undefined,
-    };
-  }
-  private guidanceMessage(
-    conversation: WebConversation,
-    { runId, input }: Pick<ChatPendingGuidance, 'runId' | 'input'>,
-  ) {
-    return conversation.messages.find(
-      message => message.guidance?.runId === runId && message.guidance.input.id === input.id,
-    );
-  }
-  private async sendGuidance(retry?: Pick<ChatPendingGuidance, 'runId' | 'input'>) {
-    const conversation = this.conversation,
-      run = this.run,
-      observation = run?.observation,
-      generation = this.generation,
-      owner = this.ownerRevision;
-    if (!conversation || this.submitting || this.loading || !this.options.draftScope) return;
-    let attempt = retry;
-    if (retry && this.pendingGuidance && retry.input.id !== this.pendingGuidance.input.id) return;
-    if (!attempt) {
-      const draft = this.activeGuidance;
-      if (
-        this.pendingGuidance ||
-        conversation.messages.some(
-          message => message.guidance?.runId === conversation.runId && message.status === 'pending',
-        )
-      )
-        return;
-      if (!draft?.text.trim() || !observation || run?.status !== 'running') return;
-      if (draft.runId !== run.id || conversation.runId !== run.id) {
-        this.error = t('指导关联的研究已变化，请重新选择指导对象。');
-        this.draw();
-        return;
-      }
-      const taskRef = draft.taskRef;
-      if (
-        taskRef &&
-        !observation.inspection.tasks.some(task => task.id === taskRef.id && task.version === taskRef.version)
-      ) {
-        this.error = t('任务版本已变化，请核对指导内容，再确认当前任务版本。');
-        this.draw();
-        return;
-      }
-      const input: ChatPendingGuidance['input'] = {
-        id: crypto.randomUUID(),
-        text: withLibraryReferences(draft.text.trim(), draft.references ?? [], locale),
-        recipient: taskRef ? { kind: 'task', id: taskRef.id } : { kind: 'lead' },
-        ...(taskRef ? { taskRef } : {}),
-        observationRef: { sequence: observation.sequence, stateDigest: observation.snapshot.stateDigest },
-      };
-      this.pendingGuidance = { runId: run.id, input, draft: { text: draft.text, locale } };
-      attempt = this.pendingGuidance;
-      this.rememberDraft();
-      if (this.unsavedDrafts.has(this.draftId)) {
-        this.pendingGuidance = undefined;
-        this.rememberDraft();
-        this.draw();
-        return;
-      }
-    }
-    const { runId, input } = attempt;
-    const url = `/api/conversations/${conversation.id}`;
-    let posting = false;
-    let recorded = false;
-    this.readRevision++;
-    this.submitting = true;
-    this.error = '';
-    this.guidanceErrorId = '';
-    this.draw();
-    try {
-      if (retry) {
-        const { conversation: latest } = await this.options.request<{ conversation: WebConversation }>(url);
-        if (generation !== this.generation || owner !== this.ownerRevision) return;
-        this.setConversation(latest);
-        const message = this.guidanceMessage(latest, attempt);
-        recorded = Boolean(message);
-        const status = message?.guidance?.receipt?.status;
-        if (status && status !== 'unknown') {
-          this.reading.bottom();
-          return;
-        }
-        if (latest.runId !== runId) {
-          this.error = t('指导关联的研究已变化，请重新选择指导对象。');
-          return;
-        }
-      }
-      posting = true;
-      const { conversation: next } = await this.post<{ conversation: WebConversation }>(`${url}/guidance`, {
-        ...input,
-        runId,
-      });
-      if (owner !== this.ownerRevision) return;
-      void this.refreshHistory();
-      if (generation !== this.generation) return;
-      this.setConversation(next);
-      await this.loadTask(generation);
-      if (generation === this.generation) this.reading.bottom();
-    } catch (error) {
-      if (generation !== this.generation) return;
-      this.error = reason(error);
-      this.guidanceErrorId = input.id;
-      const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-      const refused = typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 499;
-      // On retry, an invalid or oversized payload is final. A temporary refusal doesn't settle the first attempt.
-      const payloadRejected =
-        status === 413 || (status === 400 && this.error === t('请检查指导对象、任务版本与内容。'));
-      if (posting && !recorded && (retry ? payloadRejected : refused) && this.pendingGuidance?.input.id === input.id) {
-        this.pendingGuidance = undefined;
-        this.guidanceErrorId = '';
-        this.rememberDraft();
-      }
-    } finally {
-      if (generation === this.generation) {
-        this.submitting = false;
-        this.draw();
-        this.schedule();
-      }
-    }
-  }
-  private recoverGuidance(message: WebConversationMessage) {
-    if (message.guidance) void this.sendGuidance(message.guidance);
-  }
-  /** Takes back a queued note. The run settles it under its delivery lock, so a note already handed to an agent stays delivered. */
-  private withdrawing = new Set<string>();
-  /** Why a withdrawal did not happen, shown on that note rather than as a retryable thread error. */
-  private withdrawalNotes = new Map<string, string>();
-  private async withdrawGuidance(message: WebConversationMessage) {
-    const conversation = this.conversation,
-      generation = this.generation,
-      owner = this.ownerRevision,
-      guidanceId = message.guidance?.input.id;
-    if (!conversation || !guidanceId || this.withdrawing.has(guidanceId)) return;
-    this.withdrawing.add(guidanceId);
-    this.withdrawalNotes.delete(guidanceId);
-    this.readRevision++;
-    this.draw();
-    try {
-      const { conversation: next, withdrawal } = await this.post<{
-        conversation: WebConversation;
-        withdrawal: { status: string; reason?: string };
-      }>(`/api/conversations/${conversation.id}/guidance-withdraw`, { id: crypto.randomUUID(), guidanceId });
-      if (owner !== this.ownerRevision || generation !== this.generation) return;
-      if (withdrawal.status === 'rejected')
-        this.withdrawalNotes.set(
-          guidanceId,
-          withdrawal.reason === 'math_guidance_already_delivered'
-            ? t('这条指导已经送达 Agent，无法撤回。')
-            : t('这条指导现在不能撤回。'),
-        );
-      else if (withdrawal.status !== 'withdrawn')
-        this.withdrawalNotes.set(guidanceId, t('撤回结果尚未确认，可以稍后再试一次。'));
-      this.setConversation(next);
-    } catch (error) {
-      if (generation === this.generation) this.withdrawalNotes.set(guidanceId, reason(error));
-    } finally {
-      this.withdrawing.delete(guidanceId);
-      if (generation === this.generation) {
-        this.readRevision++;
-        this.draw();
-      }
-    }
-  }
   private async cancelTask() {
     if (this.run && !running(this.formalization)) {
       this.options.onCancelRun(this.run);
@@ -1682,26 +1443,21 @@ export class ChatSession {
     if (!id) return;
     this.readRevision++;
     try {
-      // Attempt both stops even if one request fails; the server also stops a review's linked proof.
-      const [review, proof] = await Promise.allSettled([
-        this.post<{ formalization: WebFormalization }>(`/api/formalizations/${id}/cancel`),
-        this.run && running(this.run) ? this.post<{ run: WebRun }>(`/api/runs/${this.run.id}/cancel`) : undefined,
-      ]);
+      const { formalization, run, failure } = await this.recentConversations.cancel_task(
+        id,
+        this.run && running(this.run) ? this.run.id : undefined,
+      );
       if (generation === this.generation) {
         this.readRevision++;
         this.capabilitiesRevision++;
-        if (review.status === 'fulfilled') {
-          this.formalization = review.value.formalization;
-          this.formalizations = this.formalizations.map(item => (item.id === id ? review.value.formalization : item));
+        if (formalization) {
+          this.formalization = formalization;
+          this.formalizations = this.formalizations.map(item => (item.id === id ? formalization : item));
         }
-        if (proof.status === 'fulfilled' && proof.value) this.run = retainLatestRun(proof.value.run, this.run);
+        if (run) this.run = retainLatestRun(run, this.run);
         await this.loadTask(generation);
         if (generation === this.generation) {
-          const failed = [review, proof].find(result => result.status === 'rejected');
-          this.error =
-            failed?.status === 'rejected' && (running(this.formalization) || running(this.run))
-              ? reason(failed.reason)
-              : '';
+          this.error = failure && (running(this.formalization) || running(this.run)) ? reason(failure.reason) : '';
           this.draw();
         }
       }
@@ -1774,7 +1530,6 @@ export class ChatSession {
       this.drafts.delete(id);
       this.quotedDrafts.delete(id);
       this.draftPositions.delete(id);
-      this.draftPositions.delete(`${id}.guidance`);
       this.unsavedDrafts.delete(id);
       chatDraftStorage.drop(this.options.draftScope, id);
       this.drawHistory();
@@ -1951,26 +1706,16 @@ export class ChatSession {
       this.conversation?.messages.some(message => message.kind === 'text' && message.status === 'pending'),
     );
     const activeRun = !!this.run && ['queued', 'running'].includes(this.run.status) && !this.options.isSample(this.run);
-    const canEditPlan = activeRun && this.run?.coordination === 'cooperative' && this.run.workers > 1;
-    const canDecide = canEditPlan || (activeRun && Boolean(this.run?.nativeTeamCapacity && this.run.planApproval));
-    const showGuidance = canEditPlan && !!this.conversation;
-    const canGuide = showGuidance && this.run?.status === 'running' && !!this.run.observation?.plan;
-    const guidance = this.activeGuidance,
-      taskRef = guidance?.taskRef;
-    const task = this.run?.observation?.inspection.tasks.find(item => item.id === taskRef?.id);
-    const staleTarget = !!taskRef && task?.version !== taskRef.version;
-    const guidanceRunChanged = !!guidance && guidance.runId !== this.run?.id;
-    const pendingGuidance = this.pendingGuidance,
-      conversation = this.conversation;
-    const recoverableGuidance =
-      pendingGuidance &&
-      conversation?.runId === pendingGuidance.runId &&
-      !this.guidanceMessage(conversation, pendingGuidance);
-    const unresolvedGuidance =
-      !!pendingGuidance ||
-      conversation?.messages.some(
-        message => message.guidance && message.guidance.runId === conversation.runId && message.status === 'pending',
-      );
+    const canDecide =
+      activeRun &&
+      ((this.run?.coordination === 'cooperative' && this.run.workers > 1) ||
+        Boolean(this.run?.nativeTeamCapacity && this.run.planApproval));
+    const conversation = this.conversation;
+    const legacyDraft = this.guidanceDraft;
+    const legacyDraftText = legacyDraft
+      ? withLibraryReferences(legacyDraft.text, legacyDraft.references ?? [], locale)
+      : undefined;
+    const legacyPendingText = this.pendingGuidance?.input.text;
     const newProblem = !this.currentId && !this.conversation && !this.run;
     const editedSubmission =
       newProblem && !!this.seed && withLibraryReferences(this.draft, this.references, locale) !== this.seed.original;
@@ -2007,7 +1752,7 @@ export class ChatSession {
         if (detailLevel() !== 'full' || this.solve()?.process.key !== solve.process.key) return;
         this.options.onArtifact('live', undefined, true);
         // The workspace narrows the composer and rewraps a long draft: its saved editing position belongs to this layout.
-        this.restoreDraftPosition(this.editorDraftId);
+        this.restoreDraftPosition(this.draftId);
       });
     }
     const home = {
@@ -2061,7 +1806,6 @@ export class ChatSession {
       ...(this.conversation && (!this.run || !this.options.isSample(this.run))
         ? {
             onAnswerQuestion: (text: string) => {
-              this.leaveGuidance();
               this.draft += `${this.draft ? '\n\n' : ''}${text}`;
               this.rememberDraft();
               this.draw();
@@ -2092,14 +1836,12 @@ export class ChatSession {
             },
           }
         : {}),
-      ...(canGuide ? { onGuidance: (text?: string, taskId?: string) => this.beginGuidance(text, taskId) } : {}),
       ...(canDecide
         ? {
             planDecision: {
               approval: this.options.planApproval(this.run!),
               connected: this.options.connected(),
               onReview: () => this.options.onPlan(this.run!, false),
-              ...(canEditPlan ? { onEdit: () => this.options.onPlan(this.run!, true) } : {}),
               onApprove: () => this.options.onApprovePlan(this.run!),
             },
           }
@@ -2107,18 +1849,9 @@ export class ChatSession {
       ...(this.conversation &&
       !this.loading &&
       !this.submitting &&
-      !guidance &&
       !(this.run && this.options.isSample(this.run))
         ? { onQuestion: (entry: ThinkingStep) => this.questionStep(entry) }
         : {}),
-      ...(conversation
-        ? {
-            onGuidanceReceipt: (message: WebConversationMessage) => this.recoverGuidance(message),
-            onWithdrawGuidance: (message: WebConversationMessage) => void this.withdrawGuidance(message),
-          }
-        : {}),
-      withdrawingGuidance: [...this.withdrawing],
-      withdrawalNotes: Object.fromEntries(this.withdrawalNotes),
       guidanceFeedback: {
         ...this.guidanceFeedback,
         records: this.guidanceFeedback.runId === this.run?.id ? this.guidanceFeedback.records : [],
@@ -2157,8 +1890,6 @@ export class ChatSession {
               this.lastListRefresh = 0;
               void this.refresh();
             } else if (!this.error && this.taskReadError) void this.loadTask(this.generation);
-            else if (this.pendingGuidance && this.guidanceErrorId === this.pendingGuidance.input.id)
-              void this.sendGuidance(this.pendingGuidance);
             else if (this.pendingMessage && this.conversation) void this.submit(this.pendingMessage.text);
             else if (this.currentId && !this.conversation) void this.open(this.currentId, 'replace');
             else if (this.run && !this.conversation) {
@@ -2208,24 +1939,16 @@ export class ChatSession {
             },
           }
         : {}),
-      input: this.editorText,
+      input: this.draft,
       onInput: value => {
-        if (guidance) this.guidanceDraft = { ...guidance, text: value };
-        else this.draft = value;
+        this.draft = value;
         this.rememberDraft();
         this.draw();
       },
-      ...(!guidance && quotedBlocks.length
-        ? { quote: { count: quotedBlocks.length, onUndo: () => this.undoStepQuote() } }
-        : {}),
-      references: guidance ? (guidance.references ?? []) : this.references,
+      ...(quotedBlocks.length ? { quote: { count: quotedBlocks.length, onUndo: () => this.undoStepQuote() } } : {}),
+      references: this.references,
       onRemoveReference: id => {
-        if (guidance)
-          this.guidanceDraft = {
-            ...guidance,
-            references: (guidance.references ?? []).filter(item => libraryReferenceId(item) !== id),
-          };
-        else this.references = this.references.filter(item => libraryReferenceId(item) !== id);
+        this.references = this.references.filter(item => libraryReferenceId(item) !== id);
         this.rememberDraft();
         this.draw();
         this.focus();
@@ -2245,7 +1968,7 @@ export class ChatSession {
         : {}),
       onSubmit: () => void this.submit(),
       onStop: () => void this.stop(),
-      pending: pending && !guidance,
+      pending,
       submitting: this.submitting,
       disabled:
         this.loading ||
@@ -2253,10 +1976,8 @@ export class ChatSession {
         Boolean(this.currentId && !this.conversation) ||
         this.awaitingDiscussionModel ||
         editedSubmission ||
-        (!guidance && !pendingSubmission && !this.pendingMessage && Boolean(this.options.session()?.maintenance)) ||
-        (newProblem && ((!solveAvailable && !pendingSubmission) || busyFormalization)) ||
-        (!!guidance &&
-          (!canGuide || !this.run?.observation || guidanceRunChanged || staleTarget || !!unresolvedGuidance)),
+        (!pendingSubmission && !this.pendingMessage && Boolean(this.options.session()?.maintenance)) ||
+        (newProblem && ((!solveAvailable && !pendingSubmission) || busyFormalization)),
       hasConversation: Boolean(this.currentId || this.conversation),
       newProblem,
       environment: this.environment,
@@ -2280,9 +2001,7 @@ export class ChatSession {
         this.draw();
       },
       keyRequired:
-        guidance || pendingSubmission || this.pendingMessage || this.tabKey
-          ? false
-          : this.options.keyRequired(this.activeProviderId()),
+        !pendingSubmission && !this.pendingMessage && !this.tabKey && this.options.keyRequired(this.activeProviderId()),
       ...(this.tabKeyProvider
         ? {
             tabKeyMemory: {
@@ -2355,57 +2074,9 @@ export class ChatSession {
             },
           }
         : {}),
-      ...(showGuidance ? { guidanceAction: { ready: canGuide, onOpen: () => this.beginGuidance() } } : {}),
-      ...(recoverableGuidance && !this.loading
-        ? { guidanceRecovery: () => void this.sendGuidance(pendingGuidance) }
-        : {}),
-      ...(guidance
-        ? {
-            guidance: {
-              target: taskRef?.id ?? '',
-              targets: (this.run?.observation?.inspection.tasks ?? []).map(item => ({
-                id: item.id,
-                label: item.theorem || item.objective || item.id,
-              })),
-              onTarget: (id: string) => {
-                this.selectGuidanceTarget(id);
-                this.rememberDraft();
-                this.draw();
-              },
-              onCancel: () => {
-                this.leaveGuidance();
-                this.rememberDraft();
-                this.draw();
-                this.focus();
-              },
-              ...(staleTarget && task
-                ? {
-                    onConfirmTarget: () => {
-                      this.selectGuidanceTarget(task.id);
-                      this.error = '';
-                      this.rememberDraft();
-                      this.draw();
-                    },
-                  }
-                : {}),
-            },
-          }
-        : {}),
-      sendStatus: guidance
-        ? recoverableGuidance
-          ? undefined
-          : unresolvedGuidance
-            ? t('先核对上一条研究指导的回执。')
-            : guidanceRunChanged
-              ? t('指导关联的研究已变化，请重新选择指导对象。')
-              : staleTarget
-                ? t('任务版本已变化，请核对指导内容，再确认当前任务版本。')
-                : !canGuide
-                  ? t('运行尚未开始或已结束，暂时无法发送指导。')
-                  : !this.run?.observation
-                    ? t('正在等待当前运行的观察记录，收到后即可发送。')
-                    : undefined
-        : this.pendingMessage
+      legacyGuidanceDraft: legacyDraftText,
+      legacyGuidanceSubmission: legacyPendingText === legacyDraftText ? undefined : legacyPendingText,
+      sendStatus: this.pendingMessage
           ? t('上一条问题的发送结果尚未确认，重试会先核对原问题；新输入会保留。')
           : this.options.session()?.maintenance
             ? t('工作台正在维护，暂不开始新任务或回答；已有记录仍可查看和下载。')
@@ -2425,8 +2096,6 @@ export class ChatSession {
                   : // A running proof that takes no guidance says so, so a message here is not mistaken for an instruction to the Agent.
                     this.conversation &&
                       this.run?.status === 'running' &&
-                      !showGuidance &&
-                      !canDecide &&
                       !this.options.isSample(this.run)
                     ? t('这里发送的是讨论，不会调整正在进行的解题。')
                     : undefined,
@@ -2453,7 +2122,7 @@ export class ChatSession {
       onExample: id => this.useExample(id),
       onLean: this.options.onLean,
     });
-    const draftId = this.editorDraftId;
+    const draftId = this.draftId;
     if (this.renderedDraftId !== draftId) {
       this.renderedDraftId = draftId;
       this.restoreDraftPosition(draftId);
@@ -2461,21 +2130,13 @@ export class ChatSession {
     this.reading.rendered();
     this.drawHistory();
     this.drawOriginal();
-    this.drawLive(solve, {
-      guide: canGuide && !unresolvedGuidance,
-      edit:
-        canEditPlan &&
-        !!this.run?.observation?.plan &&
-        this.options.connected() &&
-        !this.options.planApproval(this.run!)?.busy &&
-        !this.options.planApproval(this.run!)?.revising,
-    });
+    this.drawLive(solve);
   }
   private drawOriginal() {
     this.originalView.update(this.formalization, this.run);
   }
   /** The panel beside the conversation; it keeps the process it was last drawn with while the task did not change. */
-  private drawLive(solve: ReturnType<ChatSession['solve']>, can: { guide: boolean; edit: boolean }) {
+  private drawLive(solve: ReturnType<ChatSession['solve']>) {
     const process = solve?.process,
       run = this.run,
       formalization = this.formalization ?? this.seed;
@@ -2524,18 +2185,6 @@ export class ChatSession {
             onTask: (taskId: string) => this.options.onArtifact('roadmap', { taskId }),
           }
         : {}),
-      // A narrow screen shows the workspace in place of the conversation: guiding a task returns to the composer.
-      ...(can.guide
-        ? {
-            onGuide: (taskId: string) => {
-              if (!this.wide.matches) document.querySelector<HTMLElement>('#close-research-output')?.click();
-              else if (document.body.dataset.resultsExpanded === 'true')
-                document.querySelector<HTMLElement>('#expand-research-output')?.click();
-              this.beginGuidance(undefined, taskId);
-            },
-          }
-        : {}),
-      ...(can.edit && run ? { onEditPlan: () => this.options.onPlan(run, true) } : {}),
       ...(process && this.liveSelected.has(process.key) ? { selected: this.liveSelected.get(process.key)! } : {}),
     });
   }

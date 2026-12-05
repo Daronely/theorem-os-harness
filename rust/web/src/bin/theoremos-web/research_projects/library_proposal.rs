@@ -1,6 +1,6 @@
 //! Reopen the checked evidence for a reviewed library proposal.
 mod attach;
-mod configuration;
+pub(super) mod configuration;
 
 use super::{
     ReadError, Value, id, json, rows,

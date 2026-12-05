@@ -6,6 +6,7 @@ pub(super) mod candidate_check;
 mod candidate_review;
 mod candidate_scope;
 mod candidate_submit;
+mod changes;
 mod cleanup;
 mod collaboration_writes;
 mod collections;
@@ -16,7 +17,9 @@ mod inbox;
 mod invitations;
 mod journey;
 mod journey_evidence;
+mod library_discovery;
 mod library_proposal;
+mod library_trials;
 mod notifications;
 mod overview;
 mod participants;
@@ -76,7 +79,13 @@ pub(super) enum Route {
     Problem(String),
     PersonalProblems { write: bool },
     PersonalDrafts(Option<String>),
+    LibraryDiscovery,
+    LibraryTrial(library_trials::Route),
+    SavePersonalDraft,
+    UpdatePersonalDraft(String),
     JourneyEvidence(String, journey_evidence::Route),
+    UnreadChanges(String),
+    MarkChangesRead(String),
     StartProject(String),
     SaveStage(String),
     ReferenceStage(String, String),
@@ -144,10 +153,14 @@ impl Route {
             | Self::ReviewFeedback(..)
             | Self::DecideFeedback(..)
             | Self::CommentOnReview(..)
+            | Self::SavePersonalDraft
+            | Self::UpdatePersonalDraft(_)
+            | Self::MarkChangesRead(_)
             | Self::RetiredCoordination
             | Self::CollaborationWrite(..)
             | Self::Mutate(_) => true,
             Self::Budget(_, route) => route.writes(),
+            Self::LibraryTrial(route) => route.writes(),
             Self::Collections(route) => route.writes(),
             Self::SharedProofs(route) => route.writes(),
             Self::Invitations(route) => route.writes(),
@@ -188,10 +201,18 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
     }
     if let Some(tail) = path.strip_prefix("/api/research/") {
         let parts: Vec<_> = tail.split('/').collect();
+        if let Some(route) = library_trials::route(method, &parts) {
+            return Some(Route::LibraryTrial(route));
+        }
         match (method, parts.as_slice()) {
+            ("GET", ["library-discovery"]) => return Some(Route::LibraryDiscovery),
             ("GET", ["personal", "drafts"]) => return Some(Route::PersonalDrafts(None)),
             ("GET", ["personal", "drafts", id]) => {
                 return Some(Route::PersonalDrafts(Some((*id).into())));
+            }
+            ("POST", ["personal", "drafts"]) => return Some(Route::SavePersonalDraft),
+            ("PATCH", ["personal", "drafts", id]) => {
+                return Some(Route::UpdatePersonalDraft((*id).into()));
             }
             ("GET" | "PUT", ["personal", "problems"]) => {
                 return Some(Route::PersonalProblems {
@@ -209,9 +230,16 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
                     "source" => journey_evidence::Route::Source,
                     "check" => journey_evidence::Route::Check,
                     "evolution" => journey_evidence::Route::Evolution,
+                    "record" => journey_evidence::Route::Record,
                     _ => return None,
                 };
                 return Some(Route::JourneyEvidence((*run).into(), evidence));
+            }
+            ("GET", ["workspace", "problem", run, "changes"]) => {
+                return Some(Route::UnreadChanges((*run).into()));
+            }
+            ("POST", ["workspace", "problem", run, "changes", "read"]) => {
+                return Some(Route::MarkChangesRead((*run).into()));
             }
             ("POST", ["workspace", "problem", run, "project"]) if !run.is_empty() => {
                 return Some(Route::StartProject((*run).into()));
@@ -637,6 +665,30 @@ pub(super) async fn handle(
             Err(error) => return api_json(Err(error), accept),
         }
     };
+    if let Route::LibraryTrial(library_trials::Route::Check(id)) = &route {
+        let Some((session, owner)) = identity else {
+            return api_json(Err(ReadError::Http(401, "请先登录。")), accept);
+        };
+        let authorize = || {
+            let mut sessions = app.sessions.lock().unwrap();
+            if !sessions.admission_current(
+                &app.data,
+                &cookies,
+                &session,
+                chrono::Utc::now().timestamp_millis(),
+            )? {
+                return Err(ReadError::Http(401, "会话已过期，请刷新页面。"));
+            }
+            if !writable(&app.data)? {
+                return Err(ReadError::Http(503, "服务暂不接收研究修改，请稍后重试。"));
+            }
+            Ok(sessions)
+        };
+        let result = library_trials::check(app, &owner, id, input.unwrap(), authorize)
+            .await
+            .map(|draft| (200, json!({"item":draft})));
+        return finish(app, reply, result, accept).await;
+    }
     let approval = match &route {
         Route::ProjectPlanApproval(project, run) => Some((project.clone(), Some(run.clone()))),
         Route::SubmitFeedback(project)
@@ -689,11 +741,27 @@ pub(super) async fn handle(
             let viewer = Viewer::new(&state.data, &owner)?;
             let input = input.expect("mutation request body");
             match route {
+                Route::LibraryTrial(route) => {
+                    library_trials::handle(&viewer, &url, route, input, &state.candidate_checks)
+                }
                 Route::Budget(run, route) => {
                     budget::handle(&viewer, &state.conversations, &url, &run, route, input)
                 }
                 Route::PersonalProblems { .. } => {
                     personal_problems::handle(&viewer, &state.conversations, &url, Some(input))
+                }
+                Route::SavePersonalDraft => {
+                    let source_limit = state.limits["sourceBytes"].as_u64().unwrap() as usize;
+                    let item = personal_drafts::save(&viewer, input, source_limit)?;
+                    Ok((201, json!({"item":item})))
+                }
+                Route::UpdatePersonalDraft(id) => {
+                    let item = personal_drafts::update(&viewer, &id, input)?;
+                    Ok((200, json!({"item":item})))
+                }
+                Route::MarkChangesRead(run) => {
+                    let item = changes::mark(&viewer, &state.conversations, &url, &run, &input)?;
+                    Ok((200, json!({"item":item})))
                 }
                 Route::StartProject(run) => write::start_from_run(&viewer, &run, &input),
                 Route::SaveStage(id) => {
@@ -802,12 +870,26 @@ pub(super) async fn handle(
                 Route::JourneyEvidence(run, route) => {
                     json!({"item":journey_evidence::read(&viewer, &state.conversations, &url, &run, route)?})
                 }
+                Route::UnreadChanges(run) => {
+                    let (session, _) = identity.as_ref().ok_or(ReadError::Http(401, "请先登录。"))?;
+                    let mut sessions = state.sessions.lock().unwrap();
+                    if !sessions.admission_current(
+                        &state.data, &cookies, session, chrono::Utc::now().timestamp_millis(),
+                    )? {
+                        return Err(ReadError::Http(401, "会话已过期，请刷新页面。"));
+                    }
+                    json!({"item":changes::get(&viewer, &state.conversations, &url, &run)?})
+                }
                 Route::PersonalDrafts(id) => {
                     personal_drafts::read(&viewer, &url, id.as_deref())?
                 }
                 Route::Knowledge(id) => json!({
                     "item":crate::knowledge_reads::workspace_record(viewer.root, viewer.owner, &id)?,
                 }),
+                Route::LibraryDiscovery => json!({"item":library_discovery::read(&viewer, &url)?}),
+                Route::LibraryTrial(route) => {
+                    return library_trials::handle(&viewer, &url, route, Value::Null, &state.candidate_checks);
+                }
                 Route::History(id) => json!({"item":history::read(&viewer, &id)?}),
                 Route::PrivateAnnotations(run) => annotations::list(&viewer, &run, &url)?,
                 Route::ProjectAnnotations(project, run) => annotations::list_project(&viewer, &project, &run, &url)?,

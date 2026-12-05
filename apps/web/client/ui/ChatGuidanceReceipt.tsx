@@ -8,14 +8,7 @@ import { findRunGuidanceFeedback } from '../guidanceOutcomeModel';
 import type { ChatThreadProps } from './ChatWorkspace';
 
 type View = {
-  update(
-    guidance: WebConversationMessage['guidance'],
-    canRecover: boolean,
-    canWithdraw: boolean,
-    withdrawing: boolean,
-    withdrawalNote?: string,
-    followupError?: string,
-  ): boolean;
+  update(guidance: WebConversationMessage['guidance'], followupError?: string): boolean;
   free(): void;
 };
 type Runtime = {
@@ -29,19 +22,11 @@ export function setChatGuidanceReceiptRuntime(module: Runtime) {
 
 export function GuidanceReceipt({
   message,
-  onGuidanceReceipt,
-  onWithdraw,
-  withdrawing,
-  withdrawalNote,
   feedback,
   record,
   onOpenRunTask,
 }: {
   message: WebConversationMessage;
-  onGuidanceReceipt?: ChatThreadProps['onGuidanceReceipt'];
-  onWithdraw?: ChatThreadProps['onWithdrawGuidance'];
-  withdrawing?: boolean;
-  withdrawalNote?: string;
   feedback?: ChatThreadProps['guidanceFeedback'];
   record?: WebGuidanceRecord;
   onOpenRunTask?: (task: { id: string; version: string }) => void;
@@ -64,14 +49,7 @@ export function GuidanceReceipt({
     };
   }, []);
   useLayoutEffect(() => {
-    const showOutcome = view.current?.update(
-      guidance,
-      !!onGuidanceReceipt,
-      !!onWithdraw,
-      !!withdrawing,
-      withdrawalNote,
-      feedback?.error,
-    );
+    const showOutcome = view.current?.update(guidance, feedback?.error);
     if (!outcome.current) return;
     render(
       showOutcome ? (
@@ -86,7 +64,7 @@ export function GuidanceReceipt({
       ) : null,
       outcome.current,
     );
-  }, [guidance, onGuidanceReceipt, onWithdraw, withdrawing, withdrawalNote, feedback, record, onOpenRunTask]);
+  }, [guidance, feedback, record, onOpenRunTask]);
   return (
     <div
       ref={root}
@@ -95,9 +73,7 @@ export function GuidanceReceipt({
       onClick={event => {
         const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button');
         if (!button || button.disabled || button.hidden) return;
-        if (button.hasAttribute('data-chat-guidance-withdraw')) onWithdraw?.(message);
-        else if (button.hasAttribute('data-chat-guidance-recover')) onGuidanceReceipt?.(message);
-        else if (button.hasAttribute('data-guidance-followup-retry')) feedback?.onRetry();
+        if (button.hasAttribute('data-guidance-followup-retry')) feedback?.onRetry();
       }}
     />
   );

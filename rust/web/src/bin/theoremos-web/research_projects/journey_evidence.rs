@@ -20,6 +20,7 @@ pub(crate) enum Route {
     Check,
     Overview,
     Evolution,
+    Record,
 }
 
 pub(super) struct Located {
@@ -309,6 +310,7 @@ pub(super) fn read(
         Route::Check => check(viewer, url, run_id),
         Route::Overview => super::journey::overview(viewer, conversations, url, run_id),
         Route::Evolution => super::journey::evolution(viewer, conversations, url, run_id),
+        Route::Record => super::changes::saved_record(viewer, conversations, url, run_id),
     }
 }
 

@@ -1,4 +1,5 @@
 import {
+  createElement,
   Activity,
   ArrowDown,
   ArrowLeft,
@@ -185,6 +186,12 @@ const named: Record<string, IconNode> = {
 
 /** Every name Icon accepts; the component preview lists them. */
 export const iconNames = Object.keys(named);
+
+export function iconElement(name: string) {
+  const node = named[name];
+  if (!node) throw new Error(`Unknown workbench icon: ${name}`);
+  return createElement(node, { 'aria-hidden': 'true', class: 'lucide' });
+}
 
 export function Icon({ name }: { name: string }) {
   const node = named[name];

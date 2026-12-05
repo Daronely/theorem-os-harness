@@ -63,7 +63,6 @@ export type ProofMapNode = {
   note?: string;
   who?: string;
   attempts?: number;
-  canGuide: boolean;
   native?: {
     task?: WebNativeTeamTask;
     delivery?: WebTeamDelivery;
@@ -308,7 +307,6 @@ function nativeTeamMap(process: SolveProcess, theoremNames: string[], tx: (zh: s
     useSummary: '',
     proveSummary: title,
     conditions: [],
-    canGuide: false,
   });
   const taskTitle = tx('成员任务', 'Member assignments');
   const noTask =
@@ -656,7 +654,6 @@ export function buildProofMap(input: BuildProofMapInput): ProofMapModel {
         note: taskNote(liveTask, noteTranslator),
         who: liveTask.who,
         attempts: liveTask.attempts,
-        canGuide: liveTask.tone !== 'done' && liveTask.tone !== 'skipped',
       };
     });
     const byId = new Map(nodes.map(node => [node.id, node]));
@@ -780,7 +777,6 @@ export function buildProofMap(input: BuildProofMapInput): ProofMapModel {
                 .filter(Boolean)
                 .join(' · ') || undefined
             : undefined),
-        canGuide: false,
       };
     });
     for (const [index, node] of nodes.entries()) {

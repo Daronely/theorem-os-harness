@@ -43,9 +43,6 @@ export function CollaborationSurface(props: {
           <button type="button" class="button" data-collab-refresh>
             {t('刷新观察')}
           </button>
-          <button type="button" class="button" data-collab-plan disabled>
-            {t('编辑计划')}
-          </button>
           <button type="button" class="button" data-collab-archive disabled>
             {t('归档知识')}
           </button>
@@ -172,9 +169,6 @@ export function CollaborationSurface(props: {
             <div class="collab-inspector-actions">
               <button type="button" class="text-button" data-collab-back-to-list hidden>
                 {t('返回任务列表')}
-              </button>
-              <button type="button" class="text-button" data-collab-guide-task data-focus-key="guide-task">
-                {t('指导此任务')}
               </button>
             </div>
           </div>

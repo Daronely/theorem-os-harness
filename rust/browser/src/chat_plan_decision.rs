@@ -67,8 +67,6 @@ pub struct ChatPlanDecisionView {
     receipt_status: Element,
     actions: Element,
     review: PlanAction,
-    edit: PlanAction,
-    guide: Element,
     approve: PlanAction,
     check: PlanAction,
     reviewed: PlanAction,
@@ -91,19 +89,15 @@ impl ChatPlanDecisionView {
 </div>
 <div class="chat-task-actions">
   <button type="button" class="button" data-chat-review-plan data-research-artifact="plan">{network}<span></span></button>
-  <button type="button" class="button" data-chat-edit-plan>{edit_icon}<span></span></button>
-  <button type="button" class="text-button" data-research-guidance>{guide}</button>
   <button type="button" class="button button-primary" data-chat-approve-plan><span></span></button>
   <button type="button" class="button" data-chat-check-plan-approval><span></span></button>
   <button type="button" class="button" data-chat-review-current-plan><span></span></button>
 </div>"#,
             branch = icon("git-branch"),
             network = icon("network"),
-            edit_icon = icon("square-pen"),
             original = t("原批准版本："),
             changed = t("当前计划已有变化，先核对原决定；这不会批准新版本。"),
             receipt = t("原提交回执："),
-            guide = t("调整研究方向"),
         ));
         render_archive_icons()?;
         let element = |selector| {
@@ -117,9 +111,6 @@ impl ChatPlanDecisionView {
                 .ok_or_else(|| JsValue::from_str(selector))?;
             Ok(PlanAction { button, label })
         };
-        let edit = action("[data-chat-edit-plan]")?;
-        edit.label
-            .set_text_content(Some(&translated(&translate, "修改任务与依赖", &[])));
         let reviewed = action("[data-chat-review-current-plan]")?;
         reviewed
             .label
@@ -137,20 +128,13 @@ impl ChatPlanDecisionView {
             receipt_status: element("[data-chat-plan-receipt] span")?,
             actions: element(".chat-task-actions")?,
             review: action("[data-chat-review-plan]")?,
-            edit,
-            guide: element("[data-research-guidance]")?,
             approve: action("[data-chat-approve-plan]")?,
             check: action("[data-chat-check-plan-approval]")?,
             reviewed,
         })
     }
 
-    pub fn update(
-        &self,
-        run: &JsValue,
-        decision: &JsValue,
-        can_guide: bool,
-    ) -> Result<(), JsValue> {
+    pub fn update(&self, run: &JsValue, decision: &JsValue) -> Result<(), JsValue> {
         let observation = field(run, "observation");
         let plan = field(&observation, "plan");
         let current_approval = field(&field(&observation, "inspection"), "planApproval");
@@ -170,7 +154,7 @@ impl ChatPlanDecisionView {
                 (true, true, _, _) => "正在按你的意见修改计划",
                 (true, false, _, _) => "研究计划，等你决定",
                 (false, _, true, false) => "正在拟定研究计划",
-                _ => "你可以调整这次研究",
+                _ => "当前研究计划",
             })));
         self.next.set_text_content(Some(&t(
             match (waiting, revising, approved, team, drafting) {
@@ -183,10 +167,10 @@ impl ChatPlanDecisionView {
                 }
                 (false, _, true, true, _) => "初始路线已批准，团队将继续证明。",
                 (false, _, true, false, _) => {
-                    "初始计划已由你批准。后续仍可修改任务、依赖和研究方向。"
+                    "初始计划已批准，研究按计划继续。"
                 }
                 (false, _, false, _, true) => "计划拟好后会停下来，等你确认。",
-                _ => "修改任务会更新研究计划；指导意见会发送给研究组。",
+                _ => "可以查看当前任务与依赖。",
             },
         )));
         let original = field(&approval, "original");
@@ -228,7 +212,6 @@ impl ChatPlanDecisionView {
         let checking = field(&approval, "checking").is_truthy();
         let can_check = field(&approval, "onCheck").is_function();
         let needs_review = field(&approval, "onReviewCurrent").is_function();
-        let can_edit = plan.is_truthy() && field(decision, "onEdit").is_function();
         let tasks = field(&field(&plan, "tasks"), "length")
             .as_f64()
             .unwrap_or(0.0);
@@ -237,9 +220,6 @@ impl ChatPlanDecisionView {
             "查看全部 {0} 项任务",
             &[&tasks.to_string()],
         )));
-        self.edit
-            .button
-            .toggle_attribute_with_force("disabled", !connected || busy || revising)?;
         self.approve.update(
             !connected
                 || busy
@@ -277,8 +257,6 @@ impl ChatPlanDecisionView {
             (&self.reviewed.button, needs_review),
             (&self.check.button, can_check),
             (&self.approve.button, waiting),
-            (&self.guide, can_guide),
-            (&self.edit.button, can_edit),
             (&self.review.button, plan.is_truthy()),
         ] {
             place(&self.actions, button, shown, next)?;

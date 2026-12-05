@@ -223,14 +223,9 @@ export class TrajectoryView {
   /** The step the result tab asked for, shown once the run's trajectory is read: a task's checked code, or why the latest failed check failed. */
   private wanted?: { runId: string; target: 'checked' | 'failed'; taskIds: readonly string[] };
 
-  /**
-   * `guide` opens the run's guidance draft with `text` in it, addressed to `taskId` when given. For runs `own.allowed`
-   * accepts (not the sample), `own.start` opens a new draft that starts from a recorded version and `own.explain`
-   * answers questions about a failed one.
-   */
+  /** Owned runs can continue from a recorded version or explain a failed check. */
   constructor(
     private readonly api: WebApi,
-    private readonly guide?: (run: WebRun, text: string, taskId?: string) => void,
     private readonly own?: OwnRunActions,
   ) {
     onDetailLevel(() => this.render());
@@ -791,12 +786,6 @@ export class TrajectoryView {
                       <Icon name="languages" />
                       {t('原意与 Lean')}
                     </button>
-                    {run.status === 'running' && this.own?.allowed(run) && (
-                      <button type="button" class="button" data-action="guide-task" data-task-id={selectedTask.id}>
-                        <Icon name="message-square" />
-                        {t('指导此任务')}
-                      </button>
-                    )}
                   </div>
                 )}
                 {details.length > 0 ? (
@@ -1143,7 +1132,7 @@ export class TrajectoryView {
       const failed = step.outcome === 'failed' ? (step.ref?.check?.receiptIds ?? []) : undefined;
       body =
         panel.mode === 'code'
-          ? this.code(ctx, ref, step.kind === 'attempt' ? step.taskId : undefined, failed)
+          ? this.code(ctx, ref, failed)
           : panel.mode === 'diff' && step.kind === 'attempt' && step.previous
             ? this.diff(ctx, step.previous, ref)
             : panel.mode === 'ask'
@@ -1224,18 +1213,17 @@ export class TrajectoryView {
     );
   }
 
-  /** The saved source highlights failed checks and lets readers of an active run quote a source line. */
-  private code(ctx: Ctx, ref: TrajectoryRef, taskId?: string, failed?: readonly string[]) {
+  /** Highlight failed checks in the saved source. */
+  private code(ctx: Ctx, ref: TrajectoryRef, failed?: readonly string[]) {
     const loaded = ctx.state.pages.version_detail(ref);
     if (loaded.status !== 'ready') return this.pending(ctx, loaded, ref);
     const { source, checks } = loaded.detail,
-      guiding = Boolean(this.guide) && ctx.run.status === 'running',
-      key = JSON.stringify([ctx.key, detailKey(ref), guiding, failed]);
+      key = JSON.stringify([ctx.key, detailKey(ref), failed]);
     if (ctx.state.code?.key !== key || ctx.state.code.detail !== loaded.detail) {
       ctx.state.code = {
         key,
         detail: loaded.detail,
-        html: trajectorySourceCode(source?.source, source?.file ?? '', checks, failed, guiding, ctx.key, t),
+        html: trajectorySourceCode(source?.source, source?.file ?? '', checks, failed, false, ctx.key, t),
       };
     }
     return (
@@ -1249,36 +1237,7 @@ export class TrajectoryView {
             this.showFeedback();
           } else if (button.dataset.marksLine) {
             this.jump(Number(button.dataset.marksLine));
-          } else if (source && guiding && button.dataset.line) {
-            const line = Number(button.dataset.line);
-            const text = event.currentTarget
-              .querySelector<HTMLElement>('.trajectory-code-text [data-line="' + line + '"]')
-              ?.textContent?.trim();
-            if (text)
-              this.guide?.(
-                ctx.run,
-                t('{0} 第 {1} 行：{2}', source.file, line, text.length > 200 ? text.slice(0, 200) + '…' : text),
-                taskId,
-              );
           }
-        }}
-        onKeyDown={event => {
-          const button = event.target as HTMLElement;
-          if (!button.matches('.trajectory-gutter button')) return;
-          const step =
-            event.key === 'ArrowDown'
-              ? 'nextElementSibling'
-              : event.key === 'ArrowUp'
-                ? 'previousElementSibling'
-                : undefined;
-          if (!step) return;
-          let next = button[step];
-          while (next && !(next instanceof HTMLButtonElement)) next = next[step];
-          if (!(next instanceof HTMLElement)) return;
-          event.preventDefault();
-          button.tabIndex = -1;
-          next.tabIndex = 0;
-          next.focus();
         }}
       />
     );

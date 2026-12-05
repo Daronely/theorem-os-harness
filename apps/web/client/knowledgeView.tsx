@@ -52,10 +52,7 @@ export class KnowledgeView {
   private status = '';
   private results?: Results;
   private entry?: Entry;
-  constructor(
-    private api: WebApi,
-    private reference: (text: string) => void,
-  ) {
+  constructor(private api: WebApi) {
     this.render();
   }
   update(preferredDigest?: string, exportedDigest?: string, context: KnowledgeResearchContext = {}) {
@@ -163,23 +160,6 @@ export class KnowledgeView {
     }
     if (request === this.request) this.render();
   }
-  private readonly cite = () => {
-    if (!this.selectedId || !this.digest) return;
-    this.reference(
-      [
-        t('参考历史知识 {0}', this.selectedId),
-        t('目录 {0}', this.digest),
-        this.context.problemId && t('当前问题 {0}', this.context.problemId),
-        this.context.task && t('关联任务 {0} · 版本 {1}', this.context.task.id, this.context.task.version),
-        this.context.environmentDigest ? t('当前记录环境 {0}', this.context.environmentDigest) : t('当前环境尚未记录'),
-        t(
-          '这是历史证据。请核对完整类型、前提、来源与环境，在关联任务的当前版本中重新检查；引用不代表当前证明或独立验收通过。',
-        ),
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    );
-  };
   private contextSummary() {
     const { problemId, task, environmentDigest } = this.context;
     return (
@@ -351,15 +331,6 @@ export class KnowledgeView {
       <Fragment key={JSON.stringify([this.selectedId, this.digest, query])}>
         <div class="collab-section-heading">
           <h4>{text(title)}</h4>
-          <button
-            type="button"
-            class="button"
-            data-knowledge-reference
-            data-focus-key="knowledge-reference"
-            onClick={this.cite}
-          >
-            {t('引用到指导草稿')}
-          </button>
         </div>
         <p class="collab-help mono">
           {this.selectedId} · {this.digest}

@@ -222,9 +222,9 @@ try {
       page = await readerContext.newPage();
     active = page;
     await authorPage.goto(`${origin}/library.html`);
-    await authorPage.locator('main').waitFor();
+    await authorPage.getByRole('heading', { name: tx('数学库', 'Library'), exact: true }).waitFor();
     await page.goto(`${origin}/library.html`);
-    await page.locator('main').waitFor();
+    await page.getByRole('heading', { name: tx('数学库', 'Library'), exact: true }).waitFor();
     const author = await ownerOf(authorContext),
       reader = await ownerOf(readerContext);
     assert.notEqual(author, reader);

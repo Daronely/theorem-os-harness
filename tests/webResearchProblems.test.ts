@@ -16,8 +16,6 @@ import type { WebRunner } from '../apps/web/runner';
 import type { WebRun } from '../apps/web/shared';
 import { workbenchDestination } from '../apps/web/shared';
 import {
-  problemSolutionRoute,
-  compareProblemRoutes,
   problemAttention,
   problemTaskOwners,
 } from '../apps/web/client/researchProblemModel';
@@ -127,10 +125,6 @@ describe('problem entry, responsibility and explicit human decision evidence', (
     expect(decision.after?.tasks.map(task => [task.id, task.version, task.derivation])).toEqual([
       [taskId, 'c'.repeat(64), 'Use cancellation, then substitute into the final goal.'],
     ]);
-    const edges = problemSolutionRoute(brief, 'zh').edges.filter(
-      edge => edge.from === 'decision:human-guidance' && edge.to.startsWith('task:'),
-    );
-    expect(edges).toEqual([{ from: 'decision:human-guidance', to: `task:${taskId}`, kind: 'decision' }]);
     expect(decision.taskRefs).toContainEqual({ id: taskId, version: oldVersion, relation: 'target' });
     expect(decision.before?.tasks[0].checks).toEqual([]);
     const otherDecision = brief.decisions.find(item => item.id === 'guidance-to-other-target')!;
@@ -747,60 +741,6 @@ describe('one problem workspace', () => {
 });
 
 describe('route comparison and reading', () => {
-  it('shows mathematical dependencies and exact check evidence without treating a human note as acceptance', () => {
-    const f = fixture(),
-      run = recorded();
-    f.save(alice, run);
-    const brief = f.workspace.brief(alice, run.id),
-      task = structuredClone(brief.tasks[0]);
-    task.id = 'reduction';
-    task.title = 'Reduction';
-    task.kind = 'research';
-    task.proofStatus = 'not-started';
-    task.status = 'completed';
-    task.checks = [];
-    brief.tasks.unshift(task);
-    brief.tasks[1].dependsOn = ['reduction'];
-    brief.decisions.push({
-      id: 'human',
-      text: 'Use cancellation',
-      delivery: 'delivered',
-      decision: 'not-recorded',
-      evidenceRefs: [],
-    });
-    const model = problemSolutionRoute(brief, 'en');
-    expect(model.edges).toContainEqual({ from: 'task:reduction', to: `task:${brief.tasks[1].id}`, kind: 'dependency' });
-    expect(model.nodes.find(node => node.id === 'task:reduction')?.status).toBe('recorded');
-    expect(model.nodes.find(node => node.id === 'decision:human')?.status).toBe('human');
-    expect(model.nodes.find(node => node.id === 'acceptance')?.status).toBe('pending');
-    expect(model.nodes.some(node => node.kind === 'check')).toBe(true);
-  });
-  it('compares statement, dependency, proof and receipt changes while declining mismatched contracts', () => {
-    const f = fixture(),
-      run = recorded();
-    f.save(alice, run);
-    const before = f.workspace.brief(alice, run.id),
-      after = structuredClone(before);
-    after.selectedRunId = crypto.randomUUID();
-    after.tasks[0].commit = 'e'.repeat(40);
-    after.tasks[0].derivation = 'Revised proof';
-    after.tasks[0].checks = [];
-    const result = compareProblemRoutes(before, after);
-    expect(result.comparable).toBe(true);
-    expect(result.tasks[0].changes).toEqual(expect.arrayContaining(['derivation', 'proof', 'checks']));
-    for (const mismatch of [
-      { environmentDigest: 'd'.repeat(64) },
-      { sourceDigest: 'd'.repeat(64) },
-      { statement: 'Another claim' },
-      { formalization: { id: 'new', evidenceDigest: 'd'.repeat(64) } },
-      { environmentDigest: undefined },
-    ]) {
-      const different = compareProblemRoutes(before, { ...after, ...mismatch });
-      expect(different.comparable).toBe(false);
-      expect(different.tasks).toEqual([]);
-      expect(different.edges).toEqual([]);
-    }
-  });
   it('does not attribute checks from another source or environment to the current node', () => {
     const f = fixture(),
       run = recorded(),
@@ -814,28 +754,6 @@ describe('route comparison and reading', () => {
     observation.checks[0].environmentDigest = 'a'.repeat(64);
     f.save(alice, run);
     expect(f.workspace.brief(alice, run.id).tasks[0].checks).toEqual([]);
-  });
-  it('compares closing-route connections as well as planned task dependencies', () => {
-    const f = fixture(),
-      run = recorded();
-    f.save(alice, run);
-    const before = f.workspace.brief(alice, run.id),
-      after = structuredClone(before);
-    before.routes = [];
-    before.tasks.forEach(task => {
-      task.dependsOn = [];
-    });
-    after.tasks.forEach(task => {
-      task.dependsOn = [];
-    });
-    after.routes = [
-      { id: 'closing-route', prerequisites: [], closingTaskId: before.tasks[0].id, targetTaskId: before.tasks[1].id },
-    ];
-    expect(compareProblemRoutes(before, after).edges).toContainEqual({
-      from: before.tasks[0].id,
-      to: before.tasks[1].id,
-      kind: 'added',
-    });
   });
   it('returns from login to only approved internal pages and preserves exact research context', () => {
     const run = crypto.randomUUID(),

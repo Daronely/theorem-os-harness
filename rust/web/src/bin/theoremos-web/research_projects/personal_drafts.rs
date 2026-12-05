@@ -1,10 +1,17 @@
-//! Read the versioned account drafts written by the workbench.
+//! Store the versioned account drafts written by the workbench.
+mod schema;
+mod submission;
+
 use super::{
     ReadError, Value, annotations, digest, discussion, history, id, json, record, rows,
     view::{Project, Viewer, query_param},
+    write::{list_mut, now, revision},
 };
-use crate::{run_list, run_reads::by_id};
-use std::{fs, io, path::Path};
+use crate::{record_file::write_record, run_list, run_reads::by_id};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use theoremos_lean::configuration::canonical_json;
 use url::Url;
 
@@ -14,6 +21,9 @@ const MISSING_FEEDBACK: ReadError = ReadError::Http(404, "反馈不存在。");
 const MISSING_PROJECT_EDIT: ReadError = ReadError::Http(403, "你已没有这个项目的草稿编辑权限。");
 const MISSING_REVIEW_EDIT: ReadError = ReadError::Http(403, "你已没有这份评审草稿的编辑权限。");
 const WRONG_REVIEW_TARGET: ReadError = ReadError::Http(409, "评审草稿与反馈任务范围不一致。");
+const DRAFT_MISSING: ReadError = ReadError::Http(404, "账号草稿不存在。");
+const VERSION_MISSING: ReadError = ReadError::Http(404, "账号草稿版本不存在。");
+const INVALID_REVISION: ReadError = ReadError::Http(409, "账号草稿版本无效，请重新读取。");
 
 fn key(value: &str) -> bool {
     id(value) && value.as_bytes()[0].is_ascii_alphanumeric()
@@ -136,7 +146,7 @@ fn authorize_review(viewer: &Viewer, scope: &Value, value: &Value) -> Result<(),
         let statement = target
             .get("statementVersionId")
             .unwrap_or(&feedback["statementVersionId"]);
-        if value["revision"].as_u64() > feedback["revision"].as_u64()
+        if value["revision"].as_f64() > feedback["revision"].as_f64()
             || scope["statementVersionId"] != *statement
         {
             return Err(WRONG_REVIEW_TARGET);
@@ -425,7 +435,7 @@ fn authorize(viewer: &Viewer, scope: &Value, value: &mut Value) -> Result<(), Re
                 .and_then(|id| by_id(&project.0["collaboration"]["issues"], id))
                 .ok_or(ReadError::Http(404, "草稿对应的议题不可用。"))?;
             if scope["issueRevision"] != value["revision"]
-                || value["revision"].as_u64() > issue["revision"].as_u64()
+                || value["revision"].as_f64() > issue["revision"].as_f64()
                 || issue["statementVersionId"] != scope["statementVersionId"]
                 || !same_target(scope, &issue["target"])
             {
@@ -552,18 +562,15 @@ fn list(viewer: &Viewer, url: &Url, directory: &Path) -> Result<Value, ReadError
     Ok(json!({"account":true,"items":items}))
 }
 
-pub(super) fn read(viewer: &Viewer, url: &Url, draft_id: Option<&str>) -> Result<Value, ReadError> {
-    let directory = viewer
+fn directory(viewer: &Viewer) -> PathBuf {
+    viewer
         .root
         .join("owners")
         .join(digest(viewer.owner))
-        .join("research-personal/drafts");
-    let Some(draft_id) = draft_id else {
-        return list(viewer, url, &directory);
-    };
-    if !key(draft_id) {
-        return Err(INVALID);
-    }
+        .join("research-personal/drafts")
+}
+
+fn account(viewer: &Viewer) -> Result<(), ReadError> {
     if viewer.owner == "public" {
         return Err(ReadError::Http(401, "请先登录后保存个人研究。"));
     }
@@ -573,14 +580,23 @@ pub(super) fn read(viewer: &Viewer, url: &Url, draft_id: Option<&str>) -> Result
             "请登录账号后保存跨设备草稿；本机备份仍可使用。",
         ));
     }
-    let stored = record(&directory.join(format!("{draft_id}.json")))?
-        .ok_or(ReadError::Http(404, "账号草稿不存在。"))?;
-    let wanted = query_param(url, "version").filter(|value| !value.is_empty());
+    Ok(())
+}
+
+fn draft_path(viewer: &Viewer, id: &str) -> Result<PathBuf, ReadError> {
+    if !key(id) {
+        return Err(INVALID);
+    }
+    account(viewer)?;
+    Ok(directory(viewer).join(format!("{id}.json")))
+}
+
+fn result(viewer: &Viewer, stored: &Value, wanted: Option<&str>) -> Result<Value, ReadError> {
     let mut version = match wanted {
-        Some(id) => by_id(&stored["versions"], &id),
+        Some(id) => by_id(&stored["versions"], id),
         None => rows(&stored["versions"]).last(),
     }
-    .ok_or(ReadError::Http(404, "账号草稿版本不存在。"))?
+    .ok_or(VERSION_MISSING)?
     .clone();
     authorize(
         viewer,
@@ -588,8 +604,159 @@ pub(super) fn read(viewer: &Viewer, url: &Url, draft_id: Option<&str>) -> Result
         version.get_mut("value").ok_or_else(invalid_record)?,
     )?;
     Ok(
-        json!({"item":{"draft":draft_view(viewer, &stored, |_| true)?,"version":version,"conflict":version["conflict"]}}),
+        json!({"draft":draft_view(viewer, stored, |_| true)?,"version":version,"conflict":version["conflict"]}),
     )
+}
+
+pub(super) fn read(viewer: &Viewer, url: &Url, draft_id: Option<&str>) -> Result<Value, ReadError> {
+    let Some(draft_id) = draft_id else {
+        return list(viewer, url, &directory(viewer));
+    };
+    let stored = record(&draft_path(viewer, draft_id)?)?.ok_or(DRAFT_MISSING)?;
+    let wanted = query_param(url, "version").filter(|value| !value.is_empty());
+    Ok(json!({"item":result(viewer, &stored, wanted.as_deref())?}))
+}
+
+pub(super) fn save(
+    viewer: &Viewer,
+    mut input: Value,
+    source_limit: usize,
+) -> Result<Value, ReadError> {
+    account(viewer)?;
+    let mut value = schema::save(&mut input, source_limit)?;
+    let scope = &input["scope"];
+    authorize(viewer, scope, &mut value)?;
+    let id = format!("draft_{}", &digest(&canonical_json(scope))[..32]);
+    let path = draft_path(viewer, &id)?;
+    let mut stored = record(&path)?.unwrap_or_else(|| {
+        json!({
+            "id":id,"scope":scope,"revision":0,"versions":[],"requests":{},
+        })
+    });
+    let request = input["requestId"].as_str().ok_or(INVALID)?;
+    let intent = digest(&canonical_json(&input));
+    if let Some(previous) = stored["requests"].get(request) {
+        if previous["digest"] != intent {
+            return Err(ReadError::Http(409, "这个请求已用于另一份账号草稿。"));
+        }
+        return result(
+            viewer,
+            &stored,
+            Some(previous["versionId"].as_str().ok_or_else(invalid_record)?),
+        );
+    }
+    let expected = revision(&input["expectedRevision"]).ok_or(INVALID_REVISION)?;
+    let current = revision(&stored["revision"]).ok_or_else(invalid_record)?;
+    if expected > current {
+        return Err(INVALID_REVISION);
+    }
+    let version_id = format!("version_{}", &digest(&format!("{id}\0{request}"))[..32]);
+    let version = json!({
+        "id":version_id,"revision":current+1,"baseRevision":expected,"conflict":expected!=current,
+        "summary":input["summary"],"value":value,"deviceId":input["deviceId"],"deviceName":input["deviceName"],
+        "clientUpdatedAt":input["clientUpdatedAt"],"savedAt":now(),
+    });
+    stored["revision"] = (current + 1).into();
+    list_mut(&mut stored, "versions")?.push(version.clone());
+    stored["requests"][request] = json!({"digest":intent,"versionId":version_id});
+    write_record(&path, &stored)?;
+    Ok(
+        json!({"draft":draft_view(viewer, &stored, |_| true)?,"version":version,"conflict":version["conflict"]}),
+    )
+}
+
+fn lifecycle_input(input: &Value) -> Result<(&str, &str, &str), ReadError> {
+    let fields = input.as_object().ok_or(INVALID)?;
+    let request = input["requestId"]
+        .as_str()
+        .filter(|v| key(v))
+        .ok_or(INVALID)?;
+    let version = input["versionId"]
+        .as_str()
+        .filter(|v| key(v))
+        .ok_or(INVALID)?;
+    let action = input["action"]
+        .as_str()
+        .filter(|v| matches!(*v, "submitted" | "restore" | "discard"))
+        .ok_or(INVALID)?;
+    if fields.len() != 3 + usize::from(fields.contains_key("submission")) {
+        return Err(INVALID);
+    }
+    if let Some(submission) = input.get("submission")
+        && (submission.as_object().is_none_or(|v| v.len() != 2)
+            || !submission["id"].as_str().is_some_and(key)
+            || !matches!(
+                submission["kind"].as_str(),
+                Some(
+                    "feedback"
+                        | "issue"
+                        | "issue-reply"
+                        | "guidance"
+                        | "annotation"
+                        | "annotation-reply"
+                        | "review"
+                        | "formalization"
+                        | "run"
+                )
+            ))
+    {
+        return Err(INVALID);
+    }
+    Ok((request, version, action))
+}
+
+pub(super) fn update(viewer: &Viewer, id: &str, input: Value) -> Result<Value, ReadError> {
+    let (request, version_id, action) = lifecycle_input(&input)?;
+    let path = draft_path(viewer, id)?;
+    let mut stored = record(&path)?.ok_or(DRAFT_MISSING)?;
+    let intent = digest(&canonical_json(&input));
+    let scope = stored["scope"].clone();
+    let replay = stored["lifecycleRequests"].get(request).cloned();
+    let versions = list_mut(&mut stored, "versions")?;
+    let index = versions
+        .iter()
+        .position(|version| version["id"] == version_id)
+        .ok_or(VERSION_MISSING)?;
+    authorize(viewer, &scope, &mut versions[index]["value"])?;
+    if let Some(previous) = replay {
+        if previous != intent {
+            return Err(ReadError::Http(409, "这个请求已用于另一项草稿操作。"));
+        }
+        return result(viewer, &stored, Some(version_id));
+    }
+    if action == "submitted" {
+        let provided = input
+            .get("submission")
+            .ok_or(ReadError::Http(400, "请关联实际提交记录后归档。"))?;
+        let submission = submission::read(viewer, &scope, provided, &versions[index]["value"])?;
+        let completed_at = now();
+        let mut branch = Some(index);
+        while let Some(index) = branch {
+            let version = &mut versions[index];
+            if version["status"].is_null() || version["status"] == "open" {
+                version["status"] = "submitted".into();
+                version["submission"] = submission.clone();
+                version["completedAt"] = completed_at.clone().into();
+            }
+            let parent = version["baseRevision"].clone();
+            branch = versions[..index]
+                .iter()
+                .rposition(|version| version["revision"] == parent);
+        }
+    } else {
+        let version = versions[index].as_object_mut().ok_or_else(invalid_record)?;
+        version.shift_remove("submission");
+        if action == "discard" {
+            version.insert("status".into(), "discarded".into());
+            version.insert("completedAt".into(), now().into());
+        } else {
+            version.insert("status".into(), "open".into());
+            version.shift_remove("completedAt");
+        }
+    }
+    stored["lifecycleRequests"][request] = intent.into();
+    write_record(&path, &stored)?;
+    result(viewer, &stored, Some(version_id))
 }
 
 #[cfg(test)]

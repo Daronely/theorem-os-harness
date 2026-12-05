@@ -305,7 +305,7 @@ impl ChatThreadView {
             let markup = if kind == "task" {
                 String::new()
             } else {
-                self.message_status(&message, &tasks, props, index == 0, index as u32 == last)?
+                self.message_status(&message, &tasks, props, index as u32 == last)?
             };
             replace_markup(&row.status, &mut row.status_markup, markup);
             retained.insert(id, row);
@@ -343,7 +343,6 @@ impl ChatThreadView {
         message: &JsValue,
         tasks: &Array,
         props: &JsValue,
-        first: bool,
         last: bool,
     ) -> Result<String, JsValue> {
         let original = text(message, "text");
@@ -423,13 +422,6 @@ impl ChatThreadView {
             )
             .unwrap();
         }
-        if is_text
-            && text(message, "role") == "user"
-            && !first
-            && field(props, "onGuidance").is_function()
-        {
-            write!(markup, r#"<button type="button" class="text-button chat-message-action" data-chat-use-guidance data-chat-thread-action="guidance">{}</button>"#, self.t("转为研究指导")).unwrap();
-        }
         Ok(markup)
     }
 }
@@ -455,12 +447,6 @@ fn dispatch(props: &JsValue, button: &Element) -> Result<(), JsValue> {
                 return Ok(());
             };
             ("onRetryAnswer", Array::of1(&message))
-        }
-        "guidance" => {
-            let Some(message) = find_message() else {
-                return Ok(());
-            };
-            ("onGuidance", Array::of1(&field(&message, "text")))
         }
         "task" => {
             let target = Object::new();

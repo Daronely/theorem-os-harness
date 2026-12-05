@@ -1,8 +1,6 @@
-#[path = "../../web/src/bin/theoremos-web/login_return.rs"]
-mod login_return;
 mod presentation;
 
-use crate::browser::Listener;
+use crate::{browser::Listener, login_return};
 use js_sys::Date;
 use presentation::Presentation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

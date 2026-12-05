@@ -78,14 +78,8 @@ export type ChatThreadProps = {
     limits?: import('../../shared').WebSession['limits'];
     onAction(id: string, button: HTMLButtonElement): void;
   };
-  onGuidance?(text?: string, taskId?: string): void;
   onOpenLivePlan?(): void;
   onQuestion?(entry: ThinkingStep): void;
-  onGuidanceReceipt?(message: WebConversationMessage): void;
-  /** Offered only while the run still holds the note in its queue. */
-  onWithdrawGuidance?(message: WebConversationMessage): void;
-  withdrawingGuidance?: readonly string[];
-  withdrawalNotes?: Record<string, string>;
   guidanceFeedback?: { records: ResearchFeedback[]; loading: boolean; error?: string; onRetry(): void };
   onEditProblem?(): void;
   onCancelTask?(): void;
@@ -95,7 +89,6 @@ export type ChatThreadProps = {
     approval?: PlanApprovalProps;
     connected: boolean;
     onReview(): void;
-    onEdit?(): void;
     onApprove(): void;
   };
   startingResearch?: boolean;
@@ -338,11 +331,7 @@ function renderThreadSlot(
       {kind === 'guidance' && message && guidance && (
         <GuidanceReceipt
           message={message}
-          onGuidanceReceipt={guidance.runId === props.conversation?.runId ? props.onGuidanceReceipt : undefined}
           feedback={props.guidanceFeedback}
-          onWithdraw={props.onWithdrawGuidance}
-          withdrawing={props.withdrawingGuidance?.includes(guidance.input.id)}
-          withdrawalNote={props.withdrawalNotes?.[guidance.input.id]}
           record={record}
           {...(openRunTask
             ? {
@@ -414,20 +403,13 @@ export type ChatComposerProps = {
   onCheckConnection(): void;
   keyManagement?: { busy: boolean; ending?: string; notice?: string; onSave(): void; onDelete(): void };
   tabKeyMemory?: { remembered: boolean; notice?: string; onChange(value: boolean): void };
-  guidanceAction?: { ready: boolean; onOpen(): void };
   participation: 'guided' | 'automatic';
   onParticipation(value: 'guided' | 'automatic'): void;
   participationLocked: boolean;
   guidedAvailable: boolean;
   submissionRecovery?: { busy: boolean; onRecover(): void; onPrepareEdited(): void };
-  guidanceRecovery?(): void;
-  guidance?: {
-    target: string;
-    targets: { id: string; label: string }[];
-    onTarget(id: string): void;
-    onCancel(): void;
-    onConfirmTarget?(): void;
-  };
+  legacyGuidanceDraft?: string;
+  legacyGuidanceSubmission?: string;
   quote?: { count: number; onUndo(): void };
 };
 
@@ -484,13 +466,11 @@ function ChatComposer(props: ChatComposerProps) {
   );
   const promptForKey = needsKey && !props.disabled && !props.submitting;
   const previewLabel = previewing ? tx('继续编辑', 'Continue editing') : tx('预览公式', 'Preview formulas');
-  const sendLabel = props.guidance
-    ? t('发送研究指导')
-    : !props.newProblem
-      ? t('发送')
-      : props.participation === 'guided'
-        ? tx('开始核对题目', 'Start statement review')
-        : tx('开始解题', 'Start solving');
+  const sendLabel = !props.newProblem
+    ? t('发送')
+    : props.participation === 'guided'
+      ? tx('开始核对题目', 'Start statement review')
+      : tx('开始解题', 'Start solving');
   const shortcut = props.newProblem ? 'Control+Enter Meta+Enter' : 'Enter';
   useLayoutEffect(() => {
     if (!textarea.current) return;
@@ -594,66 +574,6 @@ function ChatComposer(props: ChatComposerProps) {
             ))}
           </div>
         )}
-        {props.guidanceAction && (
-          <div class="chat-message-destination" role="group" aria-label={t('消息用途')}>
-            <button
-              type="button"
-              data-chat-discussion-mode
-              aria-pressed={!props.guidance}
-              disabled={props.submitting}
-              title={t('提问和讨论，不会送到 Agent')}
-              onClick={() => props.guidance?.onCancel()}
-            >
-              {t('讨论思路')}
-            </button>
-            <button
-              type="button"
-              data-chat-guidance-mode-open
-              aria-pressed={Boolean(props.guidance)}
-              disabled={props.submitting || !props.guidanceAction.ready}
-              aria-describedby={props.guidanceAction.ready ? undefined : 'chat-guidance-wait'}
-              title={t('不必停止解题：指导会送到正在工作的 Agent')}
-              onClick={props.guidanceAction.onOpen}
-            >
-              {t('指导 Agent')}
-            </button>
-            {!props.guidanceAction.ready && (
-              <span id="chat-guidance-wait">{tx('计划就绪后可指导', 'Available when the plan is ready')}</span>
-            )}
-          </div>
-        )}
-        {props.guidance && (
-          <div class="chat-guidance-target" data-chat-guidance-mode>
-            <label>
-              {t('发送研究指导至')}
-              <select
-                data-chat-guidance-target
-                value={props.guidance.target}
-                disabled={props.submitting}
-                onChange={event => props.guidance!.onTarget(event.currentTarget.value)}
-              >
-                <option value="">{t('证明任务负责人')}</option>
-                {props.guidance.targets.map(target => (
-                  <option value={target.id}>{target.label}</option>
-                ))}
-              </select>
-            </label>
-            {props.guidance.onConfirmTarget && (
-              <button type="button" class="text-button" onClick={props.guidance.onConfirmTarget}>
-                {t('确认当前任务版本')}
-              </button>
-            )}
-            <button
-              type="button"
-              class="text-button"
-              data-chat-guidance-cancel
-              disabled={props.submitting}
-              onClick={props.guidance.onCancel}
-            >
-              {t('返回讨论')}
-            </button>
-          </div>
-        )}
         {props.quote && (
           <div class="chat-quote-notice" data-chat-quote>
             <span role="status" data-chat-quote-count={props.quote.count}>
@@ -679,15 +599,7 @@ function ChatComposer(props: ChatComposerProps) {
           rows={compactInput ? 1 : 3}
           value={props.input}
           spellcheck={false}
-          placeholder={
-            props.guidance
-              ? t('建议证明方法，或指出需要调整的引理…')
-              : props.guidanceAction
-                ? tx('讨论这道题…', 'Discuss this problem…')
-                : props.hasConversation
-                  ? t('继续提问…')
-                  : tx('自然语言或 TeX…', 'Natural language or TeX…')
-          }
+          placeholder={props.hasConversation ? t('继续提问…') : tx('自然语言或 TeX…', 'Natural language or TeX…')}
         />
         <section
           class="chat-input-preview"
@@ -1155,19 +1067,17 @@ function ChatComposer(props: ChatComposerProps) {
           </div>
         </div>
       </form>
-      {props.guidanceRecovery && (
-        <div class="chat-send-status" data-chat-guidance-recovery role="status">
-          <span>{tx('上一条指导的发送结果尚未确认。', 'The last guidance submission is unconfirmed.')}</span>{' '}
-          <button
-            type="button"
-            class="text-button"
-            data-chat-guidance-retry
-            disabled={props.submitting}
-            onClick={props.guidanceRecovery}
-          >
-            {t('核对并重试原提交')}
-          </button>
-        </div>
+      {(props.legacyGuidanceDraft?.trim() || props.legacyGuidanceSubmission?.trim()) && (
+        <details class="chat-send-status chat-legacy-guidance" data-chat-legacy-guidance>
+          <summary>{tx('旧版研究指导草稿', 'Previous research guidance drafts')}</summary>
+          {props.legacyGuidanceDraft && <pre translate={false}>{props.legacyGuidanceDraft}</pre>}
+          {props.legacyGuidanceSubmission && (
+            <>
+              <p>{tx('发送结果未确认的旧提交', 'Previous submission with unconfirmed delivery')}</p>
+              <pre translate={false}>{props.legacyGuidanceSubmission}</pre>
+            </>
+          )}
+        </details>
       )}
       {props.submissionRecovery && (
         <div class="chat-send-status" data-chat-submission-recovery role="status">

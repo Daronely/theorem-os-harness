@@ -1,12 +1,7 @@
 use crate::{
-    archive_chrome::render_archive_icons,
-    browser::Listener,
-    browser_prose::Prose,
-    research_mutation::ResearchMutation,
-    research_run_notifications::ResearchRunNotifications,
-    research_transport::ResearchTransport,
-    workbench_messages::english,
-    workbench_presentation::{Locale, localize_document},
+    browser::Listener, browser_prose::Prose, research_chrome::prepare_chrome,
+    research_mutation::ResearchMutation, research_run_notifications::ResearchRunNotifications,
+    research_transport::ResearchTransport, workbench_presentation::Locale,
 };
 use js_sys::{Error, Function, JSON, Object, Reflect, encode_uri_component};
 use serde::Deserialize;
@@ -17,8 +12,8 @@ use std::{
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
-    AbortController, Document, Element, Event, HtmlDetailsElement, HtmlElement, HtmlInputElement,
-    KeyboardEvent, Node, RequestInit, UrlSearchParams, Window,
+    AbortController, Document, Element, Event, HtmlElement, HtmlInputElement, RequestInit,
+    UrlSearchParams, Window,
 };
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -846,7 +841,6 @@ pub fn mount_research_invite() -> Result<ResearchInvitePage, JsValue> {
             }
         },
     )?);
-    listeners.extend(navigation(&page.document)?);
     let target = page.clone();
     let ticks = Cell::new(0);
     let tick = Closure::<dyn Fn()>::new(move || {
@@ -875,158 +869,4 @@ pub fn mount_research_invite() -> Result<ResearchInvitePage, JsValue> {
 
 fn event_target(event: &Event) -> Option<Element> {
     event.target()?.dyn_into().ok()
-}
-
-fn prepare_chrome(
-    window: &Window,
-    document: &Document,
-    search: &UrlSearchParams,
-    locale: Locale,
-) -> Result<Vec<Listener>, JsValue> {
-    document
-        .document_element()
-        .ok_or("Missing document root")?
-        .set_attribute("lang", locale.html_lang())?;
-    if locale == Locale::English {
-        localize_document(document, english)?;
-        let labels = document.query_selector_all("[data-invite-en], [data-invite-label-en]")?;
-        for index in 0..labels.length() {
-            let Some(element) = labels
-                .item(index)
-                .and_then(|node| node.dyn_into::<Element>().ok())
-            else {
-                continue;
-            };
-            if let Some(text) = element.get_attribute("data-invite-en") {
-                element.set_text_content(Some(&text));
-            }
-            if let Some(label) = element.get_attribute("data-invite-label-en") {
-                element.set_attribute("aria-label", &label)?;
-            }
-        }
-    }
-    navigation_links(document, search)?;
-    render_archive_icons()?;
-    let button: HtmlElement = document
-        .get_element_by_id("invite-locale")
-        .ok_or("Missing invitation locale switch")?
-        .unchecked_into();
-    locale.prepare_switch(&button)?;
-    let window = window.clone();
-    Ok(vec![Listener::new(button.into(), "click", move |_| {
-        let _ = locale.switch(&window);
-    })?])
-}
-
-fn navigation_links(document: &Document, search: &UrlSearchParams) -> Result<(), JsValue> {
-    let hex_id = |byte: u8| matches!(byte, b'a'..=b'f' | b'0'..=b'9' | b'-');
-    let chat = search
-        .get("workbenchChat")
-        .filter(|value| value.len() == 36 && value.bytes().all(hex_id));
-    let run = search
-        .get("workbenchRun")
-        .filter(|value| (1..=36).contains(&value.len()) && value.bytes().all(hex_id));
-    let edit = search.get("workbenchEdit").filter(|value| {
-        (1..=128).contains(&value.len())
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    });
-    for (name, page) in [
-        ("workbench", "./"),
-        ("workspace", "workspace.html"),
-        ("theorems", "theorems.html"),
-        ("people", "people.html"),
-        ("library", "library.html"),
-        ("help", "workspace.html"),
-    ] {
-        let params = UrlSearchParams::new()?;
-        if name == "workbench" {
-            // A chat is the most specific return, followed by an edited problem and a run.
-            if let Some((key, value)) = chat
-                .as_ref()
-                .map(|value| ("chat", value))
-                .or_else(|| edit.as_ref().map(|value| ("editProblem", value)))
-                .or_else(|| run.as_ref().map(|value| ("run", value)))
-            {
-                params.set(key, value);
-            }
-        } else {
-            if name == "help" {
-                params.set("tab", "help");
-            }
-            for (key, value) in [
-                ("workbenchChat", &chat),
-                ("workbenchRun", &run),
-                ("workbenchEdit", &edit),
-            ] {
-                if let Some(value) = value {
-                    params.set(key, value);
-                }
-            }
-        }
-        let query = String::from(params.to_string());
-        let href = if query.is_empty() {
-            page.to_owned()
-        } else {
-            format!("{page}?{query}")
-        };
-        let links = document.query_selector_all(&format!(r#"[data-invite-nav="{name}"]"#))?;
-        for index in 0..links.length() {
-            if let Some(link) = links
-                .item(index)
-                .and_then(|node| node.dyn_into::<Element>().ok())
-            {
-                link.set_attribute("href", &href)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-fn navigation(document: &Document) -> Result<Vec<Listener>, JsValue> {
-    let menu: HtmlDetailsElement = document
-        .query_selector("[data-navigation-menu]")?
-        .ok_or("Missing research navigation menu")?
-        .unchecked_into();
-    let summary: HtmlElement = element(&menu, "summary")?.unchecked_into();
-    let pointer_menu = menu.clone();
-    let pointer = Listener::new(document.clone().into(), "pointerdown", move |event| {
-        let node = event
-            .target()
-            .and_then(|target| target.dyn_into::<Node>().ok());
-        if pointer_menu.open() && !pointer_menu.contains(node.as_ref()) {
-            pointer_menu.set_open(false);
-        }
-    })?;
-    let focus_menu = menu.clone();
-    let focus = Listener::new(menu.clone().into(), "focusout", move |event| {
-        let node = field(&event, "relatedTarget").dyn_into::<Node>().ok();
-        if !focus_menu.contains(node.as_ref()) {
-            focus_menu.set_open(false);
-        }
-    })?;
-    let key_menu = menu.clone();
-    let key = Listener::new(menu.clone().into(), "keydown", move |event| {
-        let event = event.unchecked_into::<KeyboardEvent>();
-        if event.key() == "Escape" && key_menu.open() {
-            event.prevent_default();
-            event.stop_propagation();
-            key_menu.set_open(false);
-            let _ = summary.focus();
-        }
-    })?;
-    let click_menu = menu.clone();
-    let click = Listener::new(menu.into(), "click", move |event| {
-        if event_target(&event).is_some_and(|target| {
-            target
-                .closest("[data-navigation-panel] a, #invite-locale")
-                .ok()
-                .flatten()
-                .is_some()
-        }) {
-            click_menu.set_open(false);
-        }
-    })?;
-    Ok(vec![pointer, focus, key, click])
 }

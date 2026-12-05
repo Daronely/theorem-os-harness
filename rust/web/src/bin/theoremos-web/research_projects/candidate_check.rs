@@ -33,7 +33,16 @@ type CheckLock = tokio::sync::Mutex<()>;
 pub(crate) struct Checks(std::sync::Mutex<HashMap<(String, String), Weak<CheckLock>>>);
 
 impl Checks {
-    fn lock(&self, project: &str, feedback: &str) -> Arc<CheckLock> {
+    pub(super) fn busy(&self, owner: &str, id: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&(owner.into(), id.into()))
+            .and_then(Weak::upgrade)
+            .is_some_and(|lock| lock.try_lock().is_err())
+    }
+
+    pub(super) fn lock(&self, project: &str, feedback: &str) -> Arc<CheckLock> {
         let mut locks = self.0.lock().unwrap();
         locks.retain(|_, lock| lock.strong_count() > 0);
         let lock = locks.entry((project.into(), feedback.into())).or_default();
@@ -321,6 +330,44 @@ fn query(root: &str, source: &str, target: &Value, marker: &str) -> Result<Strin
     Ok(query)
 }
 
+pub(super) async fn compile_target(
+    app: &App,
+    environment: &str,
+    source: &str,
+    file: &str,
+    pack: Value,
+    dependencies: &[Value],
+    target: &Value,
+) -> Result<(crate::prechecks::Output, bool), ReadError> {
+    let root = module_name(file).ok_or(ReadError::Http(409, "候选证明的文件路径无效。"))?;
+    let modules = modules(pack, dependencies, &root, source)?;
+    let mut nonce = [0u8; 16];
+    OsRng
+        .try_fill_bytes(&mut nonce)
+        .map_err(|_| CHECK_UNAVAILABLE)?;
+    let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
+    let marker = format!("THEOREMOS_CANDIDATE_TARGET_{nonce}");
+    let query = query(&root, source, target, &marker)?;
+    let input = json!({"source":source,"sourceFile":file,"modules":modules,"query":query,
+        "queryFile":format!("TheoremOSCandidateCheck{nonce}.lean")});
+    let (_keep_open, mut cancel) = tokio::sync::watch::channel(false);
+    let output = check_lean(
+        &app.proof_helper,
+        &app.worker_image,
+        environment,
+        input.to_string(),
+        true,
+        &mut cancel,
+    )
+    .await
+    .ok_or(CHECK_UNAVAILABLE)?;
+    let checked = output.output.lines().any(|line| {
+        serde_json::from_str::<Value>(line)
+            .is_ok_and(|row| row["severity"] == "information" && row["data"] == marker)
+    });
+    Ok((output, checked))
+}
+
 async fn compile(app: &App, evidence: &Evidence) -> Result<Value, ReadError> {
     let feedback = &evidence.feedback;
     let payload = &feedback["payload"];
@@ -343,41 +390,15 @@ async fn compile(app: &App, evidence: &Evidence) -> Result<Value, ReadError> {
         && let Some(target) = &target
     {
         let file = base["file"].as_str().ok_or(MISSING)?;
-        let root = module_name(file).ok_or(ReadError::Http(409, "候选证明的文件路径无效。"))?;
         let pack = match attachment.get("libraryPack") {
             Some(pack) => pack.clone(),
             None => installed_pack(&evidence.run)?,
         };
-        let modules = modules(pack, dependencies, &root, source)?;
-        let mut nonce = [0u8; 16];
-        OsRng
-            .try_fill_bytes(&mut nonce)
-            .map_err(|_| CHECK_UNAVAILABLE)?;
-        let nonce: String = nonce.iter().map(|byte| format!("{byte:02x}")).collect();
-        let marker = format!("THEOREMOS_CANDIDATE_TARGET_{nonce}");
-        let query = query(&root, source, target, &marker)?;
-        let input = json!({"source":source,"sourceFile":file,"modules":modules,"query":query,
-            "queryFile":format!("TheoremOSCandidateCheck{nonce}.lean")});
-        let (_keep_open, mut cancel) = tokio::sync::watch::channel(false);
-        let output = check_lean(
-            &app.proof_helper,
-            &app.worker_image,
-            environment,
-            input.to_string(),
-            true,
-            &mut cancel,
-        )
-        .await
-        .ok_or(CHECK_UNAVAILABLE)?;
+        let (output, checked) =
+            compile_target(app, environment, source, file, pack, dependencies, target).await?;
         let errors;
         (messages, sorries, errors) = diagnostics(&output.output);
-        passed = output.exit_code == Some(0)
-            && !output.timed_out
-            && errors == 0
-            && output.output.lines().any(|line| {
-                serde_json::from_str::<Value>(line)
-                    .is_ok_and(|row| row["severity"] == "information" && row["data"] == marker)
-            });
+        passed = output.exit_code == Some(0) && !output.timed_out && errors == 0 && checked;
         if !passed {
             reason = Some(if output.timed_out {
                 "候选检查超时。".into()

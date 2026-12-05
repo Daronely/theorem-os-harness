@@ -9,11 +9,22 @@ import { readWebConfig } from '../../apps/web/config';
 import { localeStorageKey } from '../../apps/web/i18n';
 import { createWebService } from '../../apps/web/server';
 import type { WebRunner } from '../../apps/web/runner';
-import { readResearchEntry, researchEntryQuery, resolveResearchEntry } from '../../apps/web/client/researchEntry';
+import type { WebSession } from '../../apps/web/shared';
 import { freePort, startBrowser } from './web-scenario';
 import { clickWorkbenchAction } from './web-ui-controls';
 
 const root = path.resolve(import.meta.dirname, '../..');
+const publicLinks = Object.fromEntries(
+  await Promise.all(
+    (['zh', 'en'] as const).map(
+      async language =>
+        [
+          language,
+          await fs.readFile(path.join(root, 'docs', language === 'en' ? 'en/index.html' : 'index.html'), 'utf8'),
+        ] as const,
+    ),
+  ),
+);
 const output = process.env.THEOREMOS_TEST_OUTPUT ?? path.join(root, 'out/product-continuity/entry');
 const staticRoot = process.env.THEOREMOS_FRONTEND_TEST_STATIC_ROOT ?? path.join(root, 'out/web');
 await fs.access(path.join(staticRoot, 'practice.js'));
@@ -152,8 +163,11 @@ try {
         language === 'zh' ? 'en' : 'zh',
         false,
         async (page, context) => {
-          const entry = readResearchEntry(`?entry=${kind}&lang=${language}`)!;
-          const query = researchEntryQuery(entry);
+          const href = [...publicLinks[language].matchAll(/data-research-entry="([^"]+)" href="([^"]+)"/gu)].find(
+            ([, type]) => type === kind,
+          )?.[2];
+          assert.ok(href, `Public ${language} ${kind} link is missing`);
+          const query = new URL(href.replaceAll('&amp;', '&')).search;
           await page.goto(`${origin}/${query}&text=do-not-carry-problem-text&target=https%3A%2F%2Fexample.org`);
           await page.waitForURL(url => url.pathname === '/login.html');
           const redirect = new URL(page.url());
@@ -164,12 +178,20 @@ try {
           if (!seedCookies) seedCookies = await context.cookies(origin);
           await page.waitForFunction(() => !new URL(location.href).searchParams.has('entry'));
           await expectLanguage(page, language);
-          const web = await (await context.request.get(`${origin}/api/session`)).json();
-          const draft = resolveResearchEntry(entry, web.templates)!;
-          assert.ok(draft);
+          const web: WebSession = await (await context.request.get(`${origin}/api/session`)).json();
+          const reference = web.templates.find(
+            template =>
+              template.environment === 'mathlib' && template.id === (kind === 'lean' ? 'polynomial' : 'add-zero'),
+          );
+          assert.ok(reference);
           if (kind === 'statement') {
             await page.locator('body[data-entry=natural]').waitFor({ state: 'attached' });
-            assert.equal(await page.locator('#formalize-original').inputValue(), draft.statement);
+            assert.equal(
+              await page.locator('#formalize-original').inputValue(),
+              language === 'en'
+                ? 'For every natural number n, prove that n + 0 = n.'
+                : '对任意自然数 n，证明 n + 0 = n。',
+            );
             assert.equal(await page.locator('#formalize-environment').inputValue(), 'mathlib');
             assert.equal(await page.locator('#formalize-start').isDisabled(), true);
             await page.waitForFunction(
@@ -184,7 +206,7 @@ try {
             );
           } else {
             await page.locator('body[data-entry=lean]').waitFor({ state: 'attached' });
-            assert.equal(await page.locator('#source').inputValue(), draft.source);
+            assert.equal(await page.locator('#source').inputValue(), reference.source);
             assert.equal(await page.locator('#environment').inputValue(), 'mathlib');
             assert.equal(await page.locator('#template').inputValue(), 'polynomial');
             await page.waitForFunction(
@@ -208,7 +230,7 @@ try {
           return {
             kind,
             language,
-            environment: draft.environment,
+            environment: reference.environment,
             loginRedirect: redirect.pathname + redirect.search,
             preparedOnly: true,
             preparedDraftVisible: true,
@@ -296,6 +318,37 @@ try {
     await page.goto(`${origin}${response.headers().location}`);
     await page.locator('#send-code:enabled').waitFor();
     return { invalidTemplateIgnored: true, privateTextNotForwarded: true };
+  });
+  await scenario('signed-in-invalid-example-is-not-applied', 'en', true, async page => {
+    await page.goto(`${origin}/?entry=lean&template=add-zero&source=wrong-source&lang=en`);
+    await page.locator('#formalize-original').waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-entry'), 'natural');
+    assert.equal(await page.locator('#formalize-original').inputValue(), '');
+    return { invalidTemplateIgnored: true };
+  });
+  await scenario('signed-in-unavailable-example-is-not-substituted', 'en', true, async page => {
+    let suppliedWrongEnvironment = false;
+    await page.route('**/api/session?runs', async route => {
+      const response = await route.fetch();
+      const session: WebSession = await response.json();
+      suppliedWrongEnvironment = session.templates.some(template => template.id === 'polynomial');
+      await route.fulfill({
+        response,
+        json: {
+          ...session,
+          templates: session.templates.map(template =>
+            template.id === 'polynomial' ? { ...template, environment: 'standard' } : template,
+          ),
+        },
+      });
+    });
+    await page.goto(`${origin}/?entry=lean&template=polynomial&environment=mathlib&lang=en`);
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has('entry'));
+    await page.locator('#formalize-original').waitFor();
+    assert.equal(suppliedWrongEnvironment, true);
+    assert.equal(await page.locator('body').getAttribute('data-entry'), 'natural');
+    assert.equal(await page.locator('#formalize-original').inputValue(), '');
+    return { wrongEnvironmentTemplateIgnored: true };
   });
   assert.deepEqual(runtimeCalls, { run: 0, formalize: 0, check: 0 });
   assert.deepEqual(errors, []);

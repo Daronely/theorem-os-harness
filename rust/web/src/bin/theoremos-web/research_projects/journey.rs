@@ -12,11 +12,14 @@ use std::collections::{HashMap, HashSet};
 use theoremos_lean::configuration::canonical_json;
 use url::{Url, form_urlencoded::Serializer};
 
-fn text(value: &Value) -> &str {
+pub(super) fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn href<'a>(located: &'a Located, fields: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+pub(super) fn href<'a>(
+    located: &'a Located,
+    fields: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> String {
     let mut query = Serializer::new(String::new());
     query.append_pair("run", text(&located.run["id"]));
     if let Some(project) = &located.project {
@@ -30,7 +33,7 @@ fn position(frame: &Value) -> Value {
     json!({"sequence":frame["sequence"],"stateDigest":frame["snapshot"]["stateDigest"]})
 }
 
-fn problem(
+pub(super) fn problem(
     viewer: &Viewer,
     conversations: &conversations::Store,
     url: &Url,
@@ -116,11 +119,11 @@ fn attempt(located: &Located, problem: &Value, frames: &[Value], frozen: bool) -
     view
 }
 
-struct Journey<'a> {
+pub(super) struct Journey<'a> {
     viewer: &'a Viewer<'a>,
     url: &'a Url,
     conversations: &'a conversations::Store,
-    attempts: Vec<(Located, Value)>,
+    pub attempts: Vec<(Located, Value)>,
     known: HashSet<String>,
 }
 
@@ -156,6 +159,16 @@ pub(super) fn overview(
     url: &Url,
     run_id: &str,
 ) -> Result<Value, ReadError> {
+    let journey = collect(viewer, conversations, url, run_id)?;
+    Ok(journey.overview())
+}
+
+pub(super) fn collect<'a>(
+    viewer: &'a Viewer<'a>,
+    conversations: &'a conversations::Store,
+    url: &'a Url,
+    run_id: &str,
+) -> Result<Journey<'a>, ReadError> {
     let selected = Located::read(viewer, run_id, query_param(url, "project").as_deref())?;
     let selected_problem = problem(viewer, conversations, url, &selected)?;
     let project = selected.project.clone();
@@ -208,67 +221,78 @@ pub(super) fn overview(
         }
     }
 
-    let mut attempts = journey
-        .attempts
-        .iter()
-        .map(|(located, problem)| attempt(located, problem, &located.frames, false))
-        .collect::<Vec<_>>();
-    attempts.sort_by(|a, b| {
-        text(&a["createdAt"])
-            .cmp(text(&b["createdAt"]))
-            .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
-    });
-    let by_id = journey
-        .attempts
-        .iter()
-        .map(|(located, _)| (text(&located.run["id"]), located))
-        .collect::<HashMap<_, _>>();
-    let lineage = journey
-        .attempts
-        .iter()
-        .filter_map(|(child, _)| {
-            let continuation = child
-                .run
-                .get("continueFrom")
-                .filter(|value| value.is_object())?;
-            let from = &continuation["runId"];
-            let mut edge = json!({
-                "id":digest(&canonical_json(&json!([child.run["id"],continuation]))),
-                "fromRunId":from,"toRunId":child.run["id"],"taskId":continuation["taskId"],
-                "commit":continuation["commit"],"status":"unavailable",
-            });
-            if let Some(origin) = by_id.get(text(from)) {
-                let mut matching =
-                    sources(&origin.frames, &continuation["taskId"]).filter(|saved| {
-                        saved.source["commit"] == continuation["commit"]
-                            && ["taskVersion", "sourceDigest", "environmentDigest", "file"]
-                                .iter()
-                                .all(|key| {
-                                    continuation
-                                        .get(*key)
-                                        .is_none_or(|value| saved.source[*key] == *value)
-                                })
-                    });
-                if let Some(source) = matching.next() {
-                    if matching.next().is_some() {
-                        edge["status"] = "ambiguous".into();
-                    } else {
-                        edge["status"] = "recorded".into();
-                        edge["source"] = origin.source_ref(source);
-                        if let Some(task) = origin.source_view(source).get("task") {
-                            edge["task"] = task.clone();
+    Ok(journey)
+}
+
+impl Journey<'_> {
+    pub fn projected_attempts(&self) -> Vec<Value> {
+        let mut attempts = self
+            .attempts
+            .iter()
+            .map(|(located, problem)| attempt(located, problem, &located.frames, false))
+            .collect::<Vec<_>>();
+        attempts.sort_by(|a, b| {
+            text(&a["createdAt"])
+                .cmp(text(&b["createdAt"]))
+                .then_with(|| text(&a["id"]).cmp(text(&b["id"])))
+        });
+        attempts
+    }
+
+    fn overview(&self) -> Value {
+        let attempts = self.projected_attempts();
+        let by_id = self
+            .attempts
+            .iter()
+            .map(|(located, _)| (text(&located.run["id"]), located))
+            .collect::<HashMap<_, _>>();
+        let lineage = self
+            .attempts
+            .iter()
+            .filter_map(|(child, _)| {
+                let continuation = child
+                    .run
+                    .get("continueFrom")
+                    .filter(|value| value.is_object())?;
+                let from = &continuation["runId"];
+                let mut edge = json!({
+                    "id":digest(&canonical_json(&json!([child.run["id"],continuation]))),
+                    "fromRunId":from,"toRunId":child.run["id"],"taskId":continuation["taskId"],
+                    "commit":continuation["commit"],"status":"unavailable",
+                });
+                if let Some(origin) = by_id.get(text(from)) {
+                    let mut matching =
+                        sources(&origin.frames, &continuation["taskId"]).filter(|saved| {
+                            saved.source["commit"] == continuation["commit"]
+                                && ["taskVersion", "sourceDigest", "environmentDigest", "file"]
+                                    .iter()
+                                    .all(|key| {
+                                        continuation
+                                            .get(*key)
+                                            .is_none_or(|value| saved.source[*key] == *value)
+                                    })
+                        });
+                    if let Some(source) = matching.next() {
+                        if matching.next().is_some() {
+                            edge["status"] = "ambiguous".into();
+                        } else {
+                            edge["status"] = "recorded".into();
+                            edge["source"] = origin.source_ref(source);
+                            if let Some(task) = origin.source_view(source).get("task") {
+                                edge["task"] = task.clone();
+                            }
                         }
                     }
                 }
-            }
-            Some(edge)
+                Some(edge)
+            })
+            .collect::<Vec<_>>();
+        let (located, selected) = &self.attempts[0];
+        json!({
+            "schema":"theorem-os.research-journey.v1","key":selected["key"],
+            "title":selected["brief"]["title"],"selectedRunId":located.run["id"],"attempts":attempts,"lineage":lineage,
         })
-        .collect::<Vec<_>>();
-    let selected = &journey.attempts[0].1;
-    Ok(json!({
-        "schema":"theorem-os.research-journey.v1","key":selected["key"],
-        "title":selected["brief"]["title"],"selectedRunId":run_id,"attempts":attempts,"lineage":lineage,
-    }))
+    }
 }
 
 fn task_changed(before: &Value, after: &Value) -> bool {

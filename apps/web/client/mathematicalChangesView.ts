@@ -14,7 +14,6 @@ export type MathematicalChangesRuntime = {
     runId: string,
     translate: typeof t,
     observedTime: (at: number) => string,
-    appendReference: (text: string) => boolean,
   ) => MathematicalChanges;
 };
 
@@ -27,8 +26,8 @@ export function setMathematicalChangesRuntime(module: MathematicalChangesRuntime
 export class MathematicalChangesView {
   private readonly native: MathematicalChanges;
 
-  constructor(runId: string, appendReference: (text: string) => boolean) {
-    this.native = new runtime.WorkbenchMathematicalChanges(runId, t, observedTime, appendReference);
+  constructor(runId: string) {
+    this.native = new runtime.WorkbenchMathematicalChanges(runId, t, observedTime);
   }
 
   get element() {

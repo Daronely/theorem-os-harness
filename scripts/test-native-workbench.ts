@@ -22,8 +22,20 @@ import type {
 import { WebResearchAssets } from '../apps/web/researchAssets';
 import { WebResearchCollections } from '../apps/web/researchCollections';
 import type { ResearchCollection } from '../apps/web/researchCollectionTypes';
-import type { ResearchJourney, ResearchJourneyEvolution } from '../apps/web/researchJourneyTypes';
+import type {
+  ResearchChangeRecordLink,
+  ResearchJourney,
+  ResearchJourneyEvolution,
+  ResearchJourneyRecord,
+  ResearchReadReceipt,
+  ResearchUnreadChanges,
+} from '../apps/web/researchJourneyTypes';
 import type { ResearchAccountDraftResult } from '../apps/web/researchPersonalTypes';
+import type {
+  ResearchLibraryTrial,
+  ResearchLibraryTrialHistory,
+  ResearchLibraryTrialTarget,
+} from '../apps/web/researchLibraryTrialTypes';
 import { researchMathExampleSource } from '../apps/web/researchMathExamples';
 import { researchOverview } from '../apps/web/researchOverview';
 import type {
@@ -1627,32 +1639,50 @@ assert sys.stdin.readline().strip() == "cancel"
       );
       assert(Array.isArray(items));
       const drafts = base + '/api/research/personal/drafts';
-      const { item: oldDraft } = await assetJson<{ item: ResearchAccountDraftResult }>(
-        await write(drafts, 'POST', {
-          requestId: 'compatibility-account-draft',
-          expectedRevision: 0,
-          scope: { kind: 'problem', draftKey: 'compatibility-workbench' },
-          value: {
-            mode: 'natural',
-            text: 'A personal draft from the compatibility writer.',
-            settings: {
-              providerId: 'sub2api',
-              model: 'deepseek-flash',
-              environment: 'standard',
-              effort: 'high',
-              participation: 'guided',
-              maxRunSeconds: 0,
-              maxTotalTokens: 0,
-              research: { maxRunSeconds: 0, maxTotalTokens: 0, maxTurns: 0 },
-            },
+      const legacyDraftInput = {
+        requestId: 'compatibility-account-draft',
+        expectedRevision: 0,
+        scope: { kind: 'problem', draftKey: 'compatibility-workbench' },
+        value: {
+          mode: 'natural',
+          text: 'A personal draft from the compatibility writer.',
+          settings: {
+            providerId: 'sub2api',
+            model: 'deepseek-flash',
+            environment: 'standard',
+            effort: 'high',
+            participation: 'guided',
+            maxRunSeconds: 0,
+            maxTotalTokens: 0,
+            research: { maxRunSeconds: 0, maxTotalTokens: 0, maxTurns: 0 },
           },
-          summary: 'Personal draft',
-          deviceId: 'fixture-browser',
-          deviceName: 'Fixture browser',
-          clientUpdatedAt: new Date().toISOString(),
-        }),
-        201,
-      );
+        },
+        summary: 'Personal draft',
+        deviceId: 'fixture-browser',
+        deviceName: ' Fixture browser ',
+        clientUpdatedAt: new Date().toISOString(),
+      };
+      const unusedRunner = {
+        readiness: async () => assert.fail('Saving a personal draft must not check workers'),
+        run: async () => assert.fail('Saving a personal draft must not start a solver run'),
+      };
+      const legacyJobs = new WebJobs(unusedRunner, { concurrency: 1, queueLimit: 1 }, { storage });
+      const legacyDraftApi = new WebResearchApi(storage, legacyJobs, legacyJobs.knowledge, unusedRunner);
+      const oldDraft = await (async () => {
+        try {
+          const response = await legacyDraftApi.handle(
+            new URL(drafts),
+            'POST',
+            colleagueOwner,
+            async () => legacyDraftInput,
+            () => {},
+          );
+          assert.equal(response.status, 201);
+          return (response.body as { item: ResearchAccountDraftResult }).item;
+        } finally {
+          await legacyDraftApi.close();
+        }
+      })();
       const publish = async (url: string, version: string, visibility: 'public' | 'private') => {
         const { item: preview } = await assetJson<{ item: ResearchAssetPreview }>(
           await fetch(url + '/preview', { headers: browser }),
@@ -1681,13 +1711,186 @@ assert sys.stdin.readline().strip() == "cancel"
       };
       let compatibilityProjectId = '';
       const { draft, published, privateRelease } = await withoutBackend(socketDir, async () => {
+        const ownerBrowser = { cookie: signed };
+        const ownerSession = await assetJson<{ csrfToken: string }>(
+          await fetch(base + '/api/session', { headers: ownerBrowser }),
+        );
+        const ownerHeaders = {
+          ...ownerBrowser,
+          'content-type': 'application/json',
+          'x-csrf-token': ownerSession.csrfToken,
+        };
+        const trialRun = readingRun(crypto.randomUUID());
+        trialRun.status = 'completed';
+        trialRun.source = 'theorem workbenchTrialGoal : True := by sorry\n';
+        delete trialRun.result;
+        const trialFrame = trialRun.observation!;
+        const trialEnvironment = getLeanTaskEnvironment('standard').dependencyDigest;
+        trialFrame.inspection.configuration.environmentDigest = trialEnvironment;
+        trialFrame.inspection.tasks = [
+          {
+            ...trialFrame.inspection.tasks[0]!,
+            id: 'trial-goal',
+            version: 'fixture-v1',
+            kind: 'goal',
+            theorem: 'workbenchTrialGoal',
+            objective: 'Use the frozen library',
+            type: 'True',
+            premises: [],
+            plannedDependencies: [],
+          },
+        ];
+        trialFrame.sources = [
+          {
+            ...trialFrame.sources[0]!,
+            taskId: 'trial-goal',
+            taskVersion: 'fixture-v1',
+            source: trialRun.source,
+            sourceDigest: digest(trialRun.source),
+            environmentDigest: trialEnvironment,
+          },
+        ];
+        trialFrame.checks = [];
+        storage.saveRun(owner, trialRun);
+        const releaseUrl = libraryUrl + '/' + library.assetId + '/releases/' + library.version;
+        const { items: trialTargets } = await assetJson<{ items: ResearchLibraryTrialTarget[] }>(
+          await fetch(releaseUrl + '/trial-targets', { headers: ownerBrowser }),
+        );
+        const trialTarget = trialTargets.find(item => item.ref.runId === trialRun.id);
+        assert(trialTarget);
+        assert.equal(trialTarget.declaration, 'workbenchTrialGoal');
+        const prepareTrial = {
+          requestId: 'prepare-disposable-library-trial',
+          releaseDigest: library.digest,
+          target: trialTarget.ref,
+          declaration: 'workbenchLibrary',
+          proof: 'by exact workbenchLibrary',
+        };
+        const submitTrial = (url: string, input: unknown) =>
+          fetch(url, { method: 'POST', headers: ownerHeaders, body: JSON.stringify(input) });
+        const { item: trial } = await assetJson<{ item: ResearchLibraryTrial }>(
+          await submitTrial(releaseUrl + '/trials', prepareTrial),
+          201,
+        );
+        assert.equal(trial.status, 'prepared');
+        assert(trial.source.includes('import Submission.Library.WorkbenchFixture'));
+        assert.equal(trial.libraryPackDigest, libraryPackDigest(pack));
+        assert.deepEqual(await assetJson(await submitTrial(releaseUrl + '/trials', prepareTrial), 201), {
+          item: trial,
+        });
+        assert.equal((await submitTrial(releaseUrl + '/trials', { ...prepareTrial, proof: 'by trivial' })).status, 409);
+        const trialUrl = base + '/api/research/library-trials/' + trial.id;
+        assert.equal((await fetch(trialUrl, { headers: browser })).status, 404);
+        const confirmation = {
+          requestId: 'check-disposable-library-trial',
+          expectedDigest: trial.digest,
+          confirmed: true,
+        };
+        const { item: checkedTrial } = await assetJson<{ item: ResearchLibraryTrial }>(
+          await submitTrial(trialUrl + '/check', confirmation),
+        );
+        assert.equal(checkedTrial.status, realLean ? 'passed' : 'failed', JSON.stringify(checkedTrial.check));
+        assert.equal(checkedTrial.check?.receipt.acceptance, 'not-assessed');
+        assert.equal(checkedTrial.check?.receipt.checkedDeclaration, trialTarget.declaration);
+        assert.deepEqual(await assetJson(await submitTrial(trialUrl + '/check', confirmation)), { item: checkedTrial });
+        if (realLean) {
+          const result = await assetJson<{ item: { source: string; trialId: string } }>(
+            await fetch(trialUrl + '/prepare-attempt?digest=' + trial.digest, { headers: ownerBrowser }),
+          );
+          assert.equal(result.item.trialId, trial.id);
+          assert.equal(result.item.source, trial.source);
+        }
+        trialFrame.sequence++;
+        trialFrame.snapshot.stateDigest = digest(trialRun.id + ':advanced');
+        trialFrame.inspection.tasks[0]!.version = 'fixture-v2';
+        storage.saveRun(owner, trialRun);
+        assert.equal((await fetch(trialUrl, { headers: ownerBrowser })).status, 409);
+        const savedTrial = await assetJson<{ item: ResearchLibraryTrialHistory }>(
+          await fetch(trialUrl + '/history', { headers: ownerBrowser }),
+        );
+        assert.equal(savedTrial.item.current, false);
+        assert.deepEqual(savedTrial.item.trial, checkedTrial);
+        storage.deleteRun(owner, trialRun.id);
         assert.deepEqual(await assetJson(await fetch(drafts, { headers: browser })), {
           account: true,
           items: [oldDraft.draft],
         });
         const savedDraft = drafts + '/' + oldDraft.draft.id + '?version=' + oldDraft.version.id;
+        const draftUrl = drafts + '/' + oldDraft.draft.id;
         assert.deepEqual(await assetJson(await fetch(savedDraft, { headers: browser })), { item: oldDraft });
         assert.equal((await fetch(savedDraft, { headers: { cookie: signed } })).status, 404);
+        assert.deepEqual(await assetJson(await write(drafts, 'POST', legacyDraftInput), 201), { item: oldDraft });
+        const branchInput = {
+          ...legacyDraftInput,
+          expectedRevision: 1,
+          requestId: 'draft-from-second-tab',
+          value: { ...legacyDraftInput.value, text: 'Version from the second tab.' },
+        };
+        const { item: second } = await assetJson<{ item: ResearchAccountDraftResult }>(
+          await write(drafts, 'POST', branchInput),
+          201,
+        );
+        const parallelInput = {
+          ...branchInput,
+          requestId: 'draft-from-third-tab',
+          value: { ...legacyDraftInput.value, text: 'Version from the third tab.' },
+        };
+        const { item: parallel } = await assetJson<{ item: ResearchAccountDraftResult }>(
+          await write(drafts, 'POST', parallelInput),
+          201,
+        );
+        assert.equal(second.conflict, false);
+        assert.equal(parallel.conflict, true);
+        assert.equal((await write(drafts, 'POST', { ...parallelInput, summary: 'Changed retry' })).status, 409);
+
+        const formalizationId = crypto.randomUUID();
+        const formalizationPath = ['owners', digest(colleagueOwner), 'formalizations', formalizationId, 'record.json'];
+        const { settings, text } = branchInput.value;
+        const submission = {
+          ...settings,
+          id: formalizationId,
+          workflow: 'solve',
+          humanReview: true,
+          original: text,
+        };
+        const archive = {
+          requestId: 'archive-submitted-version',
+          versionId: second.version.id,
+          action: 'submitted',
+          submission: { kind: 'formalization', id: formalizationId },
+        };
+        assert.equal((await write(draftUrl, 'PATCH', archive)).status, 404);
+        storage.saveRecord(formalizationPath, {
+          owner: colleagueOwner,
+          formalization: { ...submission, original: 'Another problem' },
+        });
+        assert.equal((await write(draftUrl, 'PATCH', archive)).status, 409);
+        storage.saveRecord(formalizationPath, { owner: colleagueOwner, formalization: submission });
+        const { item: archived } = await assetJson<{ item: ResearchAccountDraftResult }>(
+          await write(draftUrl, 'PATCH', archive),
+        );
+        assert.deepEqual(
+          archived.draft.versions.map(({ id, status }) => [id, status ?? 'open']),
+          [
+            [parallel.version.id, 'open'],
+            [second.version.id, 'submitted'],
+            [oldDraft.version.id, 'submitted'],
+          ],
+        );
+        assert.equal(archived.version.submission?.href, 'formalize.html?id=' + formalizationId);
+        assert.deepEqual(await assetJson(await write(draftUrl, 'PATCH', archive)), { item: archived });
+        const discard = { requestId: 'discard-parallel-version', versionId: parallel.version.id, action: 'discard' };
+        const { item: discarded } = await assetJson<{ item: ResearchAccountDraftResult }>(
+          await write(draftUrl, 'PATCH', discard),
+        );
+        assert.equal(discarded.version.status, 'discarded');
+        const { item: restored } = await assetJson<{ item: ResearchAccountDraftResult }>(
+          await write(draftUrl, 'PATCH', { ...discard, requestId: 'restore-parallel-version', action: 'restore' }),
+        );
+        assert.equal(restored.version.status, 'open');
+        assert.equal(restored.version.completedAt, undefined);
+        assert.equal((await write(draftUrl, 'PATCH', { ...discard, action: 'restore' })).status, 409);
+        storage.deleteRecord(formalizationPath);
         const journeyUrl = base + '/api/research/workspace/problem/' + runId + '/journey?project=' + projectId;
         const parent = storage.getRun(owner, runId)!;
         const followUpId = crypto.randomUUID();
@@ -1722,6 +1925,126 @@ assert sys.stdin.readline().strip() == "cancel"
         assert.equal(edge?.source?.taskVersion, 'v1');
         const ledger = await assetJson<ResearchUsageLedger>(await fetch(base + ledgerRoute, { headers: browser }));
         assert.equal(ledger.knownTokens, 2540);
+        const changeRun = readingRun(crypto.randomUUID());
+        changeRun.status = 'completed';
+        storage.saveRun(colleagueOwner, changeRun);
+        const changeProblem = base + '/api/research/workspace/problem/' + changeRun.id;
+        const changesUrl = changeProblem + '/changes';
+        const readChanges = async () =>
+          (await assetJson<{ item: ResearchUnreadChanges }>(await fetch(changesUrl, { headers: browser }))).item;
+        const readChangeRecord = async (link: ResearchChangeRecordLink) => {
+          const query = new URLSearchParams({ snapshot: link.snapshotDigest, record: link.id });
+          return (
+            await assetJson<{ item: ResearchJourneyRecord }>(
+              await fetch(changeProblem + '/journey/record?' + query, { headers: browser }),
+            )
+          ).item;
+        };
+        const baseline = await readChanges();
+        assert.equal(baseline.baselineCreated, true);
+        assert.equal(baseline.revision, 1);
+        assert.deepEqual(baseline.changes, []);
+        const saveFinding = (finding: string) => {
+          const frame = changeRun.observation!;
+          frame.sequence++;
+          frame.snapshot.stateDigest = digest(changeRun.id + ':' + frame.sequence);
+          frame.inspection.tasks[0]!.finding = finding;
+          storage.saveRun(colleagueOwner, changeRun);
+        };
+        saveFinding('First recorded finding');
+        const viewed = await readChanges();
+        const taskChange = viewed.changes.find(change => change.kind === 'task' && change.change === 'updated');
+        assert(taskChange?.before && taskChange.after);
+        assert.equal((await readChangeRecord(taskChange.before)).task?.finding, undefined);
+        assert.equal((await readChangeRecord(taskChange.after)).task?.finding, 'First recorded finding');
+        const readRequest = {
+          requestId: 'mark-viewed-finding',
+          expectedRevision: viewed.revision,
+          snapshotDigest: viewed.snapshotDigest,
+        };
+        saveFinding('Later recorded finding');
+        // The old writer can mark a Rust snapshot and the Rust route can replay its persisted receipt.
+        const oldReadJobs = new WebJobs(unusedRunner, { concurrency: 1, queueLimit: 1 }, { storage });
+        const oldReadApi = new WebResearchApi(storage, oldReadJobs, oldReadJobs.knowledge, unusedRunner);
+        let legacySnapshot: string;
+        try {
+          const source = changeRun.observation!.sources[0]!;
+          const discovery = new URL(base + '/api/research/library-discovery');
+          discovery.search = new URLSearchParams({
+            run: changeRun.id,
+            task: source.taskId,
+            taskVersion: source.taskVersion,
+            commit: source.commit,
+          }).toString();
+          const legacyDiscovery = await oldReadApi.handle(
+            discovery,
+            'GET',
+            colleagueOwner,
+            async () => ({}),
+            () => {},
+          );
+          assert.equal(legacyDiscovery.status, 200);
+          assert.deepEqual(await assetJson(await fetch(discovery, { headers: browser })), legacyDiscovery.body);
+          assert.equal((await fetch(discovery, { headers: { cookie: signed } })).status, 404);
+          discovery.searchParams.set('commit', '0'.repeat(40));
+          assert.equal((await fetch(discovery, { headers: browser })).status, 409);
+          const summary = await oldReadApi.handle(
+            new URL(changesUrl),
+            'GET',
+            colleagueOwner,
+            async () => ({}),
+            () => {},
+          );
+          assert.equal(summary.status, 200);
+          legacySnapshot = (summary.body as { item: ResearchUnreadChanges }).item.snapshotDigest;
+          const legacy = await oldReadApi.handle(
+            new URL(changesUrl + '/read'),
+            'POST',
+            colleagueOwner,
+            async () => readRequest,
+            () => {},
+          );
+          assert.equal(legacy.status, 200);
+          assert.deepEqual(await assetJson(await write(changesUrl + '/read', 'POST', readRequest)), legacy.body);
+        } finally {
+          await oldReadApi.close();
+        }
+        const remaining = await readChanges();
+        assert.equal(remaining.revision, 2);
+        assert.equal(remaining.counts.task, 1);
+        assert.equal(remaining.snapshotDigest, legacySnapshot);
+        assert.equal((await readChangeRecord(taskChange.after)).task?.finding, 'First recorded finding');
+        const nextReadRequest = {
+          requestId: 'mark-later-finding',
+          expectedRevision: remaining.revision,
+          snapshotDigest: remaining.snapshotDigest,
+        };
+        const marked = await assetJson<{ item: ResearchReadReceipt }>(
+          await write(changesUrl + '/read', 'POST', nextReadRequest),
+        );
+        assert.equal(marked.item.revision, 3);
+        assert.equal(marked.item.snapshotDigest, remaining.snapshotDigest);
+        assert.deepEqual(await assetJson(await write(changesUrl + '/read', 'POST', nextReadRequest)), marked);
+        assert.deepEqual((await readChanges()).changes, []);
+        assert.equal(
+          (await write(changesUrl + '/read', 'POST', { ...readRequest, requestId: 'stale-tab' })).status,
+          409,
+        );
+        storage.deleteRun(colleagueOwner, changeRun.id);
+        assert.equal(
+          (
+            await fetch(
+              changeProblem +
+                '/journey/record?' +
+                new URLSearchParams({
+                  snapshot: taskChange.after.snapshotDigest,
+                  record: taskChange.after.id,
+                }),
+              { headers: browser },
+            )
+          ).status,
+          404,
+        );
         const saved = await assetJson<{ item: { name: string } }>(
           await fetch(base + knowledgeRoute + knowledgeIds[0], { headers: browser }),
         );

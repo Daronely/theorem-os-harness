@@ -19,7 +19,7 @@ import type {
 import { installedLibraryLabels } from '../../apps/web/installedLibraryLabels';
 import { installedLibraryMathematics } from '../../apps/web/installedLibraryMathematics';
 import { matchesInstalledLibraryInterface } from '../../apps/web/installedLibraryInterfaceSearch';
-import { proseSegments } from '../../apps/web/client/explainText';
+import { proseSegments, setRichProseRuntime } from '../../apps/web/client/explainText';
 import { audit } from './web-a11y';
 import { freePort } from './web-scenario';
 
@@ -27,6 +27,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const output = path.join(root, 'out/web-installed-library');
 await fs.mkdir(output, { recursive: true });
 await fs.access(path.join(root, 'out/web/research.js'));
+const browserModule = path.join(root, 'out/web/browser/workbench.js');
+const runtime = await import(browserModule);
+runtime.initSync({ module: await fs.readFile(path.join(path.dirname(browserModule), 'workbench_bg.wasm')) });
+setRichProseRuntime(runtime);
 const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-installed-library-browser-'));
 const forbiddenCalls: string[] = [];
 const forbidden = (operation: string): never => {

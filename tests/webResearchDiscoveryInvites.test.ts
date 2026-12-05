@@ -9,8 +9,7 @@ import { WebResearchLibraryTrials, createResearchLibraryTrialsHandler } from '..
 import { WebResearchAssets } from '../apps/web/researchAssets';
 import type { WebJobs } from '../apps/web/jobs';
 import type { WebRunner } from '../apps/web/runner';
-import type { ResearchAsset } from '../apps/web/researchAssetTypes';
-import { discoverySuggestedTerms, matchLibraryDiscovery } from '../apps/web/client/researchLibraryDiscoveryModel';
+import { discoverySuggestedTerms } from '../apps/web/client/researchLibraryDiscoveryModel';
 import { readingRun, readingCommit, readingEnvironment } from './helpers/shareReadingFixture';
 
 const owner = 'account:discovery-owner',
@@ -290,30 +289,10 @@ describe('Library discovery from an exact research step', () => {
     });
     denied(() => trials.discovery(stranger, { ...target(run), projectId: project.id }), 403);
   });
-  it('explains literal matching independently from the proof environment and checks', async () => {
+  it('suggests search terms from the recorded proof target and serves its environment', async () => {
     const fixtureValue = fixture(),
       targetContext = fixtureValue.trials.discovery(owner, target(fixtureValue.run));
-    const asset = {
-      id: 'asset',
-      name: 'Duplicate identity',
-      description: 'An equation after unfolding duplicate.',
-      area: 'algebra',
-      release: {
-        mathematics: {
-          environment: 'standard',
-          declarations: [{ name: 'Shared.duplicate', type: '∀ n : Nat, duplicate n = n + n' }],
-        },
-      },
-    } as unknown as ResearchAsset;
-    const terms = discoverySuggestedTerms(targetContext),
-      match = matchLibraryDiscovery(asset, targetContext, terms);
-    expect(terms).toContain('Nat');
-    expect(match.terms).toContain('duplicate');
-    expect(match.declarations).toEqual(['Shared.duplicate']);
-    expect(match.sameEnvironment).toBe(true);
-    expect(
-      matchLibraryDiscovery(asset, { ...targetContext, environment: 'mathlib' }, ['not_in_any_text']),
-    ).toMatchObject({ sameEnvironment: false, score: 0, terms: [], declarations: [] });
+    expect(discoverySuggestedTerms(targetContext)).toEqual(expect.arrayContaining(['Nat', 'duplicate']));
     const handler = createResearchLibraryTrialsHandler(fixtureValue);
     const query = new URLSearchParams({
       run: fixtureValue.run.id,

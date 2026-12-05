@@ -5,8 +5,11 @@ import { setWorkspaceSearchRuntime } from './workspaceSearch';
 import { setCollaborationInboxRuntime } from './collaborationInbox';
 import { setBackgroundReviewRuntime } from './backgroundReview';
 import type { TaskDraft } from './draft';
+import type { WebSession } from '../shared';
+import type { ResearchReleaseRef } from '../researchAssetTypes';
+import type { ResearchSelection } from './researchSelection';
 import { setTaskDraftRuntime } from './draft';
-import { setDraftRecoveryRuntime } from './draftRecovery';
+import { setDraftRecoveryRuntime, type ReplacementReason } from './draftRecovery';
 import { setOwnedDraftsRuntime } from './ownedDrafts';
 import { setChatAnswerRuntime } from './chatAnswer';
 import { setChatArtifactRuntime } from './chatArtifactNavigation';
@@ -49,6 +52,29 @@ export type DraftAutosave = {
   restore(apply: (draft: TaskDraft) => void): boolean;
   reset(): void;
 };
+export type WorkbenchTaskImport = { update(): void; reset(): void };
+export type WorkbenchDraftRecovery = {
+  update(submitting: boolean): void;
+  load(): void;
+  remember(before: TaskDraft, after: TaskDraft, reason: ReplacementReason, libraries?: ResearchReleaseRef[]): void;
+  clear(): void;
+};
+type DraftRecoveryState = {
+  owner?: string;
+  revision: number;
+  selectedId: string;
+  composing: boolean;
+  submitting: boolean;
+  libraries: ResearchReleaseRef[];
+  unresolved: boolean;
+};
+type PrepareResearchSelection = ResearchSelection['prepare'];
+type TaskImportState = {
+  revision: number;
+  submitting: boolean;
+  session?: WebSession;
+  unresolved: boolean;
+};
 export type DraftRuntime = Parameters<typeof setResearchBriefRuntime>[0] &
   Parameters<typeof setWorkspaceRecordsRuntime>[0] &
   Parameters<typeof setWorkspaceUsageRuntime>[0] &
@@ -88,6 +114,29 @@ export type DraftRuntime = Parameters<typeof setResearchBriefRuntime>[0] &
   Parameters<typeof setChatDraftRuntime>[0] &
   Parameters<typeof setChatReferenceRuntime>[0] &
   Parameters<typeof setSubmissionIdentityRuntime>[0] & {
+    WorkbenchDraftRecovery: new (
+      panel: HTMLElement,
+      english: boolean,
+      storage: () => DraftStorage,
+      state: () => DraftRecoveryState,
+      prepare: PrepareResearchSelection,
+      apply: (
+        draft: TaskDraft,
+        selected: Awaited<ReturnType<PrepareResearchSelection>> | undefined,
+        restoreLibraries: boolean,
+        fromSettings: boolean,
+      ) => void,
+      notify: (message: string) => void,
+      focus: () => void,
+    ) => WorkbenchDraftRecovery;
+    WorkbenchTaskImport: new (
+      dialog: HTMLDialogElement,
+      english: boolean,
+      state: () => TaskImportState,
+      show: (dialog: HTMLDialogElement) => void,
+      apply: (draft: TaskDraft) => void,
+      notify: (message: string) => void,
+    ) => WorkbenchTaskImport;
     DraftAutosave: new (
       storage: DraftStorage,
       capture: () => TaskDraft,

@@ -129,6 +129,18 @@ impl Prose {
         }))
     }
 
+    #[cfg(feature = "workbench")]
+    pub(crate) fn math_runtime(self: &Rc<Self>) -> Promise {
+        let prose = self.clone();
+        future_to_promise(async move {
+            prose
+                .load_assets()
+                .await
+                .ok_or("Math renderer is unavailable")?;
+            Reflect::get(prose.window.as_ref(), &prose.renderer_global.into())
+        })
+    }
+
     fn script_renderer(&self) -> Option<Function> {
         let math = Reflect::get(self.window.as_ref(), &self.renderer_global.into()).ok()?;
         Reflect::get(&math, &"render".into()).ok()?.dyn_into().ok()

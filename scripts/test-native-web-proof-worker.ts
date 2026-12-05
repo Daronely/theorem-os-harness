@@ -429,10 +429,9 @@ try {
       if (terminal.result.status !== 'evaluated_passed') {
         const active = JSON.parse(fs.readFileSync(path.join(work, 'active-run.json'), 'utf8'));
         const saved = JSON.parse(fs.readFileSync(active.output + '.runtime/state.json', 'utf8'));
-        const peerErrors = Array.from(
-          new Bun.Glob('**/fixture-error.txt').scanSync({ cwd: work, absolute: true }),
-          file => fs.readFileSync(file, 'utf8'),
-        );
+        const peerErrors = fs
+          .globSync('**/fixture-error.txt', { cwd: work })
+          .map(file => fs.readFileSync(path.join(work, file), 'utf8'));
         assert.fail(
           JSON.stringify({
             mode,

@@ -144,7 +144,7 @@ fn classic_plan(run: &Value, prior: &Value) -> Result<Option<Value>> {
     Ok(Some(plan))
 }
 
-pub(super) fn prepare(
+pub(in crate::research_projects) fn prepare(
     data: &Path,
     owner: &str,
     run: &Value,

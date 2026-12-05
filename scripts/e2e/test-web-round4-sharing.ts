@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright';
 import { readWebConfig } from '../../apps/web/config';
+import { webAgentTeamPreset } from '../../apps/web/researchMode';
 import { createWebService } from '../../apps/web/server';
 import type { WebRunner } from '../../apps/web/runner';
 import type { WebRunInput, WorkerMessage } from '../../apps/web/shared';
@@ -23,6 +24,7 @@ const source = 'theorem research_fixture : True := by sorry\n',
   credential = 'sk-local-research-fixture';
 const hash = (letter: string) => letter.repeat(64),
   now = () => new Date().toISOString();
+const team = webAgentTeamPreset(2);
 type Control = { observation: WebObservation; send: (message: WorkerMessage) => void; emit: () => void };
 const controls = new Map<string, Control>();
 function observation(id: string): WebObservation {
@@ -59,7 +61,7 @@ function observation(id: string): WebObservation {
     runId: snapshot.runId,
     snapshot,
     evidence: 'recorded-not-replayed',
-    phase: 'cooperative',
+    phase: 'research',
     problem: {
       id: 'research-browser-fixture',
       statement: 'Prove True',
@@ -70,8 +72,9 @@ function observation(id: string): WebObservation {
     configuration: {
       model: 'fixture',
       effort: 'low',
-      workers: 2,
-      coordination: 'cooperative',
+      workers: team.workers,
+      coordination: team.coordination,
+      researchMode: team.researchMode,
       buildDigest: hash('b'),
       environmentDigest: hash('e'),
     },
@@ -161,7 +164,7 @@ function observation(id: string): WebObservation {
 }
 const runner: WebRunner = {
   async readiness() {
-    return { ready: true, message: 'Disposable local research UI fixture' };
+    return { ready: true, nativeTeam: true, message: 'Disposable local research UI fixture' };
   },
   async run(input, send, signal) {
     await new Promise<void>(resolve => {
@@ -225,8 +228,7 @@ const runInput: WebRunInput = {
   task: 'Disposable collaboration fixture',
   maxTurns: 2,
   maxRunSeconds: 300,
-  workers: 2,
-  coordination: 'cooperative',
+  ...team,
 };
 async function http<T>(page: Page, method: string, pathname: string, input?: unknown): Promise<T> {
   return page.evaluate(

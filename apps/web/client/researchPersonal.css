@@ -59,11 +59,11 @@
 .research-personal-next-note .rich-prose p {
   margin: 6px 0;
 }
-.research-personal-drafts > details {
+.research-personal-drafts [data-personal-draft] {
   padding: 14px 0;
   border-top: 1px solid var(--line);
 }
-.research-personal-drafts > details > summary {
+.research-personal-drafts [data-personal-draft] > summary {
   cursor: pointer;
   overflow-wrap: anywhere;
 }

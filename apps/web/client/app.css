@@ -604,6 +604,7 @@ li.active .stage-clock{color:var(--blue-600)}
 .facts dd.mono,.preview-facts dd.mono,.report-metrics dd.mono,.field-count.mono{font-family:var(--sans);font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
 .panel-topline{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:13px}
 .panel-topline .button{min-height:31px;font-size:var(--text-xs);padding:5px 9px}
+.run-source-region{display:contents}
 .source-topline{flex-wrap:wrap}
 .source-switch{display:inline-flex;align-items:center;padding:3px;background:var(--gray-100);border-radius:var(--radius-md);gap:3px}
 .source-switch button{padding:5px 9px;min-height:32px;border:0;background:transparent;border-radius:var(--radius-sm);color:var(--gray-500);font-size:var(--text-xs)}

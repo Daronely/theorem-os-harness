@@ -14,8 +14,9 @@ import { readingRun, readingCommit, readingProof, readingEnvironment } from '../
 import { freePort, preferFullCollaboration, settled, startBrowser } from './web-scenario';
 
 const root = path.resolve(import.meta.dirname, '../..'),
-  output = path.join(root, 'out/research-discovery-invites');
-await fs.access(path.join(root, 'out/web/invite.html'));
+  output = path.join(root, 'out/research-discovery-invites'),
+  staticRoot = process.env.THEOREMOS_FRONTEND_TEST_STATIC_ROOT ?? path.join(root, 'out/web');
+await fs.access(path.join(staticRoot, 'invite.html'));
 await fs.mkdir(output, { recursive: true });
 const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-browser-discovery-invites-'));
 const port = await freePort(),
@@ -48,7 +49,7 @@ const service = createWebService(
   readWebConfig({
     THEOREMOS_WEB_PORT: String(port),
     THEOREMOS_WEB_PUBLIC_URL: origin,
-    THEOREMOS_WEB_STATIC_ROOT: path.join(root, 'out/web'),
+    THEOREMOS_WEB_STATIC_ROOT: staticRoot,
     THEOREMOS_WEB_DATA_ROOT: dataRoot,
     THEOREMOS_WEB_AUTH: 'email',
     THEOREMOS_WEB_SMTP_URL: 'log:',
@@ -137,7 +138,7 @@ async function publish(owner: string, environment: 'standard' | 'mathlib', width
     requestId: `${environment}-${width}`,
     type: 'mathematics',
     name: `Duplicate ${environment} ${width}`,
-    description: 'Unfold duplicate for natural numbers.',
+    description: 'Unfold duplicate for natural numbers, such as \\(n + 0 = n\\).',
     area: 'algebra',
     content: { source: { kind: 'run', runId: `${environment}-publication`, commit: readingCommit } },
   });
@@ -268,13 +269,32 @@ try {
       .locator(`[data-library-match="${standard.id}"]`)
       .getByText(/Shared\.duplicate/u)
       .waitFor();
+    await page
+      .locator('.research-directory-card')
+      .filter({ hasText: standard.name })
+      .locator('.research-card-description .katex')
+      .waitFor();
     await discovery.getByRole('button', { name: 'duplicate', exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('q') === 'duplicate');
     assert.equal(new URL(page.url()).searchParams.get('q'), 'duplicate');
     await page.locator('[data-library-environment]').selectOption('');
-    await page.locator(`[data-library-match="${mathlib.id}"]`).waitFor();
+    await page
+      .locator(`[data-library-match="${mathlib.id}"]`)
+      .getByText(tx('证明环境不同', 'Different proof environment'), { exact: true })
+      .waitFor();
     await page.waitForURL(url => url.searchParams.get('environment') === 'all');
     assert.equal(new URL(page.url()).searchParams.get('environment'), 'all');
+    const keywords = page.getByRole('searchbox');
+    await keywords.fill('no_such_directory_declaration');
+    await keywords.press('Enter');
+    await page
+      .locator('.research-empty')
+      .filter({ hasText: tx('暂无匹配的共享成果', 'No matching shared resources') })
+      .waitFor();
+    assert.equal(await page.locator('[data-library-match]').count(), 0);
+    await keywords.fill('duplicate');
+    await keywords.press('Enter');
+    await page.locator(`[data-library-match="${standard.id}"]`).waitFor();
     await noOverflow(page, `Library ${width}`);
     await page.screenshot({ path: path.join(output, `discovery-${width}-${language}.png`), fullPage: true });
     await page.locator('.research-directory-card').getByRole('link', { name: standard.name, exact: true }).click();
@@ -307,6 +327,22 @@ try {
     await discovery.waitFor();
     assert.equal(new URL(page.url()).searchParams.get('environment'), 'all');
     assert.equal(new URL(page.url()).searchParams.get('taskVersion'), task.version);
+
+    phase = `personal-library-card-${width}`;
+    const draft = fixtures.update(owner, standard.id, {
+      requestId: `rename-draft-${width}`,
+      expectedRevision: fixtures.get(owner, standard.id).revision,
+      name: `Personal ${standard.name}`,
+      description: 'Edits to the unpublished library draft.',
+    });
+    await page.goto(`${origin}/library.html?collection=shared&mine=1&lang=${language}`);
+    const draftCard = page
+      .locator('.research-directory-card')
+      .filter({ has: page.getByRole('link', { name: draft.name, exact: true }) });
+    await draftCard.getByText(tx('个人草稿', 'Personal draft'), { exact: true }).waitFor();
+    const fixedRelease = draftCard.getByRole('link', { name: `${standard.name} · v1`, exact: true });
+    assert.equal(new URL((await fixedRelease.getAttribute('href'))!, origin).searchParams.get('version'), 'v1');
+    assert.equal(await draftCard.locator('[data-library-recommended-release]').count(), 0);
 
     phase = `invitation-owner-${width}`;
     await page.goto(`${origin}/theorems.html?id=${project.id}&lang=${language}`);
@@ -352,7 +388,7 @@ try {
     await note.locator('.katex').waitFor();
     assert.equal(await peer.locator('svg.lucide-arrow-left[aria-hidden=true]').count(), 1);
     assert.equal(await peer.locator('.brand').getAttribute('href'), `./?chat=${chat}`);
-    const help = new URL((await peer.locator('[data-invite-nav=help]').getAttribute('href'))!, origin);
+    const help = new URL((await peer.locator('[data-research-nav=help]').getAttribute('href'))!, origin);
     assert.deepEqual(Array.from(help.searchParams), [
       ['tab', 'help'],
       ['workbenchChat', chat],

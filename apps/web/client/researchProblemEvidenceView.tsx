@@ -1,10 +1,11 @@
 import type { ResearchBriefDecision, ResearchBriefTask } from '../researchWorkspaceTypes';
 import type { ResearchProblem } from '../researchProblemTypes';
-import { useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Rich, RichProse } from './richText';
 import { Empty, tx } from './researchShared';
 import { problemAttention, type ProblemAttentionItem } from './researchProblemModel';
 import { locale } from '../i18n';
+import { loadLeanSource } from './sourceText';
 
 export function ProblemAttention({
   problem,
@@ -122,83 +123,22 @@ export function ProblemTaskEvidence({
   tasks: ResearchBriefTask[];
   missing?: string;
 }) {
-  if (!task)
-    return (
-      <p class="research-status" data-problem-task-absent>
-        {missing ?? tx('此记录没有这个任务版本。', 'This record has no matching task version.')}
-      </p>
-    );
-  const dependencies = task.dependsOn.map(id => tasks.find(item => item.id === id)?.title ?? id);
-  return (
-    <article class="problem-task-evidence" data-problem-task-evidence={task.id} data-task-version={task.version}>
-      <h4>
-        <Rich text={task.title} />
-      </h4>
-      {[
-        [tx('要证明什么', 'Statement'), task.statement || task.objective],
-        [tx('所用前提', 'Premises'), task.premises.join('\n')],
-        [tx('这一步怎样推出', 'Derivation'), task.derivation],
-        [tx('依赖哪些步骤', 'Prerequisites'), dependencies.join('\n')],
-        [tx('得到的结论', 'Finding'), task.finding],
-        [tx('尚待解决', 'Open feedback'), task.feedback],
-      ].map(
-        ([label, text]) =>
-          text && (
-            <section key={label}>
-              <h5>{label}</h5>
-              <RichProse text={text} />
-            </section>
-          ),
-      )}
-      {!task.derivation && (
-        <p class="research-status">
-          {tx('这个版本未保存逐步推导。', 'No step-by-step derivation was saved for this version.')}
-        </p>
-      )}
-      <section>
-        <h5>{tx('这一版本的检查', 'Checks for this version')}</h5>
-        {task.checks.length ? (
-          task.checks.map(check => (
-            <p key={check.id} data-problem-evidence-check={check.id}>
-              {check.passed ? tx('任务检查通过', 'Task check passed') : tx('任务检查未通过', 'Task check failed')} ·{' '}
-              <code>{check.id}</code>
-            </p>
-          ))
-        ) : (
-          <p>
-            {tx(
-              '没有匹配这个任务、源码和环境版本的检查回执。',
-              'No check receipt matches this task, source and environment version.',
-            )}
-          </p>
-        )}
-      </section>
-      <details>
-        <summary>{tx('版本与源码', 'Version and source')}</summary>
-        <p>
-          {tx('任务版本', 'Task version')}: <code>{task.version}</code>
-        </p>
-        {task.commit && (
-          <p>
-            Commit: <code>{task.commit}</code>
-          </p>
-        )}
-        {task.sourceDigest && (
-          <p>
-            Source: <code>{task.sourceDigest}</code>
-          </p>
-        )}
-        {task.environmentDigest && (
-          <p>
-            {tx('环境', 'Environment')}: <code>{task.environmentDigest}</code>
-          </p>
-        )}
-      </details>
-      <a class="text-button" href={task.href}>
-        {tx('打开此任务版本', 'Open this task version')} ↗
-      </a>
-    </article>
-  );
+  const host = useRef<HTMLDivElement>(null);
+  const payload = JSON.stringify({ task, tasks, missing });
+  useLayoutEffect(() => {
+    let active = true;
+    void loadLeanSource().then(runtime => {
+      if (!active || !host.current || !runtime) return;
+      const { render_research_task_evidence } = runtime as typeof runtime & {
+        render_research_task_evidence(root: Element, english: boolean, payload: string): void;
+      };
+      render_research_task_evidence(host.current, locale === 'en', payload);
+    });
+    return () => {
+      active = false;
+    };
+  }, [payload]);
+  return <div ref={host} style={{ display: 'contents' }} />;
 }
 
 export function ProblemDecisionEvidence({

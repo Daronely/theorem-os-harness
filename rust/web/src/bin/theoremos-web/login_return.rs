@@ -2,6 +2,26 @@
 use form_urlencoded::{Serializer, parse};
 use std::collections::HashMap;
 
+pub(crate) const EXAMPLE_ENVIRONMENT: &str = "mathlib";
+
+pub(crate) fn public_example_template(
+    entry: &str,
+    template: Option<&str>,
+    environment: Option<&str>,
+) -> Option<&'static str> {
+    let expected = match entry {
+        "statement" => "add-zero",
+        "lean" => "polynomial",
+        _ => return None,
+    };
+    let template_matches = template.is_none_or(|template| template == expected);
+    // Published addition links predate the unified workbench environment.
+    let environment_matches = environment.is_none_or(|environment| {
+        environment == EXAMPLE_ENVIRONMENT || (entry == "statement" && environment == "standard")
+    });
+    (template_matches && environment_matches).then_some(expected)
+}
+
 pub fn query(search: &str) -> String {
     let mut params = HashMap::new();
     for (key, value) in parse(search.as_bytes()) {
@@ -204,19 +224,13 @@ pub fn query(search: &str) -> String {
             }
         } else if matches!(get("entry"), "lean" | "statement") {
             let entry = get("entry");
-            let template = if entry == "statement" {
-                "add-zero"
-            } else {
-                "polynomial"
-            };
-            if (!has("template") || get("template") == template)
-                && (!has("environment")
-                    || get("environment") == "mathlib"
-                    || (entry == "statement" && get("environment") == "standard"))
+            let supplied = |key| params.get(key).map(|v| v.as_ref());
+            if let Some(template) =
+                public_example_template(entry, supplied("template"), supplied("environment"))
             {
                 out.append_pair("entry", entry)
                     .append_pair("template", template)
-                    .append_pair("environment", "mathlib");
+                    .append_pair("environment", EXAMPLE_ENVIRONMENT);
             }
         } else {
             keep!("formalization", uuid);
@@ -284,7 +298,17 @@ pub fn destination(search: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::destination;
+    use super::{destination, query};
+
+    #[test]
+    fn canonicalizes_fixed_examples_on_login() {
+        assert_eq!(
+            query("entry=statement&environment=standard&lang=en&text=private"),
+            "?entry=statement&template=add-zero&environment=mathlib&lang=en",
+        );
+        assert_eq!(query("entry=lean&template=private&lang=en"), "?lang=en",);
+        assert_eq!(query("entry=lean&environment=standard"), "");
+    }
 
     #[test]
     fn preserves_internal_targets_and_filters_legacy_queries() {

@@ -190,7 +190,7 @@ pub(super) fn installed_pack(run: &Value) -> Result<Value, ReadError> {
     Ok(configuration["libraryPack"].clone())
 }
 
-fn resolve_trial(
+pub(in crate::research_projects) fn resolve_trial(
     viewer: &Viewer,
     project: &Project,
     project_id: &str,

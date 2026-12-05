@@ -95,7 +95,7 @@ try {
   assert.equal(await page.locator('#source').isDisabled(), true);
   assert.equal(await page.locator('#settings-submit').isDisabled(), true);
   await clickWorkbenchAction(page, '#open-settings');
-  await page.waitForFunction(() => document.activeElement?.id === 'formalize-key');
+  await page.locator('#formalize-settings > summary:focus').waitFor();
   assert.equal(await page.locator('#formalize-settings').evaluate(node => (node as HTMLDetailsElement).open), true);
   assert.equal(await page.locator('#formalize-key').isVisible(), true);
   assert.equal(
@@ -246,12 +246,12 @@ try {
   // Inside a modal dialog the tip still shows above it, and Escape closes the tip before the dialog.
   // In a run, 设置 opens the chat's connection settings; the run settings belong to the Lean editor.
   await openSettings(page);
-  const coordination = page.locator('#run-settings [data-term="coordination"]');
-  await coordination.scrollIntoViewIfNeeded();
-  await coordination.click();
+  const budgetTerm = page.locator('#run-settings [data-term="budget"]');
+  await budgetTerm.scrollIntoViewIfNeeded();
+  await budgetTerm.click();
   await tip.waitFor({ state: 'visible' });
   assert.equal(await tip.evaluate(element => element.closest('dialog')?.id), 'run-settings');
-  const box = (await coordination.boundingBox())!;
+  const box = (await budgetTerm.boundingBox())!;
   const covering = await page.evaluate(
     ([x, y]) => document.elementFromPoint(x, y)?.closest('#term-tip') !== null,
     [box.x + box.width / 2, box.y + box.height + 20],

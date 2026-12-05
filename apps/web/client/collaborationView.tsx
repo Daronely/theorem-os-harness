@@ -13,10 +13,9 @@ import {
   editStatusLabel,
   type WebApi,
 } from './collaborationUi';
-import { TaskPlanEditor } from './taskPlanEditor';
 import { KnowledgeView } from './knowledgeView';
 import { createTaskSourceComparison, taskSourceKey, type TaskSourceComparison } from './taskSourceComparison';
-import { GuidanceComposer } from './guidanceComposer';
+import { GuidanceHistory } from './guidanceHistory';
 import { recordedTask, ResearchProgressView } from './researchProgressView';
 import { taskCheckKey, taskCheckMarkup } from './taskEvidence';
 import { createTaskBrowser, type TaskFeedback } from './taskBrowser';
@@ -58,7 +57,7 @@ type ViewState = {
   loading: boolean;
   observationError?: string;
   knowledge: KnowledgeView;
-  guidance: GuidanceComposer;
+  guidance: GuidanceHistory;
   progress: ResearchProgressView;
   changes: MathematicalChangesView;
   reviews: ReviewView;
@@ -66,11 +65,9 @@ type ViewState = {
   agentPanels: ReturnType<typeof createAgentPanels>;
   progressSummary: ReturnType<typeof createCollaborationProgress>;
   disposed?: boolean;
-  guidanceReturnTask?: { id: string; version: string };
   taskPositions: Record<TaskView, ScrollPosition>;
   taskListReturn?: { taskId: string; viewport: ScrollPosition; list: ScrollPosition };
   archiveBusy: boolean;
-  active: boolean;
   artifactRequest: number;
   sourceComparison?: TaskSourceComparison;
   inspector?: ReturnType<typeof createTaskInspector>;
@@ -104,7 +101,6 @@ const statusLabel: Record<string, string> = {
   paused: t('暂停'),
   stopped: t('停止'),
   queued: t('排队中'),
-  deliveredGuidance: t('已送达'),
   deferred: t('暂缓'),
   failed: t('失败'),
 };
@@ -146,8 +142,7 @@ export class CollaborationView {
   private taskFeedback = new Map<string, Map<string, TaskFeedback>>();
   private connected = false;
   private readOnly = false;
-  private permissions: { guidance?: boolean; edit?: boolean; approve?: boolean; archive?: boolean } = {};
-  private planEditor: TaskPlanEditor;
+  private permissions: { archive?: boolean } = {};
   // The workbench-wide choice (./detailLevel): new readers start with the simple layer, and opening any expert section keeps it full.
   private detail = detailLevel();
   private stopDetail: () => void;
@@ -157,12 +152,10 @@ export class CollaborationView {
     private openReport: () => void = () => undefined,
     private activity = new AgentActivity(url => api(url)),
   ) {
-    this.planEditor = new TaskPlanEditor(api, observation => this.receive(observation));
     this.stopDetail = onDetailLevel(level => this.applyLevel(level));
   }
   dispose() {
     this.stopDetail();
-    this.planEditor.dispose();
     for (const view of this.views.values()) {
       view.disposed = true;
       view.navigation.free();
@@ -187,38 +180,17 @@ export class CollaborationView {
     this.taskSelectionListeners.clear();
     this.taskFeedback.clear();
   }
-  clearPlanDrafts() {
-    this.planEditor.dispose();
-    this.planEditor = new TaskPlanEditor(this.api, observation => this.receive(observation));
-    this.planEditor.updateAccess({
-      runId: this.run?.id,
-      status: this.run?.status,
-      connected: this.connected,
-      readOnly: this.readOnly,
-      edit: this.permissions.edit,
-    });
-  }
   /** Optional per-operation grants support a shared running view as well as the finished sample. */
   update(
     container?: HTMLElement,
     run?: WebRun,
     connected = false,
     readOnly = false,
-    permissions: { guidance?: boolean; edit?: boolean; approve?: boolean; archive?: boolean } = {},
+    permissions: { archive?: boolean } = {},
   ) {
     this.connected = connected;
     this.readOnly = readOnly;
-    this.permissions =
-      run && webSkillWithoutCooperation(run)
-        ? { ...permissions, guidance: false, edit: false, approve: false }
-        : permissions;
-    this.planEditor.updateAccess({
-      runId: container ? run?.id : undefined,
-      status: run?.status,
-      connected,
-      readOnly,
-      edit: this.permissions.edit,
-    });
+    this.permissions = permissions;
     if (!container || !run) {
       if (this.current?.viewport?.contains(this.current.element)) {
         this.current.scrollTop = this.current.viewport.scrollTop;
@@ -263,7 +235,6 @@ export class CollaborationView {
       view.reviews.free();
       view.changes.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
-      this.planEditor.retireRun(run.id);
       this.views.delete(run.id);
       if (this.current === view) this.current = undefined;
       view = undefined;
@@ -285,7 +256,6 @@ export class CollaborationView {
     }
     this.run = run;
     this.current = view;
-    view.active = run.status === 'running';
     view.element.dataset.researchMode = run.researchMode ?? 'legacy';
     view.element.dataset.withoutCooperation = String(webSkillWithoutCooperation(run));
     view.element.dataset.ended = String(run.status !== 'queued' && run.status !== 'running');
@@ -363,21 +333,11 @@ export class CollaborationView {
       element,
     );
     const components = {
-      guidance: new GuidanceComposer(this.api, runId, observation => this.receive(observation)),
+      guidance: new GuidanceHistory(),
       progress: new ResearchProgressView(runId),
-      changes: new MathematicalChangesView(runId, text =>
-        this.provideGuidance(view, () =>
-          view.guidance.appendReference(text, t('数学变化引用已加入本地指导草稿，尚未发送')),
-        ),
-      ),
-      reviews: new ReviewView(runId, text =>
-        this.provideGuidance(view, () =>
-          view.guidance.appendReference(text, t('审阅引用已加入本地指导草稿，尚未发送')),
-        ),
-      ),
-      knowledge: new KnowledgeView(this.api, text =>
-        this.provideGuidance(view, () => view.guidance.appendReference(text)),
-      ),
+      changes: new MathematicalChangesView(runId),
+      reviews: new ReviewView(runId),
+      knowledge: new KnowledgeView(this.api),
     };
     element.querySelector('[data-collab-guidance]')!.replaceWith(components.guidance.element);
     element.querySelector('[data-collab-progress]')!.replaceWith(components.progress.overview);
@@ -398,14 +358,12 @@ export class CollaborationView {
       navigation: createCollaborationNavigation(
         element,
         runId,
-        () => this.provideGuidance(view, () => view.guidance.focus()),
         target => {
           if (this.detail === 'simple' && !target.getClientRects().length) this.setDetail('full');
         },
       ),
       taskPositions: { graph: { top: 0, left: 0 }, list: { top: 0, left: 0 } },
       archiveBusy: false,
-      active: false,
       artifactRequest: 0,
       scrollTop: 0,
       scrollLeft: 0,
@@ -416,9 +374,6 @@ export class CollaborationView {
     element
       .querySelector('[data-collab-refresh]')!
       .addEventListener('click', () => void this.refresh(runId, view, true));
-    element.querySelector('[data-collab-plan]')!.addEventListener('click', () => {
-      if (view.observation) this.planEditor.open(runId, view.observation, view.selectedTask);
-    });
     element.querySelector('[data-collab-archive]')!.addEventListener('click', () => void this.archive(runId, view));
     element.querySelector('[data-collab-route]')!.addEventListener('change', event => {
       view.route = (event.target as HTMLSelectElement).value;
@@ -481,16 +436,6 @@ export class CollaborationView {
       } else if (button.hasAttribute('data-collab-reviews-task')) {
         view.reviews.showForTask(view.selectedTask);
         view.navigation.go('reviews');
-      } else if (button.hasAttribute('data-collab-guide-task')) {
-        if (this.canGuideTask(view)) this.provideGuidance(view, () => view.guidance.guide('task', view.selectedTask));
-      } else if (button.dataset.collabGuideWorker)
-        this.provideGuidance(view, () => view.guidance.guide('worker', button.dataset.collabGuideWorker!));
-      else if (button.hasAttribute('data-collab-return')) {
-        const task = view.guidanceReturnTask,
-          selected = this.selectedTaskRecord(view)?.task;
-        if (task && (selected?.id !== task.id || selected.version !== task.version))
-          this.selectTask(view, task.id, task.version);
-        view.navigation.back();
       } else if (button.hasAttribute('data-collab-show-archive')) {
         const heading = element.querySelector<HTMLElement>('[data-collab-archives-heading]')!;
         view.navigation.reveal(heading);
@@ -513,17 +458,6 @@ export class CollaborationView {
     });
     return view;
   }
-  private provideGuidance(view: ViewState, action: () => boolean | void): boolean {
-    if (this.readOnly || this.permissions.guidance === false) return false;
-    if (view.navigation.remember()) {
-      const task = this.selectedTaskRecord(view)?.task;
-      view.guidanceReturnTask = task ? { id: task.id, version: task.version } : undefined;
-    }
-    const result = action();
-    view.navigation.go('guidance');
-    view.guidance.focus();
-    return result !== false;
-  }
   private receive(observation: WebObservation, notify = true) {
     const view = this.views.get(observation.webRunId);
     const solverRunId = view?.solverAttempt?.solverRunId ?? view?.observation?.solverRunId;
@@ -536,7 +470,6 @@ export class CollaborationView {
       return;
     view.observation = observation;
     view.observationError = undefined;
-    this.planEditor.update(observation);
     if (
       !view.selectedTask ||
       (view.selectedVersion === undefined && !observation.inspection.tasks.some(task => task.id === view.selectedTask))
@@ -588,17 +521,6 @@ export class CollaborationView {
     for (const button of element.querySelectorAll<HTMLButtonElement>('.collab-detail-toggle [data-collab-detail]'))
       button.setAttribute('aria-pressed', String(button.dataset.collabDetail === this.detail));
   }
-  /** Bring the guidance composer of the shown run into view and focus it, addressed to `taskId` when the latest observation
-   * has that task and with `text` added to its draft; false when that run is not shown. */
-  guide(runId: string, text?: string, notice?: string, taskId?: string): boolean {
-    const view = this.views.get(runId);
-    if (!view || this.current !== view) return false;
-    return this.provideGuidance(view, () => {
-      if (taskId && view.observation?.inspection.tasks.some(task => task.id === taskId))
-        view.guidance.guide('task', taskId);
-      return text === undefined ? undefined : view.guidance.appendReference(text, notice);
-    });
-  }
   /** Open an existing collaboration section, expanding its reading layer when needed. */
   showSection(runId: string, section: CollaborationSection): boolean {
     const view = this.views.get(runId);
@@ -612,20 +534,6 @@ export class CollaborationView {
     if (!view || this.current !== view) return false;
     view.reviews.showForTask(taskId);
     view.navigation.go('reviews');
-    return true;
-  }
-  /** A note to the Lead about its plan, which it may revise before the plan is approved; false when that run is not shown. */
-  guideLead(runId: string): boolean {
-    const view = this.views.get(runId);
-    if (!view || this.current !== view) return false;
-    return this.provideGuidance(view, () => view.guidance.guideLead());
-  }
-  /** Open the plan editor of the shown run, as its 编辑计划 button does; false when that run is not shown or has no plan yet. */
-  editPlan(runId: string): boolean {
-    const view = this.views.get(runId);
-    if (!view || this.current !== view || !view.observation?.plan || (this.run && webSkillWithoutCooperation(this.run)))
-      return false;
-    this.planEditor.open(runId, view.observation, view.selectedTask);
     return true;
   }
   /** Receive the shown task's exact version immediately and whenever that selection changes. */
@@ -700,16 +608,6 @@ export class CollaborationView {
   private selectedTaskRecord(view: ViewState) {
     const record = view.observation && recordedTask(view.observation, view.selectedTask, view.selectedVersion);
     return view.selectedVersion === undefined || record?.task.version === view.selectedVersion ? record : undefined;
-  }
-  private canGuideTask(view: ViewState): boolean {
-    const record = this.selectedTaskRecord(view);
-    return (
-      !this.readOnly &&
-      this.permissions.guidance !== false &&
-      this.connected &&
-      view.active &&
-      Boolean(record && !record.historical)
-    );
   }
   private selectTask(view: ViewState, id: string, version?: string, reveal = false) {
     const changed = view.selectedTask !== id || view.selectedVersion !== version;
@@ -1064,8 +962,6 @@ export class CollaborationView {
     }
   }
   private renderInspector(view: ViewState) {
-    const guide = view.element.querySelector<HTMLButtonElement>('[data-collab-guide-task]')!;
-    guide.disabled = !this.canGuideTask(view);
     const root = view.element.querySelector<HTMLElement>('[data-collab-inspector]')!;
     const inspector = (view.inspector ??= createTaskInspector(root));
     inspector.observe(view.observation, view.selectedTask, view.selectedVersion);
@@ -1097,15 +993,10 @@ export class CollaborationView {
   }
   private updateCommands(view: ViewState) {
     if (view.disposed) return;
-    const skill = view.element.dataset.withoutCooperation === 'true';
     const refresh = view.element.querySelector<HTMLButtonElement>('[data-collab-refresh]')!;
     refresh.disabled = !this.connected || view.loading;
     refresh.textContent = view.loading ? t('刷新中…') : t('刷新观察');
     refresh.setAttribute('aria-busy', String(view.loading));
-    view.element.querySelector<HTMLButtonElement>('[data-collab-plan]')!.disabled =
-      this.readOnly || this.permissions.edit === false || !this.connected || !view.active || !view.observation?.plan;
-    view.element.querySelector<HTMLButtonElement>('[data-collab-plan]')!.hidden = skill;
-    view.guidance.element.hidden = skill;
     const archive = view.element.querySelector<HTMLButtonElement>('[data-collab-archive]')!;
     archive.disabled = !this.connected || !view.observation || view.archiveBusy;
     archive.hidden = this.readOnly || this.permissions.archive === false;
@@ -1125,20 +1016,7 @@ export class CollaborationView {
         : '');
     view.element.querySelector('[data-collab-observation]')!.textContent = observationText;
     view.element.querySelector<HTMLElement>('.collab-observation-line')!.hidden = !observationText;
-    view.guidance.update(
-      view.observation,
-      view.active && !this.readOnly && this.permissions.guidance !== false,
-      this.connected,
-    );
-    const canGuide = !this.readOnly && this.permissions.guidance !== false;
-    for (const button of view.element.querySelectorAll<HTMLButtonElement>(
-      '[data-collab-guide-worker],[data-collab-nav-guide]',
-    )) {
-      button.disabled = !canGuide || !this.connected || !view.active;
-      button.hidden = skill;
-    }
-    view.element.querySelector<HTMLButtonElement>('[data-collab-guide-task]')!.disabled = !this.canGuideTask(view);
-    view.element.querySelector<HTMLButtonElement>('[data-collab-guide-task]')!.hidden = skill;
+    view.guidance.update(view.observation);
     view.navigation.update(view.observation, this.connected, view.archives.length);
   }
   /** One artifact at a time; keyed by request, so a new read remounts the heading for focus. */

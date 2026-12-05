@@ -702,6 +702,11 @@ try {
       await scroll(page);
       await page.locator('#run-search').fill('History');
       await atTop(page);
+      const search = page.locator('#run-search');
+      await search.fill(`ＥＶＥＮ fixture-history-model history_fixture 标准库 ${runs[0]!.id}`);
+      await rows(page, [runs[0]!]);
+      await search.fill('even missing-term');
+      await rows(page, []);
       await page.locator('#run-search').fill('even');
       const matching = runs.filter(run => run.title.includes('even'));
       await rows(page, matching);

@@ -1489,44 +1489,6 @@ body[data-chat-empty='true'] #research-conversation-panel #natural-research {
     font-size: 16px;
   }
 }
-.chat-message-destination {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 4px 4px;
-  padding: 2px;
-  border-bottom: 1px solid var(--line);
-}
-.chat-message-destination button {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.chat-message-destination button[aria-pressed='true'] {
-  color: var(--ink);
-  background: var(--gray-100);
-  font-weight: 600;
-}
-.chat-message-destination button:focus-visible {
-  outline: 2px solid var(--blue-500);
-  outline-offset: 1px;
-}
-.chat-message-destination button:disabled {
-  opacity: 0.62;
-  cursor: default;
-}
-#chat-guidance-wait {
-  align-self: center;
-  margin-inline: 6px;
-  font-size: 12px;
-  color: var(--muted);
-}
 .chat-plan-progress {
   display: flex;
   align-items: center;
@@ -1649,8 +1611,7 @@ body[data-chat-empty='true'] #research-conversation-panel #natural-research {
   }
 }
 @media (forced-colors: active) {
-  .chat-participation > label:has(input:checked),
-  .chat-message-destination button[aria-pressed='true'] {
+  .chat-participation > label:has(input:checked) {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -2882,43 +2843,6 @@ body[data-chat-empty='false'] #research-conversation-panel:not(:has(.chat-connec
   height: 14px;
   flex: none;
 }
-.chat-message-action {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.chat-guidance-target {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  padding: 10px 12px;
-  margin: 2px 4px 6px;
-  border-bottom: 1px solid var(--line);
-  font-size: 12px;
-}
-.chat-guidance-target label {
-  display: flex;
-  flex: 1;
-  gap: 10px;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-}
-.chat-guidance-target select {
-  min-width: 0;
-  max-width: 100%;
-  flex: 1;
-  height: 34px;
-  font-size: 12px;
-  line-height: 1.35;
-  background-color: var(--card);
-  background-position: right 8px center;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 28px 6px 9px;
-  color: var(--ink);
-}
 .chat-guidance-receipt {
   margin-top: 12px;
   border-top: 1px solid var(--line);
@@ -2936,18 +2860,15 @@ body[data-chat-empty='false'] #research-conversation-panel:not(:has(.chat-connec
 .chat-guidance-receipt:is([data-guidance-status='rejected'], [data-guidance-status='failed']) {
   color: var(--red-700);
 }
-.chat-guidance-receipt .chat-guidance-withdrawal-note {
-  color: var(--ink);
+.chat-legacy-guidance pre {
+  margin-block: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 @media (max-width: 480px) {
-  .chat-guidance-target label {
-    flex-basis: 100%;
-  }
   .chat-composer-toolbar {
     gap: 6px;
-  }
-  .chat-composer-toolbar > [data-chat-guidance-mode-open] {
-    font-size: 12px;
   }
 }
 /* Forced colours drop the bubble fills, the round send button and the composer's focus border; draw them as lines. */

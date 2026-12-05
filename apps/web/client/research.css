@@ -1613,6 +1613,9 @@ button.research-directory-card {
   gap: 22px;
   min-width: 0;
 }
+.research-installed-detail-content {
+  display: contents;
+}
 .research-installed-detail > .research-breadcrumb {
   margin: 0;
 }

@@ -219,13 +219,34 @@ try {
       await childButton.focus();
       await page.keyboard.press('Enter');
       await view.locator(`[data-journey-attempt-detail="${child.id}"]`).waitFor();
-      await view.locator('[data-journey-lineage=recorded] button').click();
+      const inheritedSourceButton = view.locator('[data-journey-lineage=recorded] button');
+      if (language === 'en') {
+        await page.route(
+          '**/journey/source?*',
+          async route => {
+            const response = await route.fetch();
+            const body = await response.json();
+            body.item.ref.sourceDigest = '0'.repeat(64);
+            await route.fulfill({ response, json: body });
+          },
+          { times: 1 },
+        );
+      }
+      await inheritedSourceButton.click();
+      if (language === 'en') {
+        const reader = view.locator('[data-journey-source-reader]');
+        await reader.getByText('The returned source does not match the selected version.').waitFor();
+        assert.equal(await reader.locator('pre').count(), 0);
+        await reader.getByRole('button', { name: 'Try again' }).click();
+      }
       await view.locator('[data-journey-source-reader] pre').first().waitFor();
       assert.ok(
         (await view.locator('[data-journey-source-reader] pre').first().innerText()).includes(inherited.source.trim()),
       );
       assert.ok((await view.locator('.journey-identity').innerText()).includes(inherited.taskVersion));
       await view.locator('[data-journey-source-reader] > header button').click();
+      await view.locator('[data-journey-source-reader]').waitFor({ state: 'detached' });
+      assert.equal(await inheritedSourceButton.evaluate(button => button === document.activeElement), true);
       const parentButton = view.locator(`[data-journey-attempt="${parent.id}"]`);
       await parentButton.focus();
       await page.keyboard.press('Enter');

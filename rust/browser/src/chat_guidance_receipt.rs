@@ -18,9 +18,6 @@ pub struct ChatGuidanceReceiptView {
     recipient: Element,
     status: Element,
     reason: Element,
-    withdraw: Element,
-    withdrawal_note: Element,
-    recover: Element,
     followup_error: Element,
     followup_reason: Element,
 }
@@ -33,17 +30,12 @@ impl ChatGuidanceReceiptView {
         root.set_inner_html(&format!(
             r#"<p><strong>{guidance}</strong> · <span data-guidance-recipient></span> · <span data-guidance-receipt-status></span></p>
 <p data-guidance-receipt-reason hidden></p>
-<button class="text-button" type="button" data-chat-guidance-withdraw title="{withdraw_title}" hidden></button>
-<p class="chat-guidance-withdrawal-note" data-chat-withdrawal-note hidden></p>
-<button class="text-button" type="button" data-chat-guidance-recover hidden>{recover}</button>
 <div data-guidance-outcome-slot></div>
 <details data-guidance-followup-error hidden>
   <summary>{followup_error}</summary>
   <p role="alert"><span></span> <button type="button" class="text-button" data-guidance-followup-retry>{retry}</button></p>
 </details>"#,
             guidance = t("研究指导"),
-            withdraw_title = t("还没有 Agent 收到时可以撤回"),
-            recover = t("核对并重试原提交"),
             followup_error = t("后续记录读取失败"),
             retry = t("重新读取"),
         ));
@@ -58,22 +50,14 @@ impl ChatGuidanceReceiptView {
             recipient: element("[data-guidance-recipient]")?,
             status: element("[data-guidance-receipt-status]")?,
             reason: element("[data-guidance-receipt-reason]")?,
-            withdraw: element("[data-chat-guidance-withdraw]")?,
-            withdrawal_note: element("[data-chat-withdrawal-note]")?,
-            recover: element("[data-chat-guidance-recover]")?,
             followup_error: element("[data-guidance-followup-error]")?,
             followup_reason: element("[data-guidance-followup-error] [role=alert] span")?,
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &self,
         guidance: &JsValue,
-        can_recover: bool,
-        can_withdraw: bool,
-        withdrawing: bool,
-        withdrawal_note: Option<String>,
         followup_error: Option<String>,
     ) -> Result<bool, JsValue> {
         let t = |key| translated(&self.translate, key, &[]);
@@ -124,22 +108,6 @@ impl ChatGuidanceReceiptView {
             None
         };
         set_detail(&self.reason, description.as_deref())?;
-        set_detail(&self.withdrawal_note, withdrawal_note.as_deref())?;
-        self.withdraw.toggle_attribute_with_force(
-            "hidden",
-            !can_withdraw || !matches!(status.as_deref(), Some("queued" | "deferred")),
-        )?;
-        self.withdraw
-            .toggle_attribute_with_force("disabled", withdrawing)?;
-        self.withdraw.set_text_content(Some(&t(if withdrawing {
-            "正在撤回…"
-        } else {
-            "撤回"
-        })));
-        self.recover.toggle_attribute_with_force(
-            "hidden",
-            !can_recover || !matches!(status.as_deref(), None | Some("unknown")),
-        )?;
         self.followup_reason
             .set_text_content(followup_error.as_deref());
         self.followup_error.toggle_attribute_with_force(

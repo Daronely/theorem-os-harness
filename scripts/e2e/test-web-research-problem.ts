@@ -13,7 +13,7 @@ import type { WebRunner } from '../../apps/web/runner';
 import type { WebRun } from '../../apps/web/shared';
 import type { WebConversation } from '../../apps/web/conversationTypes';
 import { localeStorageKey } from '../../apps/web/i18n';
-import { freePort, startBrowser, settled } from './web-scenario';
+import { deferred, freePort, startBrowser, settled } from './web-scenario';
 import { openProblemSection } from './web-ui-controls';
 
 const root = path.resolve(import.meta.dirname, '../..'),
@@ -173,7 +173,12 @@ try {
       await page.locator('[data-problem-page]').waitFor();
       const owner = (await context.cookies(origin)).find(item => item.name === 'theoremos_session')!.value;
       const provider = (await read(page, '/api/session')).providers[0];
-      const created = ['Earlier attempt', 'Accepted attempt'].map(task =>
+      const holdComparison = language === 'en' && width === 1440;
+      const created = [
+        'Earlier attempt',
+        'Accepted attempt',
+        ...(holdComparison ? ['Earlier alternate attempt'] : []),
+      ].map(task =>
         service.jobs.create(
           owner,
           {
@@ -193,10 +198,10 @@ try {
           provider,
         ),
       );
-      await page.waitForFunction(async () => {
+      await page.waitForFunction(async count => {
         const { runs } = await (await fetch('/api/runs')).json();
-        return runs.length === 2 && runs.every((run: WebRun) => run.status === 'completed');
-      });
+        return runs.length === count && runs.every((run: WebRun) => run.status === 'completed');
+      }, created.length);
       const selected = service.jobs.get(owner, created[1].id)!,
         task = selected.observation!.inspection.tasks.find(item => item.id === 'goal_1')!;
       const conversation: WebConversation = {
@@ -334,7 +339,40 @@ try {
       await page.screenshot({ path: path.join(output, `human-decision-${language}-${width}.png`), fullPage: true });
 
       phase = `comparison-${language}-${width}`;
-      await clickTab('compare');
+      if (holdComparison) {
+        const release = deferred();
+        const routePattern = '**/api/research/workspace/brief/*';
+        const first = page.waitForRequest(routePattern);
+        await page.route(routePattern, async route => {
+          const initial = await first;
+          if (route.request().url() !== initial.url()) {
+            await route.continue();
+            return;
+          }
+          const response = await route.fetch();
+          await release.promise;
+          await route.fulfill({ response }).catch(() => {});
+        });
+        try {
+          await clickTab('compare');
+          const oldUrl = (await first).url();
+          const next = oldUrl.endsWith(created[0].id) ? created[2] : created[0];
+          const aborted = page.waitForEvent('requestfailed', request => request.url() === oldUrl);
+          await page.locator('[data-problem-compare]').selectOption(next.id);
+          await aborted;
+          await page.waitForFunction(title =>
+            document.querySelector('[data-comparison-side="0"] [data-comparison-title]')?.textContent === title,
+          next.title);
+          release.resolve();
+          await settled(page);
+          assert.equal(await page.locator('[data-comparison-side="0"] [data-comparison-title]').textContent(), next.title);
+        } finally {
+          release.resolve();
+          await page.unroute(routePattern);
+        }
+      } else {
+        await clickTab('compare');
+      }
       await page.locator('[data-problem-compare]').selectOption(created[0].id);
       await page.locator('.problem-change[data-change=changed]').first().waitFor();
       assert.equal(await page.locator('.problem-comparison .solution-route').count(), 2);
@@ -540,6 +578,7 @@ try {
         width,
         context: 'URL and history; exact version/commit; last view',
         comparison: 'two interactive graphs; task changes and full derivations; no overflow',
+        ...(holdComparison ? { comparisonRequest: 'slow previous attempt aborted and newer evidence stays visible' } : {}),
         humanDecision:
           'explicit edit/task references; correct baseline and result derivations; current graph highlights; selection survives tabs/reload',
         draft: 'tab/reload recovery; run isolation; stale evidence acknowledgement; ordinary discussion recovery',
@@ -552,7 +591,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(external, []);
   assert.equal(prohibited, 0);
-  assert.equal(runs, 12);
+  assert.equal(runs, 13);
 } catch (error) {
   failure = error;
   if (active && !active.isClosed())

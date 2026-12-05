@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { continuationsOf, filterRuns, ownerFirst, type RunFilter } from '../apps/web/client/history';
+import { continuationsOf, historyCategory } from '../apps/web/client/history';
+import { waitsForOwner } from '../apps/web/client/runAwareness';
 import { looksLikeLeanSource, readLeanFile } from '../apps/web/client/sourceFile';
 import type { WebRun } from '../apps/web/shared';
 
@@ -29,42 +30,6 @@ function run(id: string, overrides: Partial<WebRun> = {}): WebRun {
 describe('web research history filtering', () => {
   const accepted = { status: 'evaluated_passed', proof: 'by trivial', report: {} };
 
-  it('combines all query terms across title, task, model, id, source and environment with the selected status', () => {
-    const target = run('run-search-target', {
-      title: 'Square expansion',
-      task: 'Prove the polynomial identity',
-      model: 'GPT-FIXTURE',
-      source: 'import Mathlib\ntheorem square : True := by sorry',
-      environment: 'mathlib',
-      result: accepted,
-    });
-    const other = run('other', {
-      title: 'Square expansion',
-      model: 'GPT-FIXTURE',
-      environment: 'mathlib',
-      result: accepted,
-    });
-    const unproved = run('unproved', { ...target, id: 'run-search-unproved', result: undefined });
-    const runs = [other, target, unproved];
-    expect(filterRuns(runs, '  SQUARE\tpolynomial  gpt-fixture run-search-target\nimport 数学库 ', 'passed')).toEqual([
-      target,
-    ]);
-    expect(filterRuns(runs, 'square polynomial missing-term', 'all')).toEqual([]);
-    expect(filterRuns(runs, 'square polynomial', 'unproved')).toEqual([unproved]);
-    expect(filterRuns([run('standard')], 'lean 标准库', 'all')).toHaveLength(1);
-  });
-
-  it('matches Unicode compatibility forms and case without discarding mathematical text', () => {
-    const target = run('unicode', {
-      title: 'ＣＡＦÉ 平方展开',
-      task: 'Verify α in ℝ',
-      source: 'theorem identity : True := by trivial',
-    });
-    expect(filterRuns([target], 'cafe\u0301 平方 α ℝ', 'all')).toEqual([target]);
-    expect(filterRuns([target], 'ＣＡＦÉ ＴＲＵＥ', 'all')).toEqual([target]);
-    expect(filterRuns([target], 'β', 'all')).toEqual([]);
-  });
-
   it('treats only completed evaluated_passed runs as accepted, keeping incomplete, failed and cancelled attempts distinct', () => {
     const runs = [
       run('queued', { status: 'queued' }),
@@ -76,16 +41,16 @@ describe('web research history filtering', () => {
       run('cancelled-with-result', { status: 'cancelled', result: accepted }),
       run('error-with-result', { status: 'error', result: accepted }),
     ];
-    const expected: Record<RunFilter, string[]> = {
-      all: runs.map(run => run.id),
-      active: ['queued', 'running'],
-      passed: ['accepted'],
-      unproved: ['incomplete', 'rejected', 'missing-result'],
-      cancelled: ['cancelled-with-result'],
-      error: ['error-with-result'],
-    };
-    for (const [filter, ids] of Object.entries(expected))
-      expect(filterRuns(runs, '', filter as RunFilter).map(run => run.id)).toEqual(ids);
+    expect(runs.map(historyCategory)).toEqual([
+      'active',
+      'active',
+      'passed',
+      'unproved',
+      'unproved',
+      'unproved',
+      'cancelled',
+      'error',
+    ]);
   });
 
   it('lists a run its provider or environment failed with the errors, as its 运行失败 badge says, and a stopped budget with the unproved', () => {
@@ -98,26 +63,10 @@ describe('web research history filtering', () => {
       run('worker-error', { status: 'error', failure: { kind: 'network' } }),
       run('accepted-despite-note', { failure: { kind: 'unknown' }, result: accepted }),
     ];
-    expect(filterRuns(runs, '', 'error').map(run => run.id)).toEqual(['key-rejected', 'environment', 'worker-error']);
-    expect(filterRuns(runs, '', 'unproved').map(run => run.id)).toEqual(['time', 'usage']);
-    expect(filterRuns(runs, '', 'passed').map(run => run.id)).toEqual(['accepted-despite-note']);
+    expect(runs.map(historyCategory)).toEqual(['error', 'error', 'unproved', 'unproved', 'error', 'passed']);
   });
 
-  it('preserves server ordering and original records when a query is empty or multiple records match', () => {
-    const runs = Object.freeze([
-      Object.freeze(run('third')),
-      Object.freeze(run('first')),
-      Object.freeze(run('second')),
-    ]);
-    const filtered = filterRuns(runs, '  \n\t ', 'all');
-    expect(filtered.map(run => run.id)).toEqual(['third', 'first', 'second']);
-    expect(filtered).not.toBe(runs);
-    expect(filtered[0]).toBe(runs[0]);
-    expect(filterRuns(runs, 'addition theorem', 'unproved')).toEqual(runs);
-    expect(runs.map(run => run.id)).toEqual(['third', 'first', 'second']);
-  });
-
-  it('puts the runs whose plan waits for the owner first, each group in the server order', () => {
+  it('identifies runs whose plans wait for the owner', () => {
     const approval = (status: string, leadRevising = false) =>
       ({ inspection: { planApproval: { required: true, status, leadRevising } } }) as unknown as WebRun['observation'];
     const runs = [
@@ -129,10 +78,7 @@ describe('web research history filtering', () => {
       run('waiting-old', { status: 'running', observation: approval('pending') }),
       run('cancelled', { status: 'cancelled', observation: approval('pending') }),
     ];
-    const { waiting, others } = ownerFirst(runs);
-    expect(waiting.map(run => run.id)).toEqual(['waiting-new', 'waiting-old']);
-    expect(others.map(run => run.id)).toEqual(['done', 'revising', 'drafting', 'approved', 'cancelled']);
-    expect(ownerFirst([]).waiting).toEqual([]);
+    expect(runs.filter(waitsForOwner).map(run => run.id)).toEqual(['waiting-new', 'waiting-old']);
   });
 
   it('lists the runs continued from a run, oldest first, and only those', () => {

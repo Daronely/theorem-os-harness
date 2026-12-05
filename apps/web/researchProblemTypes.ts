@@ -58,15 +58,3 @@ export type ResearchProblem = {
   stages: ResearchStageConclusion[];
   collaboration?: ResearchCollaborationView;
 };
-export type ResearchRouteChange = {
-  id: string;
-  kind: 'added' | 'removed' | 'changed' | 'unchanged';
-  changes: ('statement' | 'dependencies' | 'derivation' | 'proof' | 'checks' | 'feedback')[];
-};
-export type ResearchRouteComparison = {
-  comparable: boolean;
-  before: ResearchBrief;
-  after: ResearchBrief;
-  tasks: ResearchRouteChange[];
-  edges: { from: string; to: string; kind: 'added' | 'removed' | 'unchanged' }[];
-};

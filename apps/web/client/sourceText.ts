@@ -76,6 +76,24 @@ type WorkbenchSideViewerConstructor = new (
   action: (mode?: string) => void,
 ) => WorkbenchSideViewer;
 export let NativeWorkbenchSideViewer: WorkbenchSideViewerConstructor | undefined;
+export type WorkbenchRunHistory = {
+  update(runs: string, selected: string, arrivals: string[]): void;
+  visible_ids(): string[];
+  remember(): void;
+  restore(): void;
+  reset_filters(): void;
+};
+type RunHistoryConstructor = new (
+  list: HTMLElement,
+  hooks: {
+    select(id: string, keyboard: boolean): void;
+    icon(name: string): SVGElement;
+    selectionBox: typeof import('./motion').selectionBox;
+    glide: typeof import('./motion').glideSelection;
+    arrive: typeof import('./motion').arriveRow;
+  },
+  translate: typeof import('../i18n').t,
+) => WorkbenchRunHistory;
 export type RunUpdates = {
   readonly connected: boolean;
   start(): void;
@@ -83,6 +101,67 @@ export type RunUpdates = {
 };
 let nativeTokens: RustTokens | undefined;
 let nativeDiagnostic: RustDiagnostic | undefined;
+export type RunSourceView = {
+  render(panel: HTMLElement, presentation: string, before: string, after: string): void;
+  detach(): void;
+  reset_navigation(): void;
+  navigate(move: number, align: boolean): void;
+};
+type PublicResearchEntry = { language: 'zh' | 'en' } & (
+  | { kind: 'statement'; template: import('../shared').WebTemplate; statement: string }
+  | { kind: 'lean'; template: import('../shared').WebTemplate }
+  | { kind?: undefined }
+);
+export type WorkbenchHistoryTarget =
+  { kind: 'chat' | 'editProblem' | 'run'; id: string } | { kind: 'sample' | 'home' | 'refreshDetail' };
+export type WorkbenchNavigation = {
+  initial_target(): {
+    run: string | null;
+    rememberRun: boolean;
+    sample: boolean;
+    formalization: string | null;
+    accountDraft?: { id: string; version?: string };
+  };
+  at_home(): boolean;
+  set_next_push(push: boolean): void;
+  clear_problem_draft(replace: boolean): void;
+  clear_problem_origin(): void;
+  sync_run(run: string | undefined, sample: boolean, retain: boolean, chatReady: boolean, classic?: string): void;
+  navigate_chat(
+    chat: string,
+    edit: string | undefined,
+    reference: import('./installedLibraryReference').InstalledLibraryReference | undefined,
+    retainProblemOrigin: boolean,
+    push: boolean,
+    classic?: string,
+  ): void;
+  initial_artifacts(
+    chat: string | undefined,
+    run: import('../shared').WebRun | undefined,
+  ): (
+    | { kind: 'message'; id: string }
+    | { kind: 'frozenTask'; run: string; taskId: string; version: string; commit: string }
+    | { kind: 'task'; taskId: string }
+    | { kind: 'outdatedTask' | 'source' | 'roadmap' }
+  )[];
+};
+type RunWriteFailure = { kind: 'failed'; error: unknown; current: boolean; uncertain: boolean; reconnect: boolean };
+type CancelOutcome =
+  | RunWriteFailure
+  | { kind: 'ignore' | 'refresh' }
+  | { kind: 'settled'; status: import('../shared').WebRunStatus }
+  | { kind: 'updated'; run: import('../shared').WebRun };
+type RemoveOutcome = RunWriteFailure | { kind: 'removed' | 'refresh' | 'missing' };
+export type WorkbenchRunWrites = {
+  cancel(
+    id: string,
+    sameSession: () => boolean,
+    currentConnection: () => boolean,
+    latestStatus: () => import('../shared').WebRunStatus | undefined,
+  ): Promise<CancelOutcome>;
+  remove(id: string, currentConnection: () => boolean): Promise<RemoveOutcome>;
+};
+
 type WorkbenchBrowser = SourceDiffRuntime &
   SourceSearchRuntime &
   EvidenceRuntime &
@@ -99,10 +178,40 @@ type WorkbenchBrowser = SourceDiffRuntime &
   MathematicalChangesRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
+    resolve_public_research_entry(
+      search: string,
+      templates: import('../shared').WebTemplate[],
+    ): PublicResearchEntry | undefined;
+    complete_public_research_entry(language: 'zh' | 'en'): void;
+    WorkbenchNavigation: new (
+      search: string,
+      historyState: () =>
+        | {
+            composing: boolean;
+            selectedId: string;
+            runs: string[];
+            sampleAvailable: boolean;
+            sampleSelected: boolean;
+          }
+        | undefined,
+      apply: (target: WorkbenchHistoryTarget) => void,
+    ) => WorkbenchNavigation;
     lean_token_offsets: RustTokens;
     select_source_diagnostic: RustDiagnostic;
+    installed_library_reference(
+      detail: import('../installedLibraryTypes').InstalledLibraryDetail,
+      declaration: string,
+      source: string,
+    ): import('./chatReference').ChatLibraryReference | null;
+    WorkbenchRunHistory: RunHistoryConstructor;
     WorkbenchEditor: WorkbenchEditorConstructor;
     WorkbenchSideViewer: WorkbenchSideViewerConstructor;
+    WorkbenchRunSource: new (translate: typeof import('../i18n').t) => RunSourceView;
+    WorkbenchRunWrites: new (hooks: {
+      request: (url: string, init: RequestInit) => Promise<unknown>;
+      errorStatus: (error: unknown) => number | undefined;
+      sessionFailure: (error: unknown) => boolean;
+    }) => WorkbenchRunWrites;
     RunUpdates: new (changed: (version: string) => void, connectionChanged: () => void) => RunUpdates;
   };
 let sourceModule: Promise<WorkbenchBrowser | undefined> | undefined;

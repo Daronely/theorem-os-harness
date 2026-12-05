@@ -444,7 +444,14 @@ try {
       const receipt = (status: string) =>
         page.locator(`[data-chat-guidance-receipt][data-guidance-status="${status}"]`);
       await receipt('unknown').locator('[data-chat-guidance-recover]').waitFor();
-      await receipt('queued').locator('[data-chat-guidance-withdraw]').waitFor();
+      const queued = receipt('queued');
+      const withdrawal = page.waitForResponse(`${archivePath}/guidance-withdraw`);
+      await queued.locator('[data-chat-guidance-withdraw]').click();
+      const refused = await withdrawal;
+      assert.equal(refused.status(), 409);
+      assert.equal(refused.request().postDataJSON().guidanceId, messages[1]!.guidance!.input.id);
+      assert.equal((await refused.json()).code, 'math_legacy_collaboration_retired');
+      await queued.locator('[data-chat-withdrawal-note]').getByText(/matching historical release/u).waitFor();
       await receipt('delivered').locator('[data-guidance-outcome="accepted"]').waitFor();
       assert.equal(await receipt('delivered').locator('[data-chat-guidance-withdraw]').isVisible(), false);
       const outcome = receipt('delivered').locator('[data-guidance-outcome="accepted"]');

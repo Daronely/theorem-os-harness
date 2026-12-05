@@ -253,10 +253,19 @@ mod generated_proof_explanation;
 mod global_trajectory;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod guidance_outcome;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod installed_library_directory;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod installed_library_module;
 #[cfg(all(target_arch = "wasm32", feature = "public-site"))]
 mod landing;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod library_trial_history;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod login;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+#[path = "../../web/src/bin/theoremos-web/login_return.rs"]
+mod login_return;
 #[cfg(all(
     target_arch = "wasm32",
     any(
@@ -311,13 +320,45 @@ mod reference_page;
 ))]
 mod replay;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_asset_follow;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_brief;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_changes_since_read;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_check_reader;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_chrome;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_discussion;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_draft_store;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_evolution;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_inbox;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_invite;
+#[cfg(all(feature = "workbench", any(test, target_arch = "wasm32")))]
+mod research_journey_model;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_journey_source;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_journey_task_detail;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_journey_markup;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_journey_view;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_library_directory;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_library_draft;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_library_publication;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_library_release;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_library_selection;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_mutation;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
@@ -329,11 +370,35 @@ mod research_overview_model;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_overview_view;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_page;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_people;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_problem_comparison;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_problem_navigation;
+#[cfg(any(test, all(target_arch = "wasm32", feature = "workbench")))]
+mod research_problem_routes;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_project_editors;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_release_comparison;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_run_notifications;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_run_sharing;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_run_status;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_stage_notes;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_start_cost;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_task_evidence;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_transport;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_workspace;
 #[cfg(all(
     target_arch = "wasm32",
     any(
@@ -351,9 +416,12 @@ mod run_updates;
 mod share;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod share_continuation;
-#[cfg(all(
-    target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+#[cfg(any(
+    test,
+    all(
+        target_arch = "wasm32",
+        any(feature = "public-site", feature = "workbench")
+    )
 ))]
 mod solution_route_model;
 #[cfg(all(
@@ -415,6 +483,8 @@ mod workbench_graph_viewport;
 mod workbench_lean_feedback;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_mathematical_changes;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_navigation;
 #[cfg(all(
     any(test, target_arch = "wasm32"),
     any(feature = "workbench", feature = "formalization-report")
@@ -425,6 +495,8 @@ mod workbench_messages;
     any(feature = "workbench", feature = "formalization-report")
 ))]
 mod workbench_presentation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_public_example;
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "public-site", feature = "workbench")
@@ -432,6 +504,14 @@ mod workbench_presentation;
 mod workbench_research_roadmap;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_review_view;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_run_history;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_run_source;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_run_submission;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_run_writes;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_side_viewer;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
@@ -446,6 +526,8 @@ mod workbench_task_board;
 mod workbench_task_browser;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_evidence;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_task_import;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_task_inspector;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
