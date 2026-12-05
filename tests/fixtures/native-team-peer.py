@@ -3,11 +3,16 @@
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tomllib
 import urllib.request
+if os.environ.get("FIXTURE_LIBRARY_REQUEST"):
+    import runpy
+    request_library = runpy.run_path(str(Path(__file__).with_name("native-library-request.py")))["request_library"]
 
 ROOT = "offline-team-root"
 thread = ROOT
@@ -54,6 +59,17 @@ def message(text, mode="queueOnly"):
     return {"kind": "message", "mode": mode, "message": {"kind": "plaintext", "text": text}}
 
 def finish():
+    if secret := os.environ.get("FIXTURE_WEB_ACTIVITY_SECRET"):
+        role = "Lead" if thread == ROOT else "Member"
+        host = worktree.parent / "private-profile/config.toml"
+        send(method="item/completed", params=dict(threadId=thread, turnId=turn,
+            item=dict(id="public-note", type="agentMessage", phase="commentary",
+                text=f"\x1b[31m{role} progress\x1b[0m {worktree}/Submission.lean {host} {secret} {cap}")))
+        send(method="item/completed", params=dict(threadId=thread, turnId=turn,
+            item=dict(id="private-note", type="reasoning", summary=["private fixture reasoning"],
+                text="private fixture reasoning")))
+        send(method="item/completed", params=dict(threadId=thread, turnId="old-turn",
+            item=dict(id="stale-note", type="agentMessage", phase="commentary", text="stale fixture turn")))
     send(method="item/completed", params=dict(threadId=thread, turnId=turn,
         item=dict(id="no-proof", type="agentMessage", text="Research saved.")))
     send(method="turn/completed", params=dict(threadId=thread, turn=dict(id=turn, status="completed", items=[])))
@@ -73,6 +89,10 @@ def save_proof():
     shutil.copyfile(os.environ["FIXTURE_TEAM_PROOF"], worktree / project / "Submission.lean")
     if os.environ.get("FIXTURE_TEAM_LEAN_CHECK"):
         binary = worktree.parent / "worker-tools/math.native"
+        if not binary.exists():
+            match = re.search(r"'([^']+/math\.native)' check-lean", config["developerInstructions"])
+            assert match
+            binary = Path(match.group(1))
         result = subprocess.run([binary, "check-lean", "--worktree", worktree, "--file",
                                  "Submission.lean", "--timeout-seconds",
                                  os.environ.get("FIXTURE_TEAM_LEAN_CHECK_SECONDS", "20")], capture_output=True)
@@ -121,12 +141,46 @@ for line in sys.stdin:
     elif method in ("fs/watch", "fs/unwatch"):
         reply({"path": params.get("path", "/")})
     elif method in ("turn/start", "theoremos/agentControl/input"):
+        entry = os.environ.get("FIXTURE_KNOWLEDGE_ENTRY")
+        if entry:
+            instructions = params["input"][0]["text"] if thread == ROOT else config["developerInstructions"]
+            command = next(value for value in re.findall(r"`([^`]+)`", instructions) if "knowledge source --catalog" in value)
+            argv = shlex.split(command)
+            result = subprocess.run(argv[:-1] + [entry], capture_output=True, text=True, check=True)
+            assert "fixtureHistoricalIdentity" in result.stdout
+        if os.environ.get("FIXTURE_TEAM_CONTINUATION"):
+            prompt = (params["input"][0]["text"] if thread == ROOT else config["developerInstructions"])
+            command = next(value for value in re.findall(r"`([^`]+)`", prompt) if "continuation read --snapshot" in value)
+            argv = shlex.split(command)
+            result = subprocess.run(argv[:-1] + ["previous-version"], capture_output=True, text=True, check=True)
+            assert "Fixture carryover research note" in result.stdout, result.stdout
+            assert (worktree / "generated/problem/Submission.lean").read_text().count("Fixture carryover research note") == 0
+        profile = os.environ.get("FIXTURE_TEAM_PROFILE")
+        if profile:
+            if thread == ROOT:
+                text = params["input"][0]["text"]
+                assert "User-preferred member profiles: D064" in text, text
+                assert "asset:fixture-expert" in text and "Private fixture knowledge" not in text, text
+                skill = next(item for item in params["input"] if item["type"] == "skill")
+                assert Path(skill["path"]).is_file(), skill
+            else:
+                text = params["contextItems"][0]["content"][0]["text"]
+                assert "Profile D064" in text and "Private fixture knowledge" in text, text
+                skill = Path(config["developerInstructions"].split("Read the pinned research Skill at ", 1)[1].split(". Resolve ", 1)[0])
+                assert (skill.parent / "references/domain-experts.md").is_file(), skill
         turn = params.get("clientUserMessageId") or "offline-child-turn"
         reply(dict(turn=dict(id=turn, status="inProgress"), threadId=thread, submissionId=turn, accepted=True))
         report("admitTurn", "admit-" + turn, turnId=turn)
         if sub2api:
             assert config["config"]["model_catalog_json"] == str(catalog)
             request_model()
+        if os.environ.get("FIXTURE_LIBRARY_REQUEST"):
+            match = re.search(r"'([^']+/math\.native)' (?:check-lean|library get)", config["developerInstructions"])
+            assert match, config["developerInstructions"]
+            prompt = params["input"][0]["text"] if thread == ROOT else ""
+            if not request_library(match.group(1), worktree, prompt, member=thread != ROOT):
+                finish()
+                continue
         if thread == ROOT:
             if resuming_root and (resume_file := os.environ.get("FIXTURE_TEAM_INTERRUPT")):
                 child = Path(resume_file).read_text()
@@ -136,7 +190,7 @@ for line in sys.stdin:
             report("spawn", caller=ROOT, source=source,
                 bootstrap=dict(version=1, sessionId=ROOT, threadId=None, source=source, initialHistory="New",
                     config=dict(cwd=config["cwd"], model=config["model"], reasoningEffort=config["config"]["model_reasoning_effort"])),
-                input=message("Inspect the public assignment and report.", "triggerTurn"),
+                input=message(("Profiles: D064, asset:fixture-expert\n" if profile else "") + "Inspect the public assignment and report.", "triggerTurn"),
                 startOptions={"parentTurnId": turn})
     elif identifier == "peer-spawn":
         if planning:
@@ -148,8 +202,9 @@ for line in sys.stdin:
             except OSError as error:
                 assert error.errno == 30, error
             send(id="plan-tool", method="item/tool/call", params=dict(threadId=thread, turnId=turn, tool="theoremos_team", callId="plan",
-                arguments=dict(operation="publish_plan", goals=[dict(theoremName="Tutorial." + name, objective="Prove " + name)
-                    for name in ("add_zero", "zero_add")], investigations=["Check Nat induction lemmas."])))
+                arguments=dict(operation="publish_plan", goals=[dict(theoremName=name, objective="Prove " + name)
+                    for name in os.environ.get("FIXTURE_TEAM_PLAN_TARGETS", "Tutorial.add_zero,Tutorial.zero_add").split(",")],
+                    investigations=["Check Nat induction lemmas."])))
             continue
         assert not frame.get("error"), frame
         spawned_child = frame["result"]["result"]["agent"]["threadId"]

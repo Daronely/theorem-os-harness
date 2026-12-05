@@ -1,17 +1,21 @@
 //! Run a frozen direct authoring request, keeping model work and compiler evidence in separate directories.
 mod compatibility;
+mod falsification;
 mod independent;
 mod retrieval;
-use super::{Result, compiler, project, replay, resume};
+use super::{Result, compiler, library, project, replay, resume};
 use crate::{
     build,
     edit::Lease,
-    role_host::{self, RoleInput},
+    role_host::{self, RoleInput, cli_harness},
+    startup::responses_relay::RoleRequests,
 };
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     fs,
     path::Path,
+    rc::Rc,
     time::{Duration, Instant},
 };
 use theoremos_lean::{
@@ -29,11 +33,13 @@ pub(super) fn supports(request: &Value) -> bool {
         || request["schema"] == "theorem-os.formalization-request.v3"
             && request.get("workflow").is_some())
         && request["execution"] == "model"
-        && request.get("library").is_none()
-        && request.get("falsification").is_none()
         && run::configurations(request)
             .into_iter()
-            .all(role_host::supports)
+            .all(|role| role_host::supports(role) || cli_harness::supports(role))
+}
+
+fn native_output(request: &Value, role: &Value) -> bool {
+    request["outputDelivery"] == "native-schema" && !cli_harness::selected(role)
 }
 
 const ENGINE_FILE: &str = "native-authoring.json";
@@ -118,6 +124,17 @@ struct Job<'a> {
     deadline: Option<Instant>,
     cancel: Cancellation,
     stop: tokio::sync::watch::Receiver<bool>,
+    web: Option<WebExecution<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct WebExecution<'a> {
+    pub provider: &'a role_host::WebProvider,
+    pub environment: &'a environment::Env,
+    pub budget: &'a Rc<RoleRequests>,
+    pub progress: &'a dyn Fn(&str, &Value),
+    pub compiled: &'a dyn Fn(Value) -> Result<()>,
+    pub activity: &'a dyn Fn(Value),
 }
 
 struct RoleSpec<'a> {
@@ -135,7 +152,22 @@ struct RoleSpec<'a> {
 impl Job<'_> {
     fn save(&self) -> Result<()> {
         self.lease.held().map_err(|e| e.to_string())?;
-        resume::save(self.directory, &self.state)
+        resume::save(self.directory, &self.state)?;
+        self.progress("");
+        Ok(())
+    }
+
+    fn progress(&self, phase: &str) {
+        if let Some(web) = self.web {
+            (web.progress)(phase, &self.state);
+        }
+    }
+
+    fn activity(&self, mut step: Value) {
+        if let Some(web) = self.web {
+            step["round"] = self.state["rounds"].as_u64().unwrap_or(0).max(1).into();
+            (web.activity)(step);
+        }
     }
 
     fn budget(&self) -> Value {
@@ -203,6 +235,15 @@ impl Job<'_> {
         spec: RoleSpec<'_>,
         validate: impl Fn(&Value) -> Result<Value>,
     ) -> Result<(Value, usize)> {
+        Self::dispatch_role(&RefCell::new(self), round, spec, validate).await
+    }
+
+    async fn dispatch_role(
+        job: &RefCell<&mut Self>,
+        round: &Path,
+        spec: RoleSpec<'_>,
+        validate: impl Fn(&Value) -> Result<Value>,
+    ) -> Result<(Value, usize)> {
         let RoleSpec {
             role,
             slot,
@@ -214,80 +255,124 @@ impl Job<'_> {
             input_digest,
             require_cached,
         } = spec;
-        self.check_running()?;
-        let environment = self.request["environment"].as_str().unwrap().to_owned();
-        let native = self.request["outputDelivery"] == "native-schema";
-        let input_text = canonical_json(input);
-        let protocol = Protocol::new(
-            input_text.clone(),
-            instructions.into(),
-            canonical_json(schema),
-        );
-        let configuration_digest = self
-            .request
-            .get("workflow")
-            .map(|_| run::config_digest(config));
-        let sessions = self.state["sessions"].as_array().unwrap();
-        if let Some((index, saved)) = sessions.iter().enumerate().rev().find(|(_, saved)| {
-            saved["role"] == role
-                && saved["round"] == self.state["rounds"]
-                && saved["inputDigest"] == input_digest
-                && saved.get("reviewerId") == reviewer
-                && saved.get("outputDigest").is_some()
-                && matches!(saved["status"].as_str(), Some("completed" | "submitted"))
-        }) {
-            let restore = || -> Result<Value> {
-                if saved["model"] != config["model"]
-                    || saved["effort"] != config["effort"]
-                    || saved["configurationDigest"].as_str() != configuration_digest.as_deref()
-                {
-                    return Err("role configuration mismatch".into());
-                }
-                let path = self.directory.join(
-                    saved["workspace"]
-                        .as_str()
-                        .ok_or("missing role workspace")?,
-                );
-                let raw = protocol.restore(round, &path, &saved["roleContract"])?;
-                let output = formalization::with_archive_json(&raw, Ok)?;
-                if saved["outputDigest"] != digest(&output) {
-                    return Err("role output mismatch".into());
-                }
-                validate(&output)
+        let (
+            environment,
+            native,
+            input_text,
+            protocol,
+            remaining,
+            workspace,
+            index,
+            deadline,
+            mut stop,
+        ) = {
+            let mut job = job.borrow_mut();
+            job.check_running()?;
+            let environment = job.request["environment"].as_str().unwrap().to_owned();
+            let native = native_output(&job.request, config);
+            let input_text = canonical_json(input);
+            let protocol = Protocol::new(
+                input_text.clone(),
+                instructions.into(),
+                canonical_json(schema),
+            );
+            let configuration_digest = job
+                .request
+                .get("workflow")
+                .map(|_| run::config_digest(config));
+            let sessions = job.state["sessions"].as_array().unwrap();
+            if let Some((index, saved)) = sessions.iter().enumerate().rev().find(|(_, saved)| {
+                saved["role"] == role
+                    && saved["round"] == job.state["rounds"]
+                    && saved["inputDigest"] == input_digest
+                    && saved.get("reviewerId") == reviewer
+                    && saved.get("outputDigest").is_some()
+                    && matches!(saved["status"].as_str(), Some("completed" | "submitted"))
+            }) {
+                let restore = || -> Result<Value> {
+                    if saved["model"] != config["model"]
+                        || saved["effort"] != config["effort"]
+                        || saved["configurationDigest"].as_str() != configuration_digest.as_deref()
+                    {
+                        return Err("role configuration mismatch".into());
+                    }
+                    let path = job.directory.join(
+                        saved["workspace"]
+                            .as_str()
+                            .ok_or("missing role workspace")?,
+                    );
+                    let raw = protocol.restore(round, &path, &saved["roleContract"])?;
+                    let output = formalization::with_archive_json(&raw, Ok)?;
+                    if saved["outputDigest"] != digest(&output) {
+                        return Err("role output mismatch".into());
+                    }
+                    validate(&output)
+                };
+                return restore()
+                    .map(|output| (output, index))
+                    .map_err(|e| format!("formalization_checkpoint_changed:{role}: {e}"));
+            }
+            if require_cached {
+                return Err(format!("formalization_checkpoint_changed:{role}"));
+            }
+            let budget = job.budget();
+            if let Some(reason) = budget["reason"].as_str() {
+                return Err(reason.to_owned());
+            }
+            let max_tokens = job.request["maxTotalTokens"].as_u64().unwrap();
+            let remaining = (max_tokens != 0).then(|| {
+                let spent = budget["reportedTotalTokens"].as_f64().unwrap_or_default() as u64;
+                max_tokens.saturating_sub(spent)
+            });
+            let workspace = protocol.prepare(round, slot)?;
+            let relative = workspace
+                .strip_prefix(job.directory)
+                .map_err(|e| e.to_string())?;
+            let index = sessions.len();
+            let mut record = json!({
+                "role":role,"round":job.state["rounds"],"status":"opening","inputDigest":input_digest,
+                "model":config["model"],"effort":config["effort"],"workspace":relative,
+                "roleContract":protocol.contract(),"turns":0,"usage":{},
+                "usageAccounting":{"startedTurns":0,"reportedTurns":0,"pending":false,"incomplete":false}
+            });
+            if let Some(digest) = configuration_digest {
+                record["configurationDigest"] = digest.into();
+            }
+            if let Some(id) = reviewer {
+                record["reviewerId"] = id.clone();
+            }
+            job.state["sessions"].as_array_mut().unwrap().push(record);
+            job.save()?;
+            let role_deadline = if role == "refute" {
+                after(
+                    Instant::now(),
+                    job.request["falsification"]["maxTurnSeconds"]
+                        .as_u64()
+                        .unwrap_or(0),
+                    Duration::ZERO,
+                )
+            } else {
+                None
             };
-            return restore()
-                .map(|output| (output, index))
-                .map_err(|e| format!("formalization_checkpoint_changed:{role}: {e}"));
-        }
-        if require_cached {
-            return Err(format!("formalization_checkpoint_changed:{role}"));
-        }
-        if let Some(reason) = self.budget()["reason"].as_str() {
-            return Err(reason.to_owned());
-        }
-        let workspace = protocol.prepare(round, slot)?;
-        let relative = workspace
-            .strip_prefix(self.directory)
-            .map_err(|e| e.to_string())?;
-        let index = sessions.len();
-        let mut record = json!({
-            "role":role,"round":self.state["rounds"],"status":"opening","inputDigest":input_digest,
-            "model":config["model"],"effort":config["effort"],"workspace":relative,
-            "roleContract":protocol.contract(),"turns":0,"usage":{},
-            "usageAccounting":{"startedTurns":0,"reportedTurns":0,"pending":false,"incomplete":false}
-        });
-        if let Some(digest) = configuration_digest {
-            record["configurationDigest"] = digest.into();
-        }
-        if let Some(id) = reviewer {
-            record["reviewerId"] = id.clone();
-        }
-        self.state["sessions"].as_array_mut().unwrap().push(record);
-        self.save()?;
-        let deadline = self
-            .timeout("maxTurnSeconds")
-            .unwrap_or_else(|| Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600));
-        let mut stop = self.stop.clone();
+            let deadline = job
+                .timeout("maxTurnSeconds")
+                .into_iter()
+                .chain(role_deadline)
+                .min()
+                .unwrap_or_else(|| Instant::now() + Duration::from_secs(100 * 365 * 24 * 3600));
+            let stop = job.stop.clone();
+            (
+                environment,
+                native,
+                input_text,
+                protocol,
+                remaining,
+                workspace,
+                index,
+                deadline,
+                stop,
+            )
+        };
         let prompt = if native {
             "Use the frozen INPUT.json and return your result using the supplied native response schema."
         } else if role == "generate" {
@@ -309,35 +394,76 @@ impl Job<'_> {
             output_schema: native.then_some(schema),
             deadline: deadline.into(),
         };
+        let (worker_id, web, web_environment) = {
+            let view = job.borrow();
+            view.progress(match role {
+                "plan" => "planning",
+                "generate" => "generating",
+                "backtranslate" => "translating",
+                _ => "reviewing",
+            });
+            let worker_id = format!("r{}-{slot}", view.state["rounds"]);
+            view.activity(json!({"step":"role","workerId":worker_id,"role":role,"slot":slot,"state":"started"}));
+            let web = view.web;
+            let web_environment = web.map(|_| view.env.clone());
+            (worker_id, web, web_environment)
+        };
+        let role_step = |state: &str| json!({"step":"role","workerId":worker_id,"role":role,"slot":slot,"state":state});
+        let mut terminal_failure = None;
         let observe = |method: &str, data: &Value| {
+            let mut job = job.borrow_mut();
             if method == "turn/acknowledged" {
-                let record = &mut self.state["sessions"][index];
+                let record = &mut job.state["sessions"][index];
                 record["status"] = "running".into();
                 record["threadId"] = data["threadId"].clone();
                 record["turnId"] = data["turnId"].clone();
                 record["turns"] = 1.into();
                 record["usageAccounting"] =
                     json!({"startedTurns":1,"reportedTurns":0,"pending":true,"incomplete":false});
-                self.save()?;
+                job.save()?;
             } else if method == "thread/tokenUsage/updated"
                 && let Some(usage) = normalized_usage(&data["tokenUsage"]["total"])
             {
-                record_usage(&mut self.state["sessions"][index], Some(usage));
-                self.save()?;
+                record_usage(&mut job.state["sessions"][index], Some(usage));
+                job.save()?;
+            } else if method == "relay/settled" {
+                let record = &mut job.state["sessions"][index];
+                record["requestUsageAccounting"] = data["accounting"].clone();
+                record["isolationReceipt"] = data["isolationReceipt"].clone();
+                record_usage(record, normalized_usage(&data["usage"]));
+                job.save()?;
+            } else if role == "refute"
+                && method == "turn/completed"
+                && data["turn"]["status"] == "failed"
+            {
+                terminal_failure =
+                    falsification::terminal_failure(&data["turn"]["error"]["codexErrorInfo"]);
             }
             Ok(())
         };
-        let result = tokio::select! { biased;
-            _ = stop.wait_for(|stopped| *stopped) => Err("formalization_cancelled".into()),
-            result = role_host::run(role_input, observe) => result,
+        let result = if cli_harness::selected(config) {
+            cli_harness::run(role_input, remaining, stop, observe).await
+        } else if let Some(web) = web {
+            tokio::select! { biased;
+                _ = stop.wait_for(|stopped| *stopped) => Err("formalization_cancelled".into()),
+                result = web.provider.run(role_input, web_environment.as_ref().unwrap(), web.budget, observe) => result,
+            }
+        } else {
+            tokio::select! { biased;
+                _ = stop.wait_for(|stopped| *stopped) => Err("formalization_cancelled".into()),
+                result = role_host::run(role_input, observe) => result,
+            }
         };
-        let record = &mut self.state["sessions"][index];
+        let mut job = job.borrow_mut();
+        let record = &mut job.state["sessions"][index];
         let result = match result {
             Ok(result) => result,
             Err(error) => {
                 record["status"] = "failed".into();
                 record_usage(record, record.get("usage").and_then(normalized_usage));
-                self.save()?;
+                job.save()?;
+                job.activity(role_step("failed"));
+                job.check_running()?;
                 return Err(format!("formalization_role_failed: {error}"));
             }
         };
@@ -346,11 +472,21 @@ impl Job<'_> {
         record["turnId"] = result.turn_id.into();
         record["turns"] = 1.into();
         record["isolationReceipt"] = result.isolation;
+        if let Some(code) = terminal_failure {
+            record["failureDiagnostic"] = json!({"code":code});
+        }
         record_usage(record, result.usage.as_ref().and_then(normalized_usage));
-        self.save()?;
-        self.check_running()?;
+        job.save()?;
+        job.check_running()?;
         protocol.check(&workspace, false)?;
         if !matches!(result.status.as_str(), "completed" | "submitted") {
+            job.activity(role_step("failed"));
+            if let Some(code) = terminal_failure {
+                return Err(format!(
+                    "formalization_role_incomplete:{}:{code}",
+                    result.status
+                ));
+            }
             return Err(format!("formalization_role_incomplete:{}", result.status));
         }
         let output_file = workspace.join("OUTPUT.json");
@@ -362,16 +498,21 @@ impl Job<'_> {
             io::text(&output_file, 2_000_000)
                 .map_err(|e| format!("formalization_role_output_invalid:{role}: {e}"))?
         };
-        let decoded = formalization::with_archive_json(&raw, Ok)
-            .map_err(|e| format!("formalization_role_output_invalid:{role}: {e}"))?;
-        let output = validate(&decoded)
-            .map_err(|e| format!("formalization_role_output_invalid:{role}: {e}"))?;
+        let decoded = formalization::with_archive_json(&raw, Ok).map_err(|e| {
+            job.activity(role_step("failed"));
+            format!("formalization_role_output_invalid:{role}: {e}")
+        })?;
+        let output = validate(&decoded).map_err(|e| {
+            job.activity(role_step("failed"));
+            format!("formalization_role_output_invalid:{role}: {e}")
+        })?;
         if native {
             frozen(&output_file, &canonical_json(&output))?;
         }
-        self.state["sessions"][index]["outputDigest"] =
+        job.state["sessions"][index]["outputDigest"] =
             digest(if native { &output } else { &decoded }).into();
-        self.save()?;
+        job.save()?;
+        job.activity(role_step("finished"));
         Ok((output, index))
     }
 
@@ -419,13 +560,15 @@ impl Job<'_> {
         };
         let config = self.request.clone();
         let name = config["environment"].as_str().unwrap();
-        let native = config["outputDelivery"] == "native-schema";
+        let native = native_output(&self.request, &config);
         let mut instructions = if plan.is_some() {
             independent::generation_instructions(native)
         } else {
             instructions(config["statementOnly"] == true, native, name)
         };
         compatibility::instruction(&self.request, &mut instructions);
+        library::instruction(&self.request, &mut instructions);
+        falsification::author_instructions(&self.request, &mut instructions);
         if let Some(config) = self.request.get("retrieval") {
             retrieval::instruction(config, &mut instructions);
         }
@@ -468,6 +611,8 @@ impl Job<'_> {
         }
         self.state["previousCandidate"] = candidate.clone();
         self.save()?;
+        self.progress("compiling");
+        self.activity(json!({"step":"compile","state":"started"}));
         let source = candidate["source"].as_str().unwrap();
         let compiled =
             if let Some(expected) = self.state["activeRound"]["elaborationDigest"].as_str() {
@@ -489,11 +634,13 @@ impl Job<'_> {
                     self.timeout("maxCompileSeconds"),
                     self.cancel.clone(),
                 )
-                .await?;
+                .await
+                .inspect_err(|_| self.activity(json!({"step":"compile","state":"failed"})))?;
                 self.state["activeRound"]["elaborationDigest"] = digest(&compiled).into();
                 self.save()?;
                 compiled
             };
+        self.activity(json!({"step":"compile","state":"passed"}));
         if let Some(config) = self.request.get("compatibility") {
             compatibility::check(self.directory, config, &compiled["snapshot"])?;
         }
@@ -523,6 +670,27 @@ impl Job<'_> {
             .unwrap()
             .clone(),
         );
+        if let Some(web) = self.web
+            && workflow.is_some()
+        {
+            let mut outlet = project(
+                &evidence,
+                &[
+                    "request",
+                    "requestDigest",
+                    "candidate",
+                    "inputDigest",
+                    "sourceSha256",
+                    "targets",
+                    "snapshot",
+                    "snapshotDigest",
+                    "compilation",
+                    "round",
+                ],
+            );
+            outlet["schema"] = "theorem-os.formalization-compiled-candidate.v1".into();
+            (web.compiled)(outlet)?;
+        }
         if let Some((workflow, plan)) = workflow.as_ref().zip(plan.as_ref()) {
             evidence["schema"] = "theorem-os.formalization-evidence.v3".into();
             evidence["authority"] = "model".into();
@@ -543,6 +711,7 @@ impl Job<'_> {
 
     async fn publish(&mut self, round: &Path, evidence: &Value) -> Result<Value> {
         self.check_running()?;
+        self.progress("finishing");
         let publication = id()?;
         let staging = round.join(&publication);
         replay::mkdir(&staging)?;
@@ -561,7 +730,7 @@ impl Job<'_> {
             self.state["rounds"].as_u64().unwrap(),
             &evidence_digest,
         )?;
-        if self.request["statementOnly"] == true {
+        if self.request["statementOnly"] == true || self.web.is_some() {
             let artifact = self.directory.join("artifact");
             Ok(json!({"artifact":artifact,"statementFile":artifact.join("Statement.lean")}))
         } else {
@@ -589,6 +758,7 @@ impl Job<'_> {
             match self.author().await {
                 Ok(result) => {
                     self.state["status"] = "approved".into();
+                    self.activity(json!({"step":"approved"}));
                     for key in ["activeRound", "error", "feedback", "unknownRounds"] {
                         self.state.as_object_mut().unwrap().shift_remove(key);
                     }
@@ -614,6 +784,13 @@ impl Job<'_> {
                     )?;
                     self.state["error"] = message.clone().into();
                     self.save()?;
+                    if message.starts_with("formalization_semantic_changes_requested:") {
+                        // The hosted queue uses this event to close work on the superseded statement.
+                        self.activity(json!({
+                            "step":"revision","stage":"round",
+                            "text":"formalization_semantic_changes_requested: review rejected the current statement",
+                        }));
+                    }
                     if self.state["activeRound"].get("publication").is_some()
                         || self.check_running().is_err()
                         || self.budget().get("reason").is_some()
@@ -632,6 +809,8 @@ impl Job<'_> {
                             "formalization_placeholder_outside_proof",
                             "formalization_statement_only_shape",
                             "formalization_elaboration_failed",
+                            "formalization_library_selection_failed",
+                            "formalization_refuted:",
                             "formalization_compatibility_names_unavailable",
                             "formalization_reference_target_mapping_invalid",
                             "formalization_reference_not_established",
@@ -682,7 +861,9 @@ fn normalized_usage(value: &Value) -> Option<Value> {
 
 fn record_usage(record: &mut Value, usage: Option<Value>) {
     let started = record["turns"].as_u64().unwrap_or(0);
-    let reported = u64::from(started > 0 && usage.is_some());
+    let reported = u64::from(
+        started > 0 && usage.is_some() && record["requestUsageAccounting"]["incomplete"] != true,
+    );
     record["usageAccounting"] = json!({
         "startedTurns":started,"reportedTurns":reported,"pending":false,"incomplete":started>reported
     });
@@ -690,16 +871,31 @@ fn record_usage(record: &mut Value, usage: Option<Value>) {
 }
 
 pub(super) fn execute(directory: &Path, root: &Path) -> Result<(Value, u8)> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(execute_async(directory, root, None))
+}
+
+pub(super) async fn execute_async(
+    directory: &Path,
+    root: &Path,
+    web: Option<WebExecution<'_>>,
+) -> Result<(Value, u8)> {
     let request = request::read(directory)?;
     if !supports(&request) {
-        return Err("This formalization request needs the compatibility runtime. Native runs support Codex direct and independent authoring with optional reference files, pinned retrieval, and older library name checks. Falsification and mounted project library packs require the compatibility runtime.".into());
+        return Err("This formalization request needs the compatibility runtime. Native runs support Codex and sealed Responses CLI authoring.".into());
     }
     let manifest = Path::new(request["buildManifestRef"].as_str().unwrap());
     let bytes = build::verify_solver_manifest(manifest, root).map_err(|e| e.to_string())?;
     if request["buildDigest"] != hash(bytes) {
         return Err("formalization_build_changed".into());
     }
-    let env = resume::environment()?;
+    let env = match web {
+        Some(web) => web.environment.clone(),
+        None => resume::environment()?,
+    };
     let environment_digest = digest(&Value::Object(environment::projected(&env)));
     let profile_digest = resume::profile_digest(&request)?;
     let request_digest = digest(&request);
@@ -731,55 +927,52 @@ pub(super) fn execute(directory: &Path, root: &Path) -> Result<(Value, u8)> {
     let deadline = after(start, request["maxRunSeconds"].as_u64().unwrap(), duration);
     state["status"] = "running".into();
     state["activeSince"] = now.into();
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?
-        .block_on(async {
-            let mut intr = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
-            let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
-            let (tx, stop) = tokio::sync::watch::channel(false);
-            let watch = tokio::spawn(async move {
-                tokio::select! {_=intr.recv()=>(),_=term.recv()=>()};
-                tx.send_replace(true);
-            });
-            let mut job = Job {
-                directory,
-                lease,
-                request,
-                state,
-                env,
-                deadline,
-                cancel: Cancellation::new(stop.clone()),
-                stop,
-            };
-            job.save()?;
-            let result = match job.work().await {
-                Ok(files) => files,
-                Err(error) => {
-                    job.state["status"] = "stopped".into();
-                    job.state["error"] = error.into();
-                    json!({})
-                }
-            };
-            job.state
-                .as_object_mut()
-                .unwrap()
-                .shift_remove("activeSince");
-            job.state["elapsedMs"] =
-                (elapsed.saturating_add(start.elapsed().as_millis() as u64)).into();
-            job.save()?;
-            watch.abort();
-            let status = if job.state["status"] == "approved" {
-                0
-            } else {
-                2
-            };
-            let mut report = run::summarize(directory, &job.request, &job.state);
-            report
-                .as_object_mut()
-                .unwrap()
-                .extend(result.as_object().unwrap().clone());
-            Ok((report, status))
-        })
+    {
+        let mut intr = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
+        let mut term = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
+        let (tx, stop) = tokio::sync::watch::channel(false);
+        let watch = tokio::spawn(async move {
+            tokio::select! {_=intr.recv()=>(),_=term.recv()=>()};
+            tx.send_replace(true);
+        });
+        let mut job = Job {
+            directory,
+            lease,
+            request,
+            state,
+            env,
+            deadline,
+            cancel: Cancellation::new(stop.clone()),
+            stop,
+            web,
+        };
+        job.save()?;
+        let result = match job.work().await {
+            Ok(files) => files,
+            Err(error) => {
+                job.state["status"] = "stopped".into();
+                job.state["error"] = error.into();
+                json!({})
+            }
+        };
+        job.state
+            .as_object_mut()
+            .unwrap()
+            .shift_remove("activeSince");
+        job.state["elapsedMs"] =
+            (elapsed.saturating_add(start.elapsed().as_millis() as u64)).into();
+        job.save()?;
+        watch.abort();
+        let status = if job.state["status"] == "approved" {
+            0
+        } else {
+            2
+        };
+        let mut report = run::summarize(directory, &job.request, &job.state);
+        report
+            .as_object_mut()
+            .unwrap()
+            .extend(result.as_object().unwrap().clone());
+        Ok((report, status))
+    }
 }

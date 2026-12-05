@@ -2,16 +2,18 @@ import { admin } from './admin';
 import { app } from './app';
 import { collaboration } from './collaboration';
 import { common } from './common';
+import content from './content.json';
 import { editor } from './editor';
 import { errors } from './errors';
 import { explain } from './explain';
 import { formalize } from './formalize';
 import { guide } from './guide';
-import { legal } from './legal';
 import { libraryTrials } from './libraryTrials';
+import login from './login.json';
 import { modules } from './modules';
 import { pages } from './pages';
 import { process } from './process';
+import referencePages from './reference-pages.json';
 import { release } from './release';
 import { server } from './server';
 
@@ -25,7 +27,7 @@ export const en: Record<string, string> = {
   ...modules,
   ...editor,
   ...guide,
-  ...legal,
+  ...referencePages,
   ...admin,
   ...errors,
   ...explain,
@@ -33,4 +35,6 @@ export const en: Record<string, string> = {
   ...process,
   ...release,
   ...libraryTrials,
+  ...login,
+  ...content,
 };

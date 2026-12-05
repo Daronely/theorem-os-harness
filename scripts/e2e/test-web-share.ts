@@ -22,7 +22,7 @@ await fs.mkdir(output, { recursive: true });
 const port = await freePort(),
   origin = `http://127.0.0.1:${port}`;
 const credential = 'sk-theoremos-share-fixture';
-const proof = 'theorem fixture : True := by\n  trivial\n';
+const proof = '/- proof 😀\n   /- nested sorry -/\n   note -/\n' + 'theorem fixture : True := by\n  trivial\n';
 const runner: WebRunner = {
   async readiness() {
     return { ready: true, message: '本地分享验证环境' };
@@ -79,8 +79,8 @@ const input = (task: string): WebRunInput => ({
   task,
   maxTurns: 4,
   maxRunSeconds: 120,
-  workers: 2,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
 });
 const mark = (check: string) => console.log(`PASS ${check}`);
 async function finished(page: Page, id: string) {
@@ -134,28 +134,52 @@ try {
 
   // A visitor with no cookies sees the snapshot and never receives a session.
   const visitor = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await visitor.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
   const reader = await visitor.newPage();
-  reader.on('pageerror', error => errors.push(error.message));
+  reader.on('pageerror', error => errors.push(error.stack ?? error.message));
+  const wasm = reader.waitForResponse(response => new URL(response.url()).pathname === '/browser/workbench_bg.wasm');
   await reader.goto(url);
+  assert.equal((await wasm).headers()['content-type'], 'application/wasm');
   await reader.locator('#share-content:not([hidden])').waitFor();
   const text = await reader.locator('body').innerText();
   assert.match(text, /Lean 陈述证明通过/u);
   assert.match(text, /Lean 内核 · 全部目标/u);
   assert.equal(await reader.locator('#share-code').textContent(), proof);
+  assert.deepEqual(await reader.locator('#share-code .lean-comment').allTextContents(), [
+    '/- proof 😀',
+    '   /- nested sorry -/',
+    '   note -/',
+  ]);
+  assert.equal(await reader.locator('#share-code .lean-placeholder').count(), 0);
+  assert.equal(await reader.locator('#share-line-numbers').textContent(), '1\n2\n3\n4\n5');
   for (const secret of [credential, 'PRIVATE', accepted.id])
     assert.ok(!text.includes(secret), `Share page shows ${secret}`);
   assert.deepEqual(await visitor.cookies(), []);
   assert.equal(await reader.locator('meta[name="robots"]').getAttribute('content'), 'noindex, nofollow');
+  await visitor.addCookies([{ name: 'share-cookie-fixture', value: 'disposable', url: origin }]);
+  const publicRequest = reader.waitForRequest(request => new URL(request.url()).pathname.startsWith('/api/share/'));
+  await reader.reload();
+  assert.equal(await (await publicRequest).headerValue('cookie'), null);
+  await visitor.clearCookies();
+  await reader.locator('[data-share-jump="share-source-heading"]').click();
+  assert.equal(
+    await reader.locator('#share-source-heading').evaluate(heading => heading === document.activeElement),
+    true,
+  );
   await reader.locator('[data-share-view="source"]').click();
-  assert.match(await reader.locator('#share-code').innerText(), /sorry/u);
+  assert.equal(await reader.locator('#share-code').textContent(), verified.source);
+  await reader.locator('#share-copy').click();
+  await reader.locator('#share-toast:visible').waitFor();
+  assert.equal(await reader.evaluate(() => navigator.clipboard.readText()), verified.source);
   // Both downloads are named after the theorem, like the workbench's; the original problem says so.
-  for (const [view, name] of [
-    ['source', 'fixture-problem.lean'],
-    ['proof', 'fixture.lean'],
+  for (const [view, name, content] of [
+    ['source', 'fixture-problem.lean', verified.source],
+    ['proof', 'fixture.lean', proof],
   ] as const) {
     await reader.locator(`[data-share-view="${view}"]`).click();
     const [file] = await Promise.all([reader.waitForEvent('download'), reader.locator('#share-download').click()]);
     assert.equal(file.suggestedFilename(), name);
+    assert.equal(await fs.readFile((await file.path())!, 'utf8'), content);
   }
   await reader.locator('[data-share-view="source"]').click();
   assert.deepEqual(await audit(reader), [], 'Share page accessibility');

@@ -360,7 +360,7 @@ const bundle = await build({
 });
 await fs.writeFile(path.join(temporary, 'fixture.js'), bundle.outputFiles[0]!.contents);
 
-const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/route.css"><link rel="stylesheet" href="/math.css"><style>.fixture-shell{max-width:1240px;margin:0 auto;padding:24px}.fixture-shell>p{margin-bottom:12px;color:#777568}@media(max-width:520px){.fixture-shell{padding:12px}}</style></head><body><div class="fixture-shell"><p>TheoremOS · Universal route interaction fixture</p><div id="route"></div></div><script src="/fixture.js"></script></body></html>`;
+const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/site.css"><link rel="stylesheet" href="/route.css"><link rel="stylesheet" href="/math.css"><style>.fixture-shell{max-width:1240px;margin:0 auto;padding:24px}.fixture-shell>p{margin-bottom:12px;color:#777568}@media(max-width:520px){.fixture-shell{padding:12px}}</style></head><body><div class="fixture-shell"><p>TheoremOS · Universal route interaction fixture</p><div id="route"></div></div><script src="/site/public-browser.js"></script><script src="/fixture.js"></script></body></html>`;
 const server = createServer(async (req, res) => {
   try {
     const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://fixture').pathname);

@@ -93,12 +93,8 @@ impl Comparison<'_> {
             mkdir(&lake)?;
             symlink(&cache, lake.join("packages")).map_err(|e| e.to_string())?;
             if self.mounted.is_none() {
-                let image_cache = format!("/var/tmp/theoremos-proof-environments-{}", unsafe {
-                    libc::getuid()
-                });
-                self.mounted = Some(
-                    image::open(&project, &cache, Path::new(&image_cache), &json!(env)).await?,
-                );
+                self.mounted =
+                    Some(image::open(&project, &cache, &image::cache_root(), &json!(env)).await?);
             }
             env.insert(
                 "DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT".into(),

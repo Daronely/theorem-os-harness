@@ -11,8 +11,8 @@ pub mod installed;
 pub mod pages;
 mod runs;
 pub(crate) use runs::demand::capture as capture_demand;
+pub use runs::{capture_run, closed_goals, task_version};
 pub(crate) use runs::{checked_artifact, contribution_report, selected_records};
-pub use runs::{closed_goals, task_version};
 pub(crate) mod schema;
 use crate::{
     author::{frozen, sync},

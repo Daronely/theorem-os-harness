@@ -29,41 +29,68 @@ fn cipher() -> Option<Aes256Gcm> {
         .collect();
     Aes256Gcm::new_from_slice(&decoded).ok()
 }
+
+fn read(data: &Path, account: &str) -> Result<Option<(Value, Aes256Gcm)>, ReadError> {
+    let sealed = record(&data.join("keys").join(format!("{}.json", digest(account))))?;
+    Ok(sealed.and_then(|sealed| cipher().map(|cipher| (sealed, cipher))))
+}
+
+fn open(
+    record: &Value,
+    cipher: &Aes256Gcm,
+    account: &str,
+    provider: &str,
+    url: &str,
+) -> Result<Option<String>, ReadError> {
+    let seal = &record["providers"][provider];
+    if seal["baseUrl"] != url {
+        return Ok(None);
+    }
+    let decode = |key: &str| STANDARD.decode(seal[key].as_str().unwrap_or("")).ok();
+    let (Some(iv), Some(mut data), Some(tag)) = (decode("iv"), decode("data"), decode("tag"))
+    else {
+        return Ok(None);
+    };
+    if iv.len() != 12 || tag.len() != 16 {
+        return Ok(None);
+    }
+    data.extend(tag);
+    let aad = serde_json::to_vec(&["theorem-os.web-key.v1", account, provider, url])?;
+    let secret = cipher
+        .decrypt(
+            iv.as_slice().into(),
+            Payload {
+                msg: &data,
+                aad: &aad,
+            },
+        )
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
+    Ok(secret.filter(|key| !key.is_empty()))
+}
+
+pub fn get(
+    data: &Path,
+    account: &str,
+    provider: &str,
+    url: &str,
+) -> Result<Option<String>, ReadError> {
+    let Some((sealed, cipher)) = read(data, account)? else {
+        return Ok(None);
+    };
+    open(&sealed, &cipher, account, provider, url)
+}
+
 pub fn list(data: &Path, account: &str, providers: &[Value]) -> Result<Vec<Value>, ReadError> {
     let mut saved = Vec::new();
-    let Some(record) = record(&data.join("keys").join(format!("{}.json", digest(account))))? else {
-        return Ok(saved);
-    };
-    let Some(cipher) = cipher() else {
+    let Some((sealed, cipher)) = read(data, account)? else {
         return Ok(saved);
     };
     for provider in providers {
         let (Some(id), Some(url)) = (provider["id"].as_str(), provider["baseUrl"].as_str()) else {
             continue;
         };
-        let seal = &record["providers"][id];
-        if seal["baseUrl"] != url {
-            continue;
-        }
-        let decode = |k: &str| STANDARD.decode(seal[k].as_str().unwrap_or("")).ok();
-        let (Some(iv), Some(mut data), Some(tag)) = (decode("iv"), decode("data"), decode("tag"))
-        else {
-            continue;
-        };
-        if iv.len() != 12 || tag.len() != 16 {
-            continue;
-        }
-        data.extend(tag);
-        let aad = serde_json::to_vec(&["theorem-os.web-key.v1", account, id, url])?;
-        if let Ok(bytes) = cipher.decrypt(
-            iv.as_slice().into(),
-            Payload {
-                msg: &data,
-                aad: &aad,
-            },
-        ) && let Ok(secret) = String::from_utf8(bytes)
-            && !secret.is_empty()
-        {
+        if let Some(secret) = open(&sealed, &cipher, account, id, url)? {
             let characters: Vec<_> = secret.encode_utf16().collect();
             saved.push(json!({"providerId":id,"ending":String::from_utf16_lossy(&characters[characters.len().saturating_sub(4)..])}));
         }
@@ -122,4 +149,40 @@ pub fn change(root: &Path, id: &str, action: Change<'_>) -> Result<(), ReadError
         Change::RemoveAccount => unreachable!(),
     }
     write_record(&path, &state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_seal_requires_the_original_account_provider_and_url() -> Result<(), ReadError> {
+        let url = "http://127.0.0.1:8080/v1";
+        let cipher = Aes256Gcm::new_from_slice(&[7; 32]).unwrap();
+        // This fixed test record uses the Node WebKeyVault AES-GCM wire format.
+        let seal = json!({
+            "baseUrl": url,
+            "iv": "BQUFBQUFBQUFBQUF",
+            "tag": "vW0kQa0Pk/1NrtB9ihysJw==",
+            "data": "hJj/XKTvGh6UEi4EqAbszQ==",
+        });
+        let saved = json!({"providers":{"sub2api":seal,"other":seal}});
+        assert_eq!(
+            open(&saved, &cipher, "person-0", "sub2api", url)?.as_deref(),
+            Some("fixture-test-key")
+        );
+        assert!(open(&saved, &cipher, "person-1", "sub2api", url)?.is_none());
+        assert!(open(&saved, &cipher, "person-0", "other", url)?.is_none());
+        assert!(
+            open(
+                &saved,
+                &cipher,
+                "person-0",
+                "sub2api",
+                "http://127.0.0.1:8081/v1"
+            )?
+            .is_none()
+        );
+        Ok(())
+    }
 }

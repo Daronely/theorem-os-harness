@@ -11,6 +11,7 @@ pub struct ReviewRole {
     pub instructions: String,
     pub schema: String,
     pub library_digest: Option<String>,
+    pub cli_profile_digest: Option<String>,
 }
 
 fn digest(value: &Value) -> bool {
@@ -66,14 +67,19 @@ pub fn check(role: &ReviewRole, receipt: Option<&Value>) -> Result<(), String> {
         "roleInstructionsSha256": hash(&role.instructions),
         "outputSchemaSha256": hash(&role.schema),
     });
-    if !matches!(
-        receipt["providerId"].as_str(),
-        Some("sub2api" | "web_provider")
-    ) || expected
-        .as_object()
-        .unwrap()
-        .iter()
-        .any(|(k, v)| receipt.get(k) != Some(v))
+    let provider_matches = match role.cli_profile_digest.as_deref() {
+        Some(profile) => receipt["providerId"] == "cli" && receipt["profileDigest"] == profile,
+        None => matches!(
+            receipt["providerId"].as_str(),
+            Some("sub2api" | "web_provider")
+        ),
+    };
+    if !provider_matches
+        || expected
+            .as_object()
+            .unwrap()
+            .iter()
+            .any(|(k, v)| receipt.get(k) != Some(v))
         || !digest(&receipt["executableSha256"])
         || !digest(&receipt["profileDigest"])
         || !packages_match(&receipt["packages"], role)

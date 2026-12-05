@@ -7,6 +7,7 @@
   <meta name="referrer" content="same-origin">
   <title>使用说明 · TheoremOS</title>
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <script src="reference-page.js" type="module"></script>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="app.css">
 </head>
@@ -15,7 +16,7 @@
   <div class="share-shell">
     <header class="share-top">
       <a class="brand" href="https://theoremos.top/" data-site="" aria-label="TheoremOS 官网"><img src="assets/mark.svg" alt="" width="26" height="26"><span>Theorem<span class="brand-os">OS</span></span></a>
-      <div class="share-top-actions"><button type="button" id="locale-switch" class="text-button locale-switch" hidden></button><a class="button" href="./">打开工作台</a></div>
+      <div class="share-top-actions"><a id="locale-switch" class="text-button locale-switch" href="?lang=en" lang="en" title="将界面切换为英文" translate="no">English</a><a class="button" href="./">打开工作台</a></div>
     </header>
     <main id="main" class="guide-content" tabindex="-1">
       <header class="share-card guide-heading">
@@ -122,10 +123,8 @@
         </dl>
         <p class="guide-note">工作台里带 ? 的词都可以点开查看解释，顶栏的问号按钮打开完整的术语说明。还有不清楚的地方？<a href="https://theoremos.top/feedback.html" data-feedback target="_blank" rel="noopener noreferrer">告诉我们</a></p>
       </section>
-      <section class="share-card" id="service-status"></section>
+      <section class="share-card" id="service-status"><p id="status-load-error" role="alert" hidden>暂时无法读取服务状态，请重试。</p></section>
     </main>
   </div>
-  <noscript><div class="no-script">需要启用 JavaScript 才能切换语言。</div></noscript>
-  <script src="guide.js" type="module"></script>
 </body>
 </html>

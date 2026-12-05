@@ -619,7 +619,6 @@ try {
   await screenshot(page, 'mobile-result.png');
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  // The chat-first layout shows no pane separator (#pane-resizer is hidden in every view), so no resize is measured.
   await checkLongChat(browser);
   await checkLongChatMath(browser);
   assert.deepEqual(errors, []);

@@ -106,15 +106,18 @@ pub fn operation(args: &[String]) -> Result<(), String> {
 fn supports_runtime(request: &Value) -> bool {
     let environment = request["environment"].as_str();
     let manifest = request["buildManifestRef"].as_str().map(Path::new);
+    let native_manifest = manifest.is_some_and(build::is_native_manifest);
     let prover = &request["prover"];
-    crate::role_host::supports(&request["planner"])
+    let planner = &request["planner"];
+    (crate::role_host::supports(planner)
+        || (native_manifest && crate::role_host::cli_harness::supports(planner)))
         && prover["workers"] == 1
         && prover["coordination"] == "independent"
+        && (prover.get("agentTeam").is_none() || native_manifest)
         && prover
             .get("agentHarness")
             .is_none_or(|harness| harness["id"] == "codex")
-        && (environment == Some("standard")
-            || environment == Some("mathlib") && manifest.is_some_and(build::is_native_manifest))
+        && (environment == Some("standard") || environment == Some("mathlib") && native_manifest)
 }
 
 /// Keep unsupported historical role and proof configurations on their existing packaged host.
@@ -138,7 +141,9 @@ pub fn supports(args: &[String]) -> bool {
     let Ok(bytes) = edit::read(&directory.join("request.json"), 8 << 20) else {
         return true;
     };
-    serde_json::from_slice::<Value>(&bytes).is_ok_and(|request| supports_runtime(&request))
+    serde_json::from_slice::<Value>(&bytes).is_ok_and(|request| {
+        request["prover"].get("agentTeam").is_some() || supports_runtime(&request)
+    })
 }
 
 pub fn run(args: &[String]) -> Result<u8, String> {

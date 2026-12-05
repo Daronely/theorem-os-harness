@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it, vi } from 'vitest';
 import { encodeTaskDraft, taskDraftStorageKey, type TaskDraft } from '../apps/web/client/draft';
 import { DraftRecovery, draftRecoveryStorageKey, replacementReasons } from '../apps/web/client/draftRecovery';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { shareSnapshot } from '../apps/web/share';
-import { sharedSolutionRoute } from '../apps/web/client/shareSolutionRoute';
-import { explanationSolutionRoute } from '../apps/web/client/explainSolutionRoute';
+import { sharedSolutionRoute } from './helpers/shareSolutionRouteReference';
+import { explanationSolutionRoute } from './helpers/explanationSolutionRouteReference';
 import { readingCommit, readingDocument, readingProof, readingRun } from './helpers/shareReadingFixture';
 
 describe('fixed public proof reading', () => {

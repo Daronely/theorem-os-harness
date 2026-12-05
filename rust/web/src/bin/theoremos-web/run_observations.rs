@@ -1,6 +1,9 @@
 //! Hydrate stored observation sources and present historical check receipts just as the
 //! workbench displayed them when a user downloaded the run.
-use super::{ReadError, identity::record, run_reads::page};
+use super::{
+    community::ReadError,
+    record_file::{page, read_record},
+};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -140,6 +143,23 @@ pub fn observations(dir: &Path, sample: Option<&Value>) -> Result<Vec<Value>, Re
     }
     hydrate(dir, page(&dir.join("observations"), 0, usize::MAX)?.0)
 }
+pub fn task_source<'a>(
+    frames: &'a [Value],
+    task: &str,
+    version: Option<&str>,
+    commit: Option<&str>,
+) -> Option<&'a Value> {
+    frames
+        .iter()
+        .rev()
+        .flat_map(|frame| items(frame, "sources"))
+        .find(|source| {
+            source["taskId"] == task
+                && version.is_none_or(|version| source["taskVersion"] == version)
+                && commit.is_none_or(|commit| source["commit"] == commit)
+        })
+}
+
 pub fn hydrate(dir: &Path, mut frames: Vec<Value>) -> Result<Vec<Value>, ReadError> {
     let mut cache = HashMap::new();
     for frame in &mut frames {
@@ -152,7 +172,7 @@ pub fn hydrate(dir: &Path, mut frames: Vec<Value>) -> Result<Vec<Value>, ReadErr
                 .filter(|h| h.len() == 64 && h.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
                 .ok_or_else(|| ReadError::Invalid("invalid observation source reference".into()))?;
             if !cache.contains_key(hash) {
-                let blob = record(&dir.join("source-blobs").join(format!("{hash}.json")))?
+                let blob = read_record(&dir.join("source-blobs").join(format!("{hash}.json")))?
                     .filter(Value::is_string)
                     .ok_or_else(|| ReadError::Invalid("missing observation source blob".into()))?;
                 cache.insert(hash.to_owned(), blob);

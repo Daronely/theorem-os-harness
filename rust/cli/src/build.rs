@@ -1,4 +1,4 @@
-//! Build and publish the three headless runtime entries consumed by v1 solver manifests.
+//! Freeze the native CLI and build the headless runtime for compatibility manifests.
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -441,7 +441,14 @@ pub(crate) fn build(args: &[String]) -> Result<Value> {
             })
             .transpose()
     };
-    let native = args.iter().any(|arg| arg == "--native-only");
+    let addon = option("--native-process")?.map(Path::new);
+    let compatibility = args.iter().any(|arg| arg == "--compatibility") || addon.is_some();
+    if compatibility && args.iter().any(|arg| arg == "--native-only") {
+        return Err(
+            "--native-only cannot be combined with --compatibility or --native-process".into(),
+        );
+    }
+    let native = !compatibility;
     let root = match option("--root")? {
         None if native => native_root()?,
         dir => root(dir)?,
@@ -464,18 +471,14 @@ pub(crate) fn build(args: &[String]) -> Result<Value> {
         return Err("math_build_state_root_must_be_external".into());
     }
     canonical(&state)?;
-    let native_path = option("--native-process")?.map(Path::new);
     if native {
-        if native_path.is_some() {
-            return Err("--native-only cannot be combined with --native-process".into());
-        }
         return build_native(&root, &state);
     }
-    if native_path.is_some_and(|path| !path.is_absolute() || !cfg!(target_os = "linux")) {
+    if addon.is_some_and(|path| !path.is_absolute() || !cfg!(target_os = "linux")) {
         return Err("math_native_process_requires_absolute_linux_path".into());
     }
-    let native = native_path.map(fs::read).transpose()?;
-    let hash = native.as_ref().map(|b| format!("{:x}", Sha256::digest(b)));
+    let addon = addon.map(fs::read).transpose()?;
+    let hash = addon.as_ref().map(|b| format!("{:x}", Sha256::digest(b)));
     let started = timestamp();
     let before = source(&root)?;
     let out = root.join("out");
@@ -485,7 +488,7 @@ pub(crate) fn build(args: &[String]) -> Result<Value> {
         .prefix(".build-")
         .tempdir_in(&out)?;
     compile(&root, staging.path(), hash.as_deref())?;
-    if let (Some(bytes), Some(hash)) = (&native, &hash) {
+    if let (Some(bytes), Some(hash)) = (&addon, &hash) {
         write_frozen(&staging.path().join("theoremos-process.node"), bytes, 0o444)?;
         write_frozen(
             &staging.path().join("theoremos-process.sha256"),
@@ -567,7 +570,7 @@ fn build_native(root: &Path, state: &Path) -> Result<Value> {
 pub fn run(args: &[String]) -> std::result::Result<(), String> {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "Usage: theorem-os build [--root DIRECTORY] [--state-root DIRECTORY] [--native-only | --native-process ABSOLUTE_LIBRARY]\nBuilds the isolated mathematics solver and freezes its source and artifact identities. --native-only pins the running Rust binary for standalone workflows."
+            "Usage: theorem-os build [--root DIRECTORY] [--state-root DIRECTORY] [--native-only | --compatibility [--native-process ABSOLUTE_LIBRARY]]\nFreeze the running Rust executable for standalone workflows. --native-only is an alias for the default. Use --compatibility or --native-process to build the historical headless solver bundle."
         );
         return Ok(());
     }

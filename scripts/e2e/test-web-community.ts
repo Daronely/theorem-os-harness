@@ -180,16 +180,19 @@ try {
     await page.getByRole('button', { name: 'Claim', exact: true }).waitFor();
   });
   await visit(bob, 'zh', 1440, '#task-T2', 'detail', async page => {
+    const proof = page.locator('.community-work textarea');
+    const attempt = 'import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  simp\n';
+    await proof.fill(attempt);
     await page.getByRole('button', { name: '认领', exact: true }).click();
     await page.getByRole('button', { name: '续期认领' }).waitFor();
-    await page
-      .locator('.community-work textarea')
-      .fill('import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  simp\n');
+    await page.getByRole('button', { name: '放弃', exact: true }).click();
+    await page.getByRole('button', { name: '认领', exact: true }).waitFor();
+    assert.equal(await proof.inputValue(), attempt, 'Refreshing the claim must retain the proof draft');
     await page.getByRole('button', { name: '提交校验' }).click();
     await page.locator('.community-submissions .is-rejected').waitFor({ timeout: 20_000 });
-    await page
-      .locator('.community-work textarea')
-      .fill('import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  trivial\n');
+    await proof.fill(
+      'import TheoremOSCommunity.T2\n\ntheorem solution : TheoremOSCommunity.T2.Goal := by\n  trivial\n',
+    );
     await page.getByRole('button', { name: '提交校验' }).click();
     await page.locator('.community-submissions .is-accepted').waitFor({ timeout: 20_000 });
     assert.match(await page.locator('.community-submissions').innerText(), /simp made no progress/u);

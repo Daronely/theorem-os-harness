@@ -29,6 +29,7 @@ import {
   initializeUsageAccounting,
   modelDispatchAllowed,
   reportedTotalTokens,
+  type RequestUsageAccounting,
   type UsageAccounting,
 } from './usageBudget';
 import { acquireMathModelSlot, configuredMathModelSlots, type MathModelSlot } from '../math/mathModelSlot';
@@ -67,6 +68,8 @@ import {
 } from '../math/informalization';
 import { extractInformalizationOutline } from './informalizationExtraction';
 
+import { requestUsageAccountingSchema } from './archive';
+
 const hash = z.string().regex(/^[a-f0-9]{64}$/u);
 const relative = z.string().refine(value => repositoryRelativePath(value) !== undefined);
 const sessionSchema = z
@@ -92,6 +95,8 @@ const sessionSchema = z
       .optional(),
     turns: z.number().int().nonnegative(),
     usage: z.record(z.unknown()),
+    requestUsageAccounting: requestUsageAccountingSchema.optional(),
+    isolationReceipt: z.record(z.unknown()).optional(),
     usageAccounting: z
       .object({
         startedTurns: z.number().int().nonnegative(),
@@ -149,9 +154,10 @@ export const stateSchema = z
     error: z.string().optional(),
   })
   .strict();
-type SessionRecord = Omit<z.infer<typeof sessionSchema>, 'turns' | 'usageAccounting'> & {
+type SessionRecord = Omit<z.infer<typeof sessionSchema>, 'turns' | 'usageAccounting' | 'requestUsageAccounting'> & {
   turns: number;
   usageAccounting: UsageAccounting;
+  requestUsageAccounting?: RequestUsageAccounting;
 };
 type State = Omit<z.infer<typeof stateSchema>, 'sessions'> & { sessions: SessionRecord[] };
 type Options = {

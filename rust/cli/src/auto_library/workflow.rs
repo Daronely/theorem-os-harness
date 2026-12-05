@@ -1,7 +1,7 @@
 //! Durable workflow for planning, checking, proving, and publishing one dependency at a time.
 mod proof;
 use super::{build, edit, pool_operation, replay};
-use crate::role_host::{RoleInput, RoleSession, prompt_with_input};
+use crate::role_host::{RoleInput, RoleSession, cli_harness, prompt_with_input};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -133,7 +133,7 @@ pub(super) async fn run(
         return Err("auto_library_resume_identity_changed".into());
     }
     if preset.is_none() && !super::supports_runtime(&request) {
-        return Err("This automatic library configuration needs its historical packaged runtime. Native builds support Codex with one independent prover and a standard or Rust-only Mathlib build.".into());
+        return Err("This automatic library configuration needs its historical packaged runtime. The Rust CLI supports Codex or sealed Responses CLI planning with an independent Codex prover or team.".into());
     }
     let elapsed_before = number(&state["elapsedMs"]).saturating_add(
         state["activeSince"]
@@ -230,14 +230,17 @@ impl Workflow<'_> {
         }
     }
 
-    fn admission(&self) -> Result<Value> {
+    fn spent_tokens(&self) -> Option<f64> {
         let summary = auto::build::summary(self.directory, &self.state);
-        let used = summary["plannerTokens"]
+        summary["plannerTokens"]
             .as_f64()
             .zip(summary["proverTokens"].as_f64())
-            .map(|(plan, proof)| plan + proof);
+            .map(|(plan, proof)| plan + proof)
+    }
+
+    fn admission(&self) -> Result<Value> {
         self.operation("admit", json!({
-            "elapsedMs":self.elapsed(), "used":used,
+            "elapsedMs":self.elapsed(), "used":self.spent_tokens(),
             "maxRunSeconds":self.request["maxRunSeconds"], "maxTotalTokens":self.request["maxTotalTokens"],
             "proverSeconds":self.request["prover"]["maxRunSeconds"], "proverTokens":self.request["prover"]["maxTotalTokens"]
         }))
@@ -491,7 +494,11 @@ impl Workflow<'_> {
         });
         self.state["sessions"].as_array_mut().unwrap().push(entry);
         self.save(true)?;
-        let result = self.planner_turns(s, input, &input_text, &dir).await;
+        let result = if self.preset.is_none() && cli_harness::selected(&self.request["planner"]) {
+            self.plan_with_cli(s, &input_text, &dir).await
+        } else {
+            self.planner_turns(s, input, &input_text, &dir).await
+        };
         let record = &mut self.state["sessions"][s];
         if matches!(record["status"].as_str(), Some("opening" | "running")) {
             record["status"] = "failed".into();
@@ -528,6 +535,57 @@ impl Workflow<'_> {
             )
         };
         Instant::now() + turn.min(remaining)
+    }
+
+    async fn plan_with_cli(
+        &mut self,
+        index: usize,
+        input_text: &str,
+        workspace: &Path,
+    ) -> Result<Option<Value>> {
+        self.limits()?;
+        let max = number(&self.request["maxTotalTokens"]);
+        let remaining = (max != 0)
+            .then(|| max.saturating_sub(self.spent_tokens().unwrap_or(max as f64) as u64));
+        let role = self.request["planner"].clone();
+        let environment = string(&self.request["environment"]).to_owned();
+        let input = RoleInput {
+            role: &role,
+            workspace,
+            environment: &environment,
+            instructions: INSTRUCTIONS,
+            prompt: PROMPT,
+            output_schema: None,
+            deadline: self.deadline(),
+        };
+        let (_keep_open, cancel) = tokio::sync::watch::channel(false);
+        let reply = cli_harness::run(input, remaining, cancel, |event, data| {
+            let record = &mut self.state["sessions"][index];
+            match event {
+                "turn/acknowledged" => {
+                    record["threadId"] = data["threadId"].clone();
+                    record["turnId"] = data["turnId"].clone();
+                    record["turns"] = 1.into();
+                    record["status"] = "running".into();
+                    record["usageAccounting"]["startedTurns"] = 1.into();
+                    record["usageAccounting"]["pending"] = true.into();
+                }
+                "relay/settled" => {
+                    if planner_usage(&data["usage"]).is_some() {
+                        record["usage"] = data["usage"].clone();
+                        if data["accounting"]["incomplete"] == false {
+                            record["usageAccounting"]["reportedTurns"] = 1.into();
+                        }
+                    }
+                    record["usageAccounting"]["pending"] = false.into();
+                }
+                _ => return Ok(()),
+            }
+            self.save(true)
+        })
+        .await?;
+        self.state["sessions"][index]["status"] = reply.status.into();
+        planner_output(workspace, input_text)
     }
 
     async fn planner_turns(
@@ -631,10 +689,7 @@ impl Workflow<'_> {
             if !matches!(last.as_str(), "completed" | "submitted") {
                 return Err(format!("auto_library_planner_incomplete:{last}"));
             }
-            if edit::read(&workspace.join("INPUT.json"), 8_000_000).map_err(|e| e.to_string())? != input_text.as_bytes() {
-                return Err("auto_library_planner_input_changed".into());
-            }
-            Ok(load(&workspace.join("OUTPUT.json"), 1 << 20).unwrap_or(None))
+            planner_output(workspace, input_text)
         }.await;
         if let Some(mut session) = session {
             let stopped = session.stop();
@@ -644,4 +699,13 @@ impl Workflow<'_> {
         }
         result
     }
+}
+
+fn planner_output(workspace: &Path, input: &str) -> Result<Option<Value>> {
+    if edit::read(&workspace.join("INPUT.json"), 8_000_000).map_err(|error| error.to_string())?
+        != input.as_bytes()
+    {
+        return Err("auto_library_planner_input_changed".into());
+    }
+    Ok(load(&workspace.join("OUTPUT.json"), 1 << 20).unwrap_or(None))
 }

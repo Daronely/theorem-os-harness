@@ -1,4 +1,5 @@
-import { findSourceMatches, leanTokens, type SourceMatch, type SourceSelection } from './sourceText';
+import { findSourceMatches, type SourceMatch } from './sourceSearch';
+import { leanTokens, type SourceSelection } from './sourceText';
 import { leanOutline, type LeanHeading, type LeanHeadingKind } from './leanOutline';
 import { render } from 'preact';
 import { Icon } from './ui/Icon';

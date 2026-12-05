@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use theoremos_lean::{configuration::canonical_json, declarations::whitespace, image::hash};
+use theoremos_lean::declarations::whitespace;
 use theoremos_library::module_plan;
 
 const REGISTRY: &str = "theorem-os.web-module-registry.v1";
@@ -23,15 +23,9 @@ pub fn list(data: &Path, owner: &str) -> Result<Value, ReadError> {
     Ok(json!({"plans":plans}))
 }
 
-fn web_identity(mut identity: Value) -> Value {
-    identity["id"] = format!("{}/web-byok-v1", identity["id"].as_str().unwrap()).into();
-    module_plan::append(&mut identity, "M1", "/web-byok-v1");
-    identity
-}
-
 pub fn registry() -> Value {
     let base = module_plan::direct();
-    let web = web_identity(base.clone());
+    let web = module_plan::web_identity(base.clone());
     let scheduler = |id: &str, name: &str| {
         let configured =
             module_plan::configuration(&json!({"scheduler":id,"context":"full","custom":[]}));
@@ -69,15 +63,17 @@ pub fn registry() -> Value {
 }
 
 fn freeze(plan: &Value) -> Value {
-    let mut identity = web_identity(module_plan::configuration(plan));
-    let versions: Vec<_> = module_plan::SLOTS
-        .iter()
-        .map(|slot| json!([slot, identity["versions"][slot]]))
-        .collect();
-    identity["methodDigest"] = hash(canonical_json(
-        &json!({"id":identity["id"],"versions":versions}),
-    ))
-    .into();
+    configuration(plan, false)
+}
+
+pub(super) fn configuration(plan: &Value, solo: bool) -> Value {
+    let identity = if solo {
+        module_plan::solo_configuration(plan)
+    } else {
+        module_plan::configuration(plan)
+    };
+    let mut identity = module_plan::web_identity(identity);
+    identity["methodDigest"] = module_plan::method_digest(&identity, solo).into();
     let chosen = [
         "M1:direct",
         "M2:lean-kernel",
@@ -101,8 +97,8 @@ fn freeze(plan: &Value) -> Value {
         })
         .collect();
     identity["registryVersion"] = REGISTRY.into();
-    identity["coordination"] = "cooperative".into();
-    identity["workers"] = 4.into();
+    identity["coordination"] = if solo { "independent" } else { "cooperative" }.into();
+    identity["workers"] = if solo { 1 } else { 4 }.into();
     identity["selection"] = json!({"scheduler":plan["scheduler"],"context":plan["context"],"implementations":implementations});
     identity
 }

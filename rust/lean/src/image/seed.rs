@@ -1,4 +1,7 @@
 //! A portable seed is re-verified before it can populate a host's private cache.
+mod build;
+pub use build::build;
+
 use crate::{
     configuration::{canonical, identity},
     sealed,

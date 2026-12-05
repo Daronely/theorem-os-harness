@@ -406,6 +406,9 @@ pub async fn from_authenticated_receipt(
     if kind == "lean-task" {
         problem["leanTaskEnvironment"] =
             receipt["environment"].as_str().unwrap_or("standard").into();
+        if let Some(lake) = receipt.get("lakeProject") {
+            problem["lakeProject"] = lake.clone();
+        }
     }
     if let Some(binding) = receipt.get("libraryBinding") {
         problem["libraryBinding"] = binding.clone();

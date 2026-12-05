@@ -1,5 +1,5 @@
 //! Account suspension and the administrator's account and allowlist view.
-use super::{ReadError, Sessions, auth::normalize, hex_id, record};
+use super::{ReadError, Sessions, auth::normalize, digest, hex_id, record};
 use crate::{
     App, ErrBox, Resp, api_json, field, identity::RequestScope, read_json, run_write, session_http,
 };
@@ -16,7 +16,7 @@ const INVALID: ReadError = ReadError::Http(400, "请检查账号与暂停状态�
 const CHANGED: ReadError = ReadError::Http(409, "账号状态已变更，请重新读取。");
 const UNAVAILABLE: ReadError = ReadError::Http(503, "账号工作清理尚未完成，请稍后重试。");
 
-fn accounts(root: &Path) -> Result<Vec<Value>> {
+pub(super) fn accounts(root: &Path) -> Result<Vec<Value>> {
     let dir = match fs::read_dir(root.join("accounts")) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
@@ -40,7 +40,7 @@ fn accounts(root: &Path) -> Result<Vec<Value>> {
     }
     Ok(accounts)
 }
-fn login(account: &Value) -> &str {
+pub(super) fn login(account: &Value) -> &str {
     account["username"]
         .as_str()
         .or_else(|| account["email"].as_str())
@@ -80,13 +80,14 @@ impl Sessions {
             let login = login(account);
             let admin = auth.admins.contains(login);
             let suspended = present(&account["suspendedAt"]);
-            let allowed = admin
-                || !suspended
-                    && (if login.contains('@') {
-                        auth.signup == "open" || admitted.contains_key(login)
-                    } else {
-                        present(&account["username"])
-                    });
+            let allowed = account["deletionPending"] != true
+                && (admin
+                    || !suspended
+                        && (if login.contains('@') {
+                            auth.signup == "open" || admitted.contains_key(login)
+                        } else {
+                            present(&account["username"])
+                        }));
             let mut entry = json!({"admin":admin,"allowed":allowed});
             let key = if account.get("username").is_some() {
                 "username"
@@ -151,7 +152,7 @@ impl Sessions {
         Ok(result)
     }
 
-    fn revoke_account(&mut self, root: &Path, id: &str) -> Result<()> {
+    pub(super) fn revoke_account(&mut self, root: &Path, id: &str) -> Result<()> {
         // A failed disk removal can outlive its in-memory session. Retry it before restoring access.
         let mut ids: HashSet<String> = self
             .active
@@ -222,24 +223,42 @@ async fn change(app: &Arc<App>, cookies: String, session: String, body: Value) -
         let cleanup = record["suspensionCleanupPending"] == true;
         if present(&record["suspendedAt"]) {
             sessions.revoke_account(&service.data, &id)?;
+            if let Some(queue) = &service.formalizations {
+                queue.suspend_owner(&digest(&format!("account:{id}")))?;
+            }
         }
         Ok((id, cleanup))
     })
     .await
     .map_err(|e| ReadError::Invalid(e.to_string()))??;
     if cleanup {
-        let socket = app
-            .upstream
-            .as_ref()
-            .ok_or(UNAVAILABLE)?
-            .with_file_name("jobs.sock");
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(60),
-            run_write::dispatch(&socket, "/suspend", json!({"login":login,"accountId":id})),
-        )
-        .await;
-        if !matches!(response,Ok(Ok((200,v))) if v["stopped"]==true) {
-            return Err(UNAVAILABLE);
+        crate::proof_scheduler::Scheduler::stop_owner(app, &digest(&format!("account:{id}")))
+            .await?;
+        if let Some(socket) = &app.upstream {
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                run_write::dispatch(
+                    &socket.with_file_name("jobs.sock"),
+                    "/suspend",
+                    json!({"login":login,"accountId":id}),
+                ),
+            )
+            .await;
+            if !matches!(response,Ok(Ok((200,v))) if v["stopped"]==true) {
+                return Err(UNAVAILABLE);
+            }
+        } else {
+            let owner = digest(&format!("account:{id}"));
+            app.papers.stop(&owner);
+            app.conversations.stop_owner(&owner, true);
+            let explanations = app
+                .sessions
+                .lock()
+                .unwrap()
+                .explanations
+                .clone()
+                .ok_or(UNAVAILABLE)?;
+            explanations.stop_owner(&owner)?;
         }
     }
     let service = app.clone();

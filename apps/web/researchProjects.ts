@@ -11,6 +11,7 @@ import type {
 } from './collaboration';
 import { webLimits } from './shared';
 import { WebStorage, WebStorageError } from './storage';
+import type { ResearchAssetRelease } from './researchAssetTypes';
 import type {
   ResearchCollaborationInbox,
   ResearchCollaborationState,
@@ -308,6 +309,7 @@ type AssetContribution = {
   contribution: ResearchContribution;
   activity: ResearchActivity;
 };
+type AssetPublicationIndex = { id: string; owner: string; versions: string[]; withdrawn: string[] };
 type OwnerState = {
   owner: string;
   profile?: ResearcherProfile;
@@ -340,6 +342,12 @@ export class WebResearchProjects {
   private person(idValue: string): OwnerState | undefined {
     parse(id, idValue);
     return this.storage.getRecord(['research', 'people', `${idValue}.json`]);
+  }
+  private people(): OwnerState[] {
+    return this.storage
+      .listRecords(['research', 'people'])
+      .map(file => this.storage.getRecord<OwnerState>(['research', 'people', file]))
+      .filter(person => person !== undefined);
   }
   private author(owner: string): ResearchAuthor {
     const profile = this.ownerState(owner).profile;
@@ -555,6 +563,10 @@ export class WebResearchProjects {
   }
 
   profile(viewer: string, researcherId: string) {
+    return this.profileView(viewer, researcherId);
+  }
+
+  private profileView(viewer: string, researcherId: string, assets?: Map<string, AssetContribution[]>) {
     const self = this.identity(viewer),
       stored = this.person(researcherId),
       profile = stored?.profile;
@@ -582,26 +594,25 @@ export class WebResearchProjects {
         project.project.members.some(member => member.researcherId === researcherId) ||
         contributed.has(project.project.id),
     );
-    const assets = (stored?.assetContributions ?? []).filter(
-      asset => self === researcherId || asset.visibility === 'public',
-    );
+    const owner = stored?.owner ?? viewer;
+    const published = assets ?? this.visibleAssetContributions(viewer, stored ? [stored] : [], owner);
     return {
       ...clone(value),
       following:
         viewer !== 'public' &&
         this.ownerState(viewer).follows.some(follow => follow.kind === 'person' && follow.id === researcherId),
       projects: projects.map(project => this.summary(viewer, project)),
-      contributions: [...contributions, ...assets.map(asset => asset.contribution)],
+      contributions: [...contributions, ...(published.get(owner) ?? []).map(asset => asset.contribution)],
     };
   }
   directory(viewer: string, query: ResearchQuery = {}): ResearcherDirectory {
     const self = this.identity(viewer),
       q = query.q?.trim().toLocaleLowerCase() ?? '',
       field = query.field?.trim().toLocaleLowerCase() ?? '';
-    const profiles = this.storage.listRecords(['research', 'people']).flatMap(file => {
-      const profile = this.storage.getRecord<OwnerState>(['research', 'people', file])?.profile;
-      return profile && (profile.visibility === 'public' || profile.id === self) ? [profile] : [];
-    });
+    const people = this.people();
+    const profiles = people.flatMap(({ profile }) =>
+      profile && (profile.visibility === 'public' || profile.id === self) ? [profile] : [],
+    );
     const availableFields = new Map<string, string>();
     for (const value of profiles.flatMap(profile => profile.fields)) {
       const label = value.trim(),
@@ -617,11 +628,12 @@ export class WebResearchProjects {
       matching.sort((a, b) => a.displayName.localeCompare(b.displayName)),
       query,
     );
+    const assets = this.visibleAssetContributions(viewer, people);
     return {
       ...page,
       fields: [...availableFields.values()].sort((left, right) => left.localeCompare(right)),
       items: page.items.map(person => {
-        const visible = this.profile(viewer, person.id);
+        const visible = this.profileView(viewer, person.id, assets);
         const project = [...visible.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
         const contribution = [...visible.contributions].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
         return {
@@ -3825,6 +3837,87 @@ export class WebResearchProjects {
     this.storage.saveRecord(this.ownerPath(viewer), state);
   }
 
+  private visibleAssetContributions(viewer: string, people: OwnerState[], owner?: string) {
+    const root = ['research', 'assets'];
+    const indexes = new Map<string, AssetPublicationIndex>();
+    for (const assetId of this.storage.listRecords(root)) {
+      if (!id.safeParse(assetId).success) continue;
+      const asset = this.storage.getRecord<AssetPublicationIndex>([...root, assetId, 'asset.json']);
+      if (asset?.id === assetId) indexes.set(assetId, asset);
+    }
+
+    const releaseFor = (asset: AssetPublicationIndex, version: string) => {
+      if (
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(version) ||
+        !asset.versions.includes(version) ||
+        asset.withdrawn.includes(version)
+      )
+        return;
+      const release = this.storage.getRecord<ResearchAssetRelease>([...root, asset.id, 'releases', `${version}.json`]);
+      if (
+        release?.assetId === asset.id &&
+        release.version === version &&
+        release.authorId === this.identity(asset.owner) &&
+        (release.visibility === 'public' || (release.visibility === 'private' && asset.owner === viewer))
+      )
+        return release;
+    };
+    const matchesRelease = (row: AssetContribution, release: ResearchAssetRelease) =>
+      row.assetId === release.assetId &&
+      row.version === release.version &&
+      row.activity?.assetId === release.assetId &&
+      row.activity.assetVersion === release.version &&
+      row.activity.actor?.id === release.authorId &&
+      row.contribution?.assetId === release.assetId &&
+      row.contribution.assetVersion === release.version &&
+      row.contribution.author?.id === release.authorId &&
+      row.contribution.evidenceRefs?.includes(`release:${release.assetId}:${release.version}:${release.digest}`);
+
+    const result = new Map<string, AssetContribution[]>();
+    const seen = new Set<string>();
+    const add = (author: string, row: AssetContribution) => {
+      const key = `${row.assetId}:${row.version}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const existing = result.get(author);
+      if (existing) existing.push(row);
+      else result.set(author, [row]);
+    };
+    for (const person of people) {
+      for (const row of person.assetContributions ?? []) {
+        const asset = indexes.get(row.assetId);
+        if (!asset) {
+          // Keep historical contributions that predate the corresponding asset index.
+          if (row.visibility === 'public' || person.owner === viewer) add(person.owner, row);
+          continue;
+        }
+        if (asset.owner !== person.owner) continue;
+        const release = releaseFor(asset, row.version);
+        if (release && matchesRelease(row, release)) add(person.owner, { ...row, visibility: release.visibility });
+      }
+    }
+
+    const current: { owner: string; row: AssetContribution }[] = [];
+    for (const asset of indexes.values()) {
+      if (owner !== undefined && asset.owner !== owner) continue;
+      for (const version of asset.versions) {
+        if (
+          seen.has(`${asset.id}:${version}`) ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(version) ||
+          asset.withdrawn.includes(version)
+        )
+          continue;
+        const row = this.storage.getRecord<AssetContribution>([...root, asset.id, 'contributions', `${version}.json`]);
+        const release = row && releaseFor(asset, version);
+        if (row && release && matchesRelease(row, release))
+          current.push({ owner: asset.owner, row: { ...row, visibility: release.visibility } });
+      }
+    }
+    current.sort((a, b) => a.row.contribution.createdAt.localeCompare(b.row.contribution.createdAt));
+    for (const entry of current) add(entry.owner, entry.row);
+    return result;
+  }
+
   activity(viewer: string, projectId: string, query: ResearchQuery = {}): ResearchPage<ResearchActivity> {
     const stored = this.readable(viewer, projectId);
     return this.page(
@@ -3872,17 +3965,14 @@ export class WebResearchProjects {
       ),
     );
     if (!query.field)
-      for (const file of this.storage.listRecords(['research', 'people'])) {
-        const person = this.storage.getRecord<OwnerState>(['research', 'people', file]);
-        for (const asset of person?.assetContributions ?? [])
+      for (const assets of this.visibleAssetContributions(viewer, this.people()).values())
+        for (const asset of assets)
           if (
-            (asset.visibility === 'public' || person!.owner === viewer) &&
-            (!state?.follows.length ||
-              asset.activity.actor.id === self ||
-              state.follows.some(follow => follow.kind === 'person' && follow.id === asset.activity.actor.id))
+            !state?.follows.length ||
+            asset.activity.actor.id === self ||
+            state.follows.some(follow => follow.kind === 'person' && follow.id === asset.activity.actor.id)
           )
             events.push(asset.activity);
-      }
     return this.page(
       events.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)),
       query,

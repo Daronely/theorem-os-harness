@@ -6,7 +6,7 @@ import {
 } from './formalizationTypes';
 
 /**
- * The check the server applies to a formalization worker's activity messages (see formalizationActivity.ts). Kept apart
+ * The check the server applies to a formalization worker's activity messages. Kept apart
  * from the worker side, which reaches into the runtime's session types, so the server does not compile them.
  */
 type Item = Record<string, unknown>;
@@ -103,7 +103,7 @@ function isStep(value: unknown) {
   }
 }
 
-/** The shape and limits createFormalizationActivity produces; the server stores nothing else from a worker. */
+/** The supported shape and limits; the server stores nothing else from a worker. */
 export function isWebFormalizationActivityBody(value: unknown): value is WebFormalizationActivityBody {
   const entry = object(value);
   if (!entry || JSON.stringify(entry).length > limits.encoded) return false;

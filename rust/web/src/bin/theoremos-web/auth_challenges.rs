@@ -256,7 +256,10 @@ mod tests {
     // Capture the SMTP envelope on loopback, using exactly the same transport as a real mail server.
     fn mailbox() -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("smtp://{}", listener.local_addr().unwrap());
+        let url = format!(
+            "smtp://fixture%40example.org:p%3Aword@{}?name=fixture.example.org&authMethod=PLAIN",
+            listener.local_addr().unwrap()
+        );
         let thread = std::thread::spawn(move || {
             let (socket, _) = listener.accept().unwrap();
             socket
@@ -281,7 +284,20 @@ mod tests {
                     received.push_str(&line);
                     continue;
                 } else if line.starts_with("EHLO") {
-                    "250-local.test\r\n250 8BITMIME\r\n"
+                    assert_eq!(line, "EHLO fixture.example.org\r\n");
+                    "250-local.test\r\n250-8BITMIME\r\n250 AUTH PLAIN LOGIN\r\n"
+                } else if let Some(credentials) = line.strip_prefix("AUTH PLAIN ") {
+                    assert_eq!(
+                        STANDARD.decode(credentials.trim()).unwrap(),
+                        b"\0fixture@example.org\0p:word"
+                    );
+                    "235 2.7.0 Authenticated\r\n"
+                } else if line.starts_with("MAIL FROM:") {
+                    assert_eq!(line.trim_end(), "MAIL FROM:<login@example.org>");
+                    "250 OK\r\n"
+                } else if line.starts_with("RCPT TO:") {
+                    assert_eq!(line.trim_end(), "RCPT TO:<reader@example.org>");
+                    "250 OK\r\n"
                 } else if line.starts_with("DATA") {
                     data = true;
                     "354 Ready\r\n"
@@ -297,6 +313,14 @@ mod tests {
             }
             assert!(received.contains("reader@example.org"));
             let (headers, body) = received.split_once("\r\n\r\n").unwrap();
+            for header in [
+                "From: Workbench <login@example.org>",
+                "MIME-Version: 1.0",
+                "Message-ID:",
+                "Subject:",
+            ] {
+                assert!(headers.contains(header), "missing {header}");
+            }
             let body = if headers
                 .to_ascii_lowercase()
                 .contains("content-transfer-encoding: base64")
@@ -371,7 +395,6 @@ mod tests {
             let Gate { id, mut reply } = s.lock().unwrap().auth_gate(path, cookies, csrf)?.unwrap();
             if reply.status == 200 {
                 reply.body = Action {
-                    mail_socket: &path.join("jobs.sock"),
                     sessions: &s,
                     root: path,
                     cookies,

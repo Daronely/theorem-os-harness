@@ -1,5 +1,5 @@
 //! Offline reports for the installed CLI.
-use super::{Result, Value};
+use super::{Result, Value, escaped, source_segments};
 use crate::knowledge::archive::arr;
 use std::fmt::Write;
 
@@ -17,25 +17,16 @@ const STYLE: &str = "
   .line { display: block; min-height: 1lh; }
   .line:target { background: rgba(224,166,32,.26); }
   .number { display: inline-block; min-width: 4ch; color: GrayText; text-decoration: none; user-select: none; }
+  .lean-tok-comment { color: GrayText; font-style: italic; }
+  .lean-tok-keyword { color: light-dark(#683298, #dec1ff); }
+  .lean-tok-tactic { color: light-dark(#075d79, #9cdaf3); }
+  .lean-tok-placeholder { color: light-dark(#a22630, #ff9a9f); text-decoration: underline dotted; }
+  .lean-tok-string { color: light-dark(#2c6b36, #a8dfae); }
+  .lean-tok-number { color: light-dark(#8c4b12, #ffc78c); }
   summary { cursor: pointer; }
   details { margin: 1rem 0; }
   @media print { .panes { display: block; } }
 ";
-
-fn escaped(value: &str) -> String {
-    let mut text = String::with_capacity(value.len());
-    for c in value.chars() {
-        match c {
-            '&' => text.push_str("&amp;"),
-            '<' => text.push_str("&lt;"),
-            '>' => text.push_str("&gt;"),
-            '"' => text.push_str("&quot;"),
-            '\'' => text.push_str("&#39;"),
-            _ => text.push(c),
-        }
-    }
-    text
-}
 
 fn text(value: &Value) -> String {
     escaped(value.as_str().unwrap_or_default())
@@ -56,15 +47,16 @@ fn page(title: &Value, label: &str, language: &str) -> String {
 
 fn lean(html: &mut String, title: &str, source: &Value) {
     write!(html, "<section><h2>{title}</h2><pre><code>").unwrap();
-    let source = source.as_str().unwrap_or_default();
-    for (index, line) in source.lines().enumerate() {
+    let source = source.as_str().unwrap_or_default().replace("\r\n", "\n");
+    for (index, line) in theoremos_lean_source::lines(&source).enumerate() {
         let i = index + 1;
         write!(
             html,
-            r##"<span class="line" id="lean-{i}"><a class="number" href="#lean-{i}">{i}</a>{}</span>"##,
-            escaped(line)
+            r##"<span class="line" id="lean-{i}"><a class="number" href="#lean-{i}">{i}</a>"##
         )
         .unwrap();
+        source_segments(html, line);
+        html.push_str("</span>");
     }
     html.push_str("</code></pre></section>");
 }

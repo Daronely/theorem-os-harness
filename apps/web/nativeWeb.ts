@@ -1,5 +1,6 @@
 import type { WebCreation } from './storage';
-import type { WebRun } from './shared';
+import type { WebAgentAction, WebAgentActionBody, WebEvent, WebEventDetails, WebRun, WorkerMessage } from './shared';
+import type { WebLibraryRestart, WebObservation, WebTaskSource } from './collaboration';
 type StaticFiles = {
   serve(
     root: string,
@@ -12,13 +13,42 @@ type StaticFiles = {
 
 type AdmissionError = { status: number; error: string };
 type WebBackend = {
-  persistRun(root: string, owner: string, summary: unknown, observation?: number, creation?: WebCreation): void;
+  persistRun(root: string, owner: string, summary: unknown, observation?: WebObservation, creation?: WebCreation): void;
+  persistRunAction(root: string, owner: string, run: string, action: WebAgentAction): void;
+  storedTaskSource(
+    root: string, owner: string, run: string, task: string, version?: string, commit?: string,
+  ): WebTaskSource | null;
+  projectRunObservation(run: unknown, observation: WebObservation): Partial<WebRun> | undefined;
+  projectRunRestart(run: unknown, restart: WebLibraryRestart): WebRun['solverAttempt'];
   planWebQueue(
     queued: string[],
     running: number,
     slots: number,
     dispatch: boolean,
   ): { start: string[]; waiting: { id: string; queue: NonNullable<WebRun['queue']> }[] };
+  projectRunEvent(
+    state: unknown,
+    kind: string,
+    message: string,
+    at: string,
+    details?: WebEventDetails,
+  ): { patch: Partial<WebRun>; event: WebEvent };
+  projectRunWorkerMessage(
+    message: Extract<WorkerMessage, { type: 'artifact' | 'result' | 'error' }>,
+    hasResult: boolean,
+    at: string,
+  ): Partial<WebRun> | undefined;
+  projectRunAction(
+    tally: WebRun['actions'],
+    action: WebAgentActionBody,
+    at: string,
+    limit: number,
+  ): { tally: NonNullable<WebRun['actions']>; record?: WebAgentAction };
+  projectRunEnd(
+    state: Pick<WebRun, 'finishedAt' | 'formalization'>,
+    phase: string,
+    at: string,
+  ): { patch: Partial<WebRun>; message: string };
   runCreationIdentity(input: unknown, provider: unknown, requestId: string): WebCreation;
   queueAdmission(
     closing: boolean,
@@ -29,6 +59,9 @@ type WebBackend = {
   ): string | undefined;
   initialRun(fields: unknown, at: string): WebRun;
   cancelRun(run: WebRun, at: string, eventLimit: number): WebRun | undefined;
+  confirmFormalization(root: string, owner: string, id: string, evidenceSha256: string): string;
+  archiveWebRun(root: string, owner: string, run: string, catalog?: string): string;
+  readWebArchive(root: string, owner: string, id: string, archiveId: string): string;
   recoverCommunityAdmission(root: string): string | undefined;
   pendingCommunitySubmissions(root: string): string[];
   nextCommunityTask(root: string): string;
@@ -55,6 +88,7 @@ type WebBackend = {
     activityFile: string,
   ): unknown;
   CommunityWriteLock: new (root: string) => { release(): void };
+  RunShareLock: new (root: string) => { release(): void };
   WebSessionWriter: new (socket: string) => { update(message: string): string };
   WorkbenchStatic: new () => StaticFiles;
   readCommunity(request: {

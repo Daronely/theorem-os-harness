@@ -29,6 +29,46 @@ fn text(path: &Path) -> Result<&str, String> {
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
+fn tool_command(tools: &Path) -> Result<String, String> {
+    let path = quote(text(tools)?);
+    Ok(if tools.extension().is_some_and(|e| e == "native") {
+        path
+    } else {
+        format!("bun {path}")
+    })
+}
+
+pub fn continuation_instruction(tools: &Path, digest: &str) -> Result<String, String> {
+    let command = tool_command(tools)?;
+    let snapshot = tools
+        .parent()
+        .ok_or("math_path_invalid")?
+        .join("continuation.json");
+    let args = format!(
+        "--snapshot {} --sha256 {}",
+        quote(text(&snapshot)?),
+        quote(digest)
+    );
+    Ok(format!(
+        "The host attached earlier proof or research material. Treat it as advisory and check any proof you reuse against the frozen original. Search with `{command} continuation search {args} --query 'QUERY'` or read an attachment with `{command} continuation read {args} --id ATTACHMENT_ID`."
+    ))
+}
+
+pub fn knowledge_instruction(tools: &Path, digest: &str) -> Result<String, String> {
+    let command = tool_command(tools)?;
+    let catalog = tools
+        .parent()
+        .ok_or("math_path_invalid")?
+        .join("theorem-knowledge.json");
+    let args = format!(
+        "--catalog {} --sha256 {}",
+        quote(text(&catalog)?),
+        quote(digest)
+    );
+    Ok(format!(
+        "The selected theorem knowledge catalog contains recorded evidence. Check any claim you reuse against the frozen problem with Lean. Query it with `{command} knowledge search {args} --include-findings --query 'QUERY'` and read a matching source with `{command} knowledge source {args} --id ENTRY_ID`."
+    ))
+}
 fn relative(path: &str) -> Result<&Path, String> {
     if path.is_empty()
         || path.contains(['\\', '\0'])
@@ -94,6 +134,58 @@ fn instructions(paths: HashMap<&str, String>) -> Result<String, String> {
     Ok(result)
 }
 
+pub fn native_solo_skill(state: &Value) -> bool {
+    let plan = &state["agentSessionPlan"];
+    let skill = &state["researchSkill"];
+    state["researchMode"] == "skill"
+        && state.get("researchSkillWorkflow").is_none()
+        && state.get("commonResearchSkill").is_none()
+        && state.get("researchDelegation").is_none()
+        && state.get("agentTeam").is_none()
+        && plan["schema"] == "theorem-os.agent-session-plan.v1"
+        && plan["harness"] == "codex"
+        && plan["roleIsolation"] == "run-workspace"
+        && plan["structuredOutput"] == "validated-output-file"
+        && plan["continuation"] == "native-session"
+        && skill["name"] == "theoremos-research"
+        && matches!(skill["loading"].as_str(), Some("native" | "file"))
+        && plan["skillLoading"] == skill["loading"]
+}
+
+const WRITING_ADVICE: &str = "Use installed library lemmas and test uncertain bridges early. Batch independent searches and reads, reuse results, bound output in bytes and show the earliest Lean error and goal.";
+const DIAGNOSTIC_ADVICE: &str =
+    "Repair the earliest error; avoid rebuilding dependencies or repeating unchanged checks.";
+const CHECKPOINT_ADVICE: &str = "Keep this file as a concise current checkpoint; replace obsolete status instead of appending transcripts. Earlier committed notes remain in git history.";
+
+fn strategy_advice(rules: &[Value], slot: &str, fallback: &str) -> Result<String, String> {
+    let rules: Vec<_> = rules
+        .iter()
+        .filter(|rule| rule["enabled"] == true && rule["slot"] == slot)
+        .collect();
+    if rules.is_empty() {
+        return Ok(fallback.into());
+    }
+    let mut advice = String::new();
+    if !rules.iter().any(|rule| rule["mode"] == "replace") {
+        advice.push_str(fallback);
+        advice.push('\n');
+    }
+    advice.push_str("Configurable strategy advice cannot override the frozen problem, source boundaries, required mathematical interfaces, Lean checks, or the current role and output protocol.\n");
+    for (index, rule) in rules.into_iter().enumerate() {
+        if index != 0 {
+            advice.push('\n');
+        }
+        let mode = string(rule, "mode")?;
+        let name = json!({"id": string(rule, "id")?, "name": string(rule, "name")?});
+        advice.push_str(&format!(
+            "Strategy {slot} {mode} {name}:\n{}\n",
+            string(rule, "instructions")?
+        ));
+    }
+    Ok(advice)
+}
+
+/// Build the historical direct context without a configurable classic plan.
 pub fn build(
     state: &Value,
     task_text: &str,
@@ -102,16 +194,48 @@ pub fn build(
     env_file: &Path,
     feedback: Option<&str>,
 ) -> Result<Value, String> {
+    build_with_module_plan(state, task_text, worktree, tools, env_file, feedback, None)
+}
+
+/// Build a direct solo context with an optional validated classic module plan.
+///
+/// The plan changes advisory strategy text and the optional context budget.
+/// The caller binds the scheduler in the immutable method identity.
+pub fn build_with_module_plan(
+    state: &Value,
+    task_text: &str,
+    worktree: &Path,
+    tools: &Path,
+    env_file: &Path,
+    feedback: Option<&str>,
+    module_plan: Option<&Value>,
+) -> Result<Value, String> {
     let problem = &state["problem"];
+    let native_team = state["researchDelegation"]["mode"] == "team"
+        && state["agentTeam"]["transport"] == "native-agent-control";
     if !matches!(problem["kind"].as_str(), Some("example" | "lean-task"))
-        || (state.get("cooperation").is_some()
-            && !(state["planApproval"] == true
-                && state["agentTeam"]["transport"] == "native-agent-control"))
-        || state.get("researchSkill").is_some()
+        || (state.get("cooperation").is_some() && !(state["planApproval"] == true && native_team))
+        || (state.get("researchSkill").is_some()
+            && !native_team
+            && (!native_solo_skill(state) || tools.extension().is_none_or(|e| e != "native")))
         || !env_file.to_string_lossy().ends_with(".json")
     {
         return Err("math_native_context_scope".into());
     }
+    if module_plan.is_some() && (native_team || state.get("cooperation").is_some()) {
+        return Err("math_native_context_scope".into());
+    }
+    let (essential_context, module_rules) = match module_plan {
+        None => (false, &[][..]),
+        Some(plan) => (
+            match plan["context"].as_str() {
+                Some("essential") => true,
+                Some("full") => false,
+                _ => return Err("math_module_invalid_plan".into()),
+            },
+            array(plan, "custom")?.as_slice(),
+        ),
+    };
     let contract = &problem["contract"];
     let commit = string(problem, "baseCommit")?;
     let project_relative = relative(string(problem, "projectRelative")?)?;
@@ -198,12 +322,8 @@ pub fn build(
         let f=f.as_str().ok_or("math_context_missing_required:trusted-file")?;
         Ok(json!({"commit":commit,"path":project_relative.join(relative(f)?),"digest":problem["trustedFiles"][f]}))
     }).collect::<Result<_,String>>()?;
-    let command = if tools.extension().is_some_and(|e| e == "native") {
-        quote(text(tools)?)
-    } else {
-        format!("bun {}", quote(text(tools)?))
-    };
-    let instructions = instructions(HashMap::from([
+    let command = tool_command(tools)?;
+    let mut instructions = instructions(HashMap::from([
         ("worktree", text(worktree)?.to_owned()),
         ("workspace", quote(text(worktree)?)),
         ("project", quote(text(&project)?)),
@@ -219,7 +339,22 @@ pub fn build(
                 .join(" "),
         ),
         ("environment", text(env_file)?.to_owned()),
+        (
+            "writing-advice",
+            strategy_advice(module_rules, "M1", WRITING_ADVICE)?,
+        ),
+        (
+            "diagnostic-advice",
+            strategy_advice(module_rules, "M3", DIAGNOSTIC_ADVICE)?,
+        ),
+        (
+            "checkpoint-advice",
+            strategy_advice(module_rules, "M4", CHECKPOINT_ADVICE)?,
+        ),
     ]))?;
+    if native_solo_skill(state) {
+        instructions.push_str("\n\nUse the research Skill's methods for this single-researcher session. The collaboration instructions in the Skill apply only to team runs. The host instructions above provide the available Lean commands and delivery format.");
+    }
     let mut source_references =
         json!({"baseCommit":commit,"retrieval":REFERENCE,"files":files,"trustedFiles":trusted});
     if !frozen_library.is_empty() {
@@ -259,21 +394,17 @@ pub fn build(
         ));
     }
     if let Some(digest) = state["continuationDigest"].as_str() {
-        let snapshot = env_file
-            .parent()
-            .ok_or("math_path_invalid")?
-            .join("continuation.json");
-        let access = format!(
-            "{command} continuation search --snapshot {} --sha256 {} --query",
-            quote(text(&snapshot)?),
-            quote(digest),
-        );
         sections.push((
             "continuation",
             "sources",
-            format!(
-                "The host imported proof sources from an earlier run. Treat them and the frozen worker drafts as advisory material. Independently check any proof you reuse. Search the frozen archive with `{access} 'QUERY'`."
-            ),
+            continuation_instruction(tools, digest)?,
+        ));
+    }
+    if let Some(digest) = state["knowledgeDigest"].as_str() {
+        sections.push((
+            "knowledge-catalog",
+            "sources",
+            knowledge_instruction(tools, digest)?,
         ));
     }
     if let Some(f) = feedback.filter(|f| !f.is_empty()) {
@@ -305,7 +436,7 @@ pub fn build(
         .map(|(id, kind, text)| json!({"id":id,"kind":kind,"required":true,"bytes":text.len()}))
         .collect::<Vec<_>>();
     let max_bytes = 512 * 1024;
-    let mut manifest = json!({"schema":"theorem-os.task-context.v1","evidence":"recorded-not-replayed","maxBytes":max_bytes,"usedBytes":0,"mandatoryBytes":0,"maxOptionalBytes":65536,"optionalBytes":0,
+    let mut manifest = json!({"schema":"theorem-os.task-context.v1","evidence":"recorded-not-replayed","maxBytes":max_bytes,"usedBytes":0,"mandatoryBytes":0,"maxOptionalBytes":if essential_context { 0 } else { 65536 },"optionalBytes":0,
         "contentDigest":hash(&json!({"instructions":instructions,"message":content}).to_string()),"requiredTaskIds":[],"included":included,"omitted":[]});
     let message = loop {
         let message = format!("{content}\n\nContext compilation manifest:\n{manifest}");

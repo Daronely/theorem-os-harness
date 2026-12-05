@@ -13,7 +13,7 @@ import {
 import { explanationKey, WebExplanations } from '../apps/web/explanations';
 import { informalizationAuditInput, informalizationBatches } from '../src/math/informalization';
 import { informalizationRetryLimit } from '../src/solver/informalization';
-import { explanationStopReason, startGatewayForwarder } from '../apps/web/explanationWorker';
+import { startGatewayForwarder } from './helpers/formalizationGatewayReference';
 import { parseExplanationMessage, type WebRunner } from '../apps/web/runner';
 import type { WebExplanation, WebRun, WorkerExplanationInput, WorkerExplanationMessage } from '../apps/web/shared';
 import { WebStorage, WebStorageError } from '../apps/web/storage';
@@ -872,48 +872,6 @@ describe('explanation worker protocol', () => {
       'not json',
     ])
       expect(parseExplanationMessage(line)).toBeUndefined();
-  });
-
-  it('reduces run errors to reason codes', () => {
-    expect(explanationStopReason('exhausted', 'informalization_rounds_exhausted: batch 1/1 (a, b)', false)).toEqual({
-      status: 'exhausted',
-      reason: 'informalization_rounds_exhausted',
-    });
-    expect(explanationStopReason('stopped', 'math_total_token_limit', false)).toEqual({
-      status: 'exhausted',
-      reason: 'explanation_token_limit',
-    });
-    expect(explanationStopReason('stopped', 'informalization_time_limit', false)).toEqual({
-      status: 'exhausted',
-      reason: 'informalization_time_limit',
-    });
-    expect(explanationStopReason('stopped', 'This operation was aborted', true)).toEqual({
-      status: 'exhausted',
-      reason: 'informalization_time_limit',
-    });
-    expect(
-      explanationStopReason('stopped', 'informalization_proof_does_not_compile: Submission.lean: error text', false),
-    ).toEqual({ status: 'error', reason: 'informalization_proof_does_not_compile' });
-    expect(explanationStopReason('stopped', 'informalization_role_incomplete:failed:other:model said', false)).toEqual({
-      status: 'error',
-      reason: 'informalization_role_incomplete',
-    });
-    expect(explanationStopReason('stopped', informalizationRetryLimit, false)).toEqual({
-      status: 'error',
-      reason: informalizationRetryLimit,
-    });
-    expect(explanationStopReason('stopped', 'formalization_sandbox_canary_failed', false)).toEqual({
-      status: 'error',
-      reason: 'explanation_sandbox_canary_failed',
-    });
-    expect(explanationStopReason('stopped', 'Unexpected token < in JSON', false)).toEqual({
-      status: 'error',
-      reason: 'explanation_failed',
-    });
-    expect(explanationStopReason('stopped', undefined, false)).toEqual({
-      status: 'error',
-      reason: 'explanation_failed',
-    });
   });
 
   it('forwards the fixed relay address to the configured gateway and nothing else', async () => {

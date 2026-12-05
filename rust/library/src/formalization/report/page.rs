@@ -9,7 +9,64 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'";
+const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'";
+use std::fmt::Write;
+
+fn source_segments(html: &mut String, line: theoremos_lean_source::Line<'_>) {
+    for segment in line.segments {
+        let text = escaped(segment.text);
+        if let Some(kind) = segment.kind {
+            write!(
+                html,
+                r#"<span class="lean-tok-{}">{text}</span>"#,
+                kind.label()
+            )
+            .unwrap();
+        } else {
+            html.push_str(&text);
+        }
+    }
+}
+
+fn escaped(value: &str) -> String {
+    let mut text = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => text.push_str("&amp;"),
+            '<' => text.push_str("&lt;"),
+            '>' => text.push_str("&gt;"),
+            '"' => text.push_str("&quot;"),
+            '\'' => text.push_str("&#39;"),
+            _ => text.push(c),
+        }
+    }
+    text
+}
+
+fn source_template(source: &str) -> String {
+    let mut html = String::from("<template id=\"report-lean-rows\">");
+    let source = source.replace("\r\n", "\n");
+    for (index, line) in theoremos_lean_source::lines(&source).enumerate() {
+        let number = index + 1;
+        // Use the same whitespace as trimStart() in the browser's hosted reader.
+        let indent = line
+            .raw
+            .chars()
+            .take_while(|&c| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
+            .take(8)
+            .count();
+        write!(
+            html,
+            r#"<div class="lean-row" data-line="{number}" style="--indent:{indent}"><span class="lean-line-number" aria-hidden="true">{number}</span><span class="lean-mark" aria-hidden="true"></span><span class="lean-text">"#,
+        )
+        .unwrap();
+        source_segments(&mut html, line);
+        html.push_str("</span></div>");
+    }
+    html.push_str("</template>");
+    html
+}
+
 fn bytes(file: &Path) -> Result<Vec<u8>> {
     fs::read(file).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -131,8 +188,9 @@ fn write_page(
     if output.try_exists().map_err(|e| e.to_string())? {
         return Err("static_report_output_exists".into());
     }
-    let html = if checkout {
-        web_page(root, data, page)?
+    let template = checkout.then(|| interactive_template(root, page));
+    let html = if let Some(template) = template.filter(|template| template.is_file()) {
+        web_page(root, &template, data, page)?
     } else if page == "explain" {
         standalone::explanation(data)?
     } else {
@@ -142,16 +200,21 @@ fn write_page(
     Ok((output, html.len()))
 }
 
-fn web_page(root: &Path, data: &Value, page: &str) -> Result<String> {
+fn interactive_template(root: &Path, page: &str) -> PathBuf {
+    let template = format!("{page}.html");
+    let report = root.join("out/web-report").join(&template);
+    if page == "explain" && !report.exists() {
+        root.join("out/web").join(template)
+    } else {
+        report
+    }
+}
+
+fn web_page(root: &Path, template: &Path, data: &Value, page: &str) -> Result<String> {
     let web = root.join("out/web");
     let pages = root.join("out/web-report");
     let bundles = if page == "explain" { &web } else { &pages };
-    let template = format!("{page}.html");
-    let mut html = read(&if pages.join(&template).exists() {
-        pages.join(&template)
-    } else {
-        bundles.join(&template)
-    })?;
+    let mut html = read(template)?;
     if html.contains('\0') {
         return Err("static_report_template_changed".into());
     }
@@ -183,7 +246,7 @@ fn web_page(root: &Path, data: &Value, page: &str) -> Result<String> {
     replace_once(
         &mut html,
         &format!("<script src=\"{page}.js\" defer></script>"),
-        "\0data\0\n  \0bundle\0",
+        "\0data\0\n  \0lean\0\n  \0bundle\0",
     )?;
     if re!(r#"\ssrc="|<link[^>]*\shref=""#)
         .find_iter(&html)
@@ -193,7 +256,11 @@ fn web_page(root: &Path, data: &Value, page: &str) -> Result<String> {
     }
     let theme = script(&web, "theme.js")?;
     let styles = style(&web)?;
-    let bundle = script(&web, "math.js")? + &script(bundles, &format!("{page}.js"))?;
+    let mut bundle = script(&web, "math.js")?;
+    if page == "explain" {
+        bundle.push_str(&script(&pages, "explanation-runtime.js")?);
+    }
+    bundle.push_str(&script(bundles, &format!("{page}.js"))?);
     let payload = serde_json::to_string(data)
         .map_err(|e| e.to_string())?
         .replace('<', "\\u003c")
@@ -201,14 +268,25 @@ fn web_page(root: &Path, data: &Value, page: &str) -> Result<String> {
         .replace('\u{2029}', "\\u2029");
     let payload =
         format!("<script type=\"application/json\" id=\"report-data\">{payload}</script>");
-    let html = re!(r"\x00(theme|style|data|bundle)\x00").replace_all(
-        &html,
-        |c: &regex::Captures| match &c[1] {
-            "theme" => theme.as_str(),
-            "style" => styles.as_str(),
-            "data" => payload.as_str(),
-            _ => bundle.as_str(),
-        },
+    let source = if page == "explain" {
+        "proof"
+    } else {
+        "statement"
+    };
+    let lean = source_template(
+        data[source]
+            .as_str()
+            .ok_or("static_report_source_missing")?,
     );
+    let html =
+        re!(r"\x00(theme|style|data|lean|bundle)\x00").replace_all(&html, |c: &regex::Captures| {
+            match &c[1] {
+                "theme" => theme.as_str(),
+                "style" => styles.as_str(),
+                "data" => payload.as_str(),
+                "lean" => lean.as_str(),
+                _ => bundle.as_str(),
+            }
+        });
     Ok(html.into_owned())
 }

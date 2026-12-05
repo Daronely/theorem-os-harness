@@ -27,7 +27,7 @@ import { projectStoredObservationChecks } from './observationChecks';
 import { paperDraftActive, type WebPaperDraftJob } from './paperTypes';
 
 export type WebCreation = { schema: 'theorem-os.web-creation.v1'; requestId: string; digest: string };
-type StoredRun = { owner: string; run: WebRun; creation?: WebCreation };
+type StoredRun = { owner: string; run: WebRun; creation?: WebCreation; nativeDispatch?: boolean };
 type RunRecord = StoredRun & { observationSequence?: number };
 type ObservationRecord = WebObservation | CompactWebObservation;
 type StoredExplanationCheckpoint = { binding: string; checkpoint: WorkerExplanationCheckpoint };
@@ -311,8 +311,7 @@ export class WebStorage {
     const native = this.root && nativeWeb();
     if (native && this.root) {
       const { observation, ...summary } = run;
-      if (observation) this.saveObservation(owner, observation);
-      native.persistRun(this.root, owner, summary, observation?.sequence, creation);
+      native.persistRun(this.root, owner, summary, observation, creation);
       return;
     }
     this.saveRecord([...this.ownerPath(owner), 'owner.json'], { owner }, true);
@@ -339,6 +338,15 @@ export class WebStorage {
   }
   getRun(owner: string, id: string): WebRun | undefined {
     return this.readRun(this.runPath(owner, id))?.run;
+  }
+  getNativeRun(owner: string, id: string): WebRun | undefined {
+    const stored = this.readRun(this.runPath(owner, id));
+    return stored?.nativeDispatch && stored.owner === owner ? stored.run : undefined;
+  }
+  listNativeRuns(owner: string): WebRun[] {
+    return this.listRecords([...this.ownerPath(owner), 'runs'])
+      .map(id => this.getNativeRun(owner, id))
+      .filter((run): run is WebRun => run !== undefined);
   }
   loadRuns(): StoredRun[] {
     return this.listRecords(['owners'])
@@ -379,31 +387,58 @@ export class WebStorage {
     return this.getRecord([...this.ownerPath(owner), 'deleted-requests', `${digestKey(requestId)}.json`]);
   }
   deleteRun(owner: string, id: string): void {
-    const creation = this.getRecord<StoredRun>([...this.runPath(owner, id), 'run.json'])?.creation;
-    // Keep a tombstone: a delayed retry must never resurrect a deliberately deleted run.
-    if (creation)
-      this.saveRecord(
-        [...this.ownerPath(owner), 'deleted-requests', `${digestKey(creation.requestId)}.json`],
-        creation,
-        true,
-      );
-    this.deleteShare(owner, id);
-    this.deleteRecord(this.runPath(owner, id));
+    this.withShareLock(() => {
+      const creation = this.getRecord<StoredRun>([...this.runPath(owner, id), 'run.json'])?.creation;
+      // Keep a tombstone: a delayed retry must never resurrect a deliberately deleted run.
+      if (creation)
+        this.saveRecord(
+          [...this.ownerPath(owner), 'deleted-requests', `${digestKey(creation.requestId)}.json`],
+          creation,
+          true,
+        );
+      this.removeShare(owner, id);
+      this.deleteRecord(this.runPath(owner, id));
+    });
   }
   /** Everything a session or account owns: runs, share links, archives, knowledge catalogs and module plans. */
   deleteOwner(owner: string): void {
-    for (const id of this.listRecords([...this.ownerPath(owner), 'runs'])) this.deleteShare(owner, id);
-    this.deleteRecord(this.ownerPath(owner));
+    this.withShareLock(() => {
+      for (const id of this.listRecords([...this.ownerPath(owner), 'runs'])) this.removeShare(owner, id);
+      this.deleteRecord(this.ownerPath(owner));
+    });
+  }
+
+  runExists(owner: string, id: string): boolean {
+    return this.root
+      ? fs.existsSync(path.join(this.root, ...this.runPath(owner, id), 'run.json'))
+      : Boolean(this.getRun(owner, id));
+  }
+
+  /** Late output from a worker cannot restore a run after Rust has moved it out of the active store. */
+  withExistingRun<T>(owner: string, id: string, write: () => T): T | undefined {
+    return this.withShareLock(() => (this.runExists(owner, id) ? write() : undefined));
+  }
+
+  private withShareLock<T>(write: () => T): T {
+    const backend = this.root && nativeWeb();
+    const lock = this.root && backend ? new backend.RunShareLock(this.root) : undefined;
+    try {
+      return write();
+    } finally {
+      lock?.release();
+    }
   }
 
   /** The snapshot lives with the run, so deleting the run always ends the link; the index only resolves tokens. */
   saveShare(owner: string, runId: string, share: StoredWebShare): void {
-    this.saveRecord([...this.runPath(owner, runId), 'share.json'], share, true);
-    this.saveRecord(
-      ['shares', `${digestKey(share.token)}.json`],
-      { ownerDigest: digestKey(owner), runId } satisfies ShareIndex,
-      true,
-    );
+    this.withShareLock(() => {
+      this.saveRecord([...this.runPath(owner, runId), 'share.json'], share, true);
+      this.saveRecord(
+        ['shares', `${digestKey(share.token)}.json`],
+        { ownerDigest: digestKey(owner), runId } satisfies ShareIndex,
+        true,
+      );
+    });
   }
   getOwnShare(owner: string, runId: string): StoredWebShare | undefined {
     return this.getRecord([...this.runPath(owner, runId), 'share.json']);
@@ -421,6 +456,9 @@ export class WebStorage {
     return share?.token === token ? share : undefined;
   }
   deleteShare(owner: string, runId: string): void {
+    this.withShareLock(() => this.removeShare(owner, runId));
+  }
+  private removeShare(owner: string, runId: string): void {
     const share = this.getOwnShare(owner, runId);
     if (!share) return;
     this.deleteRecord(['shares', `${digestKey(share.token)}.json`]);
@@ -511,6 +549,11 @@ export class WebStorage {
     version?: string,
     commit?: string,
   ): WebTaskSource | undefined {
+    const native = this.root && nativeWeb();
+    if (native && this.root) {
+      this.runPath(owner, runId);
+      return native.storedTaskSource(this.root, owner, runId, taskId, version, commit) ?? undefined;
+    }
     return this.listObservations(owner, runId)
       .reverse()
       .flatMap(item => item.sources)
@@ -602,7 +645,13 @@ export class WebStorage {
   saveAction(owner: string, runId: string, action: WebAgentAction): void {
     if (!Number.isSafeInteger(action.sequence) || action.sequence < 1)
       throw new Error('web_storage_invalid_action_sequence');
-    this.saveRecord([...this.runPath(owner, runId), 'actions', `${action.sequence}.json`], action, true);
+    const directory = this.runPath(owner, runId);
+    const native = this.root && nativeWeb();
+    if (native && this.root) {
+      native.persistRunAction(this.root, owner, runId, action);
+      return;
+    }
+    this.saveRecord([...directory, 'actions', `${action.sequence}.json`], action, true);
   }
   /** Agent actions after a sequence, oldest first, at most `limit`. */
   listActionsAfter(owner: string, runId: string, after: number, limit: number): WebAgentAction[] {
@@ -669,12 +718,26 @@ export class WebStorage {
   archiveRun(owner: string, run: WebRun, catalogDigest?: string): WebArchive {
     if (!this.getRun(owner, run.id)) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
     this.saveRun(owner, run);
+    const backend = this.root && nativeWeb();
+    if (this.root && backend) {
+      const result = JSON.parse(backend.archiveWebRun(this.root, owner, JSON.stringify(run), catalogDigest)) as
+        { value: WebArchive } | { status: number; error: string };
+      if ('error' in result) throw new WebStorageError(result.status, result.error);
+      return result.value;
+    }
     const bundle = this.exportRun(owner, run, catalogDigest);
     this.saveRecord([...this.runPath(owner, run.id), 'archives', `${bundle.summary.id}.json`], bundle, true);
     return bundle.summary;
   }
   getArchive(owner: string, runId: string, archiveId: string): StoredWebArchive | undefined {
     if (!/^[a-f0-9-]{36}$/u.test(archiveId)) return undefined;
+    const backend = this.root && nativeWeb();
+    if (this.root && backend) {
+      const result = JSON.parse(backend.readWebArchive(this.root, owner, runId, archiveId)) as
+        { value: StoredWebArchive | null } | { status: number; error: string };
+      if ('error' in result) throw new WebStorageError(result.status, result.error);
+      return result.value ?? undefined;
+    }
     const stored = this.getRecord<StoredWebArchive>([...this.runPath(owner, runId), 'archives', `${archiveId}.json`]);
     if (stored) {
       const { summary, ...payload } = stored,

@@ -116,6 +116,22 @@ type Service = {
   counts(): { running: number; queued: number };
 };
 const cleanups: (() => Promise<void>)[] = [];
+// Inject failures at the save boundary used by each manager. Research can write directly through Rust.
+function failSave(kind: Kind, storage: WebStorage, check: (value: unknown) => void) {
+  if (kind === 'research') {
+    const persist = storage.saveRun.bind(storage);
+    return vi.spyOn(storage, 'saveRun').mockImplementation((owner, run, creation) => {
+      check(run);
+      persist(owner, run, creation);
+    });
+  }
+  const persist = storage.saveRecord.bind(storage);
+  return vi.spyOn(storage, 'saveRecord').mockImplementation((where, value, immutable) => {
+    check(value);
+    persist(where, value, immutable);
+  });
+}
+
 function setup(kind: Kind, concurrency = 1, dataRoot?: string) {
   const root = dataRoot ?? fs.mkdtempSync(path.join(os.tmpdir(), 'web-lifecycle-'));
   const storage = new WebStorage(root),
@@ -417,7 +433,7 @@ describe.each<Kind>(['research', 'formalization', 'explanation'])(
       const { service, storage, runner } = setup(kind);
       service.create('alice');
       await settle();
-      const save = vi.spyOn(storage, 'saveRecord').mockImplementation(() => {
+      const save = failSave(kind, storage, () => {
         throw new Error(`disk unavailable ${KEY}`);
       });
       expect(() => runner.calls[0]!.late()).not.toThrow();
@@ -445,10 +461,8 @@ describe.each<Kind>(['research', 'formalization', 'explanation'])(
       const id = service.create('alice');
       service.create('bob');
       await settle();
-      const persist = storage.saveRecord.bind(storage);
-      const save = vi.spyOn(storage, 'saveRecord').mockImplementation((where, value, immutable) => {
+      const save = failSave(kind, storage, value => {
         if (JSON.stringify(value).includes('"status":"cancelled"')) throw new Error('disk unavailable');
-        persist(where, value, immutable);
       });
       expect(() => service.cancel('alice', id)).toThrow('disk unavailable');
       expect(runner.calls[0]!.signal.aborted).toBe(true);
@@ -469,7 +483,7 @@ describe.each<Kind>(['research', 'formalization', 'explanation'])(
       service.create('bob');
       service.create('carol');
       await settle();
-      const save = vi.spyOn(storage, 'saveRecord').mockImplementation(() => {
+      const save = failSave(kind, storage, () => {
         throw new Error('disk unavailable');
       });
       await expect(service.close()).rejects.toThrow('disk unavailable');
@@ -485,21 +499,22 @@ describe.each<Kind>(['research', 'formalization', 'explanation'])(
       service.create('alice');
       service.create('bob');
       await settle();
-      const persist = storage.saveRecord.bind(storage);
-      const save = vi.spyOn(storage, 'saveRecord').mockImplementation(() => {
+      const save = failSave(kind, storage, () => {
         throw new Error('disk unavailable');
       });
       expect(() => service.forget('alice')).not.toThrow();
       storage.deleteOwner('alice');
       expect(runner.calls[0]!.signal.aborted).toBe(true);
-      save.mockImplementation(persist);
+      save.mockRestore();
       await settle();
       expect(runner.calls[0]!.input.apiKey).toBe('');
       expect(runner.calls).toHaveLength(2);
-      save.mockClear();
+      const lateSave = failSave(kind, storage, () => {
+        throw new Error('late output attempted to save');
+      });
       runner.calls[0]!.late();
       await settle();
-      expect(save).not.toHaveBeenCalled();
+      expect(lateSave).not.toHaveBeenCalled();
       expect(fs.existsSync(storage.ownerDirectory('alice')!)).toBe(false);
       expect(service.counts()).toMatchObject({ running: 1, queued: 0 });
     });
@@ -508,7 +523,7 @@ describe.each<Kind>(['research', 'formalization', 'explanation'])(
       const { service, storage } = setup(kind);
       service.create('alice');
       await settle();
-      const save = vi.spyOn(storage, 'saveRecord').mockImplementation(() => {
+      const save = failSave(kind, storage, () => {
         throw new Error('disk unavailable');
       });
       await expect(service.close()).rejects.toThrow('disk unavailable');
@@ -547,7 +562,7 @@ it('reports a failed run deletion while still stopping its worker and ignoring i
   expect(runner.calls.every(call => call.signal.aborted && call.input.apiKey === '')).toBe(true);
   expect(service.counts()).toEqual({ running: 0, queued: 0 });
   expect(storage.getRun('alice', id)).toBeTruthy();
-  const save = vi.spyOn(storage, 'saveRecord');
+  const save = vi.spyOn(storage, 'saveRun');
   runner.calls[0]!.late();
   await settle();
   expect(save).not.toHaveBeenCalled();
@@ -556,14 +571,12 @@ it('reports a failed run deletion while still stopping its worker and ignoring i
 describe.each<Kind>(['research', 'formalization'])('%s asynchronous persistence failure', kind => {
   it('recovers the slot when saving its running state fails before invoking the worker', async () => {
     const { service, storage, runner } = setup(kind);
-    const persist = storage.saveRecord.bind(storage);
     let failed = false;
-    vi.spyOn(storage, 'saveRecord').mockImplementation((where, value, immutable) => {
+    failSave(kind, storage, value => {
       if (!failed && JSON.stringify(value).includes('"status":"running"')) {
         failed = true;
         throw new Error('disk unavailable');
       }
-      persist(where, value, immutable);
     });
     service.create('alice');
     const next = service.create('bob');
@@ -578,10 +591,8 @@ describe.each<Kind>(['research', 'formalization'])('%s asynchronous persistence 
     const { service, storage, runner } = setup(kind);
     service.create('alice');
     await settle();
-    const persist = storage.saveRecord.bind(storage);
-    const save = vi.spyOn(storage, 'saveRecord').mockImplementation((where, value, immutable) => {
+    const save = failSave(kind, storage, value => {
       if (JSON.stringify(value).includes('"status":"error"')) throw new Error('disk unavailable');
-      persist(where, value, immutable);
     });
     runner.calls[0]!.fail(new Error(`fixture_worker_failed ${KEY}`));
     await settle();

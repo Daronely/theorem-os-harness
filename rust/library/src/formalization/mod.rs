@@ -1,6 +1,7 @@
 //! Read frozen formalization artifacts and authenticate the evidence supplied by their authoring runtime.
 mod archive_json;
 pub use archive_json::read as with_archive_json;
+pub mod audit;
 mod compilation;
 pub(crate) mod context;
 pub use context::parse_entries as parse_statement_contexts;
@@ -71,6 +72,14 @@ pub fn check_compilation(value: &Value) -> Result<()> {
 }
 pub fn parse_text(raw: &str) -> Result<Value> {
     archive_json::read(raw, |value| parse(&value))
+}
+pub fn parse_compiled(value: &Value) -> Result<Value> {
+    let evidence = crate::knowledge::schema::parse_root("compiledFormalization", value)
+        .ok_or("formalization_evidence_invalid")?;
+    request::workflow(&evidence["request"])?;
+    let exports = compilation::check(&evidence)?;
+    reviewed::compiled(&evidence, &exports)?;
+    Ok(evidence)
 }
 pub fn parse(value: &Value) -> Result<Value> {
     let root_schema = if value["schema"] == "theorem-os.formalization-evidence.v4" {

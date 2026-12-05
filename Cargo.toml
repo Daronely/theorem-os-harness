@@ -1,3 +1,3 @@
 [workspace]
-members = ["rust/supervision", "rust/lean", "rust/cli", "rust/process", "rust/web", "rust/solver", "rust/retrieval", "rust/library"]
+members = ["rust/supervision", "rust/lean", "rust/cli", "rust/process", "rust/web", "rust/solver", "rust/retrieval", "rust/library", "rust/browser", "rust/lean-source"]
 resolver = "2"

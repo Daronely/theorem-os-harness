@@ -8,13 +8,22 @@ const hash = z.string().regex(/^[a-f0-9]{64}$/u),
   commit = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u);
 const sourceFile = z.string().regex(/^TheoremOS(?:\/[A-Z][A-Za-z0-9_]*)+\.lean$/u);
 const sourceModule = z.string().regex(/^TheoremOS(?:\.[A-Z][A-Za-z0-9_]*)*$/u);
-export const libraryReleaseEnvironmentSchema = z
-  .object({
-    toolchain: z.literal('leanprover/lean4:v4.34.1'),
-    mathlib: z.literal('d13f23b723b8a846827a245b89c10fc7d3f11612'),
-    lake_manifest_sha256: hash,
-  })
-  .strict();
+export const libraryReleaseEnvironmentSchema = z.discriminatedUnion('toolchain', [
+  z
+    .object({
+      toolchain: z.literal('leanprover/lean4:v4.34.1'),
+      mathlib: z.literal('d13f23b723b8a846827a245b89c10fc7d3f11612'),
+      lake_manifest_sha256: hash,
+    })
+    .strict(),
+  z
+    .object({
+      toolchain: z.literal('leanprover/lean4:v4.36.0'),
+      mathlib: z.literal('fc4f59e577feb1a4956671bc04ac18aaaf8cd842'),
+      lake_manifest_sha256: hash,
+    })
+    .strict(),
+]);
 export type LibraryReleaseEnvironment = z.infer<typeof libraryReleaseEnvironmentSchema>;
 const artifactNames = ['pack.json', 'library.json', 'verification.json', 'declaration-metadata.jsonl'] as const;
 export type LibraryReleaseArtifacts = Readonly<

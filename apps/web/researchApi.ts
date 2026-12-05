@@ -94,7 +94,7 @@ export class WebResearchApi {
   readonly assets: WebResearchAssets;
   readonly workspace: WebResearchWorkspace;
   readonly problems: WebResearchProblems;
-  private collections: ReturnType<typeof createResearchCollectionsHandler>;
+  private collections?: ReturnType<typeof createResearchCollectionsHandler>;
   private libraryTrials: ReturnType<typeof createResearchLibraryTrialsHandler>;
   private budgets: ReturnType<typeof createResearchBudgetsHandler>;
   private personal: ReturnType<typeof createResearchPersonalHandler>;
@@ -106,10 +106,12 @@ export class WebResearchApi {
     private jobs: WebJobs,
     knowledge: WebKnowledgeService,
     private runner: WebRunner,
+    private rustHosted = false,
   ) {
     this.projects = new WebResearchProjects(storage);
     const mathematics = researchMathematics(storage, knowledge, jobs, runner);
     this.assets = new WebResearchAssets(storage, {
+      externalWrites: rustHosted,
       identity: owner => this.projects.identity(owner),
       resolveMathematics: mathematics.resolve,
       validateMathematics: mathematics.validate,
@@ -117,7 +119,8 @@ export class WebResearchApi {
     });
     this.workspace = new WebResearchWorkspace(storage, jobs, this.projects, this.assets, knowledge);
     this.problems = new WebResearchProblems(storage, jobs, this.projects, this.workspace);
-    this.collections = createResearchCollectionsHandler({ storage, projects: this.projects, assets: this.assets });
+    if (!rustHosted)
+      this.collections = createResearchCollectionsHandler({ storage, projects: this.projects, assets: this.assets });
     this.libraryTrials = createResearchLibraryTrialsHandler({
       storage,
       projects: this.projects,
@@ -433,7 +436,7 @@ export class WebResearchApi {
   }
   private recordPublication(owner: string, publicationId: string) {
     const publication = this.assets.publication(owner, publicationId);
-    if (publication.status === 'completed' && publication.release) {
+    if (!this.rustHosted && publication.status === 'completed' && publication.release) {
       const release = this.assets.release(owner, publication.assetId, publication.release.version);
       this.projects.recordAssetContribution(owner, {
         requestId: `publication-${publication.id}`,
@@ -467,6 +470,35 @@ export class WebResearchApi {
       writable();
       return value;
     };
+    // Rust owns these researcher endpoints when it hosts the workbench.
+    if (
+      this.rustHosted &&
+      ((section === 'collaboration' && id === 'inbox') ||
+        (section === 'runs' && action === 'annotations') ||
+        (section === 'workspace' &&
+          (id === 'usage' ||
+            id === 'search' ||
+            id === 'knowledge' ||
+            id === 'history' ||
+            id === 'brief' ||
+            id === 'problem') &&
+          method === 'GET') ||
+        (section === 'workspace' &&
+          id === 'problem' &&
+          action &&
+          ref === 'stages' &&
+          !subaction &&
+          method === 'POST') ||
+        (section === 'workspace' &&
+          id === 'problem' &&
+          action &&
+          ref === 'budget' &&
+          ((!subaction && method === 'PUT') || (subaction === 'inherit' && method === 'POST'))) ||
+        (section === 'profile' && method === 'PUT') ||
+        (section === 'notifications' && id === 'read') ||
+        section === 'follows')
+    )
+      fail(404, '研究接口不存在。');
     const journey = await this.journey(url, method, viewer, body);
     if (journey) return journey;
     const annotations = await handleResearchAnnotations(url, method, viewer, body, this.projects);
@@ -477,7 +509,7 @@ export class WebResearchApi {
     if (personal) return personal;
     const collaboration = await handleResearchCollaboration(url, method, viewer, body, this.projects);
     if (collaboration) return collaboration;
-    const collections = await this.collections(url, method, viewer, body);
+    const collections = await this.collections?.(url, method, viewer, body);
     if (collections) return collections;
     const libraryTrial = await this.libraryTrials.handle(url, method, viewer, body);
     if (libraryTrial) return libraryTrial;

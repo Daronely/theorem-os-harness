@@ -133,10 +133,18 @@ pub use packages::MathlibImage;
 
 pub fn uses_full_mathlib(problem: &Value) -> Result<bool> {
     let original = string(&problem["contract"], "formalStatement")?;
-    Ok(theoremos_lean::header::header(original)?
+    let original_imports_mathlib = theoremos_lean::header::header(original)?
         .imports
         .iter()
-        .any(|i| i.name == "Mathlib"))
+        .any(|i| i.name == "Mathlib");
+    let frozen_imports_mathlib = problem["frozenFiles"].as_object().is_some_and(|files| {
+        files.keys().any(|file| {
+            problem["sourceImports"][file]
+                .as_array()
+                .is_some_and(|imports| imports.iter().any(|name| name == "Mathlib"))
+        })
+    });
+    Ok(original_imports_mathlib || frozen_imports_mathlib)
 }
 
 pub async fn open_mathlib_image(
@@ -152,9 +160,9 @@ pub async fn open_mathlib_image(
     packages::open_mathlib(snapshot.project.path(), cache, env, timeout).await
 }
 
-/// Resolve the Mathlib closure before starting Codex and optionally elaborate the
+/// Resolve the external package closure before starting Codex and optionally elaborate the
 /// original statement using only the source modules the verifier will rebuild.
-pub async fn prepare_mathlib(
+pub async fn prepare_with_packages(
     problem: &Value,
     env: &Value,
     check_statement: bool,
@@ -167,12 +175,12 @@ pub async fn prepare_mathlib(
     let mut snapshot = frozen(&git, problem, commit).await?;
     let identity = packages::load(problem, &mut snapshot, env, Duration::ZERO)
         .await?
-        .ok_or("The Mathlib task has no pinned packages.")?;
+        .ok_or("The task has no pinned Lake packages.")?;
     let source = string(&problem["contract"], "formalStatement")?;
     let image = packages::compiled(snapshot.project.path(), env)?;
     let imports =
         imports::Imports::resolve_with_base(source, &snapshot.modules, true, image.is_some())?
-            .ok_or("The Rust verifier cannot replay the task's Mathlib imports.")?;
+            .ok_or("The Rust verifier cannot replay the task's pinned Lake imports.")?;
     if !check_statement {
         return Ok(None);
     }
@@ -188,7 +196,7 @@ pub async fn prepare_mathlib(
     .await
     .map(Some)
 }
-fn bound(problem: &Value, check: &Value) -> bool {
+pub fn bound(problem: &Value, check: &Value) -> bool {
     let batch = &check["verification"];
     let Some(results) = batch["results"].as_array() else {
         return false;
@@ -357,6 +365,9 @@ async fn verify(
                 row["elaboratedDeclarationType"] = item["type"].clone();
                 row["theoremDeclarationHash"] = hash(item["type"].as_str().unwrap()).into();
                 row["axioms"] = item["axioms"].clone();
+                if let Some(references) = item.get("declarationReferences") {
+                    row["declarationReferences"] = references.clone();
+                }
                 if item["axioms"].as_array().unwrap().iter().all(foundational) {
                     (VERIFIED, None)
                 } else {

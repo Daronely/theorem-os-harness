@@ -258,6 +258,7 @@ impl StaticFiles {
         let content_type = match ext {
             "html" => "text/html; charset=utf-8",
             "js" => "text/javascript; charset=utf-8",
+            "wasm" if name.starts_with("browser") => "application/wasm",
             "css" => "text/css; charset=utf-8",
             "svg" => "image/svg+xml",
             "png" => "image/png",

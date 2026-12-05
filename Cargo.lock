@@ -1234,7 +1234,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1779,6 +1779,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "theoremos-browser"
+version = "0.1.0"
+dependencies = [
+ "form_urlencoded",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "theoremos-lean-source",
+ "unicode-general-category",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "theoremos-lean"
 version = "0.1.0"
 dependencies = [
@@ -1793,6 +1808,13 @@ dependencies = [
  "theoremos-supervision",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "theoremos-lean-source"
+version = "0.1.0"
+dependencies = [
+ "unicode-general-category",
 ]
 
 [[package]]
@@ -1814,6 +1836,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "theoremos-lean",
+ "theoremos-lean-source",
  "theoremos-solver",
  "tokio",
  "unicode-normalization",
@@ -1894,6 +1917,7 @@ dependencies = [
  "brotli",
  "chrono",
  "flate2",
+ "form_urlencoded",
  "hmac",
  "http-body-util",
  "hyper",
@@ -1908,6 +1932,7 @@ dependencies = [
  "percent-encoding",
  "rand 0.8.8",
  "regex",
+ "reqwest",
  "scrypt",
  "serde",
  "serde_json",
@@ -2135,6 +2160,12 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "unicode-general-category"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b993bddc193ae5bd0d623b49ec06ac3e9312875fdae725a975c51db1cc1677f"
 
 [[package]]
 name = "unicode-ident"

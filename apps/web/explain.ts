@@ -8,7 +8,7 @@ import { withoutCheckMarkers } from './report';
 export type WebExplainTurn = { question: string; answer: string };
 export type WebExplainUsage = { inputTokens?: number; outputTokens?: number; totalTokens?: number };
 export type WebExplainAnswer = { answer: string; truncated?: true; usage?: WebExplainUsage };
-// The browser mirrors these in client/trajectoryView.tsx.
+// The workbench uses the question and follow-up limits here as well.
 export const webExplainLimits = { question: 2_000, answer: 6_000, turns: 5 } as const;
 const contextLimits = { problem: 12_000, task: 4_000, objective: 1_000, source: 24_000, feedback: 12_000 } as const;
 // Per owner: one question at a time, at most `questions` in any `ms`, so a stuck tab cannot run up a bill.

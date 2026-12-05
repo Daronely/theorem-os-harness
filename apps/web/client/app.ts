@@ -108,20 +108,19 @@ import {
 } from '../presentation';
 import { nextSteps, summarizeGoals, summarizeReport, summarizeStuck } from '../report';
 import { filterRuns, ownerFirst, type RunFilter } from './history';
+import { loadWorkbenchDrafts, type DraftAutosave } from './workbenchDraftRuntime';
+import { chatDraftStorage } from './chatDraft';
 import { looksLikeLeanSource, readLeanFile } from './sourceFile';
-import { sourceIndentEdit, type IndentDirection } from './sourceIndent';
-import type { SourceSelection } from './sourceText';
-import { EditorNavigation, revealOffset } from './editorNavigation';
-import { diagnosticText, renderSourceCheck, SourceCheck, sourceOffset } from './sourceCheck';
-import { EditorReview } from './editorReview';
 import {
-  decodeTaskDraft,
-  editableTaskDraft,
-  encodeTaskDraft,
-  readTaskDraftFile,
-  taskDraftStorageKey,
-  type TaskDraft,
-} from './draft';
+  loadLeanSource,
+  NativeWorkbenchEditor,
+  selectSourceDiagnostic,
+  type RunUpdates,
+  type WorkbenchEditor,
+  type SourceSelection,
+} from './sourceText';
+import { diagnosticText, renderSourceCheck, SourceCheck } from './sourceCheck';
+import { editableTaskDraft, encodeTaskDraft, readTaskDraftFile, type TaskDraft } from './draft';
 import { compareSources, type SourceComparison } from './sourceDiff';
 import { submissionFields, submissionIssues, tokenCap, type SubmissionField, type SubmissionIssue } from './submission';
 import { SourceReader } from './sourceReader';
@@ -131,7 +130,6 @@ import { ModulePlanEditor } from './modulePlanEditor';
 import type { CollaborationView } from './collaborationView';
 import type { CollaborationSection } from './collaborationNavigation';
 import type { TrajectoryView, ExplainKey } from './trajectoryView';
-import { RunUpdates } from './runUpdates';
 import { retainLatestRun } from './runSnapshot';
 import type { WebCommandResult, WebObservation } from '../collaboration';
 import { ServerModulePlans } from './serverModulePlans';
@@ -255,11 +253,10 @@ import {
   completePersonalApprovalReview,
   observedPersonalApproval,
   personalApprovalNeedsReview,
-  personalApprovalSettled,
   readPersonalApproval,
-  removePersonalApproval,
-  requirePersonalApprovalReview,
+  recordPersonalApproval,
   savePersonalApproval,
+  sendPersonalApproval,
   type PersonalApprovalAttempt,
 } from './personalApprovalStore';
 
@@ -891,20 +888,13 @@ const liveRefreshIntervalMs = 750;
 let readController = new AbortController();
 let pageActive = true;
 let sourceRevision = 0;
-let editorRevision = 0;
-let editorInitialSource = '';
-let editorOpenedFromPreview = false;
-let editorClosePosition:
-  { start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number; left: number } | undefined;
 let deletionTarget: { id: string; title: string; csrfToken: string } | undefined;
 /** The active run the cancel confirmation names; confirming acts on this id even if the selection moved meanwhile. */
 let cancellationTarget: { id: string; title: string; csrfToken: string } | undefined;
 let sharing: { id: string; link?: WebShareLink | null; busy: boolean } | undefined;
 let submissionSequence = 0;
-let draftReady = false;
-let draftDirty = false;
+let draftAutosave: DraftAutosave | undefined;
 let draftRevision = 0;
-let draftTimer: ReturnType<typeof setTimeout> | undefined;
 let latestDraft: TaskDraft | undefined;
 let draftAutoExplain: TaskDraft['autoExplain'] = true;
 let draftExplanationLanguage: TaskDraft['explanationLanguage'] = locale;
@@ -1005,9 +995,7 @@ function clearOwnedDrafts() {
   serverModulePlans.setKnowledgeCatalogs();
   collaborationView?.clearPlanDrafts();
   submissionSequence++;
-  draftReady = false;
-  draftDirty = false;
-  clearTimeout(draftTimer);
+  if (draftAutosave) draftAutosave.ready = false;
   latestDraft = undefined;
   pendingImport = undefined;
   taskImportSequence++;
@@ -1086,7 +1074,15 @@ let runViewsLoading: Promise<void> | undefined;
 let runViewsError = '';
 function loadRunViews() {
   return (runViewsLoading ??= import('./runViews')
-    .then(views => {
+    .then(async views => {
+      await Promise.all([
+        loadLeanSource().then(runtime => {
+          if (!runtime) throw new Error(t('请求失败，请稍后重试。'));
+        }),
+        views.loadTaskGraphLayout(),
+        views.loadResearchRoadmapRuntime(),
+        views.loadRecordedSolutionRoute(),
+      ]);
       activityReader = new views.ActivityReader(
         at => timestamp(at, true),
         (filename, text) => download(filename, text, 'application/json'),
@@ -1159,9 +1155,7 @@ function renderRunViewsLoading(panel: HTMLElement) {
     void loadRunViews();
   }
 }
-const runUpdates = new RunUpdates(version => {
-  if (pageActive && state.connected && !document.hidden && version !== state.runsEtag) requestRunsRefresh();
-}, schedulePoll);
+let runUpdates: RunUpdates | undefined;
 const serverModulePlans = new ServerModulePlans(
   element('#module-plan'),
   element('#draft-knowledge-catalog'),
@@ -1179,18 +1173,7 @@ const modulePlanLibrary = new ModulePlanLibraryView(
     draftChanged();
   },
 );
-const editorNavigation = new EditorNavigation(
-  element<HTMLDialogElement>('#source-editor'),
-  updateEditorPosition,
-  updateEditorCount,
-  () => state.session?.limits.maxSourceBytes ?? 0,
-);
-const editorReview = new EditorReview(
-  element<HTMLDialogElement>('#source-editor'),
-  () => editorNavigation.close(),
-  updateEditorPosition,
-  position => editorNavigation.locate(position),
-);
+let editor: WorkbenchEditor | undefined;
 const validationShown = new Set<SubmissionField>();
 const checkScope = crypto.randomUUID();
 const sourceCheck = new SourceCheck({
@@ -1258,17 +1241,8 @@ function renderSourceCheckView() {
 function jumpToSourceDiagnostic(diagnostic: WebPrecheckDiagnostic) {
   openSettings('source');
   const editor = element<HTMLTextAreaElement>('#source');
-  if (!editor.matches(':focus')) return;
-  const start = sourceOffset(editor.value, diagnostic.line, diagnostic.column);
-  const end =
-    diagnostic.endLine === undefined
-      ? start
-      : Math.max(start, sourceOffset(editor.value, diagnostic.endLine, diagnostic.endColumn ?? 0));
-  editor.setSelectionRange(start, end);
-  revealOffset(editor, start);
-  editor.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  selectSourceDiagnostic(editor, diagnostic);
 }
-let chatWidth = 40;
 const conversationScroll = { top: 0 };
 const historyQuery = window.matchMedia('(max-width:850px)');
 // A touch screen's keyboard covers half the page: focus moves into a text field only when the reader is about to type.
@@ -1501,7 +1475,7 @@ async function api<T>(
       }
       if (!challenged && !cloudflare && response.status === 428) {
         saveDraft();
-        draftReady = false;
+        if (draftAutosave) draftAutosave.ready = false;
         forgetKey(keyStorage);
         location.replace(loginAddress());
       }
@@ -2309,7 +2283,7 @@ function renderAccountProblemDraft() {
   const show = Boolean(
     session &&
     (session.account || problemDraftTarget) &&
-    draftReady &&
+    draftAutosave?.ready &&
     researchEntry === 'lean' &&
     state.composing &&
     !currentRun(),
@@ -2387,10 +2361,6 @@ async function restoreProblemDraft(value: ProblemDraftValue, beforeApply: () => 
   }
   renderAccountProblemDraft();
 }
-function setDraftStatus(text: string, warning = false) {
-  element('#draft-status').textContent = text;
-  element('#draft-status').classList.toggle('warning', warning);
-}
 function renderDraftRecovery() {
   const recovery = draftRecovery.current;
   element('#draft-recovery').hidden = !recovery;
@@ -2415,7 +2385,7 @@ function renderDraftRecovery() {
 function replaceDraft(reason: ReplacementReason, change: () => void) {
   const before = latestDraft ?? captureDraft();
   const libraries = selectedProblemLibraries();
-  const track = draftReady && !replacingDraft;
+  const track = draftAutosave?.ready && !replacingDraft;
   const nested = replacingDraft;
   replacingDraft = true;
   // Another problem or a fresh draft no longer continues the version; editing the statement or reusing a run keeps its own.
@@ -2432,7 +2402,7 @@ function replaceDraft(reason: ReplacementReason, change: () => void) {
     renderLibraryProposalOrigin();
   }
   if (reason !== 'edit') {
-    const clearAddress = draftReady || Boolean(draftClassicOrigin);
+    const clearAddress = draftAutosave?.ready || Boolean(draftClassicOrigin);
     draftClassicOrigin = undefined;
     document.querySelector('[data-classic-origin]')?.remove();
     if (clearAddress) {
@@ -2577,28 +2547,10 @@ function draftChanged(persist = true) {
   renderComposerSummary();
   renderDraftPreview();
   renderAccountProblemDraft();
-  if (!draftReady || !persist) return;
-  draftDirty = true;
-  setDraftStatus(t('草稿待保存'));
-  clearTimeout(draftTimer);
-  draftTimer = setTimeout(saveDraft, 250);
+  if (persist) draftAutosave?.changed();
 }
 function saveDraft() {
-  clearTimeout(draftTimer);
-  if (!draftReady || !draftDirty) return;
-  try {
-    ownedDrafts.setItem(taskDraftStorageKey, encodeTaskDraft(captureDraft()));
-    draftDirty = false;
-    setDraftStatus(t('草稿已存于此标签页'));
-  } catch {
-    // Avoid restoring an older draft after the latest edits could not be saved.
-    try {
-      ownedDrafts.removeItem(taskDraftStorageKey);
-    } catch {
-      /* Storage can be unavailable. */
-    }
-    setDraftStatus(t('草稿未保存'), true);
-  }
+  draftAutosave?.save();
 }
 function applyTaskDraft(draft: TaskDraft, fixedEnvironment?: WebEnvironment) {
   draft = editableTaskDraft(draft, submissionIdentity.unresolved, fixedEnvironment);
@@ -2663,29 +2615,6 @@ function applyTaskDraft(draft: TaskDraft, fixedEnvironment?: WebEnvironment) {
   sourceChanged();
   element('#form-error').hidden = true;
   element('#draft-error').hidden = true;
-}
-function restoreDraft(): boolean {
-  let stored: string | null;
-  try {
-    stored = ownedDrafts.getItem(taskDraftStorageKey);
-  } catch {
-    setDraftStatus(t('草稿保存不可用'), true);
-    return false;
-  }
-  if (!stored) return false;
-  try {
-    applyTaskDraft(decodeTaskDraft(JSON.parse(stored)));
-    setDraftStatus(t('已恢复草稿'));
-    return true;
-  } catch {
-    try {
-      ownedDrafts.removeItem(taskDraftStorageKey);
-    } catch {
-      /* Storage can be unavailable. */
-    }
-    setDraftStatus(t('草稿未恢复'), true);
-    return false;
-  }
 }
 function renderImportState() {
   if (!pendingImport) return;
@@ -2793,10 +2722,8 @@ function resetForm() {
   replaceDraft('reset', () => {
     clearValidation();
     draftSourceExpanded = false;
-    const wasReady = draftReady;
-    draftReady = false;
-    clearTimeout(draftTimer);
-    draftDirty = false;
+    const wasReady = draftAutosave?.ready;
+    if (draftAutosave) draftAutosave.ready = false;
     element<HTMLFormElement>('#run-form').reset();
     setDraftTeamProfiles();
     draftAutoExplain = true;
@@ -2828,14 +2755,9 @@ function resetForm() {
     updateEnvironment();
     element('#form-error').hidden = true;
     element('#draft-error').hidden = true;
-    draftReady = wasReady;
-    if (wasReady) {
-      try {
-        ownedDrafts.removeItem(taskDraftStorageKey);
-        setDraftStatus(t('草稿已重置'));
-      } catch {
-        setDraftStatus(t('草稿保存不可用'), true);
-      }
+    if (draftAutosave && wasReady) {
+      draftAutosave.ready = true;
+      draftAutosave.reset();
     }
   });
 }
@@ -2845,152 +2767,13 @@ function setCustomSource(source: string) {
   field('source').value = source;
   sourceChanged();
 }
-function updateEditorCount() {
-  const source = field('expanded-source').value;
-  const size = byteSize(source),
-    limit = state.session?.limits.maxSourceBytes;
-  const target = element('#editor-count');
-  const lines = t('{0} 行', source.split(/\r\n|\r|\n/).length);
-  target.textContent = nearLimit(size, limit) ? `${lines} · ${byteLabel(size)} / ${byteLabel(limit!)}` : lines;
-  target.classList.toggle('over-limit', Boolean(limit && size > limit));
-  const modified = source !== editorInitialSource;
-  const changeStatus = element('#editor-change-status');
-  patchText(changeStatus, modified ? t('修改尚未应用') : t('未修改'));
-  changeStatus.classList.toggle('modified', modified);
-  editorNavigation.updateSource();
-  editorReview.updateSource();
-  updateEditorPosition();
-}
-function updateEditorPosition() {
-  const editor = element<HTMLTextAreaElement>('#expanded-source');
-  const caret = editor.selectionDirection === 'backward' ? editor.selectionStart : editor.selectionEnd;
-  const prefix = editor.value.slice(0, caret);
-  const line = prefix.split('\n').length;
-  const column = Array.from(prefix.slice(prefix.lastIndexOf('\n') + 1)).length + 1;
-  const position = t('第 {0} 行 · 第 {1} 列', line, column),
-    target = element('#editor-position');
-  patchText(target, position);
-  if (target.title !== position) target.title = position;
-  editorNavigation.updateSelection();
-}
-function indentEditor(direction: IndentDirection) {
-  if (!element<HTMLDialogElement>('#source-editor').open) return;
-  const editor = element<HTMLTextAreaElement>('#expanded-source');
-  const { value, selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft } = editor;
-  const edit = sourceIndentEdit(value, selectionStart, selectionEnd, direction);
-  editor.focus({ preventScroll: true });
-  if (edit) {
-    editor.setSelectionRange(edit.from, edit.to);
-    // Use the browser's edit transaction to retain native undo and redo.
-    try {
-      document.execCommand('insertText', false, edit.text);
-    } catch {}
-    const applied = editor.value === value.slice(0, edit.from) + edit.text + value.slice(edit.to);
-    editor.setSelectionRange(
-      applied ? edit.selectionStart : selectionStart,
-      applied ? edit.selectionEnd : selectionEnd,
-      selectionDirection,
-    );
-    const error = element('#editor-error');
-    error.hidden = applied;
-    if (!applied) error.textContent = t('未能调整缩进，请直接编辑源码');
-    updateEditorCount();
-  }
-  editor.scrollTop = scrollTop;
-  editor.scrollLeft = scrollLeft;
-  updateEditorPosition();
-}
 function openEditor(location?: { source: string; position: SourceSelection }) {
-  const dialog = element<HTMLDialogElement>('#source-editor');
-  if (!state.session || state.submitting || dialog.open) return;
-  editorOpenedFromPreview = Boolean(location || document.activeElement?.closest('#draft-preview'));
-  // Keep the settings dialog underneath so native modal focus returns to its caller.
-  editorRevision = sourceRevision;
-  const source = field('source').value;
-  // A new native buffer keeps multiline undo transactions from an earlier opening out of this editor.
-  const previous = element<HTMLTextAreaElement>('#expanded-source');
-  const editor = previous.cloneNode(false) as HTMLTextAreaElement;
-  editor.value = source;
-  previous.replaceWith(editor);
-  editorInitialSource = editor.value;
-  editorClosePosition = undefined;
-  editorNavigation.reset(editor);
-  editorReview.reset(editor, editorInitialSource);
-  editor.setSelectionRange(0, 0);
+  if (!state.session || state.submitting) return;
   const environment = environmentInfo(field('environment').value);
-  element('#editor-environment').textContent = environment
-    ? `${environment.name} · ${leanVersion(environment.toolchain)}`
-    : '';
-  element('#editor-error').hidden = true;
-  updateEditorCount();
-  showDialog(dialog);
-  editor.focus();
-  editor.scrollTop = 0;
-  editor.scrollLeft = 0;
-  if (location?.source === source) editorNavigation.locate(location.position);
-}
-function requestEditorClose() {
-  const dialog = element<HTMLDialogElement>('#source-editor');
-  const confirmation = element<HTMLDialogElement>('#editor-discard-dialog');
-  if (!dialog.open || confirmation.open) return;
-  editorReview.close();
-  const editor = element<HTMLTextAreaElement>('#expanded-source');
-  if (editor.value === editorInitialSource) {
-    dialog.close();
-    return;
-  }
-  editorClosePosition = {
-    start: editor.selectionStart,
-    end: editor.selectionEnd,
-    direction: editor.selectionDirection,
-    top: editor.scrollTop,
-    left: editor.scrollLeft,
-  };
-  showDialog(confirmation);
-  element('#keep-editing').focus();
-}
-function keepEditing() {
-  const confirmation = element<HTMLDialogElement>('#editor-discard-dialog');
-  if (!confirmation.open) return;
-  confirmation.close();
-  const position = editorClosePosition;
-  editorClosePosition = undefined;
-  if (!element<HTMLDialogElement>('#source-editor').open) return;
-  editorReview.close();
-  const editor = element<HTMLTextAreaElement>('#expanded-source');
-  editor.focus({ preventScroll: true });
-  if (position) {
-    editor.setSelectionRange(position.start, position.end, position.direction);
-    editor.scrollTop = position.top;
-    editor.scrollLeft = position.left;
-  }
-  updateEditorPosition();
-}
-function discardEditorChanges() {
-  element<HTMLDialogElement>('#editor-discard-dialog').close();
-  editorClosePosition = undefined;
-  element<HTMLDialogElement>('#source-editor').close();
-}
-function applyEditor() {
-  const source = field('expanded-source').value;
-  const error = !source.trim()
-    ? t('Lean 源码不能为空')
-    : source.includes('\0')
-      ? t('源码包含无效字符')
-      : byteSize(source) > (state.session?.limits.maxSourceBytes ?? 0)
-        ? t('Lean 源码超出允许大小')
-        : editorRevision !== sourceRevision
-          ? t('原始草稿已变化，请重新打开编辑器后修改')
-          : '';
-  element('#editor-error').textContent = error;
-  element('#editor-error').hidden = !error;
-  if (error) {
-    editorReview.close();
-    return;
-  }
-  editorReview.close();
-  if (source !== field('source').value) replaceDraft('edit', () => setCustomSource(source));
-  element<HTMLDialogElement>('#source-editor').close();
+  const label = environment ? `${environment.name} · ${leanVersion(environment.toolchain)}` : '';
+  const position = location?.source === field('source').value ? location.position : undefined;
+  if (editor) editor.open(label, position?.start, position?.end);
+  else field('source').focus();
 }
 function updateKeyToggle() {
   const visible = element<HTMLInputElement>('#api-key').type === 'text';
@@ -4140,11 +3923,9 @@ function resolvePersonalApproval(
   receipt: WebCommandResult,
 ) {
   if (view.pending?.id !== attempt.id) return;
-  const settled = personalApprovalSettled(attempt, receipt);
+  const settled = recordPersonalApproval(localStorage, owner, run.id, attempt, receipt);
   view.receipt = receipt;
   if (settled) {
-    if (receipt.status !== 'approved') requirePersonalApprovalReview(localStorage, owner, run.id);
-    removePersonalApproval(localStorage, owner, run.id, attempt.id);
     view.pending = undefined;
     view.reviewRequired = receipt.status !== 'approved';
     view.reviewedVersion = undefined;
@@ -4354,10 +4135,7 @@ async function approvePlan(run: WebRun) {
   view.receipt = undefined;
   renderDetail();
   try {
-    const { receipt } = await api<{ receipt: WebCommandResult }>(
-      `/api/runs/${encodeURIComponent(run.id)}/plan-approval`,
-      { method: 'POST', body: JSON.stringify(attempt) },
-    );
+    const receipt = await sendPersonalApproval(`/api/runs/${encodeURIComponent(run.id)}`, attempt, api);
     if (!sameSession(session) || personalApprovalIdentity !== identity) return;
     resolvePersonalApproval(owner, run, view, attempt, receipt);
     if (receipt.observation) receiveRunObservation(receipt.observation);
@@ -5164,7 +4942,7 @@ function invalidateReads() {
   liveRefreshPending = false;
   lastRunsReadAt = -Infinity;
   runsReadRetryAt = 0;
-  runUpdates.stop();
+  runUpdates?.stop();
   clearTimeout(pollTimer);
   state.connectionEpoch++;
   state.listGeneration++;
@@ -5176,7 +4954,7 @@ function invalidateReads() {
 function disconnected(text: string) {
   state.connected = false;
   state.lost = true;
-  runUpdates.stop();
+  runUpdates?.stop();
   liveRefreshPending = false;
   workbenchConnecting.hidden = true;
   setGlobalNotice(text);
@@ -5357,7 +5135,7 @@ function schedulePoll() {
   const sessionRetryAt = cooldownFor('GET /api/session')?.retryAt ?? 0;
   const retryAt = state.connected ? runsRetryAt : Math.max(sessionRetryAt, state.session ? runsRetryAt : 0);
   const live = !hidden && state.connected && liveRefreshPending;
-  const interval = hidden ? 30_000 : runUpdates.connected ? 30_000 : active ? 3_000 : 12_000;
+  const interval = hidden ? 30_000 : runUpdates?.connected ? 30_000 : active ? 3_000 : 12_000;
   // Give live updates a trailing refresh at a fixed interval. New events keep that deadline.
   const next = live ? lastRunsReadAt + liveRefreshIntervalMs : retryAt > now ? retryAt : now + interval;
   const delay = Math.max(next, retryAt) - now;
@@ -5380,6 +5158,7 @@ function initialize(): Promise<void> {
   connectionRequest = (async () => {
     try {
       if (!navigator.onLine) throw new Error(t('网络已断开'));
+      const source = loadWorkbenchDrafts();
       // The first connection takes the run list in the session reply, one round trip instead of two. A reconnect may bring
       // another session (and account), and reads the list itself, as a 304 when nothing changed.
       const { runs: listed, ...reply } = await api<WebSession>(state.session ? '/api/session' : '/api/session?runs', {
@@ -5389,10 +5168,31 @@ function initialize(): Promise<void> {
       if (!currentConnection(epoch)) return;
       if (session.auth === 'email' && (!session.account || session.termsRequired)) {
         saveDraft();
-        draftReady = false;
+        if (draftAutosave) draftAutosave.ready = false;
         forgetKey(keyStorage);
         location.replace(loginAddress());
         return;
+      }
+      const browser = await source;
+      if (!currentConnection(epoch)) return;
+      if (!runUpdates && browser) {
+        runUpdates = new browser.RunUpdates(version => {
+          if (pageActive && state.connected && !document.hidden && version !== state.runsEtag) requestRunsRefresh();
+        }, schedulePoll);
+      }
+      if (!draftAutosave && browser) {
+        draftAutosave = new browser.DraftAutosave(ownedDrafts, captureDraft, t, element('#draft-status'));
+      }
+      if (!editor && NativeWorkbenchEditor) {
+        editor = new NativeWorkbenchEditor(
+          element<HTMLDialogElement>('#source-editor'),
+          t,
+          localeTag,
+          () => sourceRevision,
+          () => state.session?.limits.maxSourceBytes ?? 0,
+          source => replaceDraft('edit', () => setCustomSource(source)),
+          showDialog,
+        );
       }
       const ownerChanged = Boolean(state.session && ownerOfSession(state.session) !== ownerOfSession(session));
       const firstLoad = !state.session || ownerChanged;
@@ -5405,27 +5205,7 @@ function initialize(): Promise<void> {
         }
         // Only the signed-in account's former email scope identifies an owner; old anonymous keys are unbound.
         if (session.account?.email && !storedOwnerChanged)
-          try {
-            const previous = session.account.email,
-              owner = ownerOfSession(session);
-            for (const key of Object.keys(sessionStorage)) {
-              const prefix = ['theorem-os.chat-draft.', 'theorem-os.chat-reading.'].find(value =>
-                key.startsWith(`${value}${previous}.`),
-              );
-              const target = prefix
-                ? `${prefix}${owner}.${key.slice(`${prefix}${previous}.`.length)}`
-                : key === `theorem-os.chat-submission.v1.${previous}`
-                  ? `theorem-os.chat-submission.v1.${owner}`
-                  : undefined;
-              if (target && target !== key) {
-                if (sessionStorage.getItem(target) === null)
-                  sessionStorage.setItem(target, sessionStorage.getItem(key)!);
-                sessionStorage.removeItem(key);
-              }
-            }
-          } catch {
-            /* The current owner can still start without browser storage. */
-          }
+          chatDraftStorage.migrateLegacy(session.account.email, ownerOfSession(session));
       }
       if (ownerChanged || storedOwnerChanged) {
         clearOwnedDrafts();
@@ -5477,8 +5257,10 @@ function initialize(): Promise<void> {
         resumeLeanDraft = false;
       if (firstLoad) {
         resetForm();
-        restoredTaskDraft = restoreDraft();
-        draftReady = true;
+        if (draftAutosave) {
+          restoredTaskDraft = draftAutosave.restore(applyTaskDraft);
+          draftAutosave.ready = true;
+        }
         draftRecovery.load();
         renderDraftRecovery();
       }
@@ -5626,7 +5408,7 @@ function initialize(): Promise<void> {
     renderDetail();
     if (pageActive && !clockTimer) clockTimer = setInterval(updateClocks, 1000);
     if (currentConnection(epoch) && state.connected) {
-      if (!document.hidden) runUpdates.start();
+      if (!document.hidden) runUpdates?.start();
       if (reconnecting) {
         trajectoryView?.resumeRead();
         void chatWorkspace?.refresh();
@@ -7590,55 +7372,6 @@ element('#confirm-import').addEventListener('click', () => {
   openSettings('api-key');
   toast(t('研究任务已载入'));
 });
-for (const id of ['close-editor', 'cancel-editor']) element(`#${id}`).addEventListener('click', requestEditorClose);
-element('#source-editor').addEventListener('cancel', event => {
-  event.preventDefault();
-  if (!editorReview.close() && !editorNavigation.close()) requestEditorClose();
-});
-element('#source-editor').addEventListener('close', () => {
-  const dialog = element<HTMLDialogElement>('#source-editor');
-  if (dialog.open) return;
-  const fromPreview = editorOpenedFromPreview;
-  editorOpenedFromPreview = false;
-  editorClosePosition = undefined;
-  element<HTMLDialogElement>('#editor-discard-dialog').close();
-  const active = document.activeElement;
-  if (
-    !fromPreview ||
-    document.querySelector('dialog[open]') ||
-    (active && active !== document.body && !dialog.contains(active))
-  )
-    return;
-  // Applying a source change hides the location entry that opened this dialog.
-  const fallback = document.querySelector<HTMLElement>('#draft-preview [data-draft-action="edit"]');
-  if (fallback?.getClientRects().length) fallback.focus({ preventScroll: true });
-});
-for (const id of ['close-editor-discard', 'keep-editing']) element(`#${id}`).addEventListener('click', keepEditing);
-element('#editor-discard-dialog').addEventListener('cancel', event => {
-  event.preventDefault();
-  keepEditing();
-});
-element('#discard-editor-changes').addEventListener('click', discardEditorChanges);
-element('#apply-editor').addEventListener('click', applyEditor);
-element('#editor-indent').addEventListener('click', () => indentEditor('indent'));
-element('#editor-outdent').addEventListener('click', () => indentEditor('outdent'));
-element('#source-editor').addEventListener('keydown', event => {
-  if (
-    event.target !== field('expanded-source') ||
-    event.isComposing ||
-    !(event.ctrlKey || event.metaKey) ||
-    event.altKey ||
-    event.shiftKey ||
-    !['[', ']'].includes(event.key)
-  )
-    return;
-  event.preventDefault();
-  indentEditor(event.key === ']' ? 'indent' : 'outdent');
-});
-document.addEventListener('selectionchange', () => {
-  if (element<HTMLDialogElement>('#source-editor').open && document.activeElement === field('expanded-source'))
-    updateEditorPosition();
-});
 element('#create-share').addEventListener('click', () => void changeSharing('POST'));
 element('#stop-share').addEventListener('click', () => void changeSharing('DELETE'));
 element('#copy-share').addEventListener('click', () => {
@@ -7695,11 +7428,6 @@ element('#delete-run-dialog').addEventListener('close', () => {
       ? ['[data-run-menu]>summary', '#run-list [aria-pressed="true"]', '#open-draft', '#open-history']
       : ['#run-list [aria-pressed="true"]', '[data-run-menu]>summary', '#open-draft', '#open-history'],
   );
-});
-element('#source-editor').addEventListener('input', event => {
-  if (event.target !== field('expanded-source')) return;
-  element('#editor-error').hidden = true;
-  updateEditorCount();
 });
 field('run-search').addEventListener('input', () => {
   state.query = field('run-search').value;
@@ -7956,86 +7684,16 @@ element<HTMLTextAreaElement>('#task').addEventListener('keydown', event => {
       element<HTMLFormElement>('#run-form').requestSubmit(element<HTMLButtonElement>('#submit-run'));
   }
 });
-function resizePane(value: number, persist = false, width = element('.workspace').getBoundingClientRect().width) {
-  if (width <= 850) return;
-  // The same minimums as the .workspace grid: 300px for the composer, 300px plus the resizer for the preview.
-  const minimum = Math.max(28, (300 / width) * 100),
-    maximum = Math.min(60, ((width - 307) / width) * 100);
-  chatWidth = Math.min(maximum, Math.max(minimum, value));
-  element('.workspace').style.setProperty('--chat-width', `${chatWidth}%`);
-  const separator = element('#pane-resizer');
-  separator.setAttribute('aria-valuenow', String(chatWidth));
-  separator.setAttribute('aria-valuemin', String(minimum));
-  separator.setAttribute('aria-valuemax', String(maximum));
-  if (persist) {
-    try {
-      sessionStorage.setItem('theoremos-pane-width-v1', String(chatWidth));
-    } catch {
-      /* Layout remains usable without storage. */
-    }
-  }
-}
-let resizing = false;
-let resizeBounds: DOMRect | undefined;
-let pendingPaneWidth: number | undefined;
-let paneResizeFrame = 0;
-function flushPaneResize(persist = false) {
-  cancelAnimationFrame(paneResizeFrame);
-  paneResizeFrame = 0;
-  resizePane(pendingPaneWidth ?? chatWidth, persist, resizeBounds?.width);
-  pendingPaneWidth = undefined;
-}
-element('#pane-resizer').addEventListener('pointerdown', event => {
-  if (event.button !== 0) return;
-  resizeBounds = element('.workspace').getBoundingClientRect();
-  resizing = true;
-  element('#pane-resizer').setPointerCapture(event.pointerId);
-  document.body.classList.add('resizing');
-  event.preventDefault();
-});
-element('#pane-resizer').addEventListener('pointermove', event => {
-  if (!resizing || !resizeBounds) return;
-  pendingPaneWidth = ((event.clientX - resizeBounds.left) / resizeBounds.width) * 100;
-  if (!paneResizeFrame) paneResizeFrame = requestAnimationFrame(() => flushPaneResize());
-});
-function finishResizing() {
-  if (!resizing) return;
-  flushPaneResize(true);
-  resizing = false;
-  resizeBounds = undefined;
-  document.body.classList.remove('resizing');
-}
-element('#pane-resizer').addEventListener('pointerup', finishResizing);
-element('#pane-resizer').addEventListener('pointercancel', finishResizing);
-element('#pane-resizer').addEventListener('lostpointercapture', finishResizing);
-element('#pane-resizer').addEventListener('keydown', event => {
-  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-  event.preventDefault();
-  resizePane(
-    event.key === 'Home' ? 28 : event.key === 'End' ? 60 : chatWidth + (event.key === 'ArrowLeft' ? -2 : 2),
-    true,
-  );
-});
 let viewportResizeFrame = 0;
 window.addEventListener('resize', () => {
   if (viewportResizeFrame) return;
   viewportResizeFrame = requestAnimationFrame(() => {
     viewportResizeFrame = 0;
-    const bounds = element('.workspace').getBoundingClientRect();
-    if (resizing) resizeBounds = bounds;
-    resizePane(chatWidth, false, bounds.width);
     renderDraftPreview();
     restoreConversationScroll();
     finishHiddenMotion();
   });
 });
-try {
-  const storedWidth = Number(sessionStorage.getItem('theoremos-pane-width-v1'));
-  if (Number.isFinite(storedWidth) && storedWidth >= 28 && storedWidth <= 60) chatWidth = storedWidth;
-} catch {
-  /* Layout preferences are optional. */
-}
-resizePane(chatWidth);
 historyQuery.addEventListener('change', () => {
   placeHistory();
   renderShell();
@@ -8047,11 +7705,11 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     state.unseenRuns.clear();
     renderShell();
-    if (pageActive && state.connected) runUpdates.start();
+    if (pageActive && state.connected) runUpdates?.start();
     void poll();
   } else {
     saveDraft();
-    runUpdates.stop();
+    runUpdates?.stop();
   }
 });
 window.addEventListener('offline', () => {

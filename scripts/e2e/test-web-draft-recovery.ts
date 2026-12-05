@@ -67,7 +67,7 @@ const original: TaskDraft = {
   task: `Unsent original task\n${injection}`,
   maxTurns: '4',
   maxRunSeconds: '120',
-  workers: '2',
+  workers: '1',
   coordination: 'independent',
 };
 const taskFile = (draft: TaskDraft) => Buffer.from(JSON.stringify({ schema: draftKey, draft }));
@@ -165,11 +165,8 @@ async function fill(page: Page, value: TaskDraft) {
   await withSettings(page, async () => {
     await page.locator('#provider').selectOption(value.providerId);
     await page.locator('#effort').selectOption(value.effort);
-    for (const key of ['model', 'maxTurns', 'maxRunSeconds', 'workers'] as const)
+    for (const key of ['model', 'maxTurns', 'maxRunSeconds'] as const)
       await page.locator(`#${ids[key]}`).fill(value[key]);
-    // Commit blank-field validation before clicking the visually hidden radio input.
-    await page.locator('#workers').blur();
-    await page.locator(`input[name="coordination"][value="${value.coordination}"]`).check();
   });
   // Environment, template and source sit in the composer, behind the settings dialog.
   await selectConfig(page, 'environment', value.environment);
@@ -179,7 +176,9 @@ async function fill(page: Page, value: TaskDraft) {
   if (value.templateId) await selectConfig(page, 'template', value.templateId);
 }
 async function assertDraft(page: Page, expected: TaskDraft) {
-  assert.deepEqual(await snapshot(page), expected);
+  const { coordination: _storedCoordination, ...editable } = expected;
+  const { coordination: _hiddenControl, ...actual } = await snapshot(page);
+  assert.deepEqual(actual, editable);
 }
 async function recovery(page: Page): Promise<Recovery | null> {
   return page.evaluate(key => {
@@ -191,6 +190,10 @@ const withExplanationDefaults = (draft: TaskDraft): TaskDraft => ({
   autoExplain: true,
   explanationLanguage: 'zh',
   ...draft,
+  coordination: 'independent',
+  workers: '1',
+  researchMode: 'skill',
+  skillLoading: 'native',
 });
 async function assertBackup(page: Page, expected: TaskDraft, reason: string) {
   await page.locator('#draft-recovery').waitFor({ state: 'visible' });
@@ -352,7 +355,7 @@ async function createHistoryFixture(h: Harness) {
     maxTurns: 2,
     maxRunSeconds: 60,
     workers: 1,
-    coordination: 'cooperative',
+    coordination: 'independent',
   };
   const run = await postRun(h, input, 'History fixture');
   return {
@@ -432,7 +435,7 @@ try {
     // Templates share the same environment and keep one replacement backup.
     await selectConfig(page, 'template', 'polynomial');
     await dismiss(page);
-    const defaults = await snapshot(page);
+    const defaults = { ...(await snapshot(page)), coordination: 'independent' as const };
     await fillConfig(page, 'api-key', credential);
     await selectConfig(page, 'template', 'add-zero');
     await assertBackup(page, defaults, 'template');
@@ -714,7 +717,7 @@ try {
     async h => {
       const { page } = h;
       await open(h);
-      const unfinished = { ...original, maxTurns: '', maxRunSeconds: '', workers: '' };
+      const unfinished = { ...original, maxTurns: '', maxRunSeconds: '' };
       await cleanDraft(page, unfinished);
       await fillConfig(page, 'api-key', credential);
       await newResearch(page);

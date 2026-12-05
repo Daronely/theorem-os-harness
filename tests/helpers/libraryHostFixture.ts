@@ -7,14 +7,24 @@ import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import type { LibraryHostConfig } from '../../src/math/libraryHostConfig';
 
 /** Synthetic serialization fixture, never release or kernel evidence. */
-export function writeLibraryHostFixture(root: string, tasks: LibraryHostConfig['tasks'], largeModule = false) {
+export function writeLibraryHostFixture(
+  root: string,
+  tasks: LibraryHostConfig['tasks'],
+  largeModule = false,
+  environmentId: 'openai-math' | 'mathlib' = 'openai-math',
+) {
   const source = fileURLToPath(new URL('../fixtures/library-release/', import.meta.url));
   const releaseDirectory = path.join(root, 'release');
   fs.mkdirSync(releaseDirectory, { recursive: true });
   const sourceLakeManifest = path.join(root, 'lake-manifest.json');
-  const environment = getLeanTaskEnvironment('openai-math');
+  const environment = getLeanTaskEnvironment(environmentId);
   fs.writeFileSync(sourceLakeManifest, environment.files['lake-manifest.json']!);
   const lockDigest = mathDigest(fs.readFileSync(sourceLakeManifest));
+  const releaseEnvironment = {
+    lake_manifest_sha256: lockDigest,
+    mathlib: environment.mathlibRevision,
+    toolchain: environment.toolchain,
+  };
   const encode = (value: unknown) => canonicalLibraryJson(value) + '\n';
   for (const name of [
     'pack.json',
@@ -26,28 +36,44 @@ export function writeLibraryHostFixture(root: string, tasks: LibraryHostConfig['
     let bytes = fs.readFileSync(path.join(source, name));
     if (['library.json', 'verification.json', 'search-index-manifest.json'].includes(name)) {
       const data = JSON.parse(bytes.toString());
-      data.environment.lake_manifest_sha256 = lockDigest;
-      if (name === 'verification.json') data.replay.coverage.environment.lake_manifest_sha256 = lockDigest;
+      data.environment = releaseEnvironment;
+      if (name === 'library.json') {
+        data.toolchain = environment.toolchain;
+        data.mathlib = environment.mathlibRevision;
+      }
+      if (name === 'verification.json') data.replay.coverage.environment = releaseEnvironment;
       bytes = Buffer.from(encode(data));
     }
     fs.writeFileSync(path.join(releaseDirectory, name), bytes);
   }
   const metadataPath = path.join(releaseDirectory, 'declaration-metadata.jsonl');
-  if (largeModule) {
+  if (largeModule || environmentId === 'mathlib') {
     const read = (name: string) => JSON.parse(fs.readFileSync(path.join(releaseDirectory, name), 'utf8'));
     const write = (name: string, value: unknown) => fs.writeFileSync(path.join(releaseDirectory, name), encode(value));
     const pack = read('pack.json'),
       library = read('library.json'),
       verification = read('verification.json');
     const manifest = read('search-index-manifest.json');
-    const module = pack.modules.at(-1),
-      record = library.modules.at(-1);
-    // E imports only Mathlib, so its installed and original source bytes are identical.
-    module.source += '\n-- ' + 'x'.repeat(2 * 1024 * 1024) + '\n';
-    record.sha256 = record.source_sha256 = mathDigest(module.source);
     const coverage = verification.replay.coverage;
-    coverage.modules.find((item: { module: string }) => item.module === 'TheoremOS.Fixture.E').source_sha256 =
-      record.source_sha256;
+    const changed = new Map<string, string>();
+    for (const record of library.modules) {
+      if (record.imports.length !== 1 || record.imports[0] !== 'Mathlib') continue;
+      const module = pack.modules.find((item: { file: string }) => item.file === record.file);
+      // The two leaves have no rewritten imports, so original and installed bytes match.
+      if (environmentId === 'mathlib') {
+        const leaf = 'Mathlib.Tactic.Linter.DirectoryDependency';
+        module.source = module.source.replace('import Mathlib\n', `import ${leaf}\n`);
+        record.imports = [leaf];
+      }
+      if (largeModule && record.source_file === 'TheoremOS/Fixture/E.lean') {
+        module.source += '\n-- ' + 'x'.repeat(2 * 1024 * 1024) + '\n';
+      }
+      record.sha256 = record.source_sha256 = mathDigest(module.source);
+      const sourceName = record.source_file.slice(0, -5).replaceAll('/', '.');
+      coverage.modules.find((item: { module: string }) => item.module === sourceName).source_sha256 =
+        record.source_sha256;
+      changed.set(sourceName, record.source_sha256);
+    }
     coverage.module_set_sha256 = mathDigest(canonicalLibraryJson(coverage.modules));
     manifest.module_set.sha256 = mathDigest(
       canonicalLibraryJson(
@@ -64,7 +90,7 @@ export function writeLibraryHostFixture(root: string, tasks: LibraryHostConfig['
       .split('\n')
       .map(line => {
         const item = JSON.parse(line);
-        if (item.source.module === 'TheoremOS.Fixture.E') item.source.sha256 = record.source_sha256;
+        if (changed.has(item.source.module)) item.source.sha256 = changed.get(item.source.module);
         return encode(item);
       });
     fs.writeFileSync(metadataPath, rows.join(''));

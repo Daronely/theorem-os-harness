@@ -159,6 +159,27 @@ try {
     await other.goto(`${origin}/TheoremOS/feedback.html`);
     await ready(other);
     assert.equal((await snapshot(other)).description, '');
+    if (language === 'zh') {
+      const stored = { ...exact, schema: 'theoremos.feedback-draft.v1' };
+      for (const raw of [
+        '{',
+        JSON.stringify({ ...stored, schema: 'old' }),
+        JSON.stringify({ ...stored, description: 'x'.repeat(10001) }),
+        JSON.stringify({ ...stored, kind: 'unknown' }),
+      ]) {
+        await other.evaluate(([key, raw]) => sessionStorage.setItem(key, raw), [key, raw]);
+        await other.reload();
+        await ready(other);
+        assert.equal((await snapshot(other)).subject, '', 'Invalid stored draft must be ignored');
+      }
+      await other.evaluate(
+        ([key, value]) => sessionStorage.setItem(key, JSON.stringify(value)),
+        [key, { ...stored, url: 'unexpected', sent: true }],
+      );
+      await other.reload();
+      await ready(other);
+      assert.deepEqual(await snapshot(other), exact, 'Extra fields leave the editable draft intact');
+    }
     await other.close();
     checks.push({
       language,

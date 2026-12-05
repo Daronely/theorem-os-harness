@@ -1,19 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { ArchiveProcess, ArchiveRecord } from './types';
-import { coreProofWalkthroughs } from './proofWalkthroughCore';
-import { analysisProofWalkthroughs } from './proofWalkthroughAnalysis';
-import { geometryProofWalkthroughs } from './proofWalkthroughGeometry';
-import { foundationProofWalkthroughs } from './proofWalkthroughFoundations';
-import { additionalProofWalkthroughs } from './proofWalkthroughAdditional';
+import type { ProofWalkthrough } from './proofWalkthroughTypes';
+import walkthroughs from './proof-walkthroughs.json';
 import { renderProofFigure } from './proofFigureRender';
 
-export const proofWalkthroughs = [
-  ...coreProofWalkthroughs,
-  ...analysisProofWalkthroughs,
-  ...geometryProofWalkthroughs,
-  ...foundationProofWalkthroughs,
-  ...additionalProofWalkthroughs,
-];
+export const proofWalkthroughs = walkthroughs as ProofWalkthrough[];
 
 /** Attach mathematical explanations only to the exact accepted source they describe. */
 export function withProofWalkthrough(

@@ -40,7 +40,7 @@ impl Role {
     fn worker(self) -> &'static str {
         match self {
             Self::Explain => "explain",
-            Self::Formalize => "formalize",
+            Self::Formalize => "formalize-native",
         }
     }
 }

@@ -30,6 +30,22 @@ assert.equal(
 );
 const errors = [];
 const browser = await chromium.launch();
+async function checkAcceptedTargets(page, record, english = false) {
+  const accepted = page.locator('[data-acceptance-mathematics]');
+  assert.equal(await accepted.getAttribute('data-accepted-proof'), record.campaign.proofSha256);
+  const targets = accepted.locator('[data-accepted-target]');
+  assert.deepEqual(
+    await targets.evaluateAll(elements => elements.map(element => element.getAttribute('data-accepted-target'))),
+    record.campaign.targets,
+  );
+  assert.deepEqual(await targets.locator('code').allTextContents(), record.campaign.targets);
+  assert.equal(await accepted.locator('[data-tab="reading"]').count(), 1);
+  assert.ok(!(await accepted.innerText()).includes(record.campaign.runId));
+  const link = page.locator('.campaign-evidence a');
+  assert.equal(await link.getAttribute('href'), (english ? '../' : '') + record.campaign.evidenceUrl);
+  assert.equal(await link.getAttribute('target'), '_blank');
+}
+
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
   page.on('pageerror', error => errors.push(error.message));
@@ -59,10 +75,13 @@ try {
   for (const record of local) {
     await page.locator(`[data-proof-id="${record.id}"]`).click();
     await page.getByRole('tab', { name: '验证证据' }).click();
+    await checkAcceptedTargets(page, record);
     // The complete receipts sit behind a disclosure, so open it before reading the checked status.
     await page.locator('.campaign-evidence [data-acceptance-receipts] > summary').click();
     assert.match(await page.locator('.campaign-evidence').innerText(), /kernel_verified/);
     assert.match(await page.locator('.campaign-evidence').innerText(), new RegExp(record.campaign.proofSha256));
+    const receipts = page.locator('[data-acceptance-receipts] dd').last();
+    assert.deepEqual((await receipts.innerText()).split('\n'), record.campaign.kernelReceiptIds);
     assert.equal(await page.locator('.official-result-link').count(), 0);
     await page.getByRole('tab', { name: '路线与轨迹' }).click();
     await page.locator('.global-history-panel > summary').waitFor();
@@ -139,6 +158,12 @@ try {
   await page.locator('[data-proof-id="annals_rademacher_enflo_type"]').click();
   await page.locator('[data-solution-route-state="ready"]').waitFor();
   assert.equal(await page.locator('.solution-route').getAttribute('data-solution-route-basis'), 'source');
+  await page.locator('input[data-solution-search]').fill('theorem_1_1');
+  await page.locator('[data-solution-node]').filter({ hasText: 'theorem_1_1' }).last().click();
+  await page.locator('[data-solution-open]').first().click();
+  await page.locator('#tab-source[aria-selected="true"]').waitFor();
+  assert.match(await page.locator('.is-declaration').innerText(), /theorem theorem_1_1/);
+  await page.locator('#tab-process').click();
   await page.locator('[data-action="back-list"]').first().click();
   await page.keyboard.press('ArrowDown');
   assert.notEqual(
@@ -151,6 +176,17 @@ try {
   await page.locator('[data-proof-id="annals_equiangular_lines_fixed_angle"]').click();
   await page.getByRole('tab', { name: '验证证据' }).click();
   assert.match(await page.locator('.binding-note').innerText(), /源码哈希与当前归档不同/);
+  const equiangular = official.find(record => record.id === 'annals_equiangular_lines_fixed_angle');
+  assert.deepEqual(
+    await page.locator('.checksum-list dt').allTextContents(),
+    Object.keys(equiangular.official.checksums),
+  );
+  assert.deepEqual(
+    await page.locator('.checksum-list dd').allTextContents(),
+    Object.values(equiangular.official.checksums),
+  );
+  await page.locator('.checksum-list [data-action="copy-hash"]').first().click();
+  assert.equal(await page.evaluate(() => window.testClipboard), Object.values(equiangular.official.checksums)[0]);
   await page.getByRole('tab', { name: 'Lean 源码' }).click();
   assert.match(await page.locator('.source-code').innerText(), /theorem theorem_1_2/);
   assert.ok(await page.locator('.source-code').evaluate(element => element.scrollTop > 0));
@@ -161,6 +197,26 @@ try {
       .find(record => record.id === 'annals_equiangular_lines_fixed_angle')
       .sources.find(source => source.name === 'Submission.lean').code,
   );
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    document.execCommand = command => {
+      const field = document.activeElement;
+      if (command !== 'copy' || !(field instanceof HTMLTextAreaElement)) return false;
+      window.testFallbackClipboard = field.value.slice(field.selectionStart, field.selectionEnd);
+      return true;
+    };
+  });
+  await page.getByRole('button', { name: '复制 Lean 源码' }).click();
+  assert.equal(
+    await page.evaluate(() => window.testFallbackClipboard),
+    equiangular.sources.find(source => source.name === 'Submission.lean').code,
+  );
+  assert.equal(await page.locator('textarea').count(), 0);
+  assert.equal(await page.locator('#toast').innerText(), '已复制');
+  await page.evaluate(() => {
+    delete navigator.clipboard;
+    delete document.execCommand;
+  });
   await page.selectOption('#source-file', 'Submission/Helpers.lean');
   assert.equal(
     await page.locator('.source-code .code-line').count(),
@@ -331,6 +387,58 @@ try {
     );
     await page.screenshot({ path: path.join(output, `openai-process-${viewport.width}.png`), fullPage: true });
   }
+  const englishArchive = await browser.newPage({ reducedMotion: 'reduce' });
+  englishArchive.on('pageerror', error => errors.push(error.message));
+  const englishUrl = new URL(`en/archive.html#proof=${example.id}&tab=evidence`, url).href;
+  await englishArchive.goto(englishUrl);
+  await checkAcceptedTargets(englishArchive, example, true);
+  await englishArchive.locator('[data-acceptance-mathematics] [data-action="view-statement"]').click();
+  assert.equal(await englishArchive.locator('#tab-source').getAttribute('aria-selected'), 'true');
+  assert.equal(await englishArchive.locator('.source-code').getAttribute('data-source-name'), 'Challenge.lean');
+  assert.equal(await englishArchive.locator('#tab-source').evaluate(tab => document.activeElement === tab), true);
+  await englishArchive.close();
+
+  // A script can load without its data, for example when an offline archive mixes asset versions.
+  const retryArchive = await browser.newPage({ reducedMotion: 'reduce' });
+  retryArchive.on('pageerror', error => errors.push(error.message));
+  const readingId = 'openai_triangle_face';
+  const processLoads = [];
+  await retryArchive.route(/\/data\/process\/openai_triangle_face(?:-reading)?\.js(?:\?.*)?$/, route => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname.endsWith('-reading.js')) {
+      processLoads.push('reading');
+      return route.fulfill({ contentType: 'text/javascript', body: '' });
+    }
+    processLoads.push('complete');
+    return route.continue();
+  });
+  let sourceLoads = 0;
+  await retryArchive.route(`**/data/sources/${readingId}.js`, route =>
+    ++sourceLoads === 1 ? route.fulfill({ contentType: 'text/javascript', body: '' }) : route.continue(),
+  );
+  let figureLoads = 0;
+  await retryArchive.route(/\/data\/proof-figures\.js(?:\?.*)?$/, route =>
+    ++figureLoads === 1 ? route.fulfill({ contentType: 'text/javascript', body: '' }) : route.continue(),
+  );
+  await retryArchive.goto(new URL(`en/archive.html#proof=${readingId}&tab=reading`, url).href);
+  await retryArchive.locator(`[data-proof-walkthrough="${readingId}"]`).waitFor();
+  assert.deepEqual(processLoads, ['reading', 'complete']);
+  const figure = retryArchive.locator('[data-proof-figure="triangle-matchings"]');
+  await figure.getByRole('button', { name: 'Retry interactive controls' }).click();
+  await retryArchive.locator('[data-proof-figures-state="ready"]').waitFor();
+  const choice = figure.locator('button[data-triangle-choice][aria-pressed="false"]').first();
+  const chosen = await choice.getAttribute('data-triangle-choice');
+  await choice.click();
+  assert.equal(await figure.getAttribute('data-triangle-choice'), chosen);
+  assert.equal(figureLoads, 2);
+  await retryArchive.locator('#tab-source').click();
+  await retryArchive.getByText('The source could not be loaded. You can use the original file link.').waitFor();
+  await retryArchive.locator('#tab-overview').click();
+  await retryArchive.locator('#tab-source').click();
+  await retryArchive.locator('#source-file').waitFor();
+  assert.equal(sourceLoads, 2);
+  await retryArchive.close();
+
   for (const width of [1440, 320]) {
     const replayPage = await browser.newPage({
       viewport: { width, height: 900 },

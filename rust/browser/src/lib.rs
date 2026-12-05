@@ -1,0 +1,391 @@
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_assets;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_chrome;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_details;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_directory;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_evidence;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_export;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_figures;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_markup;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_navigation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_page;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_process;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_process_navigation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_process_text;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_reading;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_research_evidence;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_roadmap;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_roadmap_controls;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_solution_navigation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_solution_route;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_source;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod archive_steps;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod background_review;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod browser;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod browser_translate;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_answer;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_artifact;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_conversations;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_draft;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_history;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_history_view;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_mathematics;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_original;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_reading_position;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_reference;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod community;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod correspondence_view;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod draft_autosave;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod draft_recovery;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod explanation_lean;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod explanation_solution_route;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod formalization_draft;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod formalization_evidence_view;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod formalization_quotes;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod formalization_report;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod generated_proof_explanation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod global_trajectory;
+#[cfg(all(target_arch = "wasm32", feature = "public-site"))]
+mod landing;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod login;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "proof-figures"
+    )
+))]
+mod markup_text;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod owned_drafts;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod paper_page;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod personal_approval;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod practice_page;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod problem_draft_lifecycle;
+#[cfg(all(target_arch = "wasm32", feature = "proof-figures"))]
+mod proof_figures;
+#[cfg(any(
+    test,
+    all(
+        target_arch = "wasm32",
+        any(feature = "public-site", feature = "workbench")
+    )
+))]
+mod proof_reading_location;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod proof_solution;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod proof_source_mathematics;
+#[cfg(all(target_arch = "wasm32", feature = "public-site"))]
+mod public_feedback;
+#[cfg(all(target_arch = "wasm32", feature = "public-site"))]
+mod public_pages;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod reference_page;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod replay;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_discussion;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_draft_store;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_invite;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_mutation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_transport;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "workbench",
+        feature = "formalization-report",
+        feature = "public-site"
+    )
+))]
+mod rich_prose;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod run_snapshot;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod run_updates;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod share;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod share_continuation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod solution_route_model;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod solution_route_ui;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod source_diff;
+#[cfg(any(
+    test,
+    all(
+        target_arch = "wasm32",
+        any(feature = "public-site", feature = "workbench")
+    )
+))]
+mod source_location;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod status;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod submission_identity;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod task_draft;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod task_graph;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_diagnostic_location;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_editor;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_editor_navigation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_editor_review;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_explanation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_formalization;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_lean_feedback;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_presentation;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+mod workbench_research_roadmap;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_solution_route;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_source_indent;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_source_search;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_axis;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_markup;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_page;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_poll;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_questions;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_reader;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_summary;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_timeline;
+
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn lean_token_offsets(source: &str) -> Vec<u32> {
+    theoremos_lean_source::utf16_token_offsets(source)
+}
+
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "public-site", feature = "workbench")
+))]
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn mount_language_links() -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+    use web_sys::{Event, HtmlAnchorElement};
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("Missing window"))?;
+    let document = window
+        .document()
+        .ok_or_else(|| JsValue::from_str("Missing document"))?;
+    let links = document.query_selector_all("a.lang-link")?;
+    for index in 0..links.length() {
+        let Some(link) = links
+            .item(index)
+            .and_then(|node| node.dyn_into::<HtmlAnchorElement>().ok())
+        else {
+            continue;
+        };
+        let update = link.clone();
+        let location = window.location();
+        let sync = Closure::<dyn FnMut(Event)>::new(move |_| {
+            if let Ok(hash) = location.hash() {
+                update.set_hash(&hash);
+            }
+        });
+        for event in [
+            "pointerdown",
+            "mousedown",
+            "focus",
+            "click",
+            "auxclick",
+            "contextmenu",
+        ] {
+            link.add_event_listener_with_callback(event, sync.as_ref().unchecked_ref())?;
+        }
+        sync.forget();
+    }
+    Ok(())
+}

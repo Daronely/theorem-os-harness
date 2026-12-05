@@ -33,13 +33,20 @@ let prohibited = 0,
   failure: unknown;
 const runner: WebRunner = {
   async readiness() {
-    return { ready: true, message: 'Disposable approval continuity fixture' };
+    return { ready: true, nativeTeam: true, message: 'Disposable approval continuity fixture' };
   },
   async run(input, send, signal) {
     const observation = readingRun(input.id).observation!;
     observation.sequence = 1;
     observation.snapshot.stateDigest = mathDigest(`approval-start:${input.id}`);
-    observation.inspection.configuration.environmentDigest = readingEnvironment;
+    Object.assign(observation.inspection.configuration, {
+      environmentDigest: readingEnvironment,
+      workers: 1,
+      coordination: 'independent',
+      researchMode: 'skill',
+      researchDelegation: { mode: 'team', maxAgents: input.input.nativeTeamCapacity },
+      researchSkill: { name: 'theoremos-research', digest: mathDigest('approval-fixture-skill'), loading: 'native' },
+    });
     observation.inspection.planVersion = 'decision-plan-1';
     observation.plan!.baseVersion = 'decision-plan-1';
     observation.guidance = [];
@@ -210,8 +217,10 @@ try {
           environment: 'standard',
           maxTurns: 2,
           maxRunSeconds: 600,
-          workers: 2,
-          coordination: 'cooperative',
+          workers: 1,
+          coordination: 'independent',
+          researchMode: 'skill',
+          nativeTeamCapacity: 3,
           planApproval: true,
         })
       ).run;
@@ -227,7 +236,6 @@ try {
     const ownerPath = '**/api/research/session';
     const ownerRead = async (route: import('playwright').Route) => {
       if (ownerUnavailable) {
-        ownerUnavailable = false;
         await route.fulfill({
           status: 503,
           contentType: 'application/json',
@@ -240,6 +248,7 @@ try {
     await page.locator('[data-chat-plan-decision] .chat-error').waitFor();
     assert.equal(await page.locator('[data-chat-approve-plan]').isDisabled(), true);
     assert.equal(sent(run.id).length, 0, 'Unavailable owner never sends or discards a decision');
+    ownerUnavailable = false;
     await page.locator('[data-chat-check-plan-approval]').click();
     await enabled(page);
     await page.unroute(ownerPath, ownerRead);

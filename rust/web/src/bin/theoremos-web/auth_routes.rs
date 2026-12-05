@@ -1,7 +1,7 @@
 //! Credentials use the same account files, scrypt parameters and session registry as the hosted workbench.
 use super::{
     browser::{cookie, session_cookie},
-    challenges::{self, at, hex, unhex, uuid},
+    challenges::{at, hex, unhex, uuid},
     *,
 };
 use crate::session_http as store;
@@ -172,6 +172,9 @@ impl Sessions {
         };
         match action {
             "suspend" => {
+                if account["deletionPending"] == true {
+                    return Err(ReadError::Http(409, "账号正在删除。"));
+                }
                 if data["suspended"] == true {
                     if settings
                         .auth
@@ -209,6 +212,15 @@ impl Sessions {
         Ok(account)
     }
     pub fn auth_gate(&mut self, root: &Path, cookies: &str, csrf: &str) -> Result<Option<Gate>> {
+        self.auth_gate_mode(root, cookies, csrf, false)
+    }
+    pub(super) fn auth_gate_mode(
+        &mut self,
+        root: &Path,
+        cookies: &str,
+        csrf: &str,
+        deleting: bool,
+    ) -> Result<Option<Gate>> {
         let Some(settings) = &self.settings else {
             return Ok(None);
         };
@@ -219,7 +231,9 @@ impl Sessions {
         for id in self.expired(at) {
             self.revoke(root, &id)?;
         }
-        let mut session = self.cookie_identity(root, cookies)?.ok_or(EXPIRED)?;
+        let mut session = self
+            .cookie_identity_mode(root, cookies, deleting)?
+            .ok_or(EXPIRED)?;
         let owner = session
             .account
             .as_ref()
@@ -271,7 +285,7 @@ impl Sessions {
         let identity = json!({(kind):login});
         let settings = self.settings.as_ref().unwrap();
         if let Some(quota) = settings.context.get("quota") {
-            restore_quota(root, quota, id, login)?;
+            crate::quota::restore(root, id, login, quota, now())?;
         }
         let at = now();
         let next = Session {
@@ -296,41 +310,7 @@ impl Sessions {
         Ok(out)
     }
 }
-fn restore_quota(root: &Path, limits: &Value, id: &str, login: &str) -> Result<()> {
-    let usage = at(root, "usage", id);
-    let rec = record(&usage)?.unwrap_or(Value::Null);
-    let end = rec["windowEnd"].as_i64().or_else(|| {
-        rec["windowStart"]
-            .as_i64()
-            .map(|s| s + limits["windowHours"].as_i64().unwrap_or(24) * 3_600_000)
-    });
-    if rec["schema"] == "theorem-os.web-usage.v1" && end.is_some_and(|t| t > now()) {
-        return Ok(());
-    }
-    // A retained record can only have been created after the shared identity key was persisted.
-    let Some(policy) = record(&root.join("usage-policy/identity.json"))? else {
-        return Ok(());
-    };
-    let key = unhex(&policy["secret"], 32)
-        .ok_or_else(|| ReadError::Invalid("web_quota_identity_invalid".into()))?;
-    let identity = hex(&challenges::hmac(
-        &key,
-        &format!("theorem-os.quota.v1\n{login}"),
-    ));
-    let retained = root.join("usage-retained").join(format!("{identity}.json"));
-    if let Some(old) = record(&retained)? {
-        if old["expiresAt"].as_i64().is_some_and(|t| t > now()) {
-            store::write_record(
-                &usage,
-                &json!({"schema":"theorem-os.web-usage.v1","accountId":id,"windowStart":old["windowStart"],"windowEnd":old["expiresAt"],"counts":old["counts"]}),
-            )?;
-        }
-        fs::remove_file(retained)?;
-    }
-    Ok(())
-}
 pub struct Action<'a> {
-    pub mail_socket: &'a Path,
     pub sessions: &'a Mutex<Sessions>,
     pub root: &'a Path,
     pub cookies: &'a str,
@@ -431,7 +411,7 @@ impl Action<'_> {
                 let (smtp, from) = (auth.smtp_url.clone(), auth.from.clone());
                 drop(s);
                 let code = format!("{:06}", OsRng.gen_range(0..1_000_000));
-                let delivered = super::mail::send(&smtp, &from, &email, &code, self.mail_socket);
+                let delivered = super::mail::send(&smtp, &from, &email, &code);
                 let mut s = self.sessions.lock().unwrap();
                 let active = s.challenges.finish_send(&email, &dispatch);
                 if delivered.is_err() {

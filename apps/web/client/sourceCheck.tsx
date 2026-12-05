@@ -17,17 +17,6 @@ const codeMessages: Record<string, () => string> = {
 export const diagnosticText = (diagnostic: WebPrecheckDiagnostic) =>
   diagnostic.code ? (codeMessages[diagnostic.code]?.() ?? t('原题不符合提交要求')) : (diagnostic.message ?? '');
 
-/** Lean reports lines from 1 and columns in code points; the textarea selects by UTF-16 index. */
-export function sourceOffset(source: string, line: number, column: number) {
-  const lines = source.split('\n');
-  let offset = 0;
-  for (let index = 0; index < Math.min(line - 1, lines.length - 1); index++) offset += lines[index].length + 1;
-  const text = lines[Math.min(line - 1, lines.length - 1)] ?? '';
-  let units = 0;
-  for (const character of [...text].slice(0, column)) units += character.length;
-  return offset + units;
-}
-
 export type SourceCheckState =
   | { phase: 'idle' }
   | { phase: 'checking'; key: string; previous?: WebPrecheck }

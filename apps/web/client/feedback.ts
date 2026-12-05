@@ -1,4 +1,4 @@
-import { locale } from '../i18n';
+import { locale } from '../i18nLocale';
 
 /** The public product site: home page, early-access request, privacy page and feedback form. */
 export const siteUrl = 'https://theoremos.top/';

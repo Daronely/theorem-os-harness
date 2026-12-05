@@ -4,6 +4,7 @@ use super::{
     *,
 };
 use std::sync::{Arc, Mutex, MutexGuard};
+use theoremos_library::team_profiles::{self, Assignment};
 use theoremos_solver::{
     codex_child,
     codex_session::{CallbackError, Connection, TeamHost, TeamSession},
@@ -31,15 +32,23 @@ struct Shared {
     run_id: Value,
     build_digest: Value,
     problem: Value,
+    git_env: HashMap<String, String>,
     proof_env: Value,
     proof_timeout: Duration,
     lead: PathBuf,
     directory: PathBuf,
+    tools_dir: PathBuf,
+    library: Option<web_library::Access>,
+    skill_dir: Option<PathBuf>,
+    expert_set: Value,
+    continuation_digest: Option<String>,
+    knowledge_digest: Option<String>,
     profile: PathBuf,
     executable: String,
     environment: HashMap<String, String>,
     settings: Value,
     binding: Value,
+    activity: Option<Feed>,
     limit: Deadline,
     max_agents: usize,
     max_turns: u64,
@@ -50,6 +59,7 @@ struct Shared {
 struct Host {
     shared: Arc<Shared>,
     actor: String,
+    worktree: PathBuf,
 }
 
 fn value_text<'a>(value: &'a Value, field: &str) -> TeamResult<&'a str> {
@@ -173,11 +183,17 @@ impl Shared {
                 worktree.to_owned(),
             ),
             ("--bind", profile.to_owned()),
-            ("--ro-bind", self.directory.join("worker-tools")),
+            ("--ro-bind", self.tools_dir.clone()),
             ("--ro-bind", self.directory.join("environment-solver.json")),
         ] {
             let name = text(&mount).map_err(err)?.to_owned();
             args.extend([kind.into(), name.clone(), name]);
+        }
+        if let Some(access) = &self.library {
+            for mount in access.read_roots() {
+                let name = text(&mount).map_err(err)?.to_owned();
+                args.extend(["--ro-bind".into(), name.clone(), name]);
+            }
         }
         let worktree = text(worktree).map_err(err)?;
         let executable = text(&executable).map_err(err)?;
@@ -205,6 +221,7 @@ impl Shared {
             Host {
                 shared: self.clone(),
                 actor: actor.into(),
+                worktree: PathBuf::from(worktree),
             },
         )
     }
@@ -316,10 +333,48 @@ impl Shared {
         let mut settings = self.settings.clone();
         settings["cwd"] = json!(worktree);
         settings["excludeTurns"] = true.into();
-        settings["developerInstructions"] = format!(
+        let mut instructions = format!(
             "Work in your isolated worktree at {}. Research the Lead's assignment and report findings through native collaboration. You can submit new helper theorems in Submission.lean with theoremos_team. Supply each qualified Lean name and complete closed type. Leave existing declarations unchanged and return after submitting so the host can stop your writer and check the helpers. Do not open other writers' worktrees. Use exec_command with login false.",
             worktree.display()
-        ).into();
+        );
+        if let Some(skill) = &self.skill_dir {
+            instructions.push_str(&format!(
+                "\nRead the pinned research Skill at {}. Resolve any profile reference paths relative to {}.",
+                skill.join("SKILL.md").display(),
+                skill.display()
+            ));
+        }
+        if let Some(digest) = &self.continuation_digest {
+            instructions.push('\n');
+            instructions.push_str(&direct_context::continuation_instruction(
+                &self.tools_dir.join("math.native"),
+                digest,
+            )?);
+        }
+        if let Some(digest) = &self.knowledge_digest {
+            instructions.push('\n');
+            instructions.push_str(&direct_context::knowledge_instruction(
+                &self.tools_dir.join("math.native"),
+                digest,
+            )?);
+        }
+        let mut read_roots = vec![self.tools_dir.clone()];
+        if let Some(access) = &self.library {
+            access.project(
+                worktree,
+                &self.problem,
+                &worker["seedCommit"],
+                &self.lease,
+                false,
+            )?;
+            read_roots.extend(access.read_roots());
+            instructions.push('\n');
+            instructions.push_str(&web_library::Access::instructions(
+                &self.tools_dir.join("math.native"),
+                false,
+            ));
+        }
+        settings["developerInstructions"] = instructions.into();
         settings["dynamicTools"] = json!([team_handoff::definition(false, false)]);
         let config = settings["config"].as_object_mut().unwrap();
         if let Some(catalog) = config.get_mut("model_catalog_json") {
@@ -349,7 +404,7 @@ impl Shared {
             &json!(environment),
             Path::new(&self.executable),
             &[],
-            &[self.directory.join("worker-tools")],
+            &read_roots,
         )?;
         config.extend(permissions.as_object().unwrap().clone());
         config.insert("shell_environment_policy.set".into(), json!({"TMPDIR":tmp}));
@@ -377,7 +432,12 @@ impl Shared {
         Ok(connection)
     }
 
-    fn begin_task(&self, worker_id: &str, message: &str) -> TeamResult<String> {
+    fn begin_task(
+        &self,
+        worker_id: &str,
+        message: &str,
+        assignment: Option<&Assignment>,
+    ) -> TeamResult<String> {
         let mut runtime = self.lock()?;
         if self.max_turns > 0 && runtime.allocated_turns >= self.max_turns {
             return Err("math_team_total_turn_limit".into());
@@ -392,9 +452,13 @@ impl Shared {
             return Err("math_codex_turn_already_running".into());
         }
         let id = uuid().map_err(err)?;
-        worker["tasks"].as_array_mut().unwrap().push(json!({
+        let mut task = json!({
             "id":id,"message":message,"status":"running","createdAt":millis(),"turns":1,
-        }));
+        });
+        if let Some(assignment) = assignment {
+            task["profileEvidence"] = assignment.evidence.clone();
+        }
+        worker["tasks"].as_array_mut().unwrap().push(task);
         worker["turns"] = (worker["turns"].as_u64().unwrap_or(0) + 1).into();
         worker["status"] = "running".into();
         worker["phase"] = "running".into();
@@ -432,6 +496,9 @@ impl Shared {
         Some(
             async {
                 session.stop().await?;
+                lean_task::assert_host_current(&self.problem, &self.git_env)
+                    .await
+                    .map_err(err)?;
                 let worktree = Path::new(value_text(&worker, "worktree")?);
                 let seed = value_text(&worker, "seedCommit")?;
                 let proof = tokio::time::timeout_at(
@@ -447,6 +514,9 @@ impl Shared {
                 )
                 .await
                 .map_err(|_| "math_proof_check_timeout")??;
+                lean_task::assert_host_current(&self.problem, &self.git_env)
+                    .await
+                    .map_err(err)?;
                 team_handoff::persist(
                     &self.directory,
                     &self.lease,
@@ -467,13 +537,17 @@ impl Shared {
         connection: Connection,
         envelope: Value,
         message: &str,
-        first: bool,
+        assignment: Option<Assignment>,
     ) -> TeamResult<Value> {
         let actor = value_text(&worker, "id")?.to_owned();
         let thread = value_text(&worker["native"], "threadId")?.to_owned();
-        let task = self.begin_task(&actor, message)?;
+        let task = self.begin_task(&actor, message, assignment.as_ref())?;
+        let context = match assignment {
+            Some(assignment) => format!("{message}\n\n{}", assignment.text),
+            None => message.to_owned(),
+        };
         let turn = connection
-            .member_input(envelope, message, first, vec![], self.limit)
+            .member_input(envelope, &context, true, vec![], self.limit)
             .await?;
         let turn_id = turn.id().to_owned();
         let response = {
@@ -566,12 +640,27 @@ impl Shared {
         Ok(response)
     }
 
+    fn resolve_assignment(&self, message: &str) -> TeamResult<Option<Assignment>> {
+        if self.skill_dir.is_some() {
+            team_profiles::resolve_assignment(message, &self.expert_set)
+        } else {
+            Ok(None)
+        }
+    }
+
     async fn lifecycle(self: &Arc<Self>, action: &str, input: Value) -> TeamResult<Value> {
         if action == "configUpdate" {
             return Err("math_team_native_service_tier_unsupported".into());
         }
+        if action != "interrupt" {
+            lean_task::assert_host_current(&self.problem, &self.git_env)
+                .await
+                .map_err(err)?;
+        }
         let thread = value_text(&input, "threadId")?;
         if action == "spawn" {
+            let message = value_text(&input, "message")?;
+            let assignment = self.resolve_assignment(message)?;
             let worker_id = uuid().map_err(err)?;
             let worktree = self
                 .directory
@@ -616,8 +705,8 @@ impl Shared {
                     worker,
                     connection,
                     input["initialInput"].clone(),
-                    value_text(&input, "message")?,
-                    true,
+                    message,
+                    assignment,
                 )
                 .await;
         }
@@ -637,6 +726,27 @@ impl Shared {
             }
             return Ok(input["snapshot"].clone());
         }
+        let (message, assignment) = if action == "load" {
+            ("", None)
+        } else {
+            let message = value_text(&input["input"]["message"], "text")?;
+            let mut assignment = self.resolve_assignment(message)?;
+            if assignment.is_none()
+                && self.skill_dir.is_some()
+                && let Some(selected) = worker["tasks"]
+                    .as_array()
+                    .and_then(|tasks| tasks.last())
+                    .and_then(|task| task["profileEvidence"]["selected"].as_array())
+                    .filter(|selected| !selected.is_empty())
+            {
+                let names = selected
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>();
+                assignment = self.resolve_assignment(&format!("Profiles: {}", names.join(", ")))?;
+            }
+            (message, assignment)
+        };
         let connection = match existing {
             Some(connection) => connection,
             None => self.launch_member(&worker, true).await?,
@@ -644,9 +754,8 @@ impl Shared {
         if action == "load" {
             return Ok(json!({}));
         }
-        let message = value_text(&input["input"]["message"], "text")?;
         let response = self
-            .start_member(worker, connection, input.clone(), message, true)
+            .start_member(worker, connection, input.clone(), message, assignment)
             .await?;
         Ok(
             json!({"threadId":thread,"metadata":response["agent"]["metadata"],"submissionId":response["submissionId"]}),
@@ -752,6 +861,16 @@ impl TeamHost for Host {
         )
     }
     fn notification(&self, method: &str, params: Value) {
+        if method == "item/completed"
+            && let Some(activity) = &self.shared.activity
+            && self
+                .shared
+                .lock()
+                .is_ok_and(|runtime| runtime.team.owns_turn(&self.actor, &params))
+        {
+            activity.completed(&self.actor, &self.worktree, &params);
+            return;
+        }
         if method != "thread/tokenUsage/updated" {
             return;
         }
@@ -890,9 +1009,12 @@ pub(super) async fn run(
 ) -> Result<String> {
     let Launch {
         executable,
+        tools_dir,
+        library,
         mut environment,
         mut settings,
         binding,
+        activity,
     } = launch;
     environment.insert("THEOREMOS_HOST_AGENT_CONTROL".into(), "1".into());
     let config = settings["config"].as_object_mut().unwrap();
@@ -914,9 +1036,24 @@ pub(super) async fn run(
         1,
     );
     settings["developerInstructions"] = instructions.into();
+    let skill_dir = run.install_research_skill(&tools_dir)?;
+    let delegation = &run.state["researchDelegation"];
+    let skills = run.research_skill_input(skill_dir.as_deref());
     let require_approval = run.state["planApproval"] == true;
     settings["dynamicTools"] = json!([team_handoff::definition(true, require_approval)]);
     let mut message = message.clone();
+    if skill_dir.is_some() {
+        let context = team_profiles::lead_context(
+            &delegation["preferredProfiles"],
+            &delegation["personalExperts"],
+        );
+        if !context.is_empty() {
+            let objective = message
+                .as_str()
+                .ok_or("math_team_native_identity_required")?;
+            message = format!("{objective}\n\n{context}").into();
+        }
+    }
     if require_approval {
         let original = message
             .as_str()
@@ -985,15 +1122,23 @@ pub(super) async fn run(
         run_id: run.state["runId"].clone(),
         build_digest: run.state["buildDigest"].clone(),
         problem: run.state["problem"].clone(),
+        git_env: run.git_env.clone(),
         proof_env: json!(run.env),
         proof_timeout: duration(run.limits, "proofTimeoutMs"),
         lead: run.runtime.to_owned(),
         directory: run.dir.to_owned(),
+        tools_dir,
+        library,
+        skill_dir,
+        expert_set: delegation["personalExperts"].clone(),
+        continuation_digest: run.state["continuationDigest"].as_str().map(str::to_owned),
+        knowledge_digest: run.state["knowledgeDigest"].as_str().map(str::to_owned),
         profile: run.profile.path.clone(),
         executable,
         environment,
         settings,
         binding,
+        activity,
         limit,
         max_agents: run.state["researchDelegation"]["maxAgents"]
             .as_u64()
@@ -1048,7 +1193,7 @@ pub(super) async fn run(
     run.save()?;
     let turn = serde_json::from_value(json!({
         "threadId":thread,"messageId":uuid()?,"cwd":run.runtime,"model":run.state["model"],
-        "effort":run.state["effort"],"message":message,"isolated":false,"skills":[]
+        "effort":run.state["effort"],"message":message,"isolated":false,"skills":skills
     }))?;
     let state_file = run.dir.join("state.json");
     let ledger = Ledger::new(run.state, &state_file, run.lease)?;
@@ -1136,10 +1281,13 @@ pub(super) async fn run(
 }
 
 pub(super) struct Launch {
+    pub tools_dir: PathBuf,
+    pub library: Option<web_library::Access>,
     pub executable: String,
     pub environment: HashMap<String, String>,
     pub settings: Value,
     pub binding: Value,
+    pub activity: Option<Feed>,
 }
 
 #[cfg(test)]

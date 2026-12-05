@@ -456,8 +456,10 @@ try {
     task: recording.run.task,
     maxTurns: 12,
     maxRunSeconds: 300,
-    workers: 3,
-    coordination: 'cooperative',
+    // New requests use the current API. The stub replays the historical multi-worker recording.
+    workers: 1,
+    coordination: 'independent',
+    researchMode: 'legacy',
   };
   const run = await postRun({ page }, input, 'Recorded roadmap');
   await selectHistoryRun(page, run.id, 'trajectory');
@@ -465,7 +467,9 @@ try {
   await node('task:goal_2').waitFor();
   assert.equal(await node('evaluation').getAttribute('data-status'), 'pending');
   await node('task:goal_2').click();
-  await page.locator('.roadmap-detail [data-action="guide-task"]').click();
+  await openTab(page, 'collaboration');
+  await page.locator('.collab-graph [data-collab-task="goal_2"]').click();
+  await page.locator('[data-collab-guide-task]').click();
   await page.locator('[data-guidance-text]').waitFor();
   assert.equal(await page.locator('[data-guidance-kind]').inputValue(), 'task');
   assert.equal(await page.locator('[data-guidance-target]').inputValue(), 'goal_2');
@@ -475,6 +479,7 @@ try {
     'opening guidance does not send or invent a message',
   );
   await openTab(page, 'trajectory');
+  await node('task:goal_2').click();
   await revealRouteControls(map());
   await map().getByRole('button', { name: '放大', exact: true }).click();
   const liveZoom = await map().locator('output').innerText();

@@ -72,6 +72,61 @@ try {
         .evaluateAll(elements => elements.map(element => element.dataset.proofDerivation));
       assert.ok(steps.length > 2);
       const proofSha = await walkthrough.getAttribute('data-proof-sha');
+      if (archive === 'site' && locale === 'en') {
+        const anchor = `proof-derivation-${steps[0]}`;
+        const checked = await page.evaluate(
+          ({ anchor, proofSha }) => {
+            const wasm = window.theoremosPage;
+            const archive = `${location.origin}/classics/en/archive.html`;
+            const directory = '/theorems.html?collection=solved&q=a%26b&sort=title&offset=14#problem-triangle';
+            const proof = 'openai_triangle_face';
+            const parameters = new URLSearchParams({
+              proof,
+              tab: 'reading',
+              reading: anchor,
+              readingSha: proofSha,
+              return: directory,
+              run: 'historical-run',
+            });
+            const reading = `${archive}?obsolete=1#${parameters}`;
+            const safe = new URL(wasm.archive_reading_return(reading, proof, archive, proofSha));
+            const stale = new URL(wasm.archive_reading_return(reading, proof, archive, '0'.repeat(64)));
+            return {
+              focused: wasm.focused_problem_href('../?archiveProblem=triangle&archiveFocus=old', anchor),
+              position: wasm.read_proof_reading_position(parameters),
+              directory: wasm.theorem_directory_return(directory, archive),
+              unsafe: wasm.theorem_directory_return(
+                directory.replace('collection=solved', 'collection=research'),
+                archive,
+              ),
+              escaped: wasm.archive_reading_return(
+                reading.replace(location.origin, 'https://outside.test'),
+                proof,
+                archive,
+                proofSha,
+              ),
+              mismatched: wasm.archive_reading_return(reading, 'other', archive, proofSha),
+              search: safe.search,
+              safe: Object.fromEntries(new URLSearchParams(safe.hash.slice(1))),
+              stale: Object.fromEntries(new URLSearchParams(stale.hash.slice(1))),
+            };
+          },
+          { anchor, proofSha },
+        );
+        assert.equal(checked.focused, `../?archiveProblem=triangle&archiveFocus=${anchor}`);
+        assert.deepEqual(checked.position, { anchor, proofSha });
+        assert.equal(
+          checked.directory,
+          '/theorems.html?collection=solved&q=a%26b&sort=title&offset=14#problem-triangle',
+        );
+        assert.equal(checked.unsafe, undefined);
+        assert.equal(checked.escaped, undefined);
+        assert.equal(checked.mismatched, undefined);
+        assert.equal(checked.search, '');
+        const base = { proof: 'openai_triangle_face', tab: 'reading', status: 'verified', return: checked.directory };
+        assert.deepEqual(checked.safe, { ...base, reading: anchor, readingSha: proofSha });
+        assert.deepEqual(checked.stale, base);
+      }
       const previous = walkthrough.locator('[data-proof-reader="previous"]');
       const next = walkthrough.locator('[data-proof-reader="next"]');
       const checkStep = async (index, focused = true) => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,6 +293,207 @@ def answer(data, params):
     assert.equal(resumed.status, 0, resumed.stderr);
     assert.deepEqual(JSON.parse(resumed.stdout), summary);
     assert.equal(fs.existsSync(toolInvocation), false);
+
+    const team = path.join(temp, 'online-team');
+    const moduleSource =
+      'namespace TheoremOS.Auto.Identity\ntheorem reflexive (n : Nat) : n = n := by sorry\nend TheoremOS.Auto.Identity\n';
+    const planner = path.join(temp, 'planner.py');
+    const plannerProfile = path.join(temp, 'planner-profile');
+    const credential = 'local-auto-fixture-credential';
+    fs.mkdirSync(plannerProfile, { mode: 0o700 });
+    fs.writeFileSync(
+      planner,
+      `#!/usr/bin/python3
+import json, os, pathlib, sys, urllib.error, urllib.request
+model, effort = sys.argv[1:]
+assert 'AUTO_FIXTURE_KEY' not in os.environ
+assert 'Choose one useful reusable dependency' in sys.stdin.read()
+body = json.dumps(dict(model=model, reasoning=dict(effort=effort), input='fixture')).encode()
+for i in range(2):
+    request = urllib.request.Request(os.environ['AUTO_FIXTURE_URL'] + '/responses', data=body, headers={
+        'Content-Type': 'application/json', 'Authorization': 'Bearer ' + os.environ['AUTO_FIXTURE_CAPABILITY']})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert json.load(response)['status'] == 'completed'
+    except urllib.error.HTTPError as rejected:
+        assert i == 1 and 'math_total_token_limit' in rejected.read().decode()
+data = json.loads(pathlib.Path('INPUT.json').read_text())
+assert data['module'] == 0 and data['round'] == 1
+output = dict(inputDigest=data['inputDigest'], decision='module', reason='An identity for the fixture.',
+    name='Identity', summary='Reflexivity on natural numbers.', sources=[],
+    lean=${JSON.stringify(moduleSource)}, target='direct',
+    application='Apply TheoremOS.Auto.Identity.reflexive.', remaining=[], consumerApplication=None)
+pathlib.Path('draft.json').write_text(json.dumps(output))
+pathlib.Path('draft.json').rename('OUTPUT.json')
+`,
+      { mode: 0o700 },
+    );
+    const proof = path.join(temp, 'team-proof.lean');
+    fs.writeFileSync(proof, moduleSource.replace('by sorry', 'by rfl'));
+    const prover = path.join(temp, 'team-prover');
+    fs.copyFileSync(path.join(checkout, 'tests/fixtures/native-team-peer.py'), prover);
+    fs.chmodSync(prover, 0o700);
+    const profile = path.join(temp, 'team-profile');
+    fs.mkdirSync(profile, { mode: 0o700 });
+    let plannerCalls = 0;
+    const endpoint = http.createServer(async (request, response) => {
+      if (request.url === '/v1/models') {
+        response.writeHead(200).end();
+        return;
+      }
+      try {
+        assert.equal(request.url, '/v1/responses');
+        assert.equal(request.headers.authorization, `Bearer ${credential}`);
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        assert.equal(body.model, 'fixture-planner');
+        assert.deepEqual(body.reasoning, { effort: 'high' });
+        plannerCalls++;
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(
+          JSON.stringify({ status: 'completed', usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 } }),
+        );
+      } catch (error) {
+        response.writeHead(500).end(String(error));
+      }
+    });
+    await new Promise<void>(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = endpoint.address();
+      assert(address && typeof address === 'object');
+      fs.writeFileSync(
+        path.join(plannerProfile, 'cli.json'),
+        JSON.stringify({
+          schema: 'theorem-os.cli-harness.v1',
+          executable: planner,
+          efforts: ['high'],
+          args: ['{model}', '{effort}'],
+          sealedRole: {
+            runtime: { interpreter: '/usr/bin/python3' },
+            provider: {
+              wireApi: 'responses',
+              baseUrl: `http://127.0.0.1:${address.port}/v1`,
+              apiKeyEnvironment: 'AUTO_FIXTURE_KEY',
+            },
+            client: { baseUrlEnvironment: 'AUTO_FIXTURE_URL', apiKeyEnvironment: 'AUTO_FIXTURE_CAPABILITY' },
+          },
+        }),
+      );
+      fs.writeFileSync(
+        path.join(profile, 'config.toml'),
+        `model_provider = "offline_fixture"\n[model_providers.offline_fixture]\nbase_url = "http://127.0.0.1:${address.port}/v1"\n`,
+      );
+      const runTeam = (phase: string, flags: string[] = [], directory = team) =>
+        new Promise<{ status: string | number | undefined; stdout: string; stderr: string }>(resolve => {
+          execFile(
+            host,
+            [
+              '__package',
+              path.join(root, 'bin/math.ts'),
+              'auto-library',
+              '--phase',
+              phase,
+              '--directory',
+              directory,
+              ...flags,
+            ],
+            {
+              cwd: root,
+              encoding: 'utf8',
+              timeout: 150_000,
+              env: {
+                ...process.env,
+                THEOREMOS_LIBRARY_HOST_CONFIG: undefined,
+                PATH: [blockedTools, path.join(os.homedir(), '.elan/bin'), '/usr/bin', '/bin'].join(path.delimiter),
+                THEOREMOS_TEST_RUNTIME_INVOCATION: toolInvocation,
+                DEEPSCIENTIST_MATH_ENV_FILE: projection,
+                FIXTURE_TEAM_PROOF: proof,
+                AUTO_FIXTURE_KEY: credential,
+                SUB2API_WESTLAKE_API_KEY: 'local-test-no-network',
+              },
+            },
+            (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }),
+          );
+        });
+      const teamFlags = [
+        '--challenge-id',
+        'fixture/team',
+        '--challenge-file',
+        challenge,
+        '--environment',
+        'standard',
+        '--build-manifest',
+        request.buildManifestRef,
+        '--harness',
+        'cli',
+        '--harness-profile',
+        plannerProfile,
+        '--model',
+        'fixture-planner',
+        '--prover-model',
+        'deepseek-flash',
+        '--prover-harness',
+        'codex',
+        '--prover-harness-executable',
+        prover,
+        '--prover-harness-profile',
+        profile,
+        '--prover-max-turns',
+        '2',
+        '--max-rounds',
+        '1',
+      ];
+      const proofFlags = [...teamFlags, '--pool', path.join(temp, 'team-pool')];
+      const unsupported = await runTeam('prepare', [...proofFlags, '--prover-agent-team', '9']);
+      assert.notEqual(unsupported.status, 0);
+      assert.match(unsupported.stderr, /--prover-agent-team must be between 2 and 8/);
+      const prepared = await runTeam('prepare', [...proofFlags, '--prover-agent-team', '2']);
+      assert.equal(prepared.status, 0, prepared.stderr);
+      const savedRequest = JSON.parse(fs.readFileSync(path.join(team, 'request.json'), 'utf8'));
+      assert.equal(savedRequest.prover.agentTeam, 2);
+      const first = await runTeam('run');
+      assert.equal(first.status, 0, first.stderr || first.stdout);
+      const summary = JSON.parse(first.stdout);
+      assert.equal(summary.status, 'built', JSON.stringify(summary));
+      assert.equal(summary.plannerTokens, 8);
+      assert.deepEqual(summary.published, ['Identity']);
+      const state = JSON.parse(fs.readFileSync(path.join(team, 'state.json'), 'utf8'));
+      const caseRoot = path.join(team, 'modules/0/round-1');
+      const round = state.modules[0].rounds[0];
+      const child = JSON.parse(
+        fs.readFileSync(path.join(caseRoot, round.prove, 'result.json.runtime/state.json'), 'utf8'),
+      );
+      assert.equal(child.researchDelegation.maxAgents, 2);
+      assert.equal(child.agentTeam.workers.length, 1);
+      assert.equal(child.agentTeam.workers[0].tasks[0].status, 'completed');
+      const verification = JSON.parse(
+        fs.readFileSync(path.join(caseRoot, round.verify, 'result.json.runtime/library-pack-diagnostics.json'), 'utf8'),
+      );
+      assert.equal(verification.exitCode, 0);
+      const resumed = await runTeam('run');
+      assert.equal(resumed.status, 0, resumed.stderr);
+      assert.deepEqual(JSON.parse(resumed.stdout), summary);
+      assert.equal(plannerCalls, 2);
+
+      const exhausted = path.join(temp, 'online-planner-budget');
+      const budget = await runTeam(
+        'prepare',
+        [...teamFlags, '--pool', path.join(temp, 'exhausted-pool'), '--max-total-tokens', '4'],
+        exhausted,
+      );
+      assert.equal(budget.status, 0, budget.stderr);
+      const stopped = await runTeam('run', [], exhausted);
+      assert.equal(stopped.status, 2, stopped.stderr || stopped.stdout);
+      const stoppedSummary = JSON.parse(stopped.stdout);
+      assert.equal(stoppedSummary.status, 'exhausted');
+      assert.equal(stoppedSummary.plannerTokens, 4);
+      assert.equal(stoppedSummary.error, 'auto_library_token_limit');
+      assert.equal(plannerCalls, 3);
+      assert.equal(fs.existsSync(toolInvocation), false);
+    } finally {
+      await new Promise<void>(resolve => endpoint.close(() => resolve()));
+    }
   }
   console.log(
     'Rust replay published a module and checked a second proof with real Lean, without invoking Bun or Node.js. Native resume revalidated the pool.',

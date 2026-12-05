@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::{
     fs,
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -126,6 +128,30 @@ pub(super) fn compiler(env: &Value) -> Result<PathBuf> {
 }
 type Modules<'a> = (&'a HashMap<String, String>, &'a BTreeMap<String, Value>);
 
+fn reference_origins(project: &Path, paths: &[String]) -> Option<Vec<u8>> {
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(project.join(".lake/library-references.json"))
+        .ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return None;
+    }
+    let pairs: Vec<(String, String)> = serde_json::from_slice(&bytes).ok()?;
+    let permitted: std::collections::HashSet<_> = paths.iter().map(String::as_str).collect();
+    pairs
+        .iter()
+        .all(|(name, file)| !name.is_empty() && permitted.contains(file.as_str()))
+        .then_some(bytes)
+}
+
 fn stage_module(
     project: &Path,
     file: &str,
@@ -238,8 +264,8 @@ pub(super) async fn replay(
         .map_err(unavailable)?
         .ok_or_else(|| unavailable("native_proof_requires_toolchain_imports"))?;
     if !modules.is_empty() || image.is_some() {
-        let candidate_imports =
-            Imports::resolve_with_base(source, modules, external, image.is_some())
+        let checked_imports =
+            Imports::for_sources(&[original, source], modules, external, image.is_some())
                 .map_err(unavailable)?
                 .ok_or_else(|| Failure {
                     status: "failed",
@@ -247,9 +273,7 @@ pub(super) async fn replay(
                 })?;
         if image.is_some() {
             // Both exports and the final kernel use the same authenticated compiled base.
-            imports.compiler.extend(candidate_imports.compiler);
-            imports.compiler.sort();
-            imports.compiler.dedup();
+            imports = checked_imports;
         }
     }
     let compiler = compiler(env).map_err(unavailable)?;
@@ -282,7 +306,7 @@ pub(super) async fn replay(
         (original, "original.ndjson", false),
         (source, "candidate.ndjson", true),
     ];
-    if !modules.is_empty() {
+    if !imports.files.is_empty() {
         inputs.insert(0, (library_root.as_str(), "library.ndjson", false));
     }
     for (text, file, candidate) in inputs {
@@ -336,12 +360,20 @@ pub(super) async fn replay(
         args.push("--");
         if file == "library.ndjson" {
             args.push("--all-local");
+            args.extend(imports.files.iter().map(String::as_str));
         } else {
             args.extend(targets.iter().map(String::as_str));
         }
         let export = runner.run(isolated.path(), args, candidate).await?;
         // Only text crosses into the final verifier. Even the prepared task can contain Lean commands.
         fs::write(trusted.path().join(file), export).map_err(unavailable)?;
+        // Take origins from the independent frozen library export, never the candidate.
+        if file == "library.ndjson"
+            && let Some(origins) = reference_origins(isolated.path(), &imports.files)
+        {
+            fs::write(trusted.path().join("library-references.json"), origins)
+                .map_err(unavailable)?;
+        }
         isolated.close().map_err(unavailable)?;
     }
     fs::write(

@@ -3,6 +3,7 @@
 pub mod capture;
 pub mod freeze;
 pub mod history;
+pub mod input;
 pub mod seed;
 pub mod seed_checkout;
 pub mod seed_documents;
@@ -22,6 +23,8 @@ const IDENTITY_CHANGED: &str = "math_continuation_identity_changed";
 const ATTACHMENTS_INVALID: &str = "math_continuation_attachments_invalid";
 const INTEGRITY: &str = "math_runtime_integrity";
 const TOO_LARGE: &str = "math_runtime_file_too_large";
+const MAX_MANIFEST_BYTES: usize = 1_000_000;
+const SNAPSHOT_SCHEMA: &str = "theorem-os.continuation-snapshot.v1";
 
 pub struct Snapshot {
     pub digest: String,
@@ -181,7 +184,7 @@ fn parse_manifest(text: &str) -> Result<Manifest, String> {
             )
         }
     };
-    if manifest.schema != "theorem-os.continuation-snapshot.v1"
+    if manifest.schema != SNAPSHOT_SCHEMA
         || !digest_string(&manifest.task_digest)
         || !digest_string(&manifest.problem_receipt_digest)
         || !(1..=32).contains(&manifest.attachments.len())
@@ -322,7 +325,7 @@ pub fn load(file: &str, digest: &str) -> Result<Snapshot, String> {
             resolved.push(part);
         }
     }
-    let manifest_text = read_frozen(&resolved, 1_000_000)?;
+    let manifest_text = read_frozen(&resolved, MAX_MANIFEST_BYTES)?;
     if format!("{:x}", Sha256::digest(manifest_text.as_bytes())) != digest {
         return Err(IDENTITY_CHANGED.into());
     }

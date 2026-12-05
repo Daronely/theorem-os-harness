@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import {
   defaultResearchModulePlan,

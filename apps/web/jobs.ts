@@ -40,6 +40,12 @@ type Job = {
   researchConfiguration?: WorkerInput['researchConfiguration'];
   continuation?: WorkerInput['continuation'];
 };
+type QueueAction =
+  | { action: 'admit'; ownerCount: number }
+  | { action: 'enqueue'; id: string; owner: string; createdAt: string }
+  | { action: 'claim' | 'close' }
+  | { action: 'position' | 'cancel' | 'finish'; id: string };
+type HostedQueue = (request: QueueAction) => { error?: string | null; id?: string; position?: WebRun['queue'] } | null;
 const terminal = (run: WebRun) => ['completed', 'cancelled', 'error'].includes(run.status);
 const clean = <T>(value: T, key: string): T =>
   JSON.parse(
@@ -61,6 +67,8 @@ export class WebJobs {
   private pendingActions = new Map<string, ReturnType<typeof setTimeout>>();
   readonly storage: WebStorage;
   readonly knowledge: WebKnowledgeService;
+  private readonly nativeRunDeletion: boolean;
+  private readonly hostedQueue?: HostedQueue;
   private readonly onAccepted?: (owner: string) => void;
   private readonly onFinished?: (owner: string, run: WebRun) => void;
   private readonly onPlanWaiting?: (owner: string, run: WebRun) => void;
@@ -76,6 +84,8 @@ export class WebJobs {
     options: {
       storage?: WebStorage;
       knowledge?: WebKnowledgeService;
+      nativeRunDeletion?: boolean;
+      hostedQueue?: HostedQueue;
       onAccepted?: (owner: string) => void;
       onFinished?: (owner: string, run: WebRun) => void;
       onPlanWaiting?: (owner: string, run: WebRun) => void;
@@ -88,9 +98,12 @@ export class WebJobs {
     this.onPlanWaiting = options.onPlanWaiting;
     this.onProofAccepted = options.onProofAccepted;
     this.onStatementReview = options.onStatementReview;
+    this.nativeRunDeletion = options.nativeRunDeletion ?? false;
+    this.hostedQueue = options.hostedQueue;
     this.storage = options.storage ?? new WebStorage();
     this.knowledge = options.knowledge ?? new WebKnowledgeService(this.storage);
-    for (const { owner, run, creation } of this.storage.loadRuns()) {
+    for (const { owner, run, creation, nativeDispatch } of this.storage.loadRuns()) {
+      if (this.hostedQueue && nativeDispatch) continue;
       if (creation) this.creations.set(JSON.stringify([owner, creation.requestId]), { ...creation, runId: run.id });
       const provider: WebWorkerProvider = { id: run.providerId, name: run.providerId, baseUrl: '' };
       const tail = this.storage.recoverRunTail(owner, run);
@@ -121,6 +134,9 @@ export class WebJobs {
   }
 
   onQueueChange?: () => void;
+  dispatchQueued() {
+    this.pump();
+  }
   queueState() {
     const waiting = [...this.jobs.values()].filter(job => job.run.status === 'queued').map(job => job.run.createdAt);
     return { running: this.running, waiting };
@@ -129,25 +145,35 @@ export class WebJobs {
     return queueCounts(this.queueState());
   }
   list(owner: string): WebRun[] {
-    return [...this.jobs.values()]
-      .filter(job => job.owner === owner)
+    const runs = [...this.jobs.values()]
+      .filter(job => job.owner === owner && this.currentJob(job.run.id))
       .map(job => job.run)
       .reverse();
+    return this.hostedQueue
+      ? [...runs, ...this.storage.listNativeRuns(owner)].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      : runs;
   }
   get(owner: string, id: string): WebRun | undefined {
+    const job = this.currentJob(id);
+    return job?.owner === owner ? job.run : this.hostedQueue ? this.storage.getNativeRun(owner, id) : undefined;
+  }
+  private currentJob(id: string): Job | undefined {
     const job = this.jobs.get(id);
-    return job?.owner === owner ? job.run : undefined;
+    if (job && this.nativeRunDeletion && terminal(job.run) && !this.storage.runExists(job.owner, id)) {
+      this.jobs.delete(id);
+      return;
+    }
+    return job;
   }
-  private sessionLists?: (owner: string, runs: WebRun[], version: string) => void;
+  private writeRun<T>(job: Job, write: () => T): T | undefined {
+    if (!this.nativeRunDeletion) return write();
+    return this.storage.withExistingRun(job.owner, job.run.id, write);
+  }
+  private sessionLists?: (owner: string, version: string) => void;
   private actionTallies?: (owner: string, runId: string, actions: NonNullable<WebRun['actions']>) => void;
-  sessionVersionId() {
-    return this.versionId;
-  }
   publishSessionLists(callback: NonNullable<WebJobs['sessionLists']>, tallies?: NonNullable<WebJobs['actionTallies']>) {
     this.actionTallies = tallies;
     this.sessionLists = callback;
-    for (const owner of new Set([...this.jobs.values()].map(job => job.owner)))
-      callback(owner, this.list(owner), this.version(owner));
   }
   version(owner: string): string {
     const identity = `${this.versionId}/${owner}/${this.revisions.get(owner) ?? 0}`;
@@ -214,6 +240,10 @@ export class WebJobs {
       throw new WebStorageError(409, '同一提交请求不能使用不同的题目或配置。');
     const run = stored && this.get(owner, stored.runId);
     if (!run) throw new WebStorageError(410, '这次提交对应的运行已删除，请发起新研究。');
+    if (this.hostedQueue && run.status === 'queued') {
+      const queued = this.hostedQueue({ action: 'position', id: run.id });
+      return { ...run, queue: queued?.position };
+    }
     return run;
   }
   /** The source goes only to the worker; its exact host-resolved identity stays with the visible run. */
@@ -239,7 +269,10 @@ export class WebJobs {
     const previous = this.replay(owner, creationInput, provider, requestId);
     if (previous) return previous;
     const native = nativeWeb();
-    if (native) {
+    if (this.hostedQueue) {
+      const response = this.hostedQueue({ action: 'admit', ownerCount: this.list(owner).length });
+      if (response?.error) throw new Error(response.error);
+    } else if (native) {
       const error = native.queueAdmission(
         this.closing,
         [...this.jobs.values()].map(j => j.run.status),
@@ -329,10 +362,7 @@ export class WebJobs {
       ? this.creation(normalizeWebTeamPreferences(creationInput), provider, requestId)
       : undefined;
     if (!native) this.event(run, 'queued', '任务已进入队列');
-    // Persist the identity and initial run atomically before a worker can be queued.
-    this.storage.saveRun(owner, run, creation);
-    if (creation) this.creations.set(JSON.stringify([owner, requestId]), { ...creation, runId: run.id });
-    this.jobs.set(run.id, {
+    const job: Job = {
       owner,
       input: pinnedInput,
       provider: structuredClone(provider),
@@ -342,7 +372,17 @@ export class WebJobs {
       ...(formalization ? { formalization: formalization.evidence } : {}),
       ...(formalization?.compiled ? { compiledFormalization: formalization.compiled } : {}),
       ...(continuation ? { continuation } : {}),
-    });
+    };
+    // Admission and publication are synchronous on the sole dispatcher. A failed
+    // save leaves the Rust queue untouched, and a claimed job always has an input.
+    this.storage.saveRun(owner, run, creation);
+    if (creation) this.creations.set(JSON.stringify([owner, requestId]), { ...creation, runId: run.id });
+    this.jobs.set(run.id, job);
+    if (this.hostedQueue) {
+      const response = this.hostedQueue({ action: 'enqueue', owner, id: run.id, createdAt: run.createdAt });
+      queueMicrotask(() => this.pump());
+      return { ...run, queue: response?.position };
+    }
     this.reindex();
     queueMicrotask(() => this.pump());
     return run;
@@ -360,7 +400,7 @@ export class WebJobs {
       environment: WebRun['environment'];
     },
   ) {
-    const job = this.jobs.get(id),
+    const job = this.currentJob(id),
       provenance = job?.run.formalization;
     if (!job || job.owner !== owner || !provenance || provenance.candidateDigest !== candidateDigest) return;
     const reviewed = isStatementReviewed(job.run);
@@ -399,7 +439,7 @@ export class WebJobs {
     }
   }
   cancel(owner: string, id: string): WebRun | undefined {
-    const job = this.jobs.get(id);
+    const job = this.currentJob(id);
     if (!job || job.owner !== owner) return undefined;
     const native = nativeWeb();
     const queued = job.run.status === 'queued';
@@ -425,12 +465,15 @@ export class WebJobs {
       delete job.continuation;
       delete job.formalization;
       delete job.compiledFormalization;
-      if (queued) this.reindex();
+      if (queued) {
+        if (this.hostedQueue) this.hostedQueue({ action: 'cancel', id });
+        else this.reindex();
+      }
     }
     return job.run;
   }
   remove(owner: string, id: string): 'deleted' | 'active' | 'missing' {
-    const job = this.jobs.get(id);
+    const job = this.currentJob(id);
     if (!job || job.owner !== owner) return 'missing';
     if (!terminal(job.run)) return 'active';
     this.storage.deleteRun(owner, id);
@@ -438,11 +481,12 @@ export class WebJobs {
     this.changed(owner);
     return 'deleted';
   }
-  forget(owner: string) {
+  forget(owner: string, removeRecords = true) {
     let removed = false;
     let failure: unknown;
     for (const [id, job] of this.jobs)
       if (job.owner === owner) {
+        if (job.run.status === 'queued') this.hostedQueue?.({ action: 'cancel', id });
         // Detach before abort: final worker observations must not write a deleted owner's records.
         this.jobs.delete(id);
         if (!terminal(job.run)) {
@@ -457,19 +501,20 @@ export class WebJobs {
         delete job.compiledFormalization;
         removed = true;
         try {
-          this.storage.deleteRun(owner, id);
+          if (removeRecords) this.storage.deleteRun(owner, id);
         } catch (error) {
           failure ??= error;
         }
       }
     if (removed) {
-      this.reindex();
+      if (!this.hostedQueue) this.reindex();
       this.changed(owner);
     }
     if (failure) throw failure;
   }
   async close() {
     this.closing = true;
+    this.hostedQueue?.({ action: 'close' });
     this.closeError = undefined;
     for (const timer of this.pendingActions.values()) clearTimeout(timer);
     this.pendingActions.clear();
@@ -486,15 +531,20 @@ export class WebJobs {
     if (this.closeError) throw this.closeError;
   }
   private persist(run: WebRun) {
-    const job = this.jobs.get(run.id);
+    const job = this.currentJob(run.id);
     const pending = this.pendingActions.get(run.id);
     if (pending) {
       clearTimeout(pending);
       this.pendingActions.delete(run.id);
     }
     if (job) {
-      this.storage.saveRun(job.owner, run);
-      this.changed(job.owner);
+      if (
+        this.writeRun(job, () => {
+          this.storage.saveRun(job.owner, run);
+          return true;
+        })
+      )
+        this.changed(job.owner);
     }
   }
   /**
@@ -505,7 +555,7 @@ export class WebJobs {
     if (this.pendingActions.has(run.id)) return;
     const timer = setTimeout(() => {
       this.pendingActions.delete(run.id);
-      const job = this.jobs.get(run.id);
+      const job = this.currentJob(run.id);
       if (job?.run !== run) return;
       try {
         this.persist(run);
@@ -524,11 +574,21 @@ export class WebJobs {
     queueMicrotask(() => {
       this.pendingNotifications.delete(owner);
       const version = this.version(owner);
-      this.sessionLists?.(owner, this.list(owner), version);
+      this.sessionLists?.(owner, version);
       for (const listener of this.listeners.get(owner) ?? []) listener(version);
     });
   }
   private libraryRestart(job: Job, message: WebLibraryRestart) {
+    const native = nativeWeb();
+    if (native) {
+      const next = native.projectRunRestart(this.projectionInput(job.run), message);
+      if (next) {
+        job.run.solverAttempt = next;
+        delete job.run.observation;
+        this.persist(job.run);
+      }
+      return;
+    }
     const current =
       job.run.solverAttempt ??
       (job.run.observation && {
@@ -551,7 +611,21 @@ export class WebJobs {
   private observe(job: Job, observation: WebObservation) {
     if (this.applyObservation(job.run, observation)) this.persist(job.run);
   }
+  private projectionInput(run: WebRun) {
+    const { observation, ...summary } = run;
+    return {
+      ...summary,
+      ...(observation ? { observation: { solverRunId: observation.solverRunId, sequence: observation.sequence } } : {}),
+    };
+  }
   private applyObservation(run: WebRun, observation: WebObservation) {
+    const native = nativeWeb();
+    if (native) {
+      const patch = native.projectRunObservation(this.projectionInput(run), observation);
+      if (!patch) return;
+      Object.assign(run, patch);
+      return true;
+    }
     const current =
       run.solverAttempt ??
       (run.observation && {
@@ -669,7 +743,7 @@ export class WebJobs {
     runId: string,
     command: Extract<WebCommand, { type: 'plan-approval' }>,
   ): Promise<WebCommandResult> {
-    const job = this.jobs.get(runId);
+    const job = this.currentJob(runId);
     if (!job || job.owner !== owner) throw new Error('运行不存在或不属于当前会话。');
     if (command.type !== 'plan-approval' || !job.run.nativeTeamCapacity || !job.run.planApproval)
       throw new WebStorageError(409, '此研究安排不支持计划审批。');
@@ -693,11 +767,15 @@ export class WebJobs {
     const run = async (): Promise<WebCommandResult> => {
       try {
         const receipt = clean(await this.runner.command!(runId, command), apiKey);
-        if (this.jobs.get(runId) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
+        if (this.currentJob(runId) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
         if (receipt.id !== id) throw new Error('命令回执身份不匹配。');
         if (receipt.observation) this.observe(job, receipt.observation);
         if (job.run.observation) receipt.observation = job.run.observation;
-        this.storage.saveCommand(owner, runId, id, { ...receipt, commandDigest: digest });
+        const saved = this.writeRun(job, () => {
+          this.storage.saveCommand(owner, runId, id, { ...receipt, commandDigest: digest });
+          return true;
+        });
+        if (!saved) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
         if (receipt.status === 'queued') {
           try {
             this.event(
@@ -713,7 +791,7 @@ export class WebJobs {
         return this.commandReceipt(owner, runId, id) ?? receipt;
       } catch (error) {
         // Deleted runs/accounts must stay deleted even when a transport fails after removal.
-        if (this.jobs.get(runId) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
+        if (this.currentJob(runId) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
         const reason = clean(error instanceof Error ? error.message : '命令回执暂不可用。', apiKey);
         const receipt = {
           id,
@@ -722,7 +800,11 @@ export class WebJobs {
           commandDigest: digest,
           ...(job.run.observation ? { observation: job.run.observation } : {}),
         };
-        this.storage.saveCommand(owner, runId, id, receipt);
+        const saved = this.writeRun(job, () => {
+          this.storage.saveCommand(owner, runId, id, receipt);
+          return true;
+        });
+        if (!saved) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
         return this.commandReceipt(owner, runId, id) ?? receipt;
       } finally {
         this.commands.delete(key);
@@ -732,26 +814,56 @@ export class WebJobs {
     this.commands.set(key, { digest, promise });
     return promise;
   }
-  async archive(owner: string, id: string) {
-    const job = this.jobs.get(id);
+  private async captureLive(owner: string, id: string) {
+    const job = this.currentJob(id);
     if (!job || job.owner !== owner) throw new Error('运行不存在或不属于当前会话。');
     if (!terminal(job.run) && this.runner.command) {
       const apiKey = job.input.apiKey;
       const capture = clean(await this.runner.command(id, { type: 'capture' }), apiKey);
-      if (this.jobs.get(id) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
+      if (this.currentJob(id) !== job) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
+      if (capture.id !== 'capture' || capture.status !== 'captured')
+        throw new Error('运行环境未返回有效的归档检查点。');
       if (capture.libraryRestart) this.libraryRestart(job, capture.libraryRestart);
       if (capture.observation) this.observe(job, capture.observation);
       if (capture.catalog) job.run.knowledgeCatalogDigest = this.knowledge.importCatalog(owner, capture.catalog).digest;
     }
-    const archive = this.storage.archiveRun(owner, job.run, job.run.knowledgeCatalogDigest);
+    return job;
+  }
+  /** Flush the captured evidence and live counts before Rust stores the archive. */
+  async captureArchive(owner: string, id: string) {
+    const job = await this.captureLive(owner, id);
+    this.persist(job.run);
+  }
+  async archive(owner: string, id: string) {
+    const job = await this.captureLive(owner, id);
+    const archive = this.writeRun(job, () => this.storage.archiveRun(owner, job.run, job.run.knowledgeCatalogDigest));
+    if (!archive) throw new WebStorageError(404, '运行不存在或不属于当前会话。');
     job.run.archives ??= [];
     if (!job.run.archives.some(item => item.id === archive.id)) job.run.archives.push(archive);
     this.persist(job.run);
     return archive;
   }
   private event(run: WebRun, type: string, message: string, rawDetails?: WebEventDetails) {
+    const now = new Date().toISOString();
+    const native = nativeWeb();
+    if (native) {
+      const { status, workers, coordination, timings, modules, modulePlan, moduleApplications } = run;
+      const { patch, event } = native.projectRunEvent(
+        {
+          status, workers, coordination, timings, modules, modulePlan, moduleApplications,
+          lastSequence: run.events.at(-1)?.sequence,
+          ...(modules ? {} : { events: run.events }),
+        },
+        type, message, now, rawDetails,
+      );
+      Object.assign(run, patch);
+      run.events.push(event);
+      if (run.events.length > webRunEventLimit) run.events.shift();
+      this.persist(run);
+      return;
+    }
     const sequence = (run.events.at(-1)?.sequence ?? 0) + 1;
-    run.updatedAt = new Date().toISOString();
+    run.updatedAt = now;
     const timing =
       type === 'preparing'
         ? 'preparing'
@@ -778,6 +890,15 @@ export class WebJobs {
   }
   private pump() {
     if (this.closing) return;
+    if (this.hostedQueue) {
+      let id: string | undefined;
+      while ((id = this.hostedQueue({ action: 'claim' })?.id)) {
+        const job = this.jobs.get(id);
+        if (job?.run.status === 'queued') this.startWorker(job);
+        else this.hostedQueue({ action: 'finish', id });
+      }
+      return;
+    }
     const native = nativeWeb();
     if (native) {
       const waiting = [...this.jobs.values()].filter(j => j.run.status === 'queued').map(j => j.run.id);
@@ -801,7 +922,8 @@ export class WebJobs {
     delete job.run.queue;
     void this.execute(job).finally(() => {
       this.running--;
-      this.onQueueChange?.();
+      if (this.hostedQueue) this.hostedQueue({ action: 'finish', id: job.run.id });
+      else this.onQueueChange?.();
       this.pump();
     });
   }
@@ -830,13 +952,24 @@ export class WebJobs {
     });
   }
   private finishResult(run: WebRun, result: WebResult, finishedAt: string, beforeFinished?: () => void) {
-    run.status = result.status === 'runtime_error' ? 'error' : 'completed';
-    run.phase = result.status;
-    run.finishedAt ??= finishedAt;
+    const native = nativeWeb()?.projectRunEnd(
+      { finishedAt: run.finishedAt, formalization: run.formalization },
+      result.status, finishedAt,
+    );
+    if (native) Object.assign(run, native.patch);
+    else {
+      run.status = result.status === 'runtime_error' ? 'error' : 'completed';
+      run.phase = result.status;
+      run.finishedAt ??= finishedAt;
+    }
     delete run.queue;
     beforeFinished?.();
     if (run.events.at(-1)?.type === 'finished') {
       this.persist(run);
+      return;
+    }
+    if (native) {
+      this.event(run, 'finished', native.message);
       return;
     }
     const acceptance = !run.formalization
@@ -856,7 +989,7 @@ export class WebJobs {
     const handle = (raw: WorkerMessage) => {
       if (
         messageError ||
-        this.jobs.get(job.run.id) !== job ||
+        this.currentJob(job.run.id) !== job ||
         (terminal(job.run) &&
           raw.type !== 'observation' &&
           raw.type !== 'catalog' &&
@@ -865,7 +998,14 @@ export class WebJobs {
         return;
       try {
         const message = clean(raw, key);
-        if (message.type === 'progress') {
+        const native = nativeWeb();
+        if (native && (message.type === 'artifact' || message.type === 'result' || message.type === 'error')) {
+          const patch = native.projectRunWorkerMessage(message, !!job.run.result, new Date().toISOString());
+          if (patch) {
+            Object.assign(job.run, patch);
+            this.persist(job.run);
+          }
+        } else if (message.type === 'progress') {
           job.run.phase = message.event;
           this.event(job.run, message.event, message.message, message.details);
           // The solver asks once per run, when its first plan is accepted; the owner may be away from the page.
@@ -877,18 +1017,21 @@ export class WebJobs {
             }
         } else if (message.type === 'action') {
           // Kept apart from the 200-event activity log; past the per-run limit only the count grows.
-          const tally = (job.run.actions ??= { count: 0 });
-          if (tally.count >= webAgentActionLimits.perRun) tally.dropped = (tally.dropped ?? 0) + 1;
-          else {
-            const sequence = tally.count + 1;
-            this.storage.saveAction(job.owner, job.run.id, {
-              ...message.action,
-              sequence,
-              at: new Date().toISOString(),
-            });
-            tally.count = sequence;
+          const at = new Date().toISOString();
+          if (native) {
+            const { tally, record } = native.projectRunAction(job.run.actions, message.action, at, webAgentActionLimits.perRun);
+            if (record) this.writeRun(job, () => this.storage.saveAction(job.owner, job.run.id, record));
+            job.run.actions = tally;
+          } else {
+            const tally = (job.run.actions ??= { count: 0 });
+            if (tally.count >= webAgentActionLimits.perRun) tally.dropped = (tally.dropped ?? 0) + 1;
+            else {
+              const sequence = tally.count + 1;
+              this.writeRun(job, () => this.storage.saveAction(job.owner, job.run.id, { ...message.action, sequence, at }));
+              tally.count = sequence;
+            }
           }
-          this.actionTallies?.(job.owner, job.run.id, tally);
+          this.actionTallies?.(job.owner, job.run.id, job.run.actions);
           this.actionsChanged(job.run);
         } else if (message.type === 'artifact') {
           if (job.run.result) return;

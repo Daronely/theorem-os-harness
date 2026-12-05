@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { expect, it, vi } from 'vitest';
 import {
   decodeChatDraft,
@@ -266,6 +267,33 @@ it('moves a saved shared-editor draft into guidance without moving the independe
     expect(decodeChatDraft(encodeChatDraft(restored), migratePosition)).toEqual(restored);
     expect(migratePosition).not.toHaveBeenCalled();
   }
+});
+
+it('reopens an unconfirmed guidance send with the original task, observation and separate editable text', () => {
+  const pendingGuidance = {
+    runId: 'run-a',
+    input: {
+      id: 'guidance-1',
+      text: 'Use the frozen observation.\n',
+      recipient: { kind: 'task' as const, id: 'goal' },
+      taskRef: { id: 'goal', version: 'goal-v1' },
+      observationRef: { sequence: 4, stateDigest: 'a'.repeat(64) },
+    },
+    draft: { text: '  原来的指导\n', locale: 'zh' as const },
+  };
+  const guidanceDraft = {
+    text: '刷新前编辑的新指导',
+    active: true,
+    runId: 'run-a',
+    taskRef: { id: 'goal', version: 'goal-v2' },
+  };
+  const text = '  讨论草稿\ud800\n';
+  const raw = encodeChatDraft({ text, guidanceDraft, pendingGuidance });
+  expect(decodeChatDraft(raw)).toEqual({ text, guidanceDraft, pendingGuidance });
+  const saved = JSON.parse(raw);
+  saved.pendingGuidance.input.recipient.id = 'other-goal';
+  expect(decodeChatDraft(JSON.stringify(saved))).toEqual({ text, guidanceDraft });
+  expect(decodeChatDraft(text)).toEqual({ text });
 });
 
 it('discards incomplete task references and invalid pending sends without losing the typed draft', () => {

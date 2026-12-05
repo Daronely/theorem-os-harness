@@ -1,58 +1,14 @@
 //! An admitted run is visible before it enters the worker queue. Its request digest excludes
 //! the transient provider key, while cancellation never overwrites an accepted Lean result.
-use napi::{Error, Result};
-use napi_derive::napi;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::{fs, io, path::Path};
 use theoremos_lean::configuration::canonical_json;
 
-#[napi]
-pub fn run_creation_identity(
-    mut input: Value,
-    provider: Value,
-    request_id: String,
-) -> Result<Value> {
-    let fields = input
-        .as_object_mut()
-        .ok_or_else(|| Error::from_reason("Invalid run input"))?;
-    fields.shift_remove("apiKey");
-    fields.entry("environment").or_insert("standard".into());
-    let digest = format!(
-        "{:x}",
-        Sha256::digest(canonical_json(&json!({"input":input,"provider":provider})).as_bytes())
-    );
-    Ok(json!({"schema":"theorem-os.web-creation.v1","requestId":request_id,"digest":digest}))
-}
-#[napi]
-pub fn queue_admission(
-    closing: bool,
-    statuses: Vec<String>,
-    owner_count: u32,
-    queue_limit: u32,
-    owner_limit: u32,
-) -> Option<String> {
-    if closing {
-        return Some("服务正在停止，请稍后重试。".into());
-    }
-    let active = statuses.iter().filter(|s| s.as_str() == "running").count();
-    let waiting = statuses.iter().filter(|s| s.as_str() == "queued").count();
-    if active + waiting >= queue_limit as usize {
-        return Some(format!(
-            "运行队列已满：{active} 个任务正在运行，{waiting} 个在排队。草稿已保留，请等几分钟后再提交。"
-        ));
-    }
-    if owner_count >= owner_limit {
-        return Some(format!(
-            "已达到 {owner_limit} 条运行记录的上限。请先下载需要的档案，删除已结束的记录后重试。"
-        ));
-    }
-    None
-}
-#[napi]
-pub fn initial_run(mut visible: Value, now: String) -> Result<Value> {
+pub fn initial_run(mut visible: Value, now: String) -> io::Result<Value> {
     let obj = visible
         .as_object_mut()
-        .ok_or_else(|| Error::from_reason("Invalid run input"))?;
+        .ok_or_else(|| io::Error::other("Invalid run input"))?;
     obj.shift_remove("apiKey");
     let title = visible["formalization"]["original"]
         .as_str()
@@ -66,8 +22,7 @@ pub fn initial_run(mut visible: Value, now: String) -> Result<Value> {
     } else {
         String::from_utf16_lossy(&title.encode_utf16().take(60).collect::<Vec<_>>())
     };
-    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
-        .map_err(|e| Error::from_reason(e.to_string()))?;
+    let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?;
     visible["id"] = id.trim().into();
     visible["title"] = title.into();
     visible["status"] = "queued".into();
@@ -79,8 +34,7 @@ pub fn initial_run(mut visible: Value, now: String) -> Result<Value> {
     visible["events"] = json!([{"sequence":1,"at":now,"type":"queued","message":"任务已进入队列"}]);
     Ok(visible)
 }
-#[napi]
-pub fn cancel_run(mut run: Value, now: String, event_limit: u32) -> Result<Option<Value>> {
+pub fn cancel_run(mut run: Value, now: String, event_limit: u32) -> io::Result<Option<Value>> {
     if matches!(
         run["status"].as_str(),
         Some("completed" | "cancelled" | "error")
@@ -90,7 +44,7 @@ pub fn cancel_run(mut run: Value, now: String, event_limit: u32) -> Result<Optio
     }
     let events = run["events"]
         .as_array_mut()
-        .ok_or_else(|| Error::from_reason("Invalid run events"))?;
+        .ok_or_else(|| io::Error::other("Invalid run events"))?;
     let seq = events
         .last()
         .and_then(|event| event["sequence"].as_u64())
@@ -113,7 +67,7 @@ pub fn cancel_run(mut run: Value, now: String, event_limit: u32) -> Result<Optio
     Ok(Some(run))
 }
 
-fn canonical_file(path: &std::path::Path, value: &Value, immutable: bool) -> std::io::Result<()> {
+fn canonical_file(path: &Path, value: &Value, immutable: bool) -> io::Result<()> {
     use std::{
         fs::{self, File},
         io::{self, Write},
@@ -152,87 +106,165 @@ fn canonical_file(path: &std::path::Path, value: &Value, immutable: bool) -> std
     File::open(name)?.sync_all()
 }
 
-#[napi]
-pub fn persist_run(
-    root: String,
-    owner: String,
-    mut summary: Value,
-    observation: Option<f64>,
-    creation: Option<Value>,
-) -> Result<()> {
-    use std::{fs, io, path::Path};
-    fn visible(value: &mut Value) {
-        if let Some(obj) = value.as_object_mut() {
-            obj.retain(|k, _| {
-                !matches!(
-                    k.as_str(),
-                    "apiKey" | "api_key" | "access_token" | "refresh_token" | "authorization"
-                )
-            });
-            obj.values_mut().for_each(visible);
-        } else if let Some(items) = value.as_array_mut() {
-            items.iter_mut().for_each(visible);
-        }
+fn visible(value: &mut Value) {
+    if let Some(obj) = value.as_object_mut() {
+        obj.retain(|k, _| {
+            !matches!(
+                k.as_str(),
+                "apiKey" | "api_key" | "access_token" | "refresh_token" | "authorization"
+            )
+        });
+        obj.values_mut().for_each(visible);
+    } else if let Some(items) = value.as_array_mut() {
+        items.iter_mut().for_each(visible);
     }
-    visible(&mut summary);
-    let id = summary["id"]
-        .as_str()
+}
+
+fn save_observation(dir: &Path, id: &str, mut frame: Value) -> io::Result<u64> {
+    use crate::{community::ReadError, record_file::read_record, run_observations};
+
+    let seq = frame["sequence"]
+        .as_u64()
+        .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+        .ok_or_else(|| io::Error::other("web_storage_invalid_observation_sequence"))?;
+    if frame["webRunId"] != id {
+        return Err(io::Error::other("web_storage_invalid_observation_run"));
+    }
+    visible(&mut frame);
+    let invalid = |error| io::Error::other(format!("{error:?}"));
+    let path = dir.join("observations").join(format!("{seq}.json"));
+    if let Some(stored) = read_record(&path).map_err(invalid)? {
+        // Legacy observations are immutable too. Compare their hydrated projection before reuse.
+        let mut previous = run_observations::hydrate(dir, vec![stored]).map_err(invalid)?;
+        run_observations::project(&mut frame).map_err(invalid)?;
+        return if canonical_json(&previous.remove(0)) == canonical_json(&frame) {
+            Ok(seq)
+        } else {
+            Err(io::Error::other("web_storage_immutable_record_changed"))
+        };
+    }
+    run_observations::map_sources(&mut frame, |source| {
+        let text = source
+            .as_str()
+            .ok_or_else(|| ReadError::Invalid("invalid observation source".into()))?;
+        let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let path = dir.join("source-blobs").join(format!("{hash}.json"));
+        if !path.exists() {
+            canonical_file(&path, source, true)?;
+        }
+        *source = json!({"sha256":hash});
+        Ok(())
+    })
+    .map_err(invalid)?;
+    canonical_file(&path, &frame, true)?;
+    Ok(seq)
+}
+
+pub(super) fn run_id(id: &Value) -> io::Result<&str> {
+    id.as_str()
         .filter(|v| {
             !v.is_empty()
                 && v.len() <= 128
                 && v.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         })
-        .ok_or_else(|| Error::from_reason("Invalid run id"))?;
-    let home = Path::new(&root)
-        .join("owners")
-        .join(format!("{:x}", Sha256::digest(owner.as_bytes())));
-    let dir = home.join("runs").join(id);
-    let store = || -> io::Result<()> {
-        canonical_file(&home.join("owner.json"), &json!({"owner":owner}), true)?;
-        let events = summary["events"]
-            .as_array()
-            .ok_or_else(|| io::Error::other("Invalid run events"))?;
-        for event in events {
-            let seq = event["sequence"]
-                .as_u64()
-                .ok_or_else(|| io::Error::other("Invalid run event sequence"))?;
-            canonical_file(&dir.join("events").join(format!("{seq}.json")), event, true)?;
-        }
-        let path = dir.join("run.json");
-        let creation = match creation {
-            Some(value) => Some(value),
-            None => match fs::read(&path) {
-                Ok(bytes) => serde_json::from_slice::<Value>(&bytes)?
-                    .get("creation")
-                    .cloned(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-                Err(e) => return Err(e),
-            },
-        };
-        let mut record = json!({"owner":owner,"run":summary});
-        if let Some(creation) = creation {
-            record["creation"] = creation;
-        }
-        if let Some(sequence) = observation {
-            record["observationSequence"] = (sequence as u64).into();
-        }
-        canonical_file(&path, &record, false)
-    };
-    store().map_err(|e| Error::from_reason(e.to_string()))
+        .ok_or_else(|| io::Error::other("Invalid run id"))
 }
 
-/// Queue position is the stable insertion order in the job registry. Only available slots
-/// may be dispatched; the remaining jobs see the updated active-worker count.
-#[napi]
-pub fn plan_web_queue(queued: Vec<String>, running: u32, slots: u32, dispatch: bool) -> Value {
-    let count = if dispatch {
-        (slots.saturating_sub(running) as usize).min(queued.len())
-    } else {
-        0
+pub(super) fn owner_home(root: &Path, owner: &str) -> std::path::PathBuf {
+    root.join("owners")
+        .join(format!("{:x}", Sha256::digest(owner.as_bytes())))
+}
+
+pub fn persist_run_action(root: &Path, owner: &str, id: &str, mut action: Value) -> io::Result<()> {
+    let id_value = Value::String(id.to_owned());
+    let id = run_id(&id_value)?;
+    let sequence = action["sequence"]
+        .as_u64()
+        .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+        .ok_or_else(|| io::Error::other("web_storage_invalid_action_sequence"))?;
+    visible(&mut action);
+    let path = owner_home(root, owner)
+        .join("runs")
+        .join(id)
+        .join("actions")
+        .join(format!("{sequence}.json"));
+    canonical_file(&path, &action, true)
+}
+
+pub enum Observation {
+    Keep,
+    Replace(Value),
+    Clear,
+}
+
+pub fn persist_run(
+    root: &Path,
+    owner: &str,
+    mut summary: Value,
+    observation: Observation,
+    creation: Option<Value>,
+    native_dispatch: bool,
+) -> io::Result<()> {
+    visible(&mut summary);
+    let id = run_id(&summary["id"])?;
+    let home = owner_home(root, owner);
+    let dir = home.join("runs").join(id);
+    let path = dir.join("run.json");
+    let previous = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Value::Null,
+        Err(e) => return Err(e),
     };
-    let assigned = running as usize + count;
-    json!({"start":&queued[..count], "waiting":queued[count..].iter().enumerate().map(|(ahead,id)|json!({
-        "id":id,"queue":{"position":ahead+1,"ahead":ahead,"running":assigned,"slots":slots}
-    })).collect::<Vec<_>>()})
+    let observation = match observation {
+        Observation::Keep => previous["observationSequence"].as_u64(),
+        Observation::Replace(frame) => Some(save_observation(&dir, id, frame)?),
+        Observation::Clear => None,
+    };
+    canonical_file(&home.join("owner.json"), &json!({"owner":owner}), true)?;
+    let events = summary["events"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("Invalid run events"))?;
+    for event in events {
+        let seq = event["sequence"]
+            .as_u64()
+            .ok_or_else(|| io::Error::other("Invalid run event sequence"))?;
+        let event_path = dir.join("events").join(format!("{seq}.json"));
+        if native_dispatch
+            && previous["run"]["events"].as_array().is_some_and(|events| {
+                events
+                    .binary_search_by_key(&seq, |v| v["sequence"].as_u64().unwrap_or(0))
+                    .is_ok_and(|offset| &events[offset] == event)
+            })
+            && event_path.is_file()
+        {
+            continue;
+        }
+        canonical_file(&event_path, event, true)?;
+    }
+    if let Some(archives) = previous["run"]["archives"].as_array() {
+        crate::run_archive::merge_summaries(&mut summary, archives);
+    }
+    let creation = creation.or_else(|| previous.get("creation").cloned());
+    let mut record = json!({"owner":owner,"run":summary});
+    if let Some(creation) = creation {
+        record["creation"] = creation;
+    }
+    if let Some(sequence) = observation {
+        record["observationSequence"] = sequence.into();
+    }
+    if native_dispatch || previous["nativeDispatch"] == true {
+        record["nativeDispatch"] = true.into();
+    }
+    canonical_file(&path, &record, false)
+}
+
+#[allow(dead_code)] // Shared source, standalone service only.
+pub fn persist_native_run(
+    root: &Path,
+    owner: &str,
+    summary: Value,
+    creation: Option<Value>,
+) -> io::Result<()> {
+    persist_run(root, owner, summary, Observation::Keep, creation, true)
 }

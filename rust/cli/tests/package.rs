@@ -1,4 +1,4 @@
-//! Exercise the installed bin symlink and a checkout without build artifacts.
+//! Exercise a checkout entry reached through a package manager's symlink.
 use serde_json::Value;
 use std::{
     fs,
@@ -8,7 +8,7 @@ use std::{
 };
 
 #[test]
-fn normal_entry_uses_the_release_and_preserves_the_original_host_for_other_modes() {
+fn checkout_entry_requires_rust_unless_compatibility_is_explicit() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("package with spaces");
     let bin = root.join("bin");
@@ -35,8 +35,11 @@ fn normal_entry_uses_the_release_and_preserves_the_original_host_for_other_modes
     symlink(env!("CARGO_BIN_EXE_theorem-os"), &native).unwrap();
     let help = call(&["--help"]);
     assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("Native Rust commands"));
+    let compatibility_help = call(&["--compatibility", "--help"]);
+    assert!(compatibility_help.status.success());
     assert_eq!(
-        help.stdout,
+        compatibility_help.stdout,
         fs::read(project.join("bin/math-help.txt")).unwrap()
     );
     let json = r#"{"schema":"theorem-os.finite-boolean-cnf.v1","variables":["A"],"clauses":[]}"#;
@@ -51,12 +54,12 @@ fn normal_entry_uses_the_release_and_preserves_the_original_host_for_other_modes
         2
     );
 
-    // Make a fallback visible without running a real solver or depending on Bun.
+    // Record legacy invocations without running a real solver or depending on Bun.
     let bun = mock_bin.join("bun");
     fs::write(&bun, "#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\nexit 42\n").unwrap();
     fs::set_permissions(&bun, fs::Permissions::from_mode(0o755)).unwrap();
     let check_fallback = |args: &[&str]| {
-        let result = call(args);
+        let result = call(&[&["--compatibility"], args].concat());
         assert_eq!(result.status.code(), Some(42), "{args:?}");
         let output = String::from_utf8(result.stdout).unwrap();
         let lines = output.lines().collect::<Vec<_>>();
@@ -68,6 +71,9 @@ fn normal_entry_uses_the_release_and_preserves_the_original_host_for_other_modes
     assert_eq!(component.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&component.stderr).contains("component name"));
     check_fallback(&["run", "--agent-team", "3"]);
+    let run = call(&["run", "--agent-team", "3"]);
+    assert_eq!(run.status.code(), Some(1));
+    assert!(run.stdout.is_empty());
     assert!(call(&["knowledge", "--help"]).status.success());
     for args in [
         &["inspect", "--format", "json", "--run", "saved result"][..],
@@ -92,5 +98,9 @@ fn normal_entry_uses_the_release_and_preserves_the_original_host_for_other_modes
     assert!(knowledge.stdout.is_empty());
 
     fs::remove_file(native).unwrap();
+    let missing = call(&["check-finite", "--json", json]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("cargo build --locked --release"));
     check_fallback(&["check-finite", "--json", json]);
 }

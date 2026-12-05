@@ -149,7 +149,7 @@ docker compose -f apps/web/compose.yml -f apps/web/compose.ghcr.yml up -d --no-b
 
 Mathlib 题目还会自动检索随 worker 冻结的版本化 Lean 库目录，在普通 Lean 和已确认自然语言形式化两种证明入口安装最多四个相关模块及其依赖。目录保存公开接口，源码按摘要单独保存；检索后才读取选中模块。显式 `Submission.Library.*` 导入始终保留完整依赖闭包，原题源码字节不变。默认私有目录 `theorem-os/core` 的版本 `2902dec1e973bd70dad0444a8dc2320cf81d90fd-lean4.36.0-r5` 包含固定 Lean 4.36.0 / Mathlib 环境兼容的 53 个模块、1,964 条定理与定义接口。r3 的 50 个模块保持原有源码字节和完整模块元数据，其中包括 44 个上游模块，以及有限不等式、有限概率矩、整除、多项式根与插值、有限计数与纤维容量、离散求和与递推六个本地模块。r4 新增同余与中国剩余定理（23 条定理）、有限凸组合与 Jensen 不等式（22 条定理）、Gram 矩阵与最小二乘（22 条定理），合计再补入 67 条定理，并复用已验证的 50 个旧模块编译产物。r5 将 r4 的 53 个模块整体迁移到 Lean 4.36.0 / Mathlib `fc4f59e`：11 个模块按上游改名修改了证明（`pmfMixture` 的定义体改用 `PMF.ofFintype`，类型不变），声明名称、导入和 1,964 条接口保持不变，全部模块在新环境重新编译并通过公理检查，见 [r5 升级说明](../resources/theorem-os-library/README.md#r5-lean-436-upgrade)。累计九个本地模块通过 host-authored 库规范 run 验收，`authoring.json` 保留全部真实 run、源码 commit、回执及编译摘要，源码副本位于 `authored/`。上游声明及 `Sources:` 文档继续保留，兼容修改和源码摘要见 `compatibility.json` 与补丁。版本、目录摘要、包摘要和各文件摘要共同固定所选内容；标准库题目不安装该 Mathlib 库。其他 Mathlib 库可通过路径和固定目录摘要配置，构建与运行必须使用同一目录，见 [版本化库目录](library-catalog.md)。
 
-worker 镜像通过 `scripts/prepare-web-library.ts` 直接调用固定 Lean 编译该目录，陈述预检从 `/opt/theoremos-library/.lake/build/lib/lean` 读取相同模块；证明运行仍独立重检所选冻结文件。没有个人历史 catalog 的新账号也能检索已安装库；host 在模型调用前尝试完整的 12 条应用候选，每个分支须关闭全部目标，实际调用只在通过 Lean 检查的证明包含库声明引用后记录。快照来源与兼容范围见 `resources/theorem-os-library/README.md`，不随公开网站导出。
+worker 镜像通过 Rust 工具 `theoremos-prepare-web-library` 调用固定版本的 Lean 编译该目录。陈述预检从 `/opt/theoremos-library/.lake/build/lib/lean` 读取编译后的模块，证明运行仍独立重检所选冻结文件。没有个人历史 catalog 的新账号也能检索已安装库。host 在模型调用前尝试完整的 12 条应用候选，每个分支须关闭全部目标，实际调用只在通过 Lean 检查的证明包含库声明引用后记录。快照来源与兼容范围见 `resources/theorem-os-library/README.md`，不随公开网站导出。
 
 知识检索以所选任务的精确类型或目标和当前记录的环境摘要作对照，显示历史环境一致、不同或缺失；当前环境缺失时明确显示无法比较。检索保留其他问题中的可复用材料，不自动限定来源问题。切换任务、任务版本或环境会清除旧详情并重新检索，引用附上关联任务及版本。环境或目标文本一致仍属于历史证据，路线发现的适用范围没有完整记录时继续标为未确认。
 
@@ -175,6 +175,7 @@ worker 镜像通过 `scripts/prepare-web-library.ts` 直接调用固定 Lean 编
 - `THEOREMOS_WEB_ADMIN_KEYS` 可以让服务器替管理员保存服务商 Key，值是 JSON 对象 `{"<服务商 ID>": "<Key>"}`，只认已配置的服务商，需要 `THEOREMOS_WEB_ADMINS`。管理员提交时 Key 留空，服务器就用这里的 Key；手填的 Key 优先。会话只告诉管理员哪些服务商有保存的 Key（`account.serverKeys`），Key 本身不会发给浏览器，也和手填的 Key 一样不写入运行记录、出现在输出里时替换为 `[REDACTED]`。其他账号留空仍返回 400。启动时格式错误的报错只写服务商 ID，不写 Key。改 Key 后要重建容器。
 - 设了 `THEOREMOS_WEB_KEY_SECRET`（64 位十六进制，需要 `THEOREMOS_WEB_AUTH=email`，生成：`openssl rand -hex 32`）后，每个账号可以把自己的 Key 保存到服务器（`apps/web/keyVault.ts`）。Lean 模型连接里的「保存到我的账号」默认不勾选，新填 Key 仅临时使用；只有主动勾选后提交才带 `saveKey: true`，自然语言设置则通过独立保存按钮主动保存或替换，运行创建成功后服务器用 AES-256-GCM 加密，存到数据目录 `keys/<sha256(账号 ID)>.json`（0600），每份密文绑定账号 ID、服务商 ID 和服务商地址，拷给别的账号、换了地址或换了密钥都解不开，按没有保存处理。密钥只在服务环境里，不进数据目录。会话的 `account.keyVault` 表示可以保存，`account.savedKeys` 只给服务商 ID 和末四位；Key 留空时依次用本账号保存的 Key、管理员的服务器 Key，都没有返回 400；手填的 Key 优先，只有勾选时才替换保存的 Key。`DELETE /api/auth/keys/<服务商 ID>` 删除一个，删除账号时一起删除。其他账号看不到、也用不到。开启后不再显示「在此标签页记住」。换密钥会让已保存的 Key 全部失效，用户需要重新填写。
 - 本机调试可设 `THEOREMOS_WEB_SMTP_URL=log:`，验证码打印到服务日志，不发邮件；该值只允许用于回环地址。
+- Rust 服务使用 `smtps://` 时从连接开始加密，默认端口为 465。`smtp://` 默认端口为 587，服务器支持时会协商 STARTTLS。可设 `requireTLS=true` 强制升级，或为本地明文中继设 `ignoreTLS=true`。URL 参数支持 `name`（EHLO 名称）、`authMethod=PLAIN` 或 `LOGIN`、`servername` 或 `tls.servername`（证书名称）、`tls.ca`（URL 编码后的 PEM 根证书）、`tls.minVersion`（`TLSv1.2` 或 `TLSv1.3`）以及旧配置项 `tls.rejectUnauthorized`。证书验证默认开启。URL 中账号和密码的保留字符需进行百分号编码。`--native-only` 模式会在启动时拒绝其他 Nodemailer 专有选项。
 - 开放注册时，第一次登录的验证码请求必须带 `terms: true`，否则返回 400「请先阅读并同意使用条款与隐私说明。」，验证码同时作废，账号不建立。账号文件记下同意的版本 `termsVersion` 和时间 `termsAt`，版本来自 `THEOREMOS_WEB_TERMS_VERSION`（默认 `2026-11-07`，与 `terms.html`、`privacy.html` 顶部的版本行一致）。改条款时同时改这两个页面的版本行并更新该变量；已注册账号再次登录不会重复询问。
 - 每个账号按种类计用量，窗口到期后重新计数：研究 `THEOREMOS_WEB_QUOTA_RUNS`（默认 24 小时 30 次）、形式化 `THEOREMOS_WEB_QUOTA_FORMALIZATIONS`（8 次）、证明讲解 `THEOREMOS_WEB_QUOTA_EXPLANATIONS`（4 份），窗口长度 `THEOREMOS_WEB_QUOTA_WINDOW_HOURS`（1 小时至 30 天）。额度在创建前扣除，创建失败（参数不对、队列已满）时退回；重放的提交和已开始的运行不重复计数。超限返回 429 和一句说明，已开始的运行不受影响。记录写在数据目录 `usage/<sha256(账号 ID)>.json`，只有计数，删除账号时一起删除。管理员不受额度限制，会话里也没有这份数据。账号对话框显示本窗口剩余次数。
 - 用量额度只记账，不接支付；把某个种类设为 0 等于关闭该功能。要临时放开某个账号，把邮箱加入 `THEOREMOS_WEB_ADMINS`。
@@ -269,10 +270,12 @@ docker compose -f apps/web/compose.yml up -d web
 | `THEOREMOS_WEB_KEY_SECRET` | 空 | 64 位十六进制，加密账号保存的 API Key；空表示不能保存。只放在 `.env` 或密钥管理里，丢失或更换后已保存的 Key 失效 |
 | `THEOREMOS_WEB_CLIENT_IP_HEADER` | 空 | 代理写入的访客地址请求头（如 `cf-connecting-ip`），用于按访客限流 |
 
-如本机依赖已齐备，也可只用 Docker 跑 worker、用 Bun 启动网页服务：
+本地开发可以用 Docker 运行 Worker，再启动 Rust 网页服务。Bun 用于安装和构建浏览器依赖。
 
 ```bash
 bun install --frozen-lockfile
+rustup target add wasm32-unknown-unknown
+sh scripts/install-wasm-bindgen.sh "$HOME/.cargo/bin"
 bun run build:web
 docker compose -f apps/web/compose.yml build worker
 bun run web
@@ -320,7 +323,7 @@ bun run web
 - 报告页默认展示验收摘要，分别列出候选检查与独立验收、定理级诊断、已有的研究轮次 / 耗时 / Token 统计和验收凭据。单条诊断超过 4000 字符时显示截断提示，可直接打开原始报告；原始 JSON 保留报告中收到的字段，可查看、复制和下载，不代表执行器未提供的日志也已保存。诊断按完整文本去重，相同开头、不同结尾的记录分别保留。缺失的统计不会被补成零，候选检查、单个定理或验收阶段的通过记录不会替代最终结论；最终成功同时要求任务结束和 `evaluated_passed`。
 - 首次进入（账号或会话还没有运行记录）时，欢迎页依次给出示例运行入口和三步说明：写下原题、连接模型、等待验收。示例运行 `00000000-0000-4000-8000-00000000a001` 无需 API Key，打开后停在概览页，标为「示例 · 只读」。它不在 `/api/runs` 中、不计入运行数量，也不会成为恢复位置；读取接口与普通运行相同（详情、观察、任务源码、检查回执、活动、下载），写入一律返回 403。页面写明其中的 Agent 是离线脚本，环境、任务协作、Lean 检查和独立验收是真实执行的。「用这道题开始研究」会把题目、环境和执行配置填进新草稿，保留访问者自己的服务商、模型和推理强度。示例文件是 `apps/web/sample/run.json`。使用 `bun scripts/build-web-sample.ts /path/to/archive.json` 可以从已有的历史档案重新生成。脚本会替换运行 ID 和容器路径，并检查文件里没有宿主路径、镜像摘要或 Key；文件缺失或格式不符时入口自动隐藏。
 - 运行时术语（原题、独立验收、任务计划、观察、回执、模块方案等）在 `apps/web/client/glossary.ts` 统一用白话解释。界面上的 `?` 按钮打开一条说明：焦点留在按钮上，Esc 或点击别处关闭；在设置对话框里也能显示在最上层。顶栏的帮助按钮、命令面板「术语说明」和欢迎页都能打开完整术语表；从某条说明进入时，术语表直接定位到这一项。
-- 使用说明页 `guide.html` 是一份静态页面：五步开始、运行时的六个标签页、各种结果的含义、运行结束后的复核 / 分享 / 复用 / 导入导出、快捷键、Key 与记录的归属。欢迎页、术语表顶部和命令面板「使用说明」在新标签页打开它，正在编辑的草稿不受影响。页面不需要登录，跟随外观与界面语言（英文在 `apps/web/i18n/guide.ts`），右上角可回到工作台。界面文案改动时要同步这页的描述。
+- 使用说明页 `guide.html` 是一份静态页面：五步开始、运行时的六个标签页、各种结果的含义、运行结束后的复核 / 分享 / 复用 / 导入导出、快捷键、Key 与记录的归属。欢迎页、术语表顶部和命令面板「使用说明」在新标签页打开它，正在编辑的草稿不受影响。页面不需要登录，跟随外观与界面语言（英文由 Rust 构建器读取 `apps/web/i18n/reference-pages.json` 和共用词典生成），右上角可回到工作台。界面文案改动时要同步这页的描述。
 - 工作台、登录页和分享页有中文与英文两种界面。首次访问按浏览器语言选择（`zh*` 用中文，其余用英文）；顶栏、登录页底部、分享页右上角和命令面板都能切换，选择保存在 `localStorage` 的 `theorem-os.web-locale.v1`，切换前先保存草稿。中文原文就是翻译键：`t('中文', …)` 查 `apps/web/i18n/` 下的英文词典，`{0}` 依次替换参数，数量为 1 时英文名词取单数。服务端仍只存中文：事件消息、运行状态、模板名、分享标签和模块方案校验在浏览器里经 `localizeText` 按原文对照翻译，服务端错误信息保持中文。研究任务、标题、Lean 源码和 Agent 产出不翻译，相应元素带 `translate="no"`。`bun scripts/web-i18n.ts` 列出缺少英文的界面文字和写在 `t()` 之外的中文，`tests/webI18n.test.ts` 要求两者都为空、英文里没有中文、占位符一致且没有多余词条。
 - 反馈入口：命令面板「反馈问题或建议」、账号对话框、术语表底部、登录页底部，以及运行环境出错、服务重启中断和原因不明的失败卡片。它们打开官网反馈页（英文界面打开 `en/feedback.html`），通过 `?area=workbench&kind=bug&environment=…` 预填位置、浏览器、系统、窗口尺寸、界面语言和失败类型，不带运行 ID、邮箱、题目或 Key；反馈页只接受已知的类型和位置，环境只填进空白字段，确认后才在 GitHub 公开发布。链接地址在 `apps/web/client/feedback.ts`。
 - 通过独立验收的运行可由所有者创建分享链接 `share.html#<token>`。创建前列出公开与不公开的内容；链接打开一份创建时的只读快照，包含研究任务、原始题目、验收证明、验收结论（不含诊断原文）、Lean 工具链 / Mathlib 版本 / 源码摘要、模型名称、Agent 数量、轮次、耗时和 Token 用量，不包含 API Key、服务商、运行 ID、活动日志、协作记录或账号邮箱。查看无需登录，也不会创建会话；页面与接口带 `noindex`，token 放在 `#` 后不进入请求日志。停止分享、删除运行、删除账号或匿名会话到期都会立即使链接失效；重新分享生成新链接。快照保存在运行目录的 `share.json`，`shares/` 下只按 token 摘要记录运行位置。
@@ -585,8 +588,8 @@ Web 容器是 Docker supervisor，挂载 Docker socket，有权限创建和删�
 | [apps/web/client/sourceReader.tsx](../apps/web/client/sourceReader.tsx) | 源码着色、文本查找与定位，保留源码文本节点 |
 | [apps/web/sample.ts](../apps/web/sample.ts)、[scripts/build-web-sample.ts](../scripts/build-web-sample.ts) | 只读示例运行的读取接口与生成 |
 | [apps/web/client/glossary.ts](../apps/web/client/glossary.ts)、[apps/web/client/termHints.ts](../apps/web/client/termHints.ts) | 术语白话解释、`?` 说明与术语表 |
-| [apps/web/client/guide.html](../apps/web/client/guide.html)、[apps/web/client/guide.ts](../apps/web/client/guide.ts) | 使用说明页（静态，语言切换与官网链接） |
-| [apps/web/explanations.ts](../apps/web/explanations.ts)、[apps/web/explanation.ts](../apps/web/explanation.ts)、[apps/web/explanationWorker.ts](../apps/web/explanationWorker.ts) | 证明讲解的队列、证据校验与页面文档、容器内的生成入口 |
+| [apps/web/client/guide.html](../apps/web/client/guide.html)、[apps/web/client/guide-status.ts](../apps/web/client/guide-status.ts) | 使用说明页、语言切换和实时状态入口 |
+| [Rust 讲解队列](../rust/web/src/bin/theoremos-web/explanation_queue.rs)、[Rust 讲解 Worker](../rust/cli/src/informalize/web_worker.rs) | 证明讲解的队列和容器内的生成入口 |
 | [apps/web/client/explain.html](../apps/web/client/explain.html)、[apps/web/client/explain.ts](../apps/web/client/explain.ts)、[apps/web/client/explainView.tsx](../apps/web/client/explainView.tsx)、[apps/web/client/explainText.ts](../apps/web/client/explainText.ts) | 证明讲解页：Lean 与自然语言左右对照、互相定位、同步滚动、TeX 读取 |
 | [apps/web/client/ui/AdminPanel.tsx](../apps/web/client/ui/AdminPanel.tsx)、[apps/web/funnel.ts](../apps/web/funnel.ts) | 管理窗口（漏斗、白名单、账号）与漏斗统计 |
 | [apps/web/i18n.ts](../apps/web/i18n.ts)、[apps/web/i18n/](../apps/web/i18n/)、[scripts/web-i18n.ts](../scripts/web-i18n.ts) | 界面语言选择与切换、英文词典、词典覆盖扫描 |

@@ -181,6 +181,14 @@ try {
   assert.deepEqual(localOperations(temporary).queues.paper, { running: 0, queued: 0 });
   maintenanceFile(temporary, false);
   assert.match(await page.getByLabel('main.tex', { exact: true }).innerText(), /Induct on/);
+  await page.getByRole('button', { name: 'template.tex', exact: true }).click();
+  assert.match(await page.getByLabel('template.tex', { exact: true }).innerText(), /\\documentclass/);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.getByRole('button', { name: '复制', exact: true }).click();
+  await page.getByText('已复制源码。', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), paperTemplate.source);
+  await page.getByRole('button', { name: 'main.tex', exact: true }).click();
+  assert.match(await page.getByLabel('main.tex', { exact: true }).innerText(), /Induct on/);
   assert.equal(calls.length, 4);
   assert.deepEqual(
     calls.map(item => item.model),
@@ -196,14 +204,21 @@ try {
   await fs.writeFile(zipPath, await download.body());
   assert.equal(execFileSync('unzip', ['-p', zipPath, 'main.tex'], { encoding: 'utf8' }), revised + '\n');
   assert.equal(execFileSync('unzip', ['-p', zipPath, 'template.tex'], { encoding: 'utf8' }), paperTemplate.source);
-  const pdfDownload = await context.request.get(origin + '/api/runs/' + id + '/paper/pdf?target=zero_add');
+  const [pdfDownload, pdfFile] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === `/api/runs/${id}/paper/pdf`),
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: '导出 PDF', exact: true }).click(),
+  ]);
   assert.equal(pdfDownload.status(), 200);
   assert.equal(pdfDownload.headers()['content-type'], 'application/pdf');
   assert.equal(
     pdfDownload.headers()['content-disposition'],
     'attachment; filename="paper-' + id.slice(0, 8) + '-en.pdf"',
   );
-  assert.equal((await pdfDownload.body()).toString('utf8'), '%PDF-1.7 fixture paper');
+  assert.equal(pdfFile.suggestedFilename(), `paper-${id.slice(0, 8)}-en.pdf`);
+  const pdfPath = path.join(temporary, 'paper.pdf');
+  await pdfFile.saveAs(pdfPath);
+  assert.equal(await fs.readFile(pdfPath, 'utf8'), '%PDF-1.7 fixture paper');
   await page.getByRole('button', { name: '重新生成', exact: true }).click();
   assert.equal(await dialog.getByLabel('模型服务商', { exact: true }).inputValue(), 'custom');
   assert.equal(await name.inputValue(), 'my-model/v1');

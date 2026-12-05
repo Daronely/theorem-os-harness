@@ -67,7 +67,11 @@ pub(super) async fn open_mathlib(
         scratch.path(),
         cache,
         roots,
-        false,
+        packages::Image::Compiled {
+            seed: env["DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SEED"]
+                .as_str()
+                .filter(|seed| !seed.is_empty()),
+        },
         &remaining,
     )
     .await?
@@ -337,7 +341,13 @@ pub(super) async fn load(
         .imports
         .into_iter()
         .map(|import| import.name)
-        .filter(|name| name == "Mathlib" || name.starts_with("Mathlib."))
+        .filter(|name| {
+            if problem.get("lakeProject").is_some() {
+                imports::external_module(name) && !name.starts_with("Submission.Library.")
+            } else {
+                name == "Mathlib" || name.starts_with("Mathlib.")
+            }
+        })
         .collect::<Vec<_>>();
     let mut seen = HashSet::new();
     // Resolve frozen dependencies first, so a candidate cannot turn an environment

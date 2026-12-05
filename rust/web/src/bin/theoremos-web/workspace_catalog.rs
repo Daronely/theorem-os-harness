@@ -21,7 +21,7 @@ fn text(path: &Path) -> Result<String, ReadError> {
     }
 }
 
-fn team_profiles() -> Result<Value, ReadError> {
+pub(super) fn team_profiles() -> Result<Value, ReadError> {
     let source = Path::new("skills/theoremos-research/references");
     let domains = text(&source.join("domain-experts.md"))?;
     let roles = text(&source.join("team-roles.md"))?;

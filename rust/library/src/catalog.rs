@@ -173,7 +173,7 @@ pub struct Entry {
     pub ty: String,
     pub description: String,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Module {
     pub file: String,
@@ -194,6 +194,11 @@ pub struct Manifest {
     pub environment_digest: String,
     pub(super) toolchain: String,
     pub modules: Vec<Module>,
+}
+impl Manifest {
+    pub fn toolchain(&self) -> &str {
+        &self.toolchain
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

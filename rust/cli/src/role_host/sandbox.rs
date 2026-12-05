@@ -1,3 +1,5 @@
+mod library_snapshot;
+
 use super::{BASE_URL, BWRAP, CAPABILITY, CODEX, RoleInput};
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +33,7 @@ const CONTRACT: [(&str, usize); 3] = [
     ("ROLE.md", 256_000),
     ("OUTPUT.schema.json", 1_000_000),
 ];
+pub(crate) const HARNESS: &str = "/opt/harness/bin/agent";
 const PROFILE: &str = "/profile";
 const PACKAGES: &str = "/opt/lean-packages";
 
@@ -44,6 +47,11 @@ pub struct Sandbox {
     workspace: PathBuf,
 }
 
+enum Access<'a> {
+    Authoring,
+    Audit(Option<&'a Value>),
+}
+
 pub(super) fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -52,7 +60,7 @@ fn path_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| "math_path_invalid".into())
 }
 
-fn native(file: &Path) -> Result<PathBuf> {
+pub(crate) fn native(file: &Path) -> Result<PathBuf> {
     let path = fs::canonicalize(file).map_err(err)?;
     let mut reader = fs::File::open(&path).map_err(err)?;
     let mut magic = [0; 4];
@@ -66,7 +74,7 @@ fn native(file: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn codex(executable: &str) -> Result<(PathBuf, Option<PathBuf>)> {
+pub(crate) fn codex(executable: &str) -> Result<(PathBuf, Option<PathBuf>)> {
     let path = Path::new(executable);
     let file = if path.is_absolute() {
         path.to_owned()
@@ -144,7 +152,12 @@ fn toolchain(pin: &str, environment: &Env) -> Result<PathBuf> {
         .ok_or_else(|| "formalization_sandbox_lean_toolchain_unavailable".into())
 }
 
-fn bind(args: &mut Vec<String>, source: &Path, target: &str, read_only: bool) -> Result<()> {
+pub(crate) fn bind(
+    args: &mut Vec<String>,
+    source: &Path,
+    target: &str,
+    read_only: bool,
+) -> Result<()> {
     args.extend([
         if read_only { "--ro-bind" } else { "--bind" }.into(),
         path_text(source)?.into(),
@@ -169,6 +182,65 @@ fn protocol_text(path: &Path, limit: usize) -> Result<String> {
 
 impl Sandbox {
     pub async fn prepare(input: &RoleInput<'_>) -> Result<Self> {
+        let environment = crate::formalize::resume::environment()?;
+        Self::prepare_with_environment(input, &environment).await
+    }
+
+    pub async fn prepare_with_environment(
+        input: &RoleInput<'_>,
+        environment: &theoremos_lean::environment::Env,
+    ) -> Result<Self> {
+        let (executable, vendor) = codex(input.role["executable"].as_str().unwrap_or_default())?;
+        Self::prepare_inner(
+            input,
+            &executable,
+            CODEX,
+            vendor.as_deref(),
+            environment,
+            Access::Authoring,
+        )
+        .await
+    }
+
+    pub(crate) async fn prepare_audit(
+        input: &RoleInput<'_>,
+        environment: &Env,
+        library: Option<&Value>,
+    ) -> Result<Self> {
+        let (executable, vendor) = codex(input.role["executable"].as_str().unwrap_or_default())?;
+        Self::prepare_inner(
+            input,
+            &executable,
+            CODEX,
+            vendor.as_deref(),
+            environment,
+            Access::Audit(library),
+        )
+        .await
+    }
+
+    pub(crate) async fn prepare_harness(input: &RoleInput<'_>, executable: &Path) -> Result<Self> {
+        let executable = native(executable)?;
+        let environment = crate::formalize::resume::environment()?;
+        Self::prepare_inner(
+            input,
+            &executable,
+            HARNESS,
+            None,
+            &environment,
+            Access::Authoring,
+        )
+        .await
+    }
+
+    async fn prepare_inner(
+        input: &RoleInput<'_>,
+        executable: &Path,
+        executable_mount: &str,
+        vendor: Option<&Path>,
+        environment: &Env,
+        access: Access<'_>,
+    ) -> Result<Self> {
         let workspace = io::resolve(input.workspace)?;
         if !workspace.is_dir() {
             return Err("formalization_sandbox_input_unavailable".into());
@@ -176,9 +248,7 @@ impl Sandbox {
         let configuration = lean_task::current_environment(input.environment)
             .ok_or("formalization_sandbox_environment_invalid")?;
         let pin = configuration["toolchain"].as_str().unwrap();
-        let environment = crate::formalize::resume::environment()?;
-        let lean = toolchain(pin, &environment)?;
-        let (codex, vendor) = codex(input.role["executable"].as_str().unwrap_or_default())?;
+        let lean = toolchain(pin, environment)?;
         let launcher = native(&env::current_exe().map_err(err)?)?;
         let directory = tempfile::Builder::new()
             .prefix("theoremos-role-")
@@ -203,6 +273,18 @@ impl Sandbox {
             hashes.push(hash(text));
         }
         let mut lean_path = vec!["/opt/lean/lib/lean".to_owned()];
+        let library = if let Access::Audit(Some(pin)) = access {
+            let snapshot = root.join("library");
+            let receipt = library_snapshot::stage(&snapshot, pin, configuration)?;
+            lean_path.push(format!(
+                "{}/{}",
+                library_snapshot::ROOT,
+                library_snapshot::BUILD
+            ));
+            Some((snapshot, receipt))
+        } else {
+            None
+        };
         let (image, packages_file, packages_receipt, mathlib) = if configuration["mathlibRevision"]
             .is_string()
         {
@@ -218,22 +300,20 @@ impl Sandbox {
                 .unwrap_or_default();
             let packages = packages::verified_cache(&project, &project, trusted)
                 .ok_or("formalization_sandbox_pinned_mathlib_unavailable")?;
-            let cache = PathBuf::from(format!(
-                "/var/tmp/theoremos-proof-environments-{}",
-                unsafe { libc::getuid() }
-            ));
+            let cache = image::cache_root();
             let vars = json!({"PATH":environment.get("PATH").and_then(Value::as_str).unwrap_or("/usr/bin:/bin")});
             let (cancel, receive) = watch::channel(false);
             let _cancel_on_drop = CancelImage(cancel);
-            let mounted = image::open_bounded(
-                project,
-                packages,
-                cache,
-                vars,
-                Some(input.deadline.saturating_duration_since(Instant::now())),
-                Cancellation::new(receive),
-            )
-            .await?;
+            let timeout = Some(input.deadline.saturating_duration_since(Instant::now()));
+            let cancel = Cancellation::new(receive);
+            let mounted = match access {
+                Access::Authoring => {
+                    image::open_bounded(project, packages, cache, vars, timeout, cancel).await?
+                }
+                Access::Audit(_) => {
+                    image::open_sources_bounded(project, packages, cache, timeout, cancel).await?
+                }
+            };
             let descriptor = &mounted.descriptor;
             let mount = fs::File::open(descriptor["rootPath"].as_str().unwrap()).map_err(err)?;
             let manifest: Value =
@@ -260,8 +340,14 @@ impl Sandbox {
                 mathlib |= name == "mathlib";
                 lean_path.push(format!("{PACKAGES}/{name}/{package_lib}"));
             }
-            let receipt =
+            let mut receipt =
                 json!({"kind":"sealed","root":PACKAGES,"identity":descriptor["identity"]});
+            if matches!(access, Access::Audit(_)) {
+                if descriptor["contents"] != "sources" {
+                    return Err("formalization_sandbox_package_contents_changed".into());
+                }
+                receipt["contents"] = "sources".into();
+            }
             (Some(mounted), Some(mount), receipt, mathlib)
         } else {
             (None, None, json!({"kind":"none"}), false)
@@ -322,10 +408,10 @@ impl Sandbox {
                 true,
             )?;
         }
-        if let Some(vendor) = &vendor {
+        if let Some(vendor) = vendor {
             bind(&mut args, vendor, "/opt/codex", true)?;
         }
-        bind(&mut args, &codex, CODEX, true)?;
+        bind(&mut args, executable, executable_mount, true)?;
         bind(&mut args, &lean, "/opt/lean", true)?;
         bind(
             &mut args,
@@ -335,6 +421,9 @@ impl Sandbox {
         )?;
         if packages_file.is_some() {
             args.extend(["--ro-bind-fd".into(), "3".into(), PACKAGES.into()]);
+        }
+        if let Some((snapshot, _)) = &library {
+            bind(&mut args, snapshot, library_snapshot::ROOT, true)?;
         }
         args.extend(["--chdir".into(), "/workspace".into()]);
         for (key, value) in [
@@ -356,16 +445,19 @@ impl Sandbox {
         if mathlib {
             set_env(&mut args, "MATHLIB_ROOT", "/opt/lean-packages/mathlib");
         }
-        let receipt = json!({
+        let mut receipt = json!({
             "schema":"theorem-os.formalization-sandbox.v2",
             "backend":"bwrap","workspace":"/workspace","profile":PROFILE,
             "namespaces":["user","mount","pid","ipc","uts","net"],"network":"role-model-relay-only",
             "credentials":"host-only","input":"read-only","toolchain":pin,
             "environmentDigest":configuration["dependencyDigest"],
-            "executableSha256":hash(fs::read(&codex).map_err(err)?),
+            "executableSha256":hash(fs::read(executable).map_err(err)?),
             "inputSha256":hashes[0],"roleInstructionsSha256":hashes[1],"outputSchemaSha256":hashes[2],
             "packages":packages_receipt,
         });
+        if let Some((_, library_receipt)) = library {
+            receipt["library"] = library_receipt;
+        }
         Ok(Self {
             directory,
             _image: image,
@@ -383,6 +475,65 @@ impl Sandbox {
 
     pub fn descriptors(&self) -> Vec<i32> {
         self.packages.iter().map(AsRawFd::as_raw_fd).collect()
+    }
+
+    pub(crate) fn configure_harness(
+        &mut self,
+        environment: &std::collections::BTreeMap<String, String>,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        let profile = self.directory.path().join("profile");
+        fs::create_dir(&profile).map_err(err)?;
+        bind(&mut self.args, &profile, PROFILE, false)?;
+        for (name, content) in files {
+            let file = profile.join(name);
+            fs::create_dir_all(file.parent().unwrap()).map_err(err)?;
+            staged(&file, content)?;
+            bind(&mut self.args, &file, &format!("{PROFILE}/{name}"), true)?;
+        }
+        let socket = self.socket();
+        bind(&mut self.args, &socket, "/run/model.sock", true)?;
+        for (key, value) in environment {
+            set_env(&mut self.args, key, value);
+        }
+        self.receipt["providerId"] = "cli".into();
+        Ok(())
+    }
+
+    pub(crate) fn harness_prompt(
+        &self,
+        args: &mut Vec<String>,
+        text: &str,
+        stdin: bool,
+    ) -> Result<tempfile::NamedTempFile> {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new_in(self.directory.path()).map_err(err)?;
+        file.write_all(text.as_bytes()).map_err(err)?;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o400))
+            .map_err(err)?;
+        bind(args, file.path(), "/run/role-prompt", true)?;
+        if stdin {
+            set_env(args, "FORMALIZATION_ROLE_STDIN", "/run/role-prompt");
+        }
+        Ok(file)
+    }
+
+    pub(crate) fn inherit_packages(&self, command: &mut Command) {
+        if let Some(file) = &self.packages {
+            let fd = file.as_raw_fd();
+            unsafe {
+                command.pre_exec(move || {
+                    if fd != 3 && libc::dup2(fd, 3) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
     }
 
     pub fn configure(
@@ -449,20 +600,7 @@ impl Sandbox {
             self.receipt["roleInstructionsSha256"].as_str().unwrap(),
             self.receipt["outputSchemaSha256"].as_str().unwrap(),
         ]);
-        if let Some(file) = &self.packages {
-            let fd = file.as_raw_fd();
-            unsafe {
-                command.pre_exec(move || {
-                    if fd != 3 && libc::dup2(fd, 3) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    if libc::fcntl(3, libc::F_SETFD, 0) < 0 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-        }
+        self.inherit_packages(&mut command);
         let time = deadline
             .saturating_duration_since(Instant::now())
             .min(Duration::from_secs(15));

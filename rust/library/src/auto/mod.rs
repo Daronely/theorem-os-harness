@@ -54,6 +54,36 @@ pub fn check_sealed_role(role: &Value) -> std::result::Result<(), String> {
     }
     Ok(())
 }
+/// Open the declarative CLI configuration and resolve its optional interpreter and resources.
+pub fn sealed_cli_configuration(role: &Value) -> Result<(Value, Option<Value>)> {
+    verify_sealed_role(role)?;
+    let config = cli_profile::config(Path::new(s(&role["profile"])))?;
+    let runtime = config["sealedRole"]
+        .get("runtime")
+        .map(|runtime| cli_profile::runtime(Path::new(s(&role["executable"])), runtime))
+        .transpose()?;
+    Ok((config, runtime))
+}
+
+/// Check the declarative schema and apply its defaults before resolving any local files.
+pub fn normalize_cli_configuration(value: &Value) -> Result<Value> {
+    crate::knowledge::schema::parse_root("cliConfiguration", value)
+        .ok_or_else(|| "math_cli_configuration_invalid".into())
+}
+
+pub fn sealed_responses_configuration(config: &Value) -> bool {
+    config["sealedRole"]["provider"]["wireApi"] == "responses"
+        && matches!(
+            s(&config["session"]["mode"]),
+            "fresh" | "generated" | "reported"
+        )
+}
+
+pub fn supports_sealed_responses_cli(role: &Value) -> bool {
+    role["agentHarness"]["id"] == "cli"
+        && sealed_cli_configuration(role)
+            .is_ok_and(|(config, _)| sealed_responses_configuration(&config))
+}
 mod inspect;
 mod pack;
 mod prepare;

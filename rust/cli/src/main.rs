@@ -24,6 +24,7 @@ mod run;
 mod seed;
 mod startup;
 mod summarize;
+mod web_proof;
 mod workflow_host;
 
 use std::os::unix::process::CommandExt;
@@ -76,7 +77,7 @@ Native Rust commands:
   summarize        Summarize saved proof-run receipts
 
 Use theorem-os <command> --help for arguments.
-Use the package entry bin/theorem-os for the complete command list.";
+To replay a legacy workflow in a checkout, use bin/theorem-os --compatibility <command>.";
 
 fn dispatch(args: &[String]) -> Result<u8, String> {
     let worker = std::env::current_exe()
@@ -85,6 +86,10 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         theoremos_lean::image::enable_native_holder();
     }
     let (legacy, args) = match args {
+        [entry, root, rest @ ..] if !worker && entry == "__checkout" => {
+            build::set_package_root(Path::new(root))?;
+            (None, rest)
+        }
         [entry, script, rest @ ..] if !worker && entry == "__package" => {
             let script = Path::new(script);
             let root = script
@@ -133,12 +138,22 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "help" | "-h" | "--help" => println!("{HELP}"),
         "__role-launch" if legacy.is_none() => return role_launcher::run(args),
         "__role-canary" if legacy.is_none() => return role_host::canary(args),
+        "__web-proof-worker" if legacy.is_none() => return web_proof::run(args),
+        "__web-proof-command" if legacy.is_none() => return web_proof::command::run(args),
+        "__web-explanation-worker" if legacy.is_none() => {
+            return informalize::web_worker::run(args);
+        }
+        "__web-formalization-worker" if legacy.is_none() => {
+            return formalize::web_worker::run(args);
+        }
         "__sealed-environment" if legacy.is_none() => {
             return Ok(theoremos_lean::image::native_custodian(args));
         }
         "__independent-turn" if legacy.is_none() => return startup::direct_owner(args),
         "run" if legacy.is_some() => {
-            if args.first().is_some_and(|a| a == "check-statement") {
+            if args.first().is_some_and(|a| a == "check-statement")
+                || args.iter().any(|a| a == "--help")
+            {
                 return run::run(args);
             }
             if let Some(result) = run::package_preflight(args) {
@@ -190,7 +205,7 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
             None if legacy.is_some() => return legacy_command(),
             None => {
                 return Err(
-                    "Use the package entry to recheck helper declarations during continuation."
+                    "Use bin/theorem-os --compatibility to continue with the historical build."
                         .into(),
                 );
             }
@@ -228,7 +243,6 @@ fn dispatch(args: &[String]) -> Result<u8, String> {
         "library-catalog" => theorem_os::library_catalog::run(args)?,
         "list-lean-eval" => list_lean_eval::run(args)?,
         "summarize" => summarize::run(args)?,
-        _ if legacy.is_some() => return legacy_command(),
         _ => {
             return Err(format!(
                 "Unknown Rust command: {command}. Run theorem-os --help to list native commands."

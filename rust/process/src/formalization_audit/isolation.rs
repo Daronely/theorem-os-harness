@@ -28,6 +28,7 @@ pub fn formalization_review_isolation(role: ReviewRole, receipt: Option<Value>) 
             instructions: role.instructions,
             schema: role.schema,
             library_digest: role.library_digest,
+            cli_profile_digest: None,
         },
         receipt.as_ref(),
     )

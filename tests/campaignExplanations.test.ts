@@ -17,7 +17,7 @@ import { informalizationOutline } from '../src/math/informalizationExtraction';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { sourceRange } from './helpers/informalizationFixture';
 import { selectedGeneratedExplanations } from '../docs/web/generatedProofExplanation';
-import { proofSolutionMode, renderProofSolution } from '../docs/web/proofSolution';
+import { proofSolutionMode } from '../docs/web/proofSolution';
 import { readingProcess } from '../docs/web/catalog';
 import { proofWalkthroughs, withProofWalkthrough } from '../docs/web/proofWalkthroughCatalog';
 import type { ArchiveProcess, ArchiveRecord } from '../docs/web/types';
@@ -229,14 +229,6 @@ describe('automatic CLI explanation delivery to the classic proof reader', () =>
       const reading = readingProcess(record)!;
       expect(reading.explanations).toEqual(generated.explanations);
       expect(proofSolutionMode(record, reading)).toBe('derivation');
-      const page = renderProofSolution(record, reading, 'zh');
-      expect(page).toContain('data-proof-generated="target"');
-      expect(page).toContain('Explain target.');
-      expect(page).toContain('Submission.lean:');
-      if (multipleFiles) {
-        expect(page).toContain('Lib.lean:');
-        expect(page).toContain('Explain lib_fact.');
-      }
       // Switching UI language reads the existing audited language rather than hiding it.
       expect(selectedGeneratedExplanations(record, reading, 'en')).toHaveLength(1);
     },

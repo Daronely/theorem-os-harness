@@ -2274,14 +2274,17 @@ body[data-chat-empty='true'] .chat-settings-fields {
 .chat-history-row:focus-within {
   background: color-mix(in srgb, var(--card) 75%, var(--gray-100));
 }
-.chat-history-row:has(> .chat-history-item[aria-current='page']) {
+[data-history-content] {
+  display: contents;
+}
+.chat-history-row:has(.chat-history-item[aria-current='page']) {
   background: var(--card);
   box-shadow:
     inset 3px 0 0 var(--blue-600),
     0 0 0 1px var(--gray-150),
     var(--shadow-sm);
 }
-.chat-history-row:has(> .chat-history-item[aria-current='page']) .chat-history-title {
+.chat-history-row:has(.chat-history-item[aria-current='page']) .chat-history-title {
   font-weight: 600;
   color: var(--ink);
 }
@@ -2577,7 +2580,7 @@ body[data-chat-empty='true'] .chat-settings-fields {
   padding: 10px 8px;
   border-bottom: 1px solid var(--line);
 }
-.chat-problem-record > a {
+.chat-problem-record > [data-history-content] > a {
   display: block;
   max-height: 3.4em;
   overflow: hidden;
@@ -2586,14 +2589,14 @@ body[data-chat-empty='true'] .chat-settings-fields {
   font-size: 12px;
   line-height: 1.7;
 }
-.chat-problem-record > a .katex {
+.chat-problem-record > [data-history-content] > a .katex {
   font-size: 0.95em;
 }
-.chat-problem-record > a:has(.katex) {
+.chat-problem-record > [data-history-content] > a:has(.katex) {
   max-height: 3.8em;
   line-height: 1.85;
 }
-.chat-problem-record > div {
+.chat-problem-record > [data-history-content] > div {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

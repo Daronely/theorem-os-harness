@@ -5,6 +5,9 @@ use subtle::ConstantTimeEq;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RequestScope {
+    OwnedRead,
+    ResearchRead,
+    ResearchWrite,
     ModulePlan,
     CreateJob,
     ControlJob,
@@ -70,12 +73,25 @@ pub(super) fn session_cookie(session: &Session, settings: &Settings, secure: boo
 impl Sessions {
     pub(super) fn revoke(&mut self, root: &Path, id: &str) -> Result<(), ReadError> {
         self.forget(id);
+        if self.settings.as_ref().is_some_and(|s| s.auth.is_none())
+            && let Some(publications) = self.publications.upgrade()
+        {
+            publications.delete_owner(id)?;
+        }
         storage::remove(root, id)
     }
     pub(super) fn cookie_identity(
         &mut self,
         root: &Path,
         cookies: &str,
+    ) -> Result<Option<Session>, ReadError> {
+        self.cookie_identity_mode(root, cookies, false)
+    }
+    pub(super) fn cookie_identity_mode(
+        &mut self,
+        root: &Path,
+        cookies: &str,
+        deleting: bool,
     ) -> Result<Option<Session>, ReadError> {
         let get = |name: &str| {
             cookies.split(';').map(str::trim).find_map(|s| {
@@ -98,14 +114,21 @@ impl Sessions {
                     .join("accounts")
                     .join(format!("{}.json", digest(account.login()))),
             )?;
-            if let Some(stored) = stored
-                && stored["id"] == account.id
-                && auth.allowed(account.login(), &stored)?
-            {
-                return Ok(primary);
+            if let Some(stored) = stored.filter(|row| row["id"] == account.id) {
+                if stored["deletionPending"] == true {
+                    if deleting {
+                        return Ok(primary);
+                    }
+                    // Retain the credential so its holder can retry an interrupted deletion.
+                    primary = None;
+                } else if auth.allowed(account.login(), &stored)? {
+                    return Ok(primary);
+                }
             }
-            self.revoke(root, &active.id)?;
-            primary = None;
+            if let Some(active) = &primary {
+                self.revoke(root, &active.id)?;
+                primary = None;
+            }
         }
         Ok(get("theoremos_bootstrap")
             .and_then(|id| self.active.get(id))
@@ -156,7 +179,7 @@ impl Sessions {
         };
         let email = settings.auth.is_some();
         let expired = self.expired(r.now);
-        if !email && !expired.is_empty() {
+        if !email && !self.native_only && !expired.is_empty() {
             return Ok(None);
         } // Anonymous runs have backend-owned cancellation and cleanup.
         for id in expired {
@@ -297,7 +320,7 @@ impl Sessions {
         if r.runs
             && let Some(id) = owner
         {
-            body["runs"] = self.run_view(&id);
+            body["runs"] = self.run_view(r.root, &id)?;
         }
         let cookies = if fresh || !email {
             vec![session_cookie(&session, settings, r.secure)]
@@ -475,8 +498,11 @@ impl Sessions {
             scope,
             RequestScope::AdminMaintenance | RequestScope::AdminRead | RequestScope::AdminAccounts
         );
-        let status = if scope != RequestScope::AdminRead
-            && (csrf.len() != 64 || !bool::from(csrf.as_bytes().ct_eq(session.csrf.as_bytes())))
+        let status = if !matches!(
+            scope,
+            RequestScope::AdminRead | RequestScope::OwnedRead | RequestScope::ResearchRead
+        ) && (csrf.len() != 64
+            || !bool::from(csrf.as_bytes().ct_eq(session.csrf.as_bytes())))
         {
             Some((403, "会话校验失败，请刷新页面。"))
         } else {
@@ -488,7 +514,7 @@ impl Sessions {
             storage::save(root, &session.id, &session)?;
             if owner.is_none() && !admin {
                 Some((401, "请先登录。"))
-            } else if scope != RequestScope::ModulePlan
+            } else if !matches!(scope, RequestScope::ModulePlan | RequestScope::ResearchRead)
                 && let Some(version) = settings.context["base"]["termsVersion"].as_str()
                 && let Some(account) = &session.account
                 && record(&super::challenges::at(root, "accounts", account.login()))?
@@ -514,6 +540,10 @@ impl Sessions {
             } else if scope == RequestScope::CreateJob && !crate::community_account::writable(root)?
             {
                 Some((503, "存储空间暂时不足，请稍后重试。"))
+            } else if scope == RequestScope::ResearchWrite
+                && !crate::community_account::writable(root)?
+            {
+                Some((503, "服务暂不接收研究修改，请稍后重试。"))
             } else {
                 None
             }

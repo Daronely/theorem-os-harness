@@ -102,7 +102,6 @@ export const release: Record<string, string> = {
   '原题和对话仍保留，可以修改题目后重新发送。':
     'The original problem and conversation were kept. Edit the problem to send it again.',
   '请输入不超过 80 字的对话标题。': 'Enter a conversation title of up to 80 characters.',
-  '请填写有效的 API Key。': 'Enter a valid API key.',
   形式化审核: 'Formalization review',
   下载本地复核包: 'Download verification kit',
   管理题目记录: 'Manage problem records',
@@ -155,21 +154,12 @@ export const release: Record<string, string> = {
   查看原因与报告: 'View reason and report',
   '自然语言原题、陈述确认状态与形式化对应关系（如有）':
     'The natural-language problem, statement confirmation and formalization correspondence, when available',
-  '原题含义：分享者已确认 Lean 陈述。': 'Problem meaning: the owner confirmed the Lean statement.',
-  '原题含义：未记录确认方式，请核对 Lean 陈述。':
-    'Problem meaning: the confirmation method was not recorded. Check the Lean statement.',
-  '研究已结束，Lean 陈述已通过验收。': 'Research finished; the Lean statement passed acceptance.',
   '此分享仅包含 Lean 陈述与证明，未提供自然语言原题的确认记录。':
     'This share contains the Lean statement and proof, without a confirmation record for a natural-language problem.',
   '工作台正在维护，暂不开始新任务或回答；已有记录仍可查看和下载。':
     'The workbench is under maintenance. New tasks and replies are paused; existing records remain available to read and download.',
   '保留这份陈述，点击「继续证明」重新进入证明队列。':
     'Keep this statement and choose “Continue proof” to join the proof queue again.',
-  'Lean 陈述证明通过': 'Lean statement proved',
-  '冻结的 Lean 陈述已通过独立验收；原文与陈述的对应关系见形式化审核。':
-    'The frozen Lean statement passed independent acceptance. See the formalization review for its correspondence with the original text.',
-  '原题含义：你已确认 Lean 陈述。': 'Problem meaning: you confirmed the Lean statement.',
-  '原题含义：模型审核通过，未经人工确认。': 'Problem meaning: model review passed; not confirmed by a person.',
   'Lean 验收证明的是这份陈述，不能替代对自然语言原意的核对。':
     'Lean acceptance proves this statement; it does not replace checking the original natural-language meaning.',
   '正在进入证明队列…': 'Joining the proof queue…',

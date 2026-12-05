@@ -358,7 +358,32 @@ try {
     await accept.waitFor();
     assert.equal(await accept.isDisabled(), true);
     await peer.locator('[data-confirm-invitation-accept]').check();
-    await accept.click();
+    if (width === 1440) {
+      const acceptUrl = `${origin}/api/research/invitation-links/${token}/accept`;
+      let expectedBody: string | null = null;
+      // Commit the first write, then lose its response before the page can read it.
+      await peer.route(
+        acceptUrl,
+        async route => {
+          expectedBody = route.request().postData();
+          const committed = await route.fetch();
+          assert.equal(committed.status(), 200);
+          await route.abort();
+        },
+        { times: 1 },
+      );
+      await accept.click();
+      await peer.getByRole('alert').waitFor();
+      const [retry] = await Promise.all([
+        peer.waitForResponse(response => response.url() === acceptUrl && response.request().method() === 'POST'),
+        accept.click(),
+      ]);
+      assert.ok(expectedBody);
+      assert.equal(retry.request().postData(), expectedBody, 'Retry reuses the exact confirmed write');
+      assert.equal(retry.status(), 200);
+    } else {
+      await accept.click();
+    }
     await peer.locator('[data-invitation-member]').waitFor();
     const joined = service.research.projects.detail(owner, project.id);
     assert.equal(

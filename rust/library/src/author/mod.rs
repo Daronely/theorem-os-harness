@@ -1,7 +1,9 @@
 //! Publish, browse and select content-addressed releases of the offline Lean library.
 mod interfaces;
+pub use super::catalog::{Entry, Module};
 pub(crate) mod pack;
-pub use pack::{Pack as LibraryPack, read as read_pack};
+pub use pack::forbidden as forbidden_library_token;
+pub use pack::{Pack as LibraryPack, read as read_pack, validate as validate_pack};
 mod select;
 use super::{
     catalog::{self, Catalog, Manifest},
@@ -157,6 +159,26 @@ pub fn write_release(output: &str, input: Value) -> Result<Value, String> {
 
 pub struct OpenRelease(Catalog);
 impl OpenRelease {
+    pub fn open(file: &Path, digest: &str) -> Result<Self, String> {
+        Catalog::open(file, Some(digest), None).map(Self)
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.0.manifest
+    }
+
+    pub fn identity(&self) -> &Value {
+        &self.0.identity
+    }
+
+    pub fn module_source(&self, module: &Module) -> Result<String, String> {
+        self.0.source(module)
+    }
+
+    pub fn declaration(&self, name: &str) -> Result<Value, String> {
+        self.0.find(name).map(|(_, declaration)| declaration)
+    }
+
     pub fn from_text(file: String, text: &str, pin: &str) -> Result<Self, String> {
         Catalog::from_text(file.into(), text, Some(pin), None).map(Self)
     }

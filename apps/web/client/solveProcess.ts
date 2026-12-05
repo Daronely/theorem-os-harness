@@ -29,7 +29,7 @@ import { buildThinkingEntries, type ThinkingEntry } from './thinkingProcess';
 
 /**
  * The solving process as one checklist: formalizing the problem, proving it, the independent acceptance. Built from the
- * formalization's activity (formalizationActivity.ts) and the run's events and Agent actions; nothing here is a verdict
+ * formalization's activity and the run's events and Agent actions; nothing here is a verdict
  * of its own, every row says what a record says.
  */
 export type ProcessTone = 'done' | 'active' | 'pending' | 'failed' | 'stopped' | 'skipped';

@@ -40,7 +40,7 @@ pub struct Pack {
     pub requires: Option<Vec<Requirement>>,
 }
 
-pub(crate) fn forbidden(mask: &str) -> Option<(usize, &str)> {
+pub fn forbidden(mask: &str) -> Option<(usize, &str)> {
     let name = |c: char| re!(r"^[\p{L}\p{M}\p{N}_']$").is_match(c.encode_utf8(&mut [0; 4]));
     let forbidden = re!(
         r"sorryAx|sorry|admit|native_decide|axiom|unsafe|implemented_by|extern|trustCompiler|ofReduceBool|ofReduceNat|skipKernelTC|addAndCompile|addDecl|run_cmd|run_elab|run_meta|run_tac|#eval(?-u:\b)"

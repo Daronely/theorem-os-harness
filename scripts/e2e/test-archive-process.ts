@@ -9,7 +9,7 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import { readWebConfig } from '../../apps/web/config';
 import type { WebRunner } from '../../apps/web/runner';
 import { createWebService } from '../../apps/web/server';
-import { compareSources } from '../../apps/web/client/sourceDiff';
+import { compareSources } from '../../tests/helpers/sourceDiffReference';
 import type { ArchiveCatalog, ArchiveProcess, ArchiveRecord } from '../../docs/web/types';
 import { freePort, settled, startBrowser } from './web-scenario';
 
@@ -29,7 +29,7 @@ assert.deepEqual(
   'Build every solved campaign problem before checking the process reader',
 );
 assert.ok(
-  (await fs.readFile(path.join(staticRoot, 'classics/site.js'), 'utf8')).includes('data-process-step'),
+  (await fs.readFile(path.join(staticRoot, 'classics/site.js'), 'utf8')).includes('mount_archive_page'),
   'Run bun run build:web before the archive process check',
 );
 await fs.mkdir(output, { recursive: true });

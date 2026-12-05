@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { loadClassicPreparation, readClassicId } from '../apps/web/client/classicPreparation';

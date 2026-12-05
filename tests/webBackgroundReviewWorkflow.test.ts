@@ -1,17 +1,19 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WebFormalization, WebFormalizationBackgroundReview } from '../apps/web/formalizationTypes';
 import { webFormalizationDefaults, webFormalizationLimits } from '../apps/web/formalizationTypes';
 import type { WebFormalizationReport } from '../apps/web/shared';
+import { staticReportHtml } from '../apps/web/staticReport';
 import { collaborationDetailStorageKey } from '../apps/web/client/runAwareness';
 
 const root = path.resolve(import.meta.dirname, '..');
 const client = path.join(root, 'apps/web/client');
-const output = path.resolve(root, '../formalization-latency-20261108-artifacts/background-review-20261109');
+const output = path.join(root, 'out/web-background-review');
 const original =
   'Let K be a field of characteristic zero. A polynomial is solvable by radicals if and only if its Galois group is solvable.';
 const statement = 'theorem criterion (n : Nat) : n + 0 = n := by\n  sorry\n';
@@ -120,7 +122,7 @@ const capabilities = {
 
 let browser: Browser, service: http.Server, origin: string;
 beforeAll(async () => {
-  const [standalone, chat] = await Promise.all([
+  const [standalone, chat, workbench, wasm] = await Promise.all([
     build({
       entryPoints: [path.join(client, 'formalize.ts')],
       outfile: path.join(output, 'formalize.js'),
@@ -137,7 +139,9 @@ beforeAll(async () => {
         loader: 'ts',
         contents: `
       import { ChatSession } from './chatSession';
+      import { loadWorkbenchDrafts } from './workbenchDraftRuntime';
       import { agentRoutes, mergeAgentActions } from './agentRoute';
+      void loadWorkbenchDrafts().then(() => {
       const noop = () => {};
       const listeners = new Set();
       const activity = { actions: [], version: 0 };
@@ -164,6 +168,7 @@ beforeAll(async () => {
         for (const listener of listeners) listener('proof-fixture');
       };
       session.start();
+      });
     `,
       },
       outfile: path.join(output, 'fixture-chat.js'),
@@ -174,16 +179,24 @@ beforeAll(async () => {
       jsx: 'automatic',
       jsxImportSource: 'preact',
     }),
+    fs.readFile(path.join(root, 'out/web/browser/workbench.js')),
+    fs.readFile(path.join(root, 'out/web/browser/workbench_bg.wasm')),
   ]);
   const bundles = new Map(
     [...standalone.outputFiles, ...chat.outputFiles].map(file => [`/${path.basename(file.path)}`, file.contents]),
   );
+  bundles.set('/browser/workbench.js', workbench);
+  bundles.set('/browser/workbench_bg.wasm', wasm);
   service = http.createServer(async (request, response) => {
     const pathname = new URL(request.url!, 'http://fixture').pathname;
     const bundle = bundles.get(pathname);
     if (bundle) {
       response.writeHead(200, {
-        'Content-Type': pathname.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8',
+        'Content-Type': pathname.endsWith('.wasm')
+          ? 'application/wasm'
+          : pathname.endsWith('.css')
+            ? 'text/css; charset=utf-8'
+            : 'text/javascript; charset=utf-8',
       });
       response.end(bundle);
       return;
@@ -258,7 +271,7 @@ async function pageFixture(item: WebFormalization, locale: 'zh' | 'en' = 'zh', p
     source: statement,
     task: original,
     formalizationId: item.id,
-    formalization: { id: item.id, original, evidenceSha256, reviewMode: 'direct', confirmedAt: at },
+    formalization: { id: item.id, original, evidenceSha256, reviewMode: item.reviewMode, confirmedAt: at },
     maxTurns: 0,
     maxRunSeconds: 0,
     workers: 1,
@@ -315,6 +328,37 @@ async function close(context: BrowserContext, errors: string[]) {
 }
 
 describe('background review browser workflow', () => {
+  it('renders the review from a report opened on disk without fetching the workbench', async () => {
+    const item = formalization('confirmed');
+    item.report!.backgroundReview = background('changes_requested');
+    const fixture = path.join(output, 'offline-review.html');
+    await fs.writeFile(fixture, staticReportHtml(root, { page: 'formalization', data: item.report! }));
+
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const network: string[] = [];
+    const errors: string[] = [];
+    page.on('request', request => {
+      if (/^https?:/u.test(request.url())) network.push(request.url());
+    });
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      const address = pathToFileURL(fixture);
+      address.searchParams.set('lang', 'zh');
+      await page.goto(address.href);
+      const review = page.locator('[data-background-review="changes_requested"]');
+      await review.waitFor();
+      expect(await review.locator('[role="status"]').innerText()).toContain('后台审核：需修改');
+      expect(await review.locator('[data-source-language="en"]').innerText()).toBe('英文原文');
+      expect(await review.locator('.formal-checks li').count()).toBe(6);
+      expect(await review.locator('[data-background-review-issue] blockquote').innerText()).toBe(original);
+      expect(await review.locator('[data-background-review-issue] pre code').innerText()).toBe('n + 0 = n');
+      expect(network).toEqual([]);
+    } finally {
+      await close(context, errors);
+    }
+  });
+
   it('shows complete proof check details and keeps individual and global folding choices as actions update', async () => {
     const item = formalization('confirmed');
     item.runId = 'proof-fixture';
@@ -493,6 +537,24 @@ describe('background review browser workflow', () => {
       await openOriginalArtifact(page);
       await page.locator('#chat-original-panel [data-background-review="running"]').waitFor();
       const code = await page.locator('#chat-original-panel .chat-original-columns pre code').innerText();
+      const copy = page.locator('#chat-original-panel [data-chat-statement-copy]');
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: () => Promise.reject(new Error('Clipboard unavailable')) },
+        });
+      });
+      await copy.click();
+      await page.locator('#chat-original-panel [data-chat-copy-error]:visible').waitFor();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: { writeText: (text: string) => Promise.resolve(document.body.setAttribute('data-copied', text)) },
+        });
+      });
+      await copy.click();
+      await page.locator('#chat-original-panel [data-chat-statement-copy] .lucide-check').waitFor();
+      expect(await page.locator('body').getAttribute('data-copied')).toBe(statement);
       await downloadedStatement(page, '#chat-original-panel [data-download-statement]');
       await page.evaluate(() => {
         const session = (
@@ -514,12 +576,67 @@ describe('background review browser workflow', () => {
       await page.locator('#research-chat-thread [data-background-review="changes_requested"]').waitFor();
       await page.locator('#chat-original-panel [data-background-review="changes_requested"]').waitFor();
       expect(await page.locator('#chat-original-panel .chat-original-columns pre code').innerText()).toBe(code);
+      expect(await copy.locator('.lucide-check').count()).toBe(1);
       expect(await page.locator('#research-chat-thread').innerText()).toContain('Background review: changes needed');
       expect(await page.locator('#research-chat-thread').innerText()).not.toContain('no independent semantic review');
       expect(writes).toEqual([]);
       expect(reads()).toBeGreaterThan(2);
       await downloadedStatement(page, '#chat-original-panel [data-download-statement]');
       await page.screenshot({ path: path.join(output, 'chat-background-changes-en.png'), fullPage: true });
+    } finally {
+      await close(context, errors);
+    }
+  });
+
+  it('reads original text, Lean, and matching evidence from a saved independently reviewed report', async () => {
+    const item = formalization('confirmed');
+    item.runId = 'proof-fixture';
+    const report = item.report!;
+    delete item.reviewMode;
+    delete item.backgroundReview;
+    delete report.backgroundReview;
+    delete report.semanticReview;
+    report.original = 'Original with **reviewed text**.';
+    report.statement = `${statement}-- Reviewed report\n`;
+    report.backtranslation = {
+      mathematics: 'The **back-translated** statement.',
+      assumptions: ['One assumption.'],
+      definitions: ['One definition.'],
+      targets: [],
+    };
+    report.correspondences = [
+      {
+        aspect: 'conclusions',
+        relation: 'equivalent',
+        original: '**reviewed text**',
+        originalStart: 14,
+        originalEnd: 31,
+        leanText: '<reviewed>',
+        lean: [],
+        reviewers: 1,
+        explanations: ['The reviewed equivalence.'],
+      },
+    ];
+    const { page, context, errors } = await pageFixture(item, 'en');
+    try {
+      await page.goto(`${origin}/chat-fixture.html?chat=chat-fixture`);
+      await openOriginalArtifact(page);
+      const panel = page.locator('#chat-original-panel');
+      expect(await panel.locator('.chat-original-columns .chat-message-text').first().innerText()).toBe(
+        'Original with reviewed text.',
+      );
+      expect(await panel.locator('.chat-original-columns .chat-message-text strong').first().innerText()).toBe(
+        'reviewed text',
+      );
+      expect(await panel.locator('.chat-original-columns pre code').first().textContent()).toBe(report.statement);
+      expect(await panel.locator('.chat-backtranslation strong').innerText()).toBe('back-translated');
+      expect(await panel.locator('.chat-backtranslation li').allTextContents()).toEqual([
+        'One assumption.',
+        'One definition.',
+      ]);
+      const correspondence = panel.locator('.chat-correspondences [data-relation="equivalent"]');
+      expect(await correspondence.locator('pre code').textContent()).toBe('<reviewed>');
+      expect(await correspondence.locator('p').innerText()).toBe('The reviewed equivalence.');
     } finally {
       await close(context, errors);
     }

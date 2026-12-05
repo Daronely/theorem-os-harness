@@ -9,27 +9,6 @@ use theoremos_lean::configuration::{canonical, canonical_json};
 use theoremos_lean::image::hash;
 use theoremos_retrieval::single_text;
 
-const ASPECTS: [&str; 6] = [
-    "domains",
-    "assumptions",
-    "conclusions",
-    "definitions",
-    "quantifierScope",
-    "instanceCoherence",
-];
-fn fields(value: &Value, keys: &[&str]) -> bool {
-    value
-        .as_object()
-        .is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)))
-}
-fn text(value: &Value) -> bool {
-    value.as_str().is_some_and(|s| {
-        s.encode_utf16().count() <= 32_000
-            && !s
-                .trim_matches(theoremos_lean::declarations::whitespace)
-                .is_empty()
-    })
-}
 fn error(code: &str) -> Error {
     Error::from_reason(code.to_owned())
 }
@@ -102,56 +81,13 @@ impl FormalizationAudit {
 
     #[napi]
     pub fn review(&self, review: Value) -> Result<Value> {
-        let invalid = || error("formalization_audit_review_invalid");
-        if !fields(&review, &["verdict", "summary", "checks", "issues"])
-            || !text(&review["summary"])
-            || !matches!(
-                review["verdict"].as_str(),
-                Some("approved" | "changes_requested" | "unknown")
-            )
-            || !fields(&review["checks"], &ASPECTS)
-            || !ASPECTS.iter().all(|k| review["checks"][k].is_boolean())
-        {
-            return Err(invalid());
-        }
-        let issues = review["issues"]
-            .as_array()
-            .filter(|items| items.len() <= 256)
-            .ok_or_else(invalid)?;
-        if issues.iter().any(|issue| {
-            !fields(
-                issue,
-                &["aspect", "originalFragment", "leanFragment", "explanation"],
-            ) || !issue["aspect"]
-                .as_str()
-                .is_some_and(|v| ASPECTS.contains(&v))
-                || !["originalFragment", "leanFragment", "explanation"]
-                    .iter()
-                    .all(|k| text(&issue[k]))
-        }) {
-            return Err(invalid());
-        }
-        if review["verdict"] == "approved"
-            && (!issues.is_empty() || ASPECTS.iter().any(|k| review["checks"][k] != true))
-        {
-            return Err(error("formalization_audit_approval_invalid"));
-        }
-        if review["verdict"] == "changes_requested" && issues.is_empty() {
-            return Err(error("formalization_audit_changes_without_issue"));
-        }
-        for issue in issues {
-            if !self
-                .original
-                .contains(issue["originalFragment"].as_str().unwrap())
-            {
-                return Err(error("formalization_audit_original_fragment_not_found"));
-            }
-            let fragment = issue["leanFragment"].as_str().unwrap();
-            if !self.source.contains(fragment) && !self.types.iter().any(|ty| ty.contains(fragment))
-            {
-                return Err(error("formalization_audit_lean_fragment_not_found"));
-            }
-        }
+        theoremos_library::formalization::audit::check_review(
+            &self.original,
+            &self.source,
+            self.types.iter().map(String::as_str),
+            &review,
+        )
+        .map_err(Error::from_reason)?;
         Ok(review)
     }
 

@@ -16,6 +16,7 @@ use theoremos_lean::configuration::canonical_json;
 
 const HELP: &str = "Usage: theorem-os auto-library --phase pack --pool DIR --challenge-file FILE --output NEW_FILE [--base-pack FILE] [--environment ID]
        theorem-os auto-library --phase prepare --directory DIR --challenge-id ID --challenge-file FILE --pool DIR --build-manifest FILE
+         [--prover-agent-team N] Use a Codex proof team of 2 to 8 agents including the Lead, with a Rust-only build manifest.
        theorem-os auto-library --phase demand --run RESULT.json|state.json --delivery ID --output NEW_FILE
        theorem-os auto-library --phase run|replay|inspect --directory DIR
        theorem-os auto-library --phase usage --pool DIR --run RESULT.json|state.json [--live true|false]

@@ -7,7 +7,6 @@ import { archiveIndex } from '../docs/web/catalog';
 import type { ResearchProjectDetail } from '../apps/web/researchProjectTypes';
 import { archiveReadingReturn, readProofReadingPosition } from '../docs/web/proofReadingLocation';
 import { proofReadingContexts } from '../docs/web/proofReadingContext';
-import { renderProofSolution } from '../docs/web/proofSolution';
 import {
   archiveProblemDraftHref,
   clearResearchProblemDraft,
@@ -151,7 +150,6 @@ describe('explicit problem-to-draft handoff', () => {
     const process = { ...structuredClone(record.process!), walkthrough: undefined };
     const context = proofReadingContexts(record, process)!,
       anchor = 'proof-source-target-1';
-    expect(renderProofSolution(record, process, 'en')).toContain(`id="${anchor}"`);
     expect(context.positions[anchor]).toBeDefined();
     const reading = new URL('/classics/archive.html', currentHref);
     reading.hash = new URLSearchParams({

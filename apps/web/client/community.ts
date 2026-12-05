@@ -1,23 +1,20 @@
-import { h, render } from 'preact';
-import { CommunityBoard } from './CommunityBoard';
-import { locale, otherLocale } from '../i18n';
+import { locale, localizeMessage } from '../i18n';
 
-const explicit = new URLSearchParams(location.search).get('lang');
-const language = explicit === 'zh' || explicit === 'en' ? explicit : locale;
-const tx = (zh: string, en: string) => (language === 'en' ? en : zh);
-document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
-document.title = tx('社区开放解题 · TheoremOS', 'Community open problems · TheoremOS');
+const english = locale === 'en';
 const root = document.getElementById('community-root');
-if (root) render(h(CommunityBoard, { language }), root);
-const home = document.querySelector<HTMLAnchorElement>('[data-community-home]');
-if (home) {
-  home.textContent = tx('打开工作台', 'Open the workbench');
-  home.href = `./?lang=${language}`;
+if (root) {
+  const modulePath = '/browser/workbench.js';
+  try {
+    const browser = (await import(modulePath)) as {
+      default(): Promise<unknown>;
+      mount_community(root: HTMLElement, english: boolean, localize: typeof localizeMessage): { free(): void };
+    };
+    await browser.default();
+    const page = browser.mount_community(root, english, localizeMessage);
+    window.addEventListener('pagehide', event => {
+      if (!event.persisted) page.free();
+    });
+  } catch {
+    root.textContent = english ? 'Could not connect. Please try again.' : '暂时无法连接服务，请稍后重试。';
+  }
 }
-const languageLink = document.querySelector<HTMLAnchorElement>('[data-community-language]');
-if (languageLink) {
-  languageLink.textContent = otherLocale.label;
-  languageLink.href = `community.html?lang=${otherLocale.locale}${location.hash}`;
-}
-const skip = document.querySelector<HTMLAnchorElement>('.skip-link');
-if (skip) skip.textContent = tx('跳到主要内容', 'Skip to main content');

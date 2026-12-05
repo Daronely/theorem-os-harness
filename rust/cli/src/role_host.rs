@@ -1,13 +1,19 @@
 //! Host one role in a private Lean namespace, with a relay owned by the Rust CLI.
-mod sandbox;
+pub(crate) mod cli_harness;
+pub(crate) mod sandbox;
 pub(crate) use sandbox::canary;
 
-use crate::startup::{isolated_role_profile, responses_relay::Relay};
+use crate::startup::{
+    isolated_role_profile,
+    responses_relay::{Relay, RoleRequests},
+};
 use serde_json::{Value, json};
-use std::{collections::HashMap, fs, path::Path};
+use std::{collections::HashMap, fs, path::Path, rc::Rc};
+use theoremos_lean::environment::Env;
 use theoremos_solver::{
     codex_child::Launch,
     codex_session::{Session, TurnAction},
+    sub2api_auth::Credential,
 };
 use tokio::{
     sync::oneshot,
@@ -41,6 +47,125 @@ pub struct RoleSession {
     thread_id: String,
     model: String,
     effort: String,
+}
+
+pub(crate) struct Gateway {
+    pub endpoint: url::Url,
+    pub credential: Rc<Credential>,
+}
+
+pub(crate) enum WebProvider {
+    Gateway(Gateway),
+    Https {
+        endpoint: url::Url,
+        credential: Rc<Credential>,
+    },
+}
+
+struct AuditBudget {
+    tokens: u64,
+    on_usage: Box<dyn Fn(u64)>,
+}
+
+impl WebProvider {
+    pub(crate) async fn run(
+        &self,
+        input: RoleInput<'_>,
+        environment: &Env,
+        budget: &Rc<RoleRequests>,
+        mut observe: impl FnMut(&str, &Value) -> Result<(), String>,
+    ) -> Result<RoleResult, String> {
+        let sandbox = sandbox::Sandbox::prepare_with_environment(&input, environment).await?;
+        let mut session = self.open(&input, sandbox, None, Some(budget)).await?;
+        let result = session
+            .turn(
+                input.prompt,
+                input.output_schema,
+                input.deadline,
+                &mut observe,
+            )
+            .await;
+        session.stop()?;
+        let (accounting, usage) = session.metered_usage();
+        observe(
+            "relay/settled",
+            &json!({"accounting":accounting,"usage":usage,"isolationReceipt":session.isolation()}),
+        )?;
+        result.map(|mut result| {
+            result.usage = usage;
+            result
+        })
+    }
+
+    pub(crate) async fn open_audit(
+        &self,
+        input: &RoleInput<'_>,
+        environment: &Env,
+        library: Option<&Value>,
+        tokens: u64,
+        on_usage: impl Fn(u64) + 'static,
+    ) -> Result<RoleSession, String> {
+        let sandbox = sandbox::Sandbox::prepare_audit(input, environment, library).await?;
+        self.open(
+            input,
+            sandbox,
+            Some(AuditBudget {
+                tokens,
+                on_usage: Box::new(on_usage),
+            }),
+            None,
+        )
+        .await
+    }
+
+    async fn open(
+        &self,
+        input: &RoleInput<'_>,
+        sandbox: sandbox::Sandbox,
+        audit_budget: Option<AuditBudget>,
+        shared_budget: Option<&Rc<RoleRequests>>,
+    ) -> Result<RoleSession, String> {
+        let model = input.role["model"].as_str().unwrap_or_default();
+        let effort = input.role["effort"].as_str().unwrap_or_default();
+        let socket = sandbox.socket();
+        let (provider, relay) = match self {
+            Self::Gateway(gateway) => (
+                "sub2api",
+                Relay::bind_gateway_role(
+                    &socket,
+                    gateway.endpoint.clone(),
+                    gateway.credential.clone(),
+                    model,
+                    effort,
+                    input.output_schema,
+                ),
+            ),
+            Self::Https {
+                endpoint,
+                credential,
+            } => (
+                "web_provider",
+                Relay::bind_role(
+                    &socket,
+                    crate::startup::IsolatedRoleProfile {
+                        provider: "web_provider",
+                        https_endpoint: Some(endpoint.clone()),
+                        credential: credential.clone(),
+                    },
+                    model,
+                    effort,
+                    input.output_schema,
+                ),
+            ),
+        };
+        let mut relay = relay.map_err(|error| error.to_string())?;
+        if let Some(AuditBudget { tokens, on_usage }) = audit_budget {
+            relay.meter_role(Some(tokens).filter(|tokens| *tokens > 0), Some(on_usage));
+        } else if let Some(budget) = shared_budget {
+            relay.meter_shared_role(budget.clone());
+        }
+        RoleSession::open_relay(input, sandbox, relay, provider).await
+    }
 }
 
 pub(super) const CAPABILITY: &str = "FORMALIZATION_RELAY_CAPABILITY";
@@ -100,9 +225,41 @@ pub async fn run(
     result
 }
 
+pub(crate) async fn run_gateway(
+    input: RoleInput<'_>,
+    gateway: &Gateway,
+    environment: &Env,
+    observe: impl FnMut(&str, &Value) -> Result<(), String>,
+) -> Result<RoleResult, String> {
+    let sandbox = sandbox::Sandbox::prepare_with_environment(&input, environment).await?;
+    let relay = Relay::bind_gateway_role(
+        &sandbox.socket(),
+        gateway.endpoint.clone(),
+        gateway.credential.clone(),
+        input.role["model"].as_str().unwrap_or_default(),
+        input.role["effort"].as_str().unwrap_or_default(),
+        input.output_schema,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut session = RoleSession::open_relay(&input, sandbox, relay, "sub2api").await?;
+    let result = session
+        .turn(input.prompt, input.output_schema, input.deadline, observe)
+        .await;
+    session.stop()?;
+    result
+}
+
 impl RoleSession {
     pub fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    pub(crate) fn isolation(&self) -> &Value {
+        &self.sandbox.receipt
+    }
+
+    pub(crate) fn metered_usage(&self) -> (Value, Option<Value>) {
+        self.relay.role_usage()
     }
 
     pub async fn open(input: RoleInput<'_>) -> Result<Self, String> {
@@ -117,7 +274,7 @@ impl RoleSession {
         let profile = isolated_role_profile(Path::new(value("profile")?), model, effort)
             .map_err(|error| error.to_string())?;
         let provider = profile.provider;
-        let mut sandbox = sandbox::Sandbox::prepare(&input).await?;
+        let sandbox = sandbox::Sandbox::prepare(&input).await?;
         let relay = Relay::bind_role(
             &sandbox.socket(),
             profile,
@@ -126,6 +283,17 @@ impl RoleSession {
             input.output_schema,
         )
         .map_err(|error| error.to_string())?;
+        Self::open_relay(&input, sandbox, relay, provider).await
+    }
+
+    async fn open_relay(
+        input: &RoleInput<'_>,
+        mut sandbox: sandbox::Sandbox,
+        relay: Relay,
+        provider: &str,
+    ) -> Result<Self, String> {
+        let model = input.role["model"].as_str().unwrap_or_default();
+        let effort = input.role["effort"].as_str().unwrap_or_default();
         sandbox.configure(provider, model, effort, relay.token())?;
         sandbox.check(input.deadline).await?;
 

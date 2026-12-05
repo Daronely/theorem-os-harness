@@ -13,8 +13,9 @@ Prepare or resume a local tutorial or a supported single-module Lean task with o
 Codex worker. --check-statement saves Lean diagnostics for the frozen original without a model turn.
 theorem-os run --workers 1 --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--resume]
 Local tutorials and supported Lean tasks run in Rust with the default Sub2API or a simple Responses profile.
-A Rust-only manifest also accepts Mathlib 4.36 tasks with explicit imports the verifier can rebuild
-from pinned Git source. Put built packages in the project or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.
+A Rust build manifest also accepts Mathlib 4.36 or custom Lake tasks with imports the verifier can
+rebuild from pinned Git source. Prepare custom tasks with bootstrap-lean-task --lake-project DIR.
+Put built packages in the project or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.
 For import Mathlib, point DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS at a complete, trusted compiled
 package tree. The run binds a read-only image of it. Reuse that image with --proof-environment-cache-dir.
 For explicit Mathlib imports that need Lake build artifacts, use --compiled-mathlib with the same
@@ -22,11 +23,20 @@ trusted package tree. Include the flag again when resuming.
 The native solver verifies completed candidates with Lean. A Rust-only build with the default
 Sub2API profile also generates explanations after acceptance. Use --explanation-language zh|en
 to select the language or --no-explanations to skip this step.
+Use --continuation-manifest FILE to attach advisory material to the frozen task.
+Resume reads the saved attachments even when the source files have moved.
+Use --module-plan FILE with --workers 1 and a Rust build manifest to freeze a solo module plan.
+Resume reuses the plan from the saved run.
+With a Rust build manifest, add --research-mode skill to use the packaged research Skill.
+Use --skill-loading native|file to select its delivery. Resume keeps the saved mode and loading.
 theorem-os run --agent-team N --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--plan-approval] [--startup-only] [--resume]
 Run a live Codex team with a manifest from build --native-only. Use --codex FILE
 to select a TheoremOS AgentControl backend. The Lead integrates member findings
 and Lean checks the final proof independently. With --plan-approval, approve the
 saved route with theorem-os edit --run FILE --approve-plan VERSION.
+Use --skill-preferred-profiles ID,ID to suggest pinned Skill roles and
+--skill-expert-cards-file FILE to provide versioned advisory expert knowledge.
+Resume reuses the frozen preferences and cards when you omit these options.
 Use --startup-only to preflight the team without a model turn, then replace it
 with --resume to start solving.
 Full bundles retain the legacy team path.";
@@ -46,7 +56,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         return match crate::startup::direct(args) {
             Some(result) => result,
             None if native => Err(
-                "The Rust-only build supports prepared standard Lean and supported Mathlib 4.36 tasks with --workers 1 \
+                "The Rust-only build supports prepared Lean 4.36 tasks with --workers 1 \
                  or --agent-team N, using the default Sub2API or a simple Responses profile."
                     .into(),
             ),
@@ -110,7 +120,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 }
 
 pub(super) fn native_manifest(args: &[String]) -> bool {
-    theoremos_solver::options(args, "cli").is_ok_and(|v| {
+    theoremos_solver::options(args, "native-cli").is_ok_and(|v| {
         v["build-manifest"]
             .as_str()
             .is_some_and(|file| crate::build::is_native_manifest(std::path::Path::new(file)))
@@ -124,10 +134,11 @@ pub(super) fn explicit_team(args: &[String]) -> bool {
 
 /// Route explicit offline preflights for prepared projects to the same backend as the tutorial.
 pub fn package_preflight(args: &[String]) -> Option<Result<u8, String>> {
-    let values = theoremos_solver::options(args, "cli").ok()?;
-    if values["startup-only"] != true
-        || (values["workers"] != "1" && !(explicit_team(args) && native_manifest(args)))
-    {
+    let native_build = native_manifest(args);
+    let values =
+        theoremos_solver::options(args, if native_build { "native-cli" } else { "cli" }).ok()?;
+    let native_team = explicit_team(args) && native_build;
+    if values["startup-only"] != true || (values["workers"] != "1" && !native_team) {
         return None;
     }
     for key in ["workspace", "output", "task-file", "build-manifest"] {
@@ -152,7 +163,9 @@ pub fn package_preflight(args: &[String]) -> Option<Result<u8, String>> {
             serde_json::from_slice(&crate::edit::read(&file, u64::MAX).ok()?).ok()?;
         if state["turns"] != 0
             || state.get("threadId").is_some()
-            || state["agentSessionPlan"]["skillLoading"] != "none"
+            || (!native_team
+                && state["agentSessionPlan"]["skillLoading"] != "none"
+                && !(native_build && theoremos_solver::direct_context::native_solo_skill(&state)))
         {
             return None;
         }

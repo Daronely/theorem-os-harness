@@ -334,7 +334,7 @@ try {
             .locator('#task, #source, #model, #environment, #max-turns, #max-seconds, #workers, #api-key')
             .evaluateAll(fields => fields.map(field => (field as HTMLInputElement).value));
         const before = await values();
-        for (const id of ['module-plan', 'settings-execution', 'settings-connection']) {
+        for (const id of ['settings-execution', 'settings-connection']) {
           await page.locator(`[data-settings-section="${id}"]`).click();
           await page.waitForFunction(
             id =>
@@ -343,17 +343,27 @@ try {
           );
           const section = await page.locator(`#${id}`).evaluate(section => {
             const top = section.getBoundingClientRect().top;
-            const scroller = section.closest('.settings-content')!.getBoundingClientRect();
-            return { focused: document.activeElement === section, top, viewportTop: scroller.top };
+            const scroller = section.closest<HTMLElement>('.settings-content')!;
+            return {
+              focused: document.activeElement === section,
+              top,
+              viewportTop: scroller.getBoundingClientRect().top,
+              atEnd: Math.abs(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop) <= 1,
+              headingVisible:
+                section.querySelector('h2')!.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().bottom,
+            };
           });
           assert.equal(section.focused, true, 'navigation must place keyboard focus in the selected section');
-          assert.ok(Math.abs(section.top - section.viewportTop) <= 1, `${id} must reach the top of its own scroller`);
+          assert.ok(
+            Math.abs(section.top - section.viewportTop) <= 1 ||
+              (section.atEnd && section.top >= section.viewportTop && section.headingVisible),
+            `${id} must reach the top of its own scroller or remain visible when scrolling reaches the end`,
+          );
           await bounds(page, '.settings-nav');
           await bounds(page, '.settings-footer');
         }
         assert.deepEqual(await values(), before, 'navigation must preserve source, credentials and execution settings');
-        await page.locator('[data-settings-section="module-plan"]').click();
-        await page.locator('#module-plan-library summary').click();
+        await page.locator('[data-settings-section="settings-execution"]').click();
         await snapshot(page, `settings-navigation-${width}.png`);
         await page.locator('.settings-content').evaluate(content => {
           content.scrollTop = 0;
@@ -392,7 +402,6 @@ try {
       { id: 'api-key', value: 'k'.repeat(4097), good: credential },
       { id: 'max-turns', value: '1.5', good: '3' },
       { id: 'max-seconds', value: '29', good: '90' },
-      { id: 'workers', value: String(webLimits.maxWorkers + 1), good: '1' },
     ];
     for (const { id, value, good } of cases) {
       if (id === 'source') await closeSettings(page);
@@ -427,7 +436,6 @@ try {
     for (const { id, value, good } of [
       { id: 'max-turns', value: '-1', good: '3' },
       { id: 'max-seconds', value: '29', good: '90' },
-      { id: 'workers', value: String(webLimits.maxWorkers + 1), good: '1' },
     ]) {
       await page.locator(`#${id}`).fill(value);
       assert.equal(

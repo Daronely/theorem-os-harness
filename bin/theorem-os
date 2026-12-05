@@ -8,7 +8,16 @@ while [ -L "$entry" ]; do
 done
 bindir=${entry%/*}
 native=$bindir/../target/release/theorem-os
-if [ -x "$native" ]; then
-  exec "$native" __package "$bindir/math.ts" "$@"
+if [ "${1-}" = --compatibility ]; then
+  shift
+  if [ -x "$native" ]; then
+    exec "$native" __package "$bindir/math.ts" "$@"
+  fi
+  exec bun "$bindir/math.ts" "$@"
 fi
-exec bun "$bindir/math.ts" "$@"
+if [ ! -x "$native" ]; then
+  printf '%s\n' 'Rust CLI is missing. From the checkout, run:' \
+    '  cargo build --locked --release -p theorem-os --bins' >&2
+  exit 1
+fi
+exec "$native" __checkout "${bindir%/*}" "$@"

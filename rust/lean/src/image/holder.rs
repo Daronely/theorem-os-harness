@@ -28,7 +28,8 @@ fn blocked(reply: &Value) -> String {
     format!("Proof environment blocked: {reason}.")
 }
 fn command(helper: &str, env: &Value) -> Command {
-    let mut cmd = if helper == super::HELPER && super::custodian::enabled() {
+    let native = helper == super::HELPER && super::custodian::enabled();
+    let mut cmd = if native {
         // The executable is pinned by the running process; renaming its installation cannot redirect the helper.
         let mut cmd = Command::new("/proc/self/exe");
         cmd.arg("__sealed-environment");
@@ -44,6 +45,9 @@ fn command(helper: &str, env: &Value) -> Command {
             .flatten()
             .filter_map(|(k, v)| v.as_str().map(|s| (k, s))),
     );
+    if native {
+        cmd.env(super::ROOT_ENV, super::root());
+    }
     cmd
 }
 pub(super) async fn preflight(helper: &str, env: &Value, mount_only: bool) -> Result<(), String> {

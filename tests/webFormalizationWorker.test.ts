@@ -8,7 +8,7 @@ import {
   formalizationStopReason,
   formalizationWorkerInputSchema,
   webFormalizationPreparation,
-} from '../apps/web/formalizationWorker';
+} from './helpers/formalizationWorkerReference';
 import {
   webFormalizationLimits,
   type WorkerFormalizationInput,
@@ -368,6 +368,8 @@ async function main() {
   fs.writeFileSync(path.join(__dirname, 'private-input.json'), text, { mode: 0o600 });
   fs.writeFileSync(path.join(__dirname, 'metadata.json'), JSON.stringify({ leaked: Object.values(process.env).some(value => value.includes(request.apiKey)) }));
   process.stdout.write(JSON.stringify({ type: 'progress', progress: { phase: 'planning', round: 1 } }) + '\\n');
+  if (${JSON.stringify(mode)} === 'complete')
+    process.stdout.write(JSON.stringify({ type: 'compiled', candidate: { fixture: true } }) + '\\n');
   if (${JSON.stringify(mode)} === 'cancel') setInterval(() => {}, 1000);
   if (${JSON.stringify(mode)}.endsWith('complete')) process.stdout.write(JSON.stringify({ type: 'result', status: 'exhausted', reason: 'formalization_rounds_exhausted' }) + '\\n');
 }
@@ -383,6 +385,7 @@ main().catch(() => process.exit(1));
         if (mode === 'https-complete')
           Object.assign(request, {
             model: 'custom-reasoner',
+            reviewMode: 'direct',
             maxTotalTokens: 200_000,
             provider: { id: 'compatible', name: 'Fixture', baseUrl: 'https://models.example.test/v1' },
           });
@@ -405,7 +408,9 @@ main().catch(() => process.exit(1));
           .split('\n')
           .map(line => JSON.parse(line));
         expect(calls.map(args => args[0])).toEqual(['create', 'start', 'rm']);
-        expect(calls[0].slice(-2)).toEqual(['standard', 'formalize']);
+        expect(calls[0].slice(-2)).toEqual(['standard', 'formalize-native']);
+        if (mode === 'complete')
+          expect(messages.map(message => message.type)).toEqual(['progress', 'compiled', 'result']);
         expect(calls[0]).toContain('--log-driver=none');
         expect(calls[0]).toContain('--read-only');
         expect(calls[0]).toContain('--cap-drop=ALL');

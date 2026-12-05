@@ -8,7 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const url = pathToFileURL(path.join(root, 'out/site/index.html')).href;
 const output = path.join(root, 'out/site-motion-checks');
 await fs.mkdir(output, { recursive: true });
-await fs.access(path.join(root, 'out/site/landing.js'));
+await fs.access(path.join(root, 'out/site/public-browser.js'));
 const browser = await chromium.launch();
 const errors = [];
 const checks = [];

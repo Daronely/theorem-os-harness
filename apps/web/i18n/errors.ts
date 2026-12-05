@@ -1,5 +1,55 @@
 /** Error messages from the server: request checks, session and login, runs, the run environment, explanations, plans and knowledge. */
 export const errors: Record<string, string> = {
+  'Agent 与 Skill 组合超出研究配置限制。':
+    'This combination of agents and skills exceeds the research configuration limits.',
+  'Lean 源码引用了未安装的数学库模块。': 'The Lean source imports a library module that is not installed.',
+  '保存的证明研究预算无效。': 'The saved proof research budget is invalid.',
+  '公开研究结果不提供中间任务版本。': 'Public research results do not include intermediate task versions.',
+  '只有已发布的数学成果可以加入研究配置。':
+    'Only published research assets can be added to the research configuration.',
+  '合并后的数学库源码不符合限制。': 'The combined library source exceeds the allowed limits.',
+  '声明与定义源码读取失败或与固定版本不一致，请检查服务的库文件后重试。':
+    'The declaration source could not be read or differs from the pinned version. Check the installed library files and try again.',
+  '库版本已改变，请返回目录重新选择模块。':
+    'The library version has changed. Return to the catalog and select the module again.',
+  '成果尚无可关注的发布版本。': 'This research asset has no published version to follow.',
+  '所选专家没有可导入的知识。请补充描述、领域、输入输出或示例并发布新版本。':
+    'The selected expert has no knowledge to import. Add a description, domain, inputs and outputs, or examples before publishing a new version.',
+  '提案的固定研究配置无效。': 'The saved research configuration for this proposal is invalid.',
+  '收藏条目不存在。': 'This saved item does not exist.',
+  '收藏的成果摘要与固定版本不一致。': 'The saved asset digest does not match the pinned release.',
+  '收藏的陈述版本不可访问。': 'The saved statement version is unavailable.',
+  '数学库公开声明冲突。': 'The library contains conflicting public declarations.',
+  '数学库模块内容冲突。': 'The library contains conflicting versions of a module.',
+  '数学库的固定源码包无效。': 'The pinned library source package is invalid.',
+  '数学成果的源码不完整。': 'The research asset has incomplete source files.',
+  '最多保存 64 项模型单价。': 'You can save up to 64 model prices.',
+  '最多同时认领 3 道题，请先放弃或完成一道。':
+    'You can claim up to 3 problems at once. Release or complete one to continue.',
+  '模块源码读取失败或与固定版本不一致，请检查服务的库文件后重试。':
+    'The module source could not be read or differs from the pinned version. Check the installed library files and try again.',
+  '正在交接证明研究，请稍后重试。': 'The proof run is being handed off. Try again shortly.',
+  '正在完成形式化任务，请稍后重试。': 'Formalization is finishing. Try again shortly.',
+  '现有 Lean 库中没有此模块。': 'This module is unavailable in the installed Lean library.',
+  '现有 Lean 库目录读取失败，请检查服务的库版本配置后重试。':
+    'The installed Lean library catalog could not be read. Check the configured library version and try again.',
+  '研究简报仅向有权查看运行的成员提供。': 'The research brief is available to members with access to the run.',
+  '示例运行只读。新建研究后可以提交指导、编辑计划和归档。':
+    'The example run is read-only. Start a new run to submit guidance, edit the plan or archive the work.',
+  '缺少本地依赖。': 'A local dependency is missing.',
+  '该运行由旧调度器处理。': 'This run uses the legacy scheduler.',
+  '请使用完整工作台访问个人社区记录。': 'Open the full workbench to access your community records.',
+  '请填写有效的模型、币种和每百万 Token 单价。': 'Enter a valid model, currency and price per million tokens.',
+  '请求 ID 已用于另一项收藏操作。': 'This request ID was used for another collection operation.',
+  '资产请求格式无效。': 'The asset request has an invalid format.',
+  '资料夹不存在或不属于当前账号。': 'The collection does not exist or belongs to another account.',
+  '资料夹已更新，请载入最新内容后重试。': 'The collection has changed. Reload it and try again.',
+  '运行或账号正在删除，请稍后重试。': 'The run or account is being deleted. Try again shortly.',
+  '运行环境未返回有效的归档检查点。': 'The runtime did not return a valid archive checkpoint.',
+  '这个精确任务版本的源码不可访问。': 'The source for this task version is unavailable.',
+  '这次运行的证明已变更，请刷新后重试。': 'The proof for this run has changed. Refresh and try again.',
+  '选定的数学库包含冲突的公开声明。': 'The selected libraries contain conflicting public declarations.',
+  '研究资产写入由 Rust 服务处理。': 'The Rust service handles changes to research assets.',
   '只有通过独立验收的运行可以生成论文初稿。': 'Paper drafts can only be generated from independently accepted runs.',
   '请检查论文初稿的目标定理、语言和 API Key。': 'Check the target theorem, draft language and API key.',
   '这次运行没有对应的已验收目标定理。': 'This run does not have the selected accepted theorem.',
@@ -22,18 +72,12 @@ export const errors: Record<string, string> = {
   'PDF 编译失败（{0}）。{1}': 'PDF compilation failed at {0}. {1}',
   '请输入用户名，不要使用邮箱地址。': 'Enter a username, not an email address.',
   '这个用户名已存在。': 'This username already exists.',
-  '用户名需为 3–32 位，以字母开头，仅包含字母、数字、下划线或连字符。':
-    'Use 3–32 letters, digits, underscores or hyphens for the username, starting with a letter.',
-  '账号或密码不正确。': 'Incorrect username or password.',
-  '密码尝试过多，请一小时后再试。': 'Too many password attempts. Try again in an hour.',
-  '请输入当前密码；忘记密码请联系管理员。': 'Enter your current password. Contact an administrator if you forgot it.',
-  '用户名账号未绑定邮箱，无法开启邮件提醒。':
-    'This username account has no email address and cannot receive email notifications.',
-  '请输入当前账号的用户名以确认删除。': "Enter this account's username to confirm deletion.",
   '此研究安排不支持协作计划、逐题指导或计划审批。':
     'This research arrangement does not support collaboration plans, per-task guidance or plan approval.',
   '研究方式无效。': 'Invalid research mode.',
   '当前运行镜像未安装原生团队后端。': 'The worker image does not include the native team backend.',
+  '当前运行镜像不支持 Rust 模块方案，请更新运行镜像。':
+    'The worker image does not support Rust module plans. Update the worker image.',
   '原生团队容量必须为 2 至 8 人（含 Lead）。': 'Choose a native team capacity of 2 to 8, including Lead.',
   '原生团队需要 Codex 执行器。': 'Native teams require the Codex harness.',
   '角色偏好仅适用于 Codex 原生团队。': 'Profile preferences require a native Codex team.',
@@ -52,7 +96,6 @@ export const errors: Record<string, string> = {
   '此研究安排不支持计划审批。': 'This research mode does not support plan approval.',
   '当前运行镜像未安装支持原生团队与路线审批的 worker，请更新运行镜像。':
     'Update the worker image to support native teams and route approval.',
-  '这次运行的 Codex 模型服务已不在配置中。': 'This run’s Codex model provider is no longer configured.',
   '旧协作任务请使用对应的历史版本继续。新建多人研究使用 Codex 原生团队。':
     'Continue old collaboration runs from the matching historical release. New multi-agent runs use Codex native teams.',
   '旧版独立路线探索已停用；新研究可由 Codex 原生团队探索路线。':
@@ -167,11 +210,7 @@ export const errors: Record<string, string> = {
     'The mathematical declarations to save could not be determined from this task source.',
   '发送编号已用于另一条问题，请重新发送。': 'This send ID belongs to a different question. Please send again.',
   '请先完成原题形式化。': 'Finish formalizing the original problem first.',
-  '模型服务地址已改变，请创建新任务。': 'The provider address has changed. Create a new task.',
   '请选择是否暂停接单。': 'Choose whether to pause new tasks.',
-  '服务正在维护，暂不接收新任务；已有任务会继续，历史与下载仍可使用。':
-    'Maintenance is in progress. New tasks are paused; existing tasks continue, and history and downloads remain available.',
-  '存储空间暂时不足，请稍后重试。': 'Storage space is currently insufficient. Try again later.',
   '请检查服务商、模型名与 API Key。': 'Check the provider, model name and API key.',
   'Sub2API 形式化目前支持 deepseek-flash 模型。': 'Sub2API formalization currently supports deepseek-flash.',
   '请检查 API Key。': 'Check the API key.',
@@ -216,7 +255,6 @@ export const errors: Record<string, string> = {
   '请等待形式化完成并核对原意。': 'Wait for formalization to finish and check its meaning against the original.',
   '形式化证据无效或已改变，请重新生成。': 'The formalization evidence is invalid or has changed. Generate it again.',
   '形式化任务不存在或不属于当前会话。': 'This formalization does not exist or belongs to another session.',
-  '形式化任务不存在。': 'This formalization does not exist.',
   '请求必须使用 JSON。': 'The request must be JSON.',
   '请求内容过大。': 'The request is too large.',
   'JSON 内容无效。': 'The JSON is invalid.',
@@ -224,19 +262,7 @@ export const errors: Record<string, string> = {
   '访问地址与服务配置不一致。': 'This address does not match the service configuration.',
   '跨站请求已拒绝。': 'Cross-site request refused.',
   '访问地址无效。': 'Invalid address.',
-  '请求较多，请稍后重试。': 'Many requests right now; try again shortly.',
-  '请求过于频繁，请稍后重试。': 'Too many requests; try again shortly.',
   '请求方法不受支持。': 'Request method not supported.',
-  '分享链接不存在或已停止分享。': 'This share link does not exist or is no longer shared.',
-  '当前会话数已满，请稍后重试。': 'The service has too many sessions right now; try again shortly.',
-  '会话已过期，请刷新页面。': 'Your session expired; refresh the page.',
-  '会话校验失败，请刷新页面。': 'Session check failed; refresh the page.',
-  '当前服务未启用登录。': 'This service does not use login.',
-  '请先登录。': 'Log in first.',
-  '设置格式不正确。': 'The settings are not in the right format.',
-  '请输入当前账号的邮箱以确认删除。': "Enter this account's email to confirm the deletion.",
-  '当前服务未启用保存 Key。': 'This service does not save keys.',
-  '需要管理员账号。': 'An admin account is required.',
   '知识查询数量须为 1 至 32。': 'A knowledge query must ask for 1 to 32 items.',
   '知识读取视图无效。': 'Invalid knowledge view.',
   '知识分页参数无效。': 'Invalid knowledge paging parameters.',
@@ -279,14 +305,12 @@ export const errors: Record<string, string> = {
     'A queued or running task cannot be deleted; cancel it or wait for it to finish.',
   '运行尚未结束，且结果尚未生成。': 'The run has not finished and has no result yet.',
   '接口不存在。': 'Endpoint not found.',
-  '验证码格式无效。': 'Invalid verification code format.',
   '账号状态已变更，请重新读取。': 'The account status changed. Reload and try again.',
   '无法读取检查结果。': 'Could not read the check results.',
   '无法读取运行镜像状态。': 'Could not read the runtime image status.',
   '无法启动 Rust 作业执行器。': 'Could not start the Rust job runner.',
   'Rust 作业执行器意外退出。': 'The Rust job runner exited unexpectedly.',
   '知识查询或分页参数无效。': 'Invalid knowledge query or paging parameters.',
-  '服务暂时不可用。': 'The service is temporarily unavailable.',
   '服务已重启；保留最后观测与已有证据。本次运行未恢复执行。':
     'The service restarted; the last observation and existing evidence were kept. This run did not resume.',
   '服务正在停止，请稍后重试。': 'The service is stopping; try again shortly.',
@@ -304,30 +328,12 @@ export const errors: Record<string, string> = {
   '运行失败。': 'The run failed.',
   '运行状态未能保存；服务恢复后请重新查看。':
     'The run status could not be saved; check again after the service recovers.',
-  '运行标识无效。': 'Invalid run ID.',
   '会话标识无效。': 'Invalid session ID.',
   '这个邮箱不在白名单中。': 'This email is not on the allowlist.',
   '这个邮箱由服务配置加入，需要在部署配置中移除。':
     'The service configuration added this email; remove it in the deployment configuration.',
   '服务没有配置白名单文件，无法在线修改。': 'The service has no allowlist file, so it cannot be changed here.',
-  '图形验证码不正确或已过期，请换一张重试。': 'The image code is wrong or expired; get a new one and try again.',
-  '这个邮箱还没有内测资格。请先申请内测，通过后再登录。':
-    'This email does not have beta access yet. Apply for the beta, then log in once you are accepted.',
   '验证码刚刚发送过，请稍后再试。': 'A code was just sent; try again shortly.',
-  '这个邮箱的验证码请求过多，请一小时后再试。': 'Too many code requests for this email; try again in an hour.',
-  '验证码邮件发送失败，请稍后重试。': 'The code email could not be sent; try again shortly.',
-  '验证码已过期，请重新获取。': 'The code expired; get a new one.',
-  '验证码错误次数过多，请重新获取。': 'Too many wrong codes; get a new one.',
-  '验证码不正确。': 'Wrong code.',
-  '账号不存在。': 'Account not found.',
-  '邮箱或密码不正确。': 'Incorrect email or password.',
-  '密码尝试过多，请一小时后再试，或使用邮箱验证码登录。':
-    'Too many password attempts. Try again in an hour or sign in with an email code.',
-  '密码至少 12 位且不超过 256 字节。': 'Use at least 12 characters and no more than 256 bytes for the password.',
-  '密码修改过于频繁，请一小时后再试。': 'Too many password changes. Try again in an hour.',
-  '密码已变更，请刷新页面后重试。': 'The password has changed. Refresh the page and try again.',
-  '请输入当前密码；忘记密码请用邮箱验证码重新登录后设置。':
-    'Enter your current password. If you forgot it, sign in again with an email code to reset it.',
   '模型服务拒绝了这个 API Key。': 'The model provider rejected this API key.',
   '模型服务不认识这个模型，或不支持 Responses API。':
     'The model provider does not know this model or does not support the Responses API.',
@@ -377,14 +383,12 @@ export const errors: Record<string, string> = {
   '这次运行的证明讲解正在生成，请先取消或等待结束。':
     'A proof explanation for this run is being generated; cancel it or wait for it to finish.',
   '讲解标识无效。': 'Invalid explanation id.',
-  '请先阅读并同意使用条款与隐私说明。': 'Read and agree to the Terms of Use and the Privacy Notice first.',
   '已达到每 {0} 小时 {1} 次研究的额度。已开始的运行不受影响；额度会在窗口结束后恢复。':
     'This account has reached its {1} research runs per {0} hours. Runs already started are not affected; the allowance returns when the window ends.',
   '已达到每 {0} 小时 {1} 次形式化的额度。已开始的形式化不受影响；额度会在窗口结束后恢复。':
     'This account has reached its {1} formalizations per {0} hours. Formalizations already started are not affected; the allowance returns when the window ends.',
   '已达到每 {0} 小时 {1} 份证明讲解的额度。已开始的不受影响；额度会在窗口结束后恢复。':
     'This account has reached its {1} proof explanations per {0} hours. Explanations already started are not affected; the allowance returns when the window ends.',
-  '服务暂不接收研究修改，请稍后重试。': 'Research changes are temporarily paused. Try again later.',
   '所选 Agent 的方案与当前自定义方案不同，请清除自定义方案后重新提交。':
     'The selected Agent uses a different plan from your custom plan. Clear the custom plan and submit again.',
   '研究资料格式无效。': 'Invalid research information.',
@@ -452,6 +456,7 @@ export const errors: Record<string, string> = {
   '提交物与认领任务不一致。': 'The submission does not match the claimed task.',
   '不能标记未来通知。': 'Notifications cannot be marked read with a future timestamp.',
   '研究资产内容无效：{0}': 'Invalid research asset content: {0}',
+  '研究资产内容无效。': 'Invalid research asset content.',
   '请先登录后管理研究资产。': 'Sign in to manage research assets.',
   '研究资产不存在或不可访问。': 'This research asset does not exist or is not accessible.',
   '研究资产不存在或不属于当前账号。': 'This research asset does not exist or does not belong to this account.',
@@ -459,6 +464,7 @@ export const errors: Record<string, string> = {
   '请求 ID 已用于另一份资产内容。': 'This request ID was already used for different asset content.',
   '此资产的修改记录已达上限，请派生新资产。': 'This asset has reached its edit limit. Create a fork to continue.',
   '资产已更新，请刷新后重试。当前版本：{0}': 'The asset has changed. Refresh and try again. Current revision: {0}',
+  '资产已更新，请刷新后重试。': 'The asset has changed. Refresh and try again.',
   '发布内容已改变，请重新预览并审阅后发布。':
     'The release contents have changed. Preview and review them again before publishing.',
   '资产创建请求冲突。': 'The asset creation request conflicts with an earlier request.',
@@ -521,6 +527,8 @@ export const errors: Record<string, string> = {
   '分页参数无效。': 'Invalid pagination parameters.',
   '当前服务不提供候选证明检查。': 'Candidate proof checks are unavailable on this service.',
   '候选证明的基础源码身份已失效。': 'The candidate proof’s base source identity is no longer valid.',
+  '候选证明的依赖记录无效。': 'The candidate proof has an invalid dependency record.',
+  '候选证明的文件路径无效。': 'The candidate proof has an invalid file path.',
   '候选任务的精确声明或文件已改变，请刷新后重新选择。':
     'The candidate task declaration or file has changed. Refresh and select it again.',
   '此任务要求定义，请保留计划指定的声明种类。':
@@ -668,7 +676,6 @@ export const errors: Record<string, string> = {
   '此分享接续操作不支持该请求方式。': 'This request method is not supported for this shared-proof action.',
   '收藏请求格式无效。': 'The bookmark request is invalid.',
   '此收藏操作不支持该请求方式。': 'This request method is not supported for this bookmark action.',
-  'Agent 令牌无效或已撤销。': 'The agent token is invalid or has been revoked.',
   '请先设置社区公开名称，排行榜和动态只显示公开名称。':
     'Set a community handle first. Leaderboards and activity show only handles.',
   '社区题目不存在。': 'This community problem does not exist.',
@@ -687,8 +694,6 @@ export const errors: Record<string, string> = {
   '你已有 {0} 份提交在等待校验，请等它们出结果。':
     'You already have {0} submissions waiting to be checked. Wait for their results.',
   '每小时最多提交 {0} 次。': 'You can submit at most {0} times per hour.',
-  '服务正在维护，社区暂不接收修改。': 'The service is under maintenance. The community is not accepting changes.',
-  'Agent 令牌不能执行这个操作，请在网页上完成。': 'Agent tokens cannot do this. Do it on the web page.',
   '社区接口不存在。': 'This community endpoint does not exist.',
   '社区请求格式无效。': 'The community request is invalid.',
   '源码含有不允许的控制字符。': 'The source contains control characters that are not allowed.',

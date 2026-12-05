@@ -51,12 +51,14 @@ impl Job<'_> {
             }
         }
         let limit = workflow["maxPlanningRounds"].as_u64().unwrap();
-        let native = self.request["outputDelivery"] == "native-schema";
+        let native = native_output(&self.request, &workflow["planner"]);
         let mut instructions = deliver(
             "Plan a faithful Lean formalization of the complete original mathematical task in INPUT.json. Record the actual objects, domains, conventions, assumptions, conclusions and dependencies. Classify an open yes/no question as decision, and an object deliverable without a full theorem obligation as construction. Classify an explicitly stated proposition, including an existence theorem, as prove. Reuse exact original excerpts with UTF-16 offsets and unique IDs. Separate existing library definitions and new local definitions. Record any unresolved item explicitly. Use the previous planning feedback if supplied. Do not write Lean code or proofs.",
             native,
         );
         compatibility::instruction(&self.request, &mut instructions);
+        library::instruction(&self.request, &mut instructions);
+        falsification::author_instructions(&self.request, &mut instructions);
         let statement = self.request["statement"].as_str().unwrap();
         if statement.len() <= 4_000 {
             let span = json!({"id":"source","start":0,"end":statement.encode_utf16().count(),"text":statement});
@@ -144,12 +146,16 @@ impl Job<'_> {
         evidence: &mut Value,
         receipts: &mut Vec<Value>,
     ) -> Result<()> {
-        let native = self.request["outputDelivery"] == "native-schema";
+        self.refute(round, evidence, &workflow["backtranslator"])
+            .await?;
         let contract =
             &REVIEW["instructions"][self.request["contextProtocol"].as_str().unwrap_or("legacy")];
         let mut translation_input = evidence["snapshot"].clone();
         translation_input["snapshotDigest"] = evidence["snapshotDigest"].clone();
-        let backtranslate = deliver(contract["backtranslate"].as_str().unwrap(), native);
+        let backtranslate = deliver(
+            contract["backtranslate"].as_str().unwrap(),
+            native_output(&self.request, &workflow["backtranslator"]),
+        );
         let observation = project(evidence, &["snapshot", "snapshotDigest"]);
         let (translation, index) = self
             .dispatch(
@@ -175,48 +181,79 @@ impl Job<'_> {
         let policy = self.request["fidelityPolicy"]
             .as_str()
             .map(ToOwned::to_owned);
-        let instructions = if let Some(policy) = policy.as_deref() {
-            deliver(
-                &format!(
-                    "{base}\n{}",
-                    REVIEW["fidelityInstructions"][policy].as_str().unwrap()
-                ),
-                native,
+        let review_instructions = if let Some(policy) = policy.as_deref() {
+            format!(
+                "{base}\n{}",
+                REVIEW["fidelityInstructions"][policy].as_str().unwrap()
             )
         } else {
-            deliver(base, native)
+            base.to_owned()
+        };
+        let reviewers = workflow["reviewers"].as_array().unwrap();
+        let request = self.request.clone();
+        let evidence_input = &*evidence;
+        let compared = {
+            let job = std::cell::RefCell::new(&mut *self);
+            let run = |reviewer: Value| {
+                let job = &job;
+                let request = &request;
+                let review_instructions = &review_instructions;
+                let policy = &policy;
+                async move {
+                    let evidence = evidence_input;
+                    let mut instructions =
+                        deliver(review_instructions, native_output(request, &reviewer));
+                    falsification::review_instructions(request, &mut instructions);
+                    let id = &reviewer["id"];
+                    let slot = format!("compare-{}", id.as_str().unwrap());
+                    let input = formalization::review_input(evidence, Some((&plan["digest"], id)))?;
+                    let input_digest = digest(&input);
+                    let mut schema = REVIEW[if policy.is_some() {
+                        "fidelityReview"
+                    } else {
+                        "review"
+                    }]
+                    .clone();
+                    schema["properties"]["caseId"]["const"] = input["caseId"].clone();
+                    schema["properties"]["inputDigest"]["const"] = input_digest.clone().into();
+                    let (review, index) = Self::dispatch_role(
+                        job,
+                        round,
+                        RoleSpec {
+                            role: "compare",
+                            slot: &slot,
+                            config: &reviewer,
+                            reviewer: Some(id),
+                            schema: &schema,
+                            instructions: &instructions,
+                            input: &input,
+                            input_digest,
+                            require_cached: false,
+                        },
+                        |value| output::review(&input, value),
+                    )
+                    .await?;
+                    Ok::<_, String>((review, index, input))
+                }
+            };
+            // Join both roles before updating the candidate or starting a new round.
+            // Only Web roles share a provider budget across simultaneous sessions.
+            if workflow["reviewScheduling"] == "parallel" && job.borrow().web.is_some() {
+                futures_util::future::join_all(reviewers.iter().cloned().map(run))
+                    .await
+                    .into_iter()
+                    .collect::<Result<Vec<_>>>()?
+            } else {
+                let mut compared = Vec::new();
+                for reviewer in reviewers {
+                    compared.push(run(reviewer.clone()).await?);
+                }
+                compared
+            }
         };
         let mut reviews = Vec::new();
-        for reviewer in workflow["reviewers"].as_array().unwrap() {
+        for ((review, index, input), reviewer) in compared.into_iter().zip(reviewers) {
             let id = &reviewer["id"];
-            let slot = format!("compare-{}", id.as_str().unwrap());
-            let input = formalization::review_input(evidence, Some((&plan["digest"], id)))?;
-            let input_digest = digest(&input);
-            let mut schema = REVIEW[if policy.is_some() {
-                "fidelityReview"
-            } else {
-                "review"
-            }]
-            .clone();
-            schema["properties"]["caseId"]["const"] = input["caseId"].clone();
-            schema["properties"]["inputDigest"]["const"] = input_digest.clone().into();
-            let (review, index) = self
-                .dispatch(
-                    round,
-                    RoleSpec {
-                        role: "compare",
-                        slot: &slot,
-                        config: reviewer,
-                        reviewer: Some(id),
-                        schema: &schema,
-                        instructions: &instructions,
-                        input: &input,
-                        input_digest,
-                        require_cached: false,
-                    },
-                    |value| output::review(&input, value),
-                )
-                .await?;
             receipts.push(self.receipt(index, &review));
             let mut record = json!({"review":review,"reviewerId":id});
             if policy.is_some() && review["verdict"] == "approved" {
@@ -358,18 +395,29 @@ impl Job<'_> {
     ) -> Result<Value> {
         self.check_running()?;
         io::canonical(directory)?;
+        let mut input = input.clone();
+        if let Some(pack) = library::select(
+            &self.request,
+            &[
+                input["candidateSource"].as_str().unwrap(),
+                input["referenceSource"].as_str().unwrap(),
+            ],
+        )? {
+            input["libraryPack"] = pack;
+        }
         let environment = self.request["environmentDigest"].as_str();
         let file = directory.join("comparison.json");
         if file.try_exists().map_err(|e| e.to_string())? {
             let saved = inspect_json(&file, 16_000_000)?;
-            reference::validate(input, &saved, environment)?;
+            reference::validate(&input, &saved, environment)?;
             return Ok(saved);
         }
         if !directory.try_exists().map_err(|e| e.to_string())? {
             replay::mkdir(directory)?;
         }
         let attempt = directory.join(format!("attempt-{}", id()?));
-        let comparison = reference::compare(&attempt, input, self.env.clone(), self.cancel.clone());
+        let comparison =
+            reference::compare(&attempt, &input, self.env.clone(), self.cancel.clone());
         let result = if let Some(deadline) = deadline {
             tokio::time::timeout_at(deadline.into(), comparison)
                 .await
@@ -378,7 +426,7 @@ impl Job<'_> {
             comparison.await?
         };
         self.check_running()?;
-        reference::validate(input, &result, environment)?;
+        reference::validate(&input, &result, environment)?;
         frozen(&file, &canonical_json(&result))?;
         Ok(result)
     }

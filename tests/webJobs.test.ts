@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebJobs } from '../apps/web/jobs';
 import { decodeTaskDraft } from '../apps/web/client/draft';

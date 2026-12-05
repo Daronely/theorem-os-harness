@@ -375,6 +375,7 @@ describe('single researcher continuation', () => {
       ];
       const archive = fs.readFileSync(f.sourceStateFile);
       const localCache = path.join(f.worktree, f.problem.projectRelative, '.lake/packages');
+      if (packageLayout === 'bare') fs.mkdirSync(localCache, { recursive: true });
       if (hasPackages) {
         const pkg = path.join(localCache, 'fixturedep');
         if (packageLayout === 'linked') {
@@ -397,7 +398,7 @@ describe('single researcher continuation', () => {
           'Alternate revision',
         ]);
         if (packageLayout === 'packed') git(pkg, ['pack-refs', '--all', '--prune']);
-        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/package entry/u);
+        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/math_lake_packages_unavailable/u);
         expect(fs.existsSync(path.join(f.directory, 'continuation-single-source.json'))).toBe(false);
         git(pkg, ['update-ref', 'HEAD', pinned]);
         if (packageLayout === 'packed') {
@@ -409,7 +410,7 @@ describe('single researcher continuation', () => {
       const trustedCache = path.join(f.directory, 'trusted-cache');
       if (packageLayout === 'trusted') {
         fs.renameSync(localCache, trustedCache);
-        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/package entry/u);
+        expect(() => execFileSync(cli, args, { env, stdio: 'pipe' })).toThrow(/math_lake_packages_unavailable/u);
         expect(fs.existsSync(path.join(f.directory, 'continuation-single-source.json'))).toBe(false);
       }
       fs.chmodSync(envFile, 0o600);

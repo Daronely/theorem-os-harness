@@ -184,6 +184,8 @@ The model and effort default to `deepseek-flash` and `max`. The profile defaults
 
 The model adapter uses the existing bwrap isolation and role model relay. Private bundle data and host credentials are not mounted into the role; the host validates the per-session isolation receipt against the exact input, instructions, output schema and selected Lean environment. Library access remains read-only. The runner adds no run/turn time limit or round budget; its saved request records `timeoutMs: 0`.
 
+The installed Rust CLI also runs v1 and v2 reviews with `--harness cli --harness-profile DIR` and a sealed Responses profile in `fresh` or `generated` session mode. These roles submit `OUTPUT.json`. If v2 rejects a result, the role receives the validation error and can correct its output in the same session. A generated session keeps its private profile and uses its configured resume arguments on correction turns.
+
 ### Resume and interrupted cases
 
 Keep the bundle and run directories outside the repository and separate from one another. The runner freezes `request.json`, per-case role files, accepted outputs and `receipts/`; `state.json` records attempts, usage and failures. Completed receipt hashes bind each decision to its input and output. Changing the bundle, execution configuration, replay file, protocol or accepted evidence prevents reuse.

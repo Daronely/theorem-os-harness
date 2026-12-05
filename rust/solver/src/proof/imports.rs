@@ -9,6 +9,7 @@ fn identifier(part: &str) -> bool {
             b.is_ascii_alphabetic() || b == b'_' || (i > 0 && (b.is_ascii_digit() || b == b'\''))
         })
 }
+
 pub(super) fn compiler_module(name: &str) -> bool {
     let mut parts = name.split('.');
     matches!(parts.next(), Some("Init" | "Std" | "Lean")) && parts.all(identifier)
@@ -48,6 +49,15 @@ impl Imports {
         external: bool,
         compiled: bool,
     ) -> Result<Option<Self>> {
+        Self::for_sources(&[source], modules, external, compiled)
+    }
+
+    pub fn for_sources(
+        sources: &[&str],
+        modules: &HashMap<String, String>,
+        external: bool,
+        compiled: bool,
+    ) -> Result<Option<Self>> {
         let valid_file = |file: &str| {
             library_file(file)
                 || (external
@@ -74,17 +84,31 @@ impl Imports {
             }
             Ok(Some(deps))
         };
-        if dependencies(source, &mut compiler)?.is_none() {
-            return Ok(None);
+        let mut pending = Vec::new();
+        for source in sources {
+            let Some(deps) = dependencies(source, &mut compiler)? else {
+                return Ok(None);
+            };
+            pending.extend(deps);
         }
-        for (file, text) in modules {
-            if !valid_file(file) {
+        // A compiled base already provides external imports. Replay only the local
+        // modules used by the two submissions, leaving advisory modules frozen on disk.
+        if !compiled {
+            pending.extend(modules.keys().cloned());
+        }
+        while let Some(file) = pending.pop() {
+            if graph.contains_key(&file) {
+                continue;
+            }
+            let text = &modules[&file];
+            if !valid_file(&file) {
                 return Ok(None);
             }
             let Some(deps) = dependencies(text, &mut compiler)? else {
                 return Ok(None);
             };
-            graph.insert(file.clone(), deps);
+            pending.extend(deps.iter().cloned());
+            graph.insert(file, deps);
         }
         // The pack may contain published modules that the writer first imports in its candidate.
         let mut files = Vec::new();
@@ -109,5 +133,47 @@ impl Imports {
             compiler: compiler.into_iter().collect(),
             files,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compiled_replay_includes_candidate_dependencies_and_omits_unused_advice() {
+        let modules = HashMap::from([
+            (
+                "Submission/Library/Base.lean".into(),
+                "import Mathlib.Data.Nat.Init\n".into(),
+            ),
+            (
+                "Submission/Library/Used.lean".into(),
+                "import Submission.Library.Base\n".into(),
+            ),
+            (
+                "Submission/Library/Advice.lean".into(),
+                "import Mathlib\n".into(),
+            ),
+        ]);
+        let imports = Imports::for_sources(
+            &[
+                "import Std\n",
+                "import Std\nimport Submission.Library.Used\n",
+            ],
+            &modules,
+            true,
+            true,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            imports.files,
+            [
+                "Submission/Library/Base.lean",
+                "Submission/Library/Used.lean"
+            ]
+        );
+        assert_eq!(imports.compiler, ["Mathlib.Data.Nat.Init", "Std"]);
     }
 }

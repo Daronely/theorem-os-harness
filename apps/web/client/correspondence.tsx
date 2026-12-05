@@ -1,7 +1,9 @@
+import { render } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { webFormalizationRelationRank, type WebExplanationSpan, type WebFormalizationCorrespondence } from '../shared';
 import { t } from '../i18n';
-import { coversAll, quotePieces, quoteRange, wholeQuotes, type QuotePiece } from './explainText';
-import { LeanName, Rich, type RichLink } from './richText';
+import { quotePieces, quoteRange, wholeQuotes, type QuotePiece } from './explainText';
+import { Rich, type RichLink } from './richText';
 import { Icon } from './ui/Icon';
 
 /**
@@ -24,13 +26,6 @@ export const relationLabels: Record<WebFormalizationCorrespondence['relation'], 
   mismatch: t('不一致'),
   unresolved: t('未能判定'),
 };
-const relationTone: Record<WebFormalizationCorrespondence['relation'], string> = {
-  direct: 'passed',
-  equivalent: 'passed',
-  mismatch: 'failed',
-  unresolved: 'warning',
-};
-
 /**
  * Where the original is underlined, one run per piece: the correspondences found in it, less any quoting the whole
  * problem when a finer fragment is found, since a mark over everything would cover the others; those still count as
@@ -59,12 +54,22 @@ export function originalPieces(
  * again steps out to the longer fragments around it (data-wider, one list of pairs per step, separated by `;`). The text
  * the pairs in `active` quote is tinted.
  */
-export function OriginalText(props: {
+type OriginalProps = {
   original: string;
   correspondences: readonly WebFormalizationCorrespondence[];
   active?: ReadonlySet<number>;
-}) {
-  const links: RichLink[] = originalPieces(props.original, props.correspondences).map(piece => {
+};
+
+export function OriginalText(props: OriginalProps) {
+  return (
+    <p class="explain-rich formal-original">
+      <OriginalProse {...props} />
+    </p>
+  );
+}
+
+function OriginalProse(props: OriginalProps & { pieces?: readonly QuotePiece[] }) {
+  const links: RichLink[] = (props.pieces ?? originalPieces(props.original, props.correspondences)).map(piece => {
     const items = piece.quotes.map(index => props.correspondences[index]!);
     const weakest = items.reduce((a, b) =>
       webFormalizationRelationRank[b.relation] > webFormalizationRelationRank[a.relation] ? b : a,
@@ -91,11 +96,7 @@ export function OriginalText(props: {
           : undefined;
     return range ? [range] : [];
   });
-  return (
-    <p class="explain-rich formal-original">
-      <Rich text={props.original} links={links} marks={marks} />
-    </p>
-  );
+  return <Rich text={props.original} links={links} marks={marks} />;
 }
 /** The correspondences a mark or pair stands for: a mark carries every pair quoting its text. */
 const correspondenceIndices = (element: HTMLElement) =>
@@ -146,48 +147,6 @@ export function fragmentLadder() {
 }
 /** The pairs a fragment click has reached, and how far out among the fragments around it. */
 export type FragmentStep = { indices: readonly number[]; level: number; levels: number };
-/**
- * Above the Lean on a phone, where the original is out of sight: the original fragment whose Lean is marked, its
- * aspects and relations (a title there is not seen), and a button stepping out as another click on the fragment would.
- */
-export function ChosenBar(props: {
-  original: string;
-  correspondences: readonly WebFormalizationCorrespondence[];
-  step: FragmentStep;
-}) {
-  const items = props.step.indices.map(index => props.correspondences[index]!).filter(Boolean),
-    first = items[0];
-  if (!first) return null;
-  // One line per relation, naming its aspects: a longer fragment often stands for every aspect at once.
-  const aspects = new Map<WebFormalizationCorrespondence['relation'], Set<string>>();
-  for (const item of items)
-    aspects.set(item.relation, (aspects.get(item.relation) ?? new Set()).add(aspectLabels[item.aspect]));
-  const out = props.step.level + 1 < props.step.levels;
-  return (
-    <>
-      <span class="formal-chosen-label">{t('原题')}</span>
-      <span class="formal-chosen-quote">
-        {coversAll(props.original, first.original) ? (
-          <span class="formal-whole">{t('整段原题')}</span>
-        ) : (
-          <span class="explain-rich">
-            <Rich text={first.original} />
-          </span>
-        )}
-      </span>
-      <div class="formal-chosen-foot">
-        {[...aspects].map(([relation, names]) => (
-          <span key={relation}>{t('{0}：{1}', relationLabels[relation], [...names].join(t('、')))}</span>
-        ))}
-        {props.step.levels > 1 && (
-          <button type="button" class="text-button formal-chosen-wider" data-action="wider">
-            {out ? t('选中更长的片段') : t('回到最短的片段')}
-          </button>
-        )}
-      </div>
-    </>
-  );
-}
 /** Where their Lean is written, each place once, in file order. */
 export function correspondenceSpans(
   correspondences: readonly WebFormalizationCorrespondence[],
@@ -199,173 +158,117 @@ export function correspondenceSpans(
   return [...spans.values()].sort((a, b) => a.line - b.line || a.start - b.start);
 }
 
-/**
- * Each matched pair: aspect, relation, both fragments, how many reviewers gave it, and their explanations, folded. An
- * original fragment that is the whole problem, shown just above, is named instead of repeated, and so is a Lean fragment
- * that is the whole `statement` file, shown beside it.
- */
-export function Correspondences(props: {
-  original: string;
-  statement?: string;
-  correspondences: readonly WebFormalizationCorrespondence[];
-  active?: ReadonlySet<number>;
-}) {
-  const leanLabel = (item: WebFormalizationCorrespondence) =>
-    props.statement !== undefined && coversAll(props.statement, item.leanText) ? t('整份 Lean 陈述') : item.leanText;
-  return (
-    <ol class="formal-correspondences">
-      {props.correspondences.map((item, index) => (
-        <li
-          key={index}
-          data-item={index}
-          class={`formal-correspondence${props.active?.has(index) ? ' is-active' : ''}`}
-        >
-          <div class="formal-correspondence-head">
-            <span class="formal-aspect">{aspectLabels[item.aspect]}</span>
-            <span class={`badge ${relationTone[item.relation]}`}>{relationLabels[item.relation]}</span>
-            {item.reviewers > 1 && <span class="formal-reviewers">{t('{0} 个审核模型', item.reviewers)}</span>}
-          </div>
-          <div class="formal-pair">
-            <span class="formal-pair-label">{t('原题')}</span>
-            {coversAll(props.original, item.original) ? (
-              <span class="formal-whole">{t('整段原题')}</span>
-            ) : (
-              <span class="explain-rich">
-                <Rich text={item.original} />
-              </span>
-            )}
-            <span class="formal-pair-label">Lean</span>
-            <div>
-              {item.lean.length ? (
-                <button
-                  type="button"
-                  class="formal-lean"
-                  data-action="correspondence"
-                  data-correspondence={index}
-                  title={t('在 Lean 中标出')}
-                  translate={false}
-                >
-                  {leanLabel(item)}
-                </button>
-              ) : (
-                <Unplaced text={leanLabel(item)} />
-              )}
-            </div>
-          </div>
-          {item.explanations.length > 0 && (
-            <details class="explain-reviews">
-              <summary>{t('审核说明 ({0})', item.explanations.length)}</summary>
-              <ul>
-                {item.explanations.map((note, noteIndex) => (
-                  <li key={noteIndex} class="explain-rich">
-                    <Rich text={note} />
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-        </li>
-      ))}
-    </ol>
-  );
+type CorrespondenceMode = 'chosen' | 'pairs' | 'problem';
+type NativeCorrespondenceView = {
+  original_host(): HTMLElement | undefined;
+  set_active(indices: Uint32Array): void;
+  show_chosen(indices: Uint32Array, level: number, levels: number): void;
+  free(): void;
+};
+export type CorrespondenceViewRuntime = {
+  CorrespondenceView: new (
+    host: HTMLElement,
+    mode: CorrespondenceMode,
+    data: string,
+    translate: typeof t,
+    rich: (host: HTMLElement, text?: string) => void,
+    icon: (host: HTMLElement) => void,
+  ) => NativeCorrespondenceView;
+};
+
+let runtime: CorrespondenceViewRuntime | undefined;
+export function setCorrespondenceViewRuntime(module: CorrespondenceViewRuntime) {
+  runtime = module;
 }
 
-// A Lean fragment not written in the source is often an elaborated type of many lines; past this it is folded.
-const FOLD_CHARS = 160,
-  FOLD_LINES = 3,
-  PREVIEW_CHARS = 80;
-/**
- * A Lean fragment the source does not write: shown as quoted, saying so in words (a title is not seen on a phone), and
- * folded to its first line when long.
- */
-function Unplaced(props: { text: string }) {
-  const why = t('Lean 源码里没有原样写出这一段；审核模型可能引用了 Lean 展开后的类型');
-  const lines = props.text.trim().split('\n'),
-    folded = props.text.length > FOLD_CHARS || lines.length > FOLD_LINES;
-  const code = (
-    <code
-      class={`formal-lean is-unplaced${folded || lines.length > 1 ? ' is-block' : ''}`}
-      translate={false}
-      title={why}
-    >
-      {props.text}
-    </code>
-  );
-  const note = (
-    <span class="formal-unplaced-note" title={why}>
-      {t('源码里没有原样写出')}
-    </span>
-  );
-  if (!folded)
-    return (
-      <>
-        {code}
-        {note}
-      </>
+function useCorrespondenceView<T extends HTMLElement>(mode: CorrespondenceMode, content: string) {
+  const host = useRef<T>(null);
+  const view = useRef<NativeCorrespondenceView>();
+  useLayoutEffect(() => {
+    const root = host.current!;
+    if (!runtime) throw new Error('Missing Rust correspondence renderer');
+    const slots = new Set<HTMLElement>();
+    const native = new runtime.CorrespondenceView(
+      root,
+      mode,
+      content,
+      t,
+      (node, text) => {
+        slots.add(node);
+        render(text === undefined ? null : <Rich text={text} />, node);
+      },
+      node => {
+        slots.add(node);
+        render(<Icon name="shield-check" />, node);
+      },
     );
-  const first = lines[0]!.trim(),
-    preview = first.length > PREVIEW_CHARS || lines.length > 1 ? `${first.slice(0, PREVIEW_CHARS).trimEnd()} …` : first;
-  return (
-    <details class="formal-unplaced">
-      <summary>
-        <code class="formal-lean is-preview" translate={false}>
-          {preview}
-        </code>
-        {note}
-        <span class="formal-unplaced-toggle">
-          <span class="is-closed">{t('展开')}</span>
-          <span class="is-open">{t('收起')}</span>
-        </span>
-      </summary>
-      {code}
-    </details>
-  );
+    view.current = native;
+    const original = native.original_host();
+    if (original) slots.add(original);
+    return () => {
+      for (const slot of slots) render(null, slot);
+      native.free();
+      root.replaceChildren();
+      view.current = undefined;
+    };
+  }, [mode, content]);
+  return { host, view };
 }
 
-/**
- * The explanation page's 「原题」 card: the original problem, and the reviewed correspondences folded below it; `active`
- * are the pairs the reader last chose here.
- */
-export function ProblemCard(props: {
-  problemId: string;
+/** The selected source fragment and its next step, shown above the Lean pane on phones. */
+export function ChosenBar(props: {
   original: string;
   correspondences: readonly WebFormalizationCorrespondence[];
-  active?: ReadonlySet<number>;
+  step: FragmentStep;
 }) {
-  const pieces = originalPieces(props.original, props.correspondences),
-    wider = pieces.some(piece => piece.wider.length);
-  return (
-    <section class="explain-section formal-problem" aria-labelledby="explain-problem-heading">
-      <header class="explain-section-head">
-        <div class="explain-section-meta">
-          <span class="badge">{t('形式化')}</span>
-          <code translate={false}>
-            <LeanName name={props.problemId} />
-          </code>
-        </div>
-        <h2 id="explain-problem-heading">{t('原题')}</h2>
-      </header>
-      <OriginalText original={props.original} correspondences={props.correspondences} active={props.active} />
-      <p class="formal-note">
-        <Icon name="shield-check" />
-        <span>
-          {!pieces.length
-            ? t('主定理的 Lean 陈述由原题形式化生成，未记录逐项审核对应。')
-            : wider
-              ? t(
-                  '主定理的陈述来自一份通过审核的形式化，审核模型逐项对照过原题和 Lean 陈述。点原文中划线的片段，标出对应的 Lean；再点一次，选中包含它的更长片段。',
-                )
-              : t(
-                  '主定理的陈述来自一份通过审核的形式化，审核模型逐项对照过原题和 Lean 陈述。点原文中划线的片段，标出对应的 Lean。',
-                )}
-        </span>
-      </p>
-      {props.correspondences.length > 0 && (
-        <details class="explain-reviews formal-problem-details">
-          <summary>{t('原题与 Lean 陈述的对照 ({0})', props.correspondences.length)}</summary>
-          <Correspondences original={props.original} correspondences={props.correspondences} active={props.active} />
-        </details>
-      )}
-    </section>
+  if (!props.step.indices.some(index => props.correspondences[index])) return null;
+  return <ChosenFragment {...props} />;
+}
+
+function ChosenFragment({ original, correspondences, step }: Parameters<typeof ChosenBar>[0]) {
+  const { host, view } = useCorrespondenceView<HTMLDivElement>('chosen', JSON.stringify({ original, correspondences }));
+  useLayoutEffect(() => {
+    view.current?.show_chosen(Uint32Array.from(step.indices), step.level, step.levels);
+  });
+  return <div ref={host} style={{ display: 'contents' }} />;
+}
+
+export function Correspondences({
+  original,
+  statement,
+  correspondences,
+  active,
+}: OriginalProps & { statement?: string }) {
+  const { host, view } = useCorrespondenceView<HTMLOListElement>(
+    'pairs',
+    JSON.stringify({ original, statement, correspondences }),
   );
+  useLayoutEffect(() => {
+    view.current?.set_active(Uint32Array.from(active ?? []));
+  });
+  return <ol ref={host} />;
+}
+
+export function ProblemCard({ problemId, ...props }: OriginalProps & { problemId: string }) {
+  const pieces = originalPieces(props.original, props.correspondences);
+  const { host, view } = useCorrespondenceView<HTMLElement>(
+    'problem',
+    JSON.stringify({
+      original: props.original,
+      correspondences: props.correspondences,
+      problem: {
+        id: problemId,
+        hasPieces: pieces.length > 0,
+        hasWider: pieces.some(piece => piece.wider.length),
+      },
+    }),
+  );
+  useLayoutEffect(() => {
+    const native = view.current;
+    if (!native) return;
+    native.set_active(Uint32Array.from(props.active ?? []));
+    const node = native.original_host();
+    if (node) render(<OriginalProse {...props} pieces={pieces} />, node);
+  });
+  return <section ref={host} />;
 }

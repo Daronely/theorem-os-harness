@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,13 +11,12 @@ import { webResearchArguments } from '../../apps/web/researchMode';
 import { retiredResearchCoordinationCode } from '../../apps/web/shared';
 import type { WebRunner } from '../../apps/web/runner';
 import type { WebRunInput, WorkerInput } from '../../apps/web/shared';
-import { encodeTaskDraft, taskDraftStorageKey } from '../../apps/web/client/draft';
+import { taskDraftSchema, taskDraftStorageKey } from '../../apps/web/client/draft';
 import {
   researchEnvironmentStorageKey,
   researchSelectionStorageKey,
   submissionStorageKey,
 } from '../../apps/web/client/ownedDrafts';
-import { SubmissionIdentity } from '../../apps/web/client/submissionIdentity';
 import { buildTheoremKnowledge } from '../../src/solver/theoremKnowledge';
 import { freePort, postRun, ready, startBrowser, waitForRun } from './web-scenario';
 import {
@@ -249,6 +249,14 @@ if (process.argv.includes('--serve')) {
       autoExplain: true,
       explanationLanguage: 'zh',
     } satisfies WebRunInput;
+    const { apiKey: _legacyKey, ...visible } = input;
+    const draftFromPreviousClient = {
+      ...visible,
+      templateId: '',
+      maxTurns: '6',
+      maxRunSeconds: '120',
+      workers: '2',
+    };
     async function submit() {
       const pending = page.waitForResponse(
         r => new URL(r.url()).pathname === '/api/runs' && r.request().method() === 'POST',
@@ -256,38 +264,44 @@ if (process.argv.includes('--serve')) {
       await page.locator('#submit-run').click();
       return pending;
     }
+    const seedKey = 'test.native-team.pending-submission';
+    // The outgoing page saves its current draft on pagehide. Put the fixture in the incoming document.
+    await page.addInitScript(
+      ({ seedKey, draftKey, identityKey, selectionKeys }) => {
+        const seed = sessionStorage.getItem(seedKey);
+        if (!seed) return;
+        sessionStorage.removeItem(seedKey);
+        const { draft, identity } = JSON.parse(seed);
+        for (const key of selectionKeys) sessionStorage.removeItem(key);
+        sessionStorage.setItem(draftKey, draft);
+        sessionStorage.setItem(identityKey, identity);
+      },
+      {
+        seedKey,
+        draftKey: taskDraftStorageKey,
+        identityKey: submissionStorageKey,
+        selectionKeys: [researchSelectionStorageKey, researchEnvironmentStorageKey],
+      },
+    );
     async function restoreUncertainLegacySubmission() {
       await page.goto(origin);
       await ready(page);
-      const storage = new Map<string, string>();
-      const identity = new SubmissionIdentity({
-        getItem: key => storage.get(key) ?? null,
-        setItem: (key, value) => {
-          storage.set(key, value);
-        },
-        removeItem: key => {
-          storage.delete(key);
-        },
-      });
-      const requestId = await identity.prepare(input);
-      const draft = encodeTaskDraft({ ...input, templateId: '', maxTurns: '6', maxRunSeconds: '120', workers: '2' });
-      await page.evaluate(
-        ({ draft, identity, draftKey, identityKey, selectionKeys }) => {
-          for (const key of selectionKeys) sessionStorage.removeItem(key);
-          sessionStorage.setItem(draftKey, draft);
-          sessionStorage.setItem(identityKey, identity);
-        },
-        {
-          draft,
-          identity: storage.get(submissionStorageKey)!,
-          draftKey: taskDraftStorageKey,
-          identityKey: submissionStorageKey,
-          selectionKeys: [researchSelectionStorageKey, researchEnvironmentStorageKey],
-        },
+      const requestId = crypto.randomUUID();
+      const canonical = Object.fromEntries(
+        Object.keys(visible)
+          .sort()
+          .map(key => [key, visible[key as keyof typeof visible]]),
       );
+      const digest = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+      const draft = JSON.stringify({ schema: taskDraftSchema, draft: draftFromPreviousClient });
+      await page.evaluate(({ seedKey, seed }) => sessionStorage.setItem(seedKey, seed), {
+        seedKey,
+        seed: JSON.stringify({ draft, identity: JSON.stringify({ requestId, digest }) }),
+      });
       await page.reload();
       await ready(page);
       await enterLean(page);
+      assert.equal(await page.locator('#source').inputValue(), input.source);
       await fillConfig(page, 'api-key', input.apiKey);
       return requestId;
     }
@@ -411,13 +425,12 @@ if (process.argv.includes('--serve')) {
     }
 
     await showChat(page);
-    const legacyDraft = encodeTaskDraft({
-      ...input,
-      templateId: '',
-      maxTurns: '6',
-      maxRunSeconds: '120',
-      workers: '2',
-      modulePlan: { scheduler: 'critical-path', context: 'essential', custom: [] },
+    const legacyDraft = JSON.stringify({
+      schema: taskDraftSchema,
+      draft: {
+        ...draftFromPreviousClient,
+        modulePlan: { scheduler: 'critical-path', context: 'essential', custom: [] },
+      },
     });
     await page
       .locator('#task-file')

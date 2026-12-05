@@ -997,17 +997,36 @@ try {
   const legacyBin = path.join(directory, 'historical-bin');
   fs.mkdirSync(legacyBin);
   fs.writeFileSync(path.join(legacyBin, 'bun'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
-  const handed = await exec(packageEntry, ['example', 'resume', '--dir', historical], {
+  const oldExampleArgs = ['example', 'resume', '--dir', historical];
+  const oldExampleEnv = { ...nativeEnv, PATH: legacyBin + ':/usr/bin:/bin' };
+  const handed = await exec(packageEntry, oldExampleArgs, {
     cwd: directory,
-    env: { ...nativeEnv, PATH: legacyBin + ':/usr/bin:/bin' },
+    env: oldExampleEnv,
   });
-  assert.deepEqual(handed.stdout.trim().split('\n'), [
-    path.join(source, 'bin/math.ts'),
-    'example',
-    'resume',
-    '--dir',
-    historical,
-  ]);
+  const expectedHandoff = [path.join(source, 'bin/math.ts'), ...oldExampleArgs];
+  assert.deepEqual(handed.stdout.trim().split('\n'), expectedHandoff);
+  fs.writeFileSync(
+    path.join(historical, 'case.json'),
+    JSON.stringify({
+      schema: 'theorem-os.example-case.v1',
+      mode: 'model',
+      workers: 1,
+      model: 'a',
+      effort: 'high',
+      buildManifestRef: manifest,
+    }),
+  );
+  const singleHandoff = await exec(packageEntry, oldExampleArgs, { cwd: directory, env: oldExampleEnv });
+  assert.deepEqual(singleHandoff.stdout.trim().split('\n'), expectedHandoff);
+  const invalidCase = path.join(directory, 'invalid-example');
+  await assert.rejects(
+    exec(packageEntry, ['example', 'prepare', '--dir', invalidCase, '--workers', '2'], {
+      cwd: directory,
+      env: oldExampleEnv,
+    }),
+    /Prepare cooperative or custom-component examples from their pinned historical TheoremOS revision/,
+  );
+  assert(!fs.existsSync(invalidCase));
   // Incomplete invocations preserve the old package's defaults, usage and frozen-bundle checks.
   for (const missing of ['--task-file', '--build-manifest']) {
     const flags = [
@@ -1045,8 +1064,17 @@ try {
   // the JavaScript dependencies nor previously built Bun artifacts.
   fs.rmSync(path.join(source, 'node_modules'));
   fs.renameSync(path.join(source, 'out'), path.join(directory, 'retired-out'));
+  const defaultBuild = await exec(binary, ['build', '--state-root', path.join(directory, 'rust-builds')], {
+    cwd: source,
+    env: { ...nativeEnv, PATH: '' },
+  });
+  const defaultReceipt = JSON.parse(defaultBuild.stdout);
+  assert.equal(defaultReceipt.bundleCount, 0);
+  assert.equal(json(defaultReceipt.buildManifestRef).schema, 'theorem-os.native-build-manifest.v1');
+  const help = await exec(packageEntry, ['run', '--help'], { cwd: directory, env: { ...nativeEnv, PATH: '' } });
+  assert.match(help.stdout, /bootstrap-lean-task --lake-project DIR/);
   const nativeCase = path.join(directory, 'rust-only-example');
-  await runExample('prepare', nativeCase, '--native-only', '--codex', nativeAppServer, '--max-turns', '1');
+  await runExample('prepare', nativeCase, '--codex', nativeAppServer, '--max-turns', '1');
   const nativeManifest = json(path.join(nativeCase, 'case.json')).buildManifestRef;
   assert.equal(json(nativeManifest).schema, 'theorem-os.native-build-manifest.v1');
   const preflightProfile = path.join(directory, 'sub2api-preflight');

@@ -104,10 +104,12 @@ const bundle = await build({
     contents: `
 import {h,render} from 'preact';
 import {Rich} from './apps/web/client/richText';
+import {setRichProseRuntime} from './apps/web/client/explainText';
 import {ChatMessageContent} from './apps/web/client/ui/ChatMessageContent';
 import {configureMathAssets} from './apps/web/client/mathAssets';
 import {typesetProse} from './apps/web/client/typesetProse';
 import {mountSolutionRoute} from './apps/web/solutionRouteView';
+setRichProseRuntime(window.theoremosPage);
 const nested=location.pathname.startsWith('/classics/');
 configureMathAssets(nested?{script:'../data/math.js',stylesheet:'../assets/katex/katex.min.css'}:{script:'math.js',stylesheet:'assets/katex/katex.min.css'});
 const query=new URL(location.href).searchParams;
@@ -188,7 +190,7 @@ const styles =
   fixtureCss;
 const legacy = '真实积分 ∫_{Bₙ}F≥cπ/25>0。再由 \\(x^2+y^2\\) 得到结论。';
 const csp =
-  "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; object-src 'none'";
 const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><main class="fixture-page">
 <h1>数学公式 · 浏览器回归</h1><p>真实归档表达式、复杂公式与流式消息</p><button id="render-fixture">呈现公式</button>
 <section id="cases" class="fixture-section"></section><section id="environments" class="fixture-section"><h2>多行推导</h2></section>
@@ -197,7 +199,7 @@ const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta n
 <section class="fixture-section"><h2>链接与标注</h2><div id="linked"></div></section>
 <section id="legacy" class="fixture-section"><h2>既有正文</h2><p>${legacy}<button id="legacy-button">保留的原始按钮</button> 按钮之后 $z^2$。</p><pre><code>$x^2$ 与 \\frac{1}{x}</code></pre></section>
 <section class="fixture-section"><h2>流式消息</h2><div id="chat"></div><div id="environment-stream"></div><div id="recovery"></div></section>
-<section class="fixture-section"><h2>共用路线图</h2><div id="route" data-solution-route></div></section></main><script src="/fixture.js"></script></body></html>`;
+<section class="fixture-section"><h2>共用路线图</h2><div id="route" data-solution-route></div></section></main><script src="/classics/public-browser.js"></script><script src="/fixture.js"></script></body></html>`;
 const requests: { path: string; status: number }[] = [];
 const server = createServer(async (req, res) => {
   const pathname = decodeURIComponent(new URL(req.url ?? '/', 'http://fixture').pathname);
@@ -221,6 +223,7 @@ const server = createServer(async (req, res) => {
     }
     let file: string;
     if (pathname === '/math.js' || pathname === '/classics/data/math.js') file = path.join(root, 'out/web/math.js');
+    else if (pathname === '/classics/public-browser.js') file = path.join(root, 'out/web/classics/public-browser.js');
     else if (pathname.startsWith('/assets/') || pathname.startsWith('/classics/assets/'))
       file = path.resolve(root, 'out/web', pathname.replace(/^\/(?:classics\/)?/u, ''));
     else {

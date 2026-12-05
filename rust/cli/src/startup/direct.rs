@@ -4,9 +4,11 @@ use super::{
     request_ledger::{self, Ledger},
     responses_relay::{self, Relay},
 };
+use crate::web_proof::{action::Feed, library as web_library};
 use std::rc::Rc;
 use theoremos_solver::sub2api_auth::{AuthCommand, Credential, Source};
 use theoremos_solver::{
+    codex_dispatch::Binding,
     codex_session::{Session, TurnAction},
     direct_context, proof, research,
 };
@@ -24,6 +26,7 @@ pub(super) struct Profile {
     credential: Option<Rc<Credential>>,
     https_endpoint: Option<url::Url>,
     https_model: Option<String>,
+    gateway_endpoint: Option<url::Url>,
 }
 const WEB_KEY: &str = "THEOREMOS_PROVIDER_API_KEY";
 pub(crate) struct IsolatedRoleProfile {
@@ -176,9 +179,32 @@ impl Profile {
             .and_then(toml::Value::as_str)
             .ok_or(RESTRICTED)?
             .to_owned();
+        let gateway_endpoint = if provider == "sub2api" && base != responses_relay::UPSTREAM {
+            if host
+                .get("THEOREMOS_WEB_SOLVER_PROFILE")
+                .and_then(Value::as_str)
+                != Some("1")
+            {
+                return Err(RESTRICTED.into());
+            }
+            let mut endpoint = url::Url::parse(&base)?;
+            if endpoint.scheme() != "http"
+                || endpoint.host_str().is_none()
+                || !endpoint.username().is_empty()
+                || endpoint.password().is_some()
+                || endpoint.query().is_some()
+                || endpoint.fragment().is_some()
+                || !matches!(endpoint.path(), "/v1" | "/v1/")
+            {
+                return Err("math_provider_endpoint_invalid".into());
+            }
+            endpoint.set_path("/v1/responses");
+            Some(endpoint)
+        } else {
+            None
+        };
         let (bytes, credential, https_endpoint, https_model) = if provider == "sub2api" {
             if doc.get("model").and_then(toml::Value::as_str) != Some(responses_relay::MODEL)
-                || base != responses_relay::UPSTREAM
                 || entry.get("wire_api").and_then(toml::Value::as_str) != Some("responses")
                 || entry.keys().any(|key| {
                     !matches!(
@@ -266,6 +292,7 @@ impl Profile {
             credential,
             https_endpoint,
             https_model,
+            gateway_endpoint,
         })
     }
 
@@ -336,7 +363,7 @@ impl Profile {
         self
     }
 
-    pub(super) fn for_team(mut self, dir: &Path) -> Self {
+    pub(super) fn isolated(mut self, dir: &Path) -> Self {
         self.path = dir.join("codex");
         self
     }
@@ -364,11 +391,42 @@ pub(super) struct Run<'a> {
     pub lease: &'a Lease,
     pub task: &'a str,
     pub env: &'a Env,
+    pub git_env: &'a HashMap<String, String>,
     pub profile: Profile,
     pub limits: &'a Value,
     pub options: &'a Value,
     pub received_turn_usage: bool,
 }
+
+struct SoloTurn<'a> {
+    settings: Value,
+    binding: Binding,
+    message: &'a Value,
+    skills: Vec<Value>,
+}
+
+fn hosted_library_request(run: &Run<'_>) -> Result<Option<Value>> {
+    let hosted = run
+        .env
+        .get("THEOREMOS_WEB_SOLVER_PROFILE")
+        .and_then(Value::as_str)
+        == Some("1");
+    if web_library::Access::from_host(hosted, run.env, &run.state["problem"])?.is_none()
+        || (run.state["planApproval"] == true
+            && !team_approval::approved(&run.state["cooperation"]))
+    {
+        return Ok(None);
+    }
+    let file = run.runtime.join("LIBRARY_REQUEST.json");
+    match file.symlink_metadata() {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+    let request: Value = serde_json::from_str(&theoremos_library::io::text(&file, 32 * 1024)?)?;
+    Ok(Some(json!({"request":request,"worktree":run.runtime})))
+}
+
 pub(super) fn millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -477,6 +535,35 @@ pub(super) fn refresh_budget(state: &mut Value) {
 }
 
 impl Run<'_> {
+    fn install_research_skill(&self, parent: &Path) -> Result<Option<PathBuf>> {
+        if !self.state["researchSkill"].is_object() {
+            return Ok(None);
+        }
+        let path = parent.join("theoremos-research");
+        for (file, source) in team_profiles::skill_files() {
+            let file = path.join(file);
+            if file.try_exists()? {
+                if read(&file)? != source.as_bytes() {
+                    return Err("math_research_skill_changed".into());
+                }
+            } else {
+                directory(file.parent().ok_or("math_path_invalid")?)?;
+                write_bytes(&file, source.as_bytes(), 0o400, self.lease)?;
+            }
+        }
+        Ok(Some(path))
+    }
+
+    fn research_skill_input(&self, path: Option<&Path>) -> Vec<Value> {
+        path.map(|path| {
+            vec![json!({
+                "name":self.state["researchSkill"]["name"], "loading":self.state["researchSkill"]["loading"],
+                "path":path.join("SKILL.md"),
+            })]
+        })
+        .unwrap_or_default()
+    }
+
     fn save(&self) -> Result<()> {
         write(&self.dir.join("state.json"), self.state, 0o600, self.lease)
     }
@@ -494,7 +581,20 @@ impl Run<'_> {
     }
     async fn dispatch(&mut self, limit: Deadline) -> Result<String> {
         let envfile = self.dir.join("environment-solver.json");
-        let tools_dir = self.dir.join("worker-tools");
+        let hosted = self
+            .env
+            .get("THEOREMOS_WEB_SOLVER_PROFILE")
+            .and_then(Value::as_str)
+            == Some("1");
+        let tools_dir = if hosted {
+            self.env
+                .get("THEOREMOS_WEB_SOLVER_TOOLS")
+                .and_then(Value::as_str)
+                .map(PathBuf::from)
+                .ok_or("math_web_solver_isolation_missing")?
+        } else {
+            self.dir.join("worker-tools")
+        };
         directory(&tools_dir)?;
         let tools = tools_dir.join("math.native");
         // Freeze the running executable itself. The worker name selects the worker-only commands.
@@ -521,15 +621,46 @@ impl Run<'_> {
             )?;
         }
         drop(executable);
+        if let Some(digest) = self.state["continuationDigest"].as_str() {
+            theoremos_library::continuation::freeze::project(
+                &tools_dir,
+                &self.dir.join("continuation.json"),
+                digest,
+            )?;
+        }
+        let problem = &self.state["problem"];
+        let library = web_library::Access::from_host(hosted, self.env, problem)?;
+        if let Some(access) = &library {
+            access.project(
+                self.runtime,
+                problem,
+                &problem["baseCommit"],
+                self.lease,
+                true,
+            )?;
+        }
         let feedback = prior_feedback(&self.state["check"]);
-        let context = direct_context::build(
+        let context = direct_context::build_with_module_plan(
             self.state,
             self.task,
             self.runtime,
             &tools,
             &envfile,
             feedback.as_deref(),
+            self.state.get("researchModulePlan"),
         )?;
+        if let Some(rules) = self.state["researchModulePlan"]["custom"].as_array() {
+            for rule in rules
+                .iter()
+                .filter(|rule| rule["enabled"] == true && rule["slot"] != "M5")
+            {
+                emit(
+                    "custom_module_applied",
+                    self.state,
+                    json!({"moduleId":rule["id"],"slot":rule["slot"],"mode":rule["mode"]}),
+                );
+            }
+        }
         self.state["lastContextManifest"] = context["manifest"].clone();
         write(
             &self.runtime.join("CONTEXT-MANIFEST.json"),
@@ -546,6 +677,11 @@ impl Run<'_> {
         let mut env = environment::resolve(env, text(&envfile)?, &[home])?;
         env.remove("THEOREMOS_LIBRARY_HOST_CONFIG");
         env.remove("THEOREMOS_HOST_AGENT_CONTROL");
+        env.remove("THEOREMOS_WEB_SOLVER_PROFILE");
+        env.remove("THEOREMOS_WEB_SOLVER_HIDDEN_ROOTS");
+        env.remove("THEOREMOS_WEB_SOLVER_TOOLS");
+        env.remove(crate::web_proof::knowledge::PIN_ENV);
+        env.remove(web_library::ACCESS_ENV);
         env.insert("TMPDIR".into(), json!(tmp));
         env.insert("CODEX_HOME".into(), json!(self.profile.path));
         env.insert("DEEPSCIENTIST_MATH_WORKER_ID".into(), "solver".into());
@@ -576,8 +712,34 @@ impl Run<'_> {
         let hidden = PathBuf::from(format!("/var/tmp/theoremos-tactic-battery-{}", unsafe {
             libc::getuid()
         }));
-        let mut read_roots = vec![tools_dir];
-        if build::is_checkout(self.root) {
+        let mut read_roots = vec![tools_dir.clone()];
+        if let Some(access) = &library {
+            read_roots.extend(access.read_roots());
+        }
+        let solo_skill = if is_team {
+            None
+        } else if self.state["researchSkill"]["loading"] == "native" {
+            // Codex resolves native Skill items against its discovered Skill paths.
+            let path = self.install_research_skill(&self.profile.path.join("skills"))?;
+            read_roots.extend(path.iter().cloned());
+            path
+        } else {
+            self.install_research_skill(&tools_dir)?
+        };
+        let mut hidden_roots = vec![hidden];
+        if self
+            .env
+            .get("THEOREMOS_WEB_SOLVER_PROFILE")
+            .and_then(Value::as_str)
+            == Some("1")
+        {
+            let paths = self
+                .env
+                .get("THEOREMOS_WEB_SOLVER_HIDDEN_ROOTS")
+                .and_then(Value::as_str)
+                .ok_or("math_web_solver_isolation_missing")?;
+            hidden_roots.extend(serde_json::from_str::<Vec<PathBuf>>(paths)?);
+        } else if build::is_checkout(self.root) {
             read_roots.push(self.root.to_owned());
         }
         let mut config = direct_context::permissions(
@@ -585,7 +747,7 @@ impl Run<'_> {
             &self.profile.path,
             &json!(env),
             Path::new(exe),
-            &[hidden],
+            &hidden_roots,
             &read_roots,
         )?;
         config.as_object_mut().unwrap().extend(json!({
@@ -616,13 +778,14 @@ impl Run<'_> {
             }
         }
         let relay = if let Some(credential) = self.profile.credential.clone() {
-            let relay = Relay::bind(
+            let mut relay = Relay::bind(
                 credential,
                 self.state["model"].as_str().unwrap(),
                 self.state["effort"].as_str().unwrap(),
                 self.profile.https_endpoint.clone(),
             )
             .await?;
+            relay.set_gateway_endpoint(self.profile.gateway_endpoint.clone());
             env.remove(WEB_KEY);
             env.insert(responses_relay::CAPABILITY_ENV.into(), relay.token().into());
             let provider_id = &self.profile.provider;
@@ -674,24 +837,51 @@ impl Run<'_> {
             0o600,
             self.lease,
         )?;
-        let instruction = format!(
+        let mut instruction = format!(
             "{}\n\nFor every exec_command call, explicitly set \"login\": false. Omit justification and sandbox_permissions entirely. If the tool rejects the arguments before execution, retry with corrected arguments. Inspect exit errors and unclear results before deciding whether to retry.",
             context["instructions"].as_str().unwrap()
         );
+        if library.is_some() {
+            instruction.push('\n');
+            instruction.push_str(&web_library::Access::instructions(&tools, true));
+        }
         let settings = json!({"model":self.state["model"],"cwd":self.runtime,"approvalPolicy":"never","developerInstructions":instruction,"config":config});
         let binding = json!({"threadId":self.state["threadId"],"model":self.state["model"],"effort":self.state["effort"],"providerId":self.profile.provider,"isolated":false,"permissionProfile":"math-worker"});
         let process_env = env
             .into_iter()
             .filter_map(|(k, v)| v.as_str().map(|s| (k, s.into())))
             .collect();
+        let activity = hosted
+            .then(|| {
+                // The solver environment excludes request credentials. The hosted parent still owns them.
+                let keys: Vec<_> = [WEB_KEY, responses_relay::API_KEY_ENV]
+                    .into_iter()
+                    .filter_map(|name| std::env::var(name).ok())
+                    .collect();
+                Feed::new(
+                    hidden_roots
+                        .iter()
+                        .map(PathBuf::as_path)
+                        .chain(self.dir.ancestors().take(2))
+                        .chain([self.profile.path.as_path(), &tools_dir])
+                        .chain(self.env.get("HOME").and_then(Value::as_str).map(Path::new)),
+                    keys.iter()
+                        .map(String::as_str)
+                        .chain(relay.as_ref().map(Relay::token)),
+                )
+            })
+            .transpose()?;
         if is_team {
             return team_runtime::run(
                 self,
                 team_runtime::Launch {
                     executable: exe.into(),
+                    tools_dir,
+                    library,
                     environment: process_env,
                     settings,
                     binding,
+                    activity,
                 },
                 &context["message"],
                 limit,
@@ -699,15 +889,20 @@ impl Run<'_> {
             )
             .await;
         }
+        let skills = self.research_skill_input(solo_skill.as_deref());
         let mut session = Session::launch(exe, &process_env)?;
         let result = self
             .run_session(
                 &mut session,
-                settings,
-                serde_json::from_value(binding)?,
-                &context["message"],
+                SoloTurn {
+                    settings,
+                    binding: serde_json::from_value(binding)?,
+                    message: &context["message"],
+                    skills,
+                },
                 limit,
                 relay.as_ref(),
+                activity.as_ref(),
             )
             .await;
         session.stop()?;
@@ -717,14 +912,18 @@ impl Run<'_> {
     async fn run_session(
         &mut self,
         session: &mut Session,
-        settings: Value,
-        binding: theoremos_solver::codex_dispatch::Binding,
-        message: &Value,
+        launch: SoloTurn<'_>,
         limit: Deadline,
         relay: Option<&Relay>,
+        activity: Option<&Feed>,
     ) -> Result<String> {
         let thread = session
-            .open(settings, binding, self.state["threadId"].as_str(), limit)
+            .open(
+                launch.settings,
+                launch.binding,
+                self.state["threadId"].as_str(),
+                limit,
+            )
             .await?
             .to_owned();
         self.state["threadId"] = thread.clone().into();
@@ -733,7 +932,7 @@ impl Run<'_> {
         let turn = serde_json::from_value(json!({
             "threadId": thread, "messageId": uuid()?, "cwd": self.runtime,
             "model": self.state["model"], "effort": self.state["effort"],
-            "message": message, "isolated": false, "skills": [],
+            "message": launch.message, "isolated": false, "skills": launch.skills,
         }))?;
         let watch = uuid()?;
         let project = self
@@ -793,6 +992,9 @@ impl Run<'_> {
                 "item/started" | "item/completed" => {
                     let event = if method == "item/started" { "item_started" } else { "item_completed" };
                     Self::activity(&mut state, event, params["item"]["type"].as_str());
+                    if method == "item/completed" && let Some(activity) = activity {
+                        activity.completed("solver", self.runtime, params);
+                    }
                 }
                 _ => return Ok(TurnAction::Continue),
             }
@@ -819,7 +1021,13 @@ impl Run<'_> {
         }
         Ok(outcome)
     }
-    async fn research(&mut self, deadline: Deadline, evaluation: &mut Value) -> Result<()> {
+    async fn research(
+        &mut self,
+        mut deadline: Deadline,
+        evaluation: &mut Value,
+        wait_started: &mut Option<Deadline>,
+        library_request: &mut Option<Value>,
+    ) -> Result<()> {
         let max_turns = self.limits["maxTurns"].as_f64().unwrap() as u64;
         let max_turn = duration(self.limits, "maxTurnMs");
         loop {
@@ -835,24 +1043,25 @@ impl Run<'_> {
                     json!({"planVersion":self.state["cooperation"]["planVersion"]}),
                 );
                 let started = Deadline::now();
+                if started >= deadline {
+                    return Err("math_run_stopped".into());
+                }
+                *wait_started = Some(started);
                 loop {
                     if team_approval::consume(self)? {
                         break;
                     }
-                    if Deadline::now() >= deadline {
-                        return Err("math_run_stopped".into());
-                    }
-                    tokio::time::sleep_until(
-                        (Deadline::now() + Duration::from_millis(250)).min(deadline),
-                    )
-                    .await;
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
+                let duration = started.elapsed();
+                deadline += duration;
+                *wait_started = None;
                 let waiting = self.state["solveWaitingMs"].as_u64().unwrap_or(0);
-                self.state["solveWaitingMs"] =
-                    (waiting + started.elapsed().as_millis() as u64).into();
+                self.state["solveWaitingMs"] = (waiting + duration.as_millis() as u64).into();
                 self.save()?;
                 emit("plan_approval_wait_ended", self.state, json!({}));
             }
+            lean_task::assert_host_current(&problem, self.git_env).await?;
             if self.state["researchDelegation"]["mode"] == "team" {
                 team_runtime::adopt_pending(self, deadline).await?;
             }
@@ -908,6 +1117,7 @@ impl Run<'_> {
                 )
                 .await
                 .map_err(|_| "math_run_stopped")??;
+                lean_task::assert_host_current(&problem, self.git_env).await?;
                 emit(
                     "proof_checked",
                     self.state,
@@ -956,6 +1166,12 @@ impl Run<'_> {
                 accounting["incomplete"] = true.into()
             }
             refresh_budget(self.state);
+            if status == "completed"
+                && let Some(request) = hosted_library_request(self)?
+            {
+                *library_request = Some(request);
+                return Ok(());
+            }
             self.state["candidate"] = json!({"operation":"direct","worktree":self.runtime,
                 "problemReceiptDigest":problem["receiptDigest"],"status":if status=="submitted" {"completed"}else{&status},
                 "provenance":{"workerId":"solver","threadId":self.state["threadId"]}});
@@ -1001,7 +1217,14 @@ impl Run<'_> {
             };
         let mut stopped = false;
         let mut evaluation = json!({"status":"skipped","reason":"proof_incomplete"});
-        let work = self.research(wall_deadline, &mut evaluation);
+        let mut wait_started = None;
+        let mut library_request = None;
+        let work = self.research(
+            wall_deadline,
+            &mut evaluation,
+            &mut wait_started,
+            &mut library_request,
+        );
         let outcome = tokio::select! {
             biased;
             _=int.recv()=>Err("math_run_stopped".into()),
@@ -1033,7 +1256,8 @@ impl Run<'_> {
             self.state["phase"] = "finished".into();
         }
         self.state["solveFinishedAt"] = millis().into();
-        let waited = self.state["solveWaitingMs"].as_u64().unwrap_or(0);
+        let waited = self.state["solveWaitingMs"].as_u64().unwrap_or(0)
+            + wait_started.map_or(0, |started| started.elapsed().as_millis() as u64);
         self.state["solveWaitingMs"] = waited.into();
         self.save()?;
         let verdict = research::conclusion(serde_json::from_value(
@@ -1054,6 +1278,11 @@ impl Run<'_> {
         if let Some(usage) = self.state.get("usage") {
             output["usage"] = usage.clone();
         }
+        if let Some(request) = library_request {
+            output["status"] = "library_requested".into();
+            output["run_outcome"] = "library_requested".into();
+            output["libraryRequest"] = request;
+        }
         if let Some(reason) = evaluation
             .get("reason")
             .filter(|_| evaluation["status"] == "error")
@@ -1066,7 +1295,7 @@ impl Run<'_> {
         emit(
             "finished",
             self.state,
-            json!({"status":verdict["status"],"output":self.output}),
+            json!({"status":output["status"],"output":self.output}),
         );
         Ok(verdict["code"].as_u64().unwrap() as u8)
     }

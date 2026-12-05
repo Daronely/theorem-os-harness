@@ -210,15 +210,15 @@ async fn diagnose(o: &Options) -> Result<Checks> {
         &env,
         "node",
         &["node"],
-        "Install Node.js 22 or newer and add it to PATH.",
-        true,
+        "Install Node.js 22 or newer to use the compatibility build tools.",
+        false,
     );
     let bun = checks.tool(
         &env,
         "bun",
         &["bun"],
-        "Install Bun 1.2 or newer and add it to PATH.",
-        true,
+        "Install Bun 1.2 or newer to use the compatibility runtime.",
+        false,
     );
     let git = checks.tool(
         &env,
@@ -306,12 +306,12 @@ async fn diagnose(o: &Options) -> Result<Checks> {
                     .as_ref()
                     .map_or("version unavailable", |c| c.get(0).unwrap().as_str())
             );
-            checks.outcome(
+            let fix = format!("Install {label} to use the compatibility tools.");
+            checks.add(
                 id,
-                ok,
-                &message,
-                &message,
-                &format!("Install {label} and check PATH."),
+                if ok { "pass" } else { "warn" },
+                message,
+                (!ok).then_some(fix.as_str()),
             );
         }
     }

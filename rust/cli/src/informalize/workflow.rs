@@ -1,6 +1,10 @@
 //! Resume a proof explanation from frozen source, outline and independent review checkpoints.
 use super::{Result, arr, extraction, mkdir, read_artifact, read_json, resume, text, uuid};
-use crate::{edit::Lease, formalize, role_host};
+use crate::{
+    edit::Lease,
+    formalize,
+    role_host::{self, cli_harness},
+};
 use serde_json::{Value, json};
 use std::{path::Path, sync::LazyLock, time::Duration};
 use theoremos_lean::{
@@ -65,8 +69,11 @@ impl Contract<'_> {
         let alignment = text(&request["alignment"]);
         let policy = text(&request["explanationPolicy"]);
         let outline = text(&request["outlinePolicy"]);
+        let codex = role
+            .get("agentHarness")
+            .is_none_or(|harness| harness["id"] == "codex");
         let config = Path::new(text(&role["profile"])).join("config.toml");
-        let provider = if config.try_exists().map_err(|e| e.to_string())? {
+        let provider = if codex && config.try_exists().map_err(|e| e.to_string())? {
             let config: toml::Table =
                 toml::from_str(&io::text(&config, 2_000_000)?).map_err(|e| e.to_string())?;
             config
@@ -78,6 +85,7 @@ impl Contract<'_> {
             String::new()
         };
         let native = request["outputDelivery"] == "native-schema"
+            && codex
             && !matches!(provider.as_str(), "deepseek" | "westlake");
         let contract = CONTRACTS["contracts"]
             .get(format!("{name}:{alignment}:{policy}:{outline}"))
@@ -142,8 +150,21 @@ struct Job<'a> {
     started: Instant,
     elapsed_before: u64,
     deadline: Instant,
+    web: Option<WebExecution<'a>>,
 }
+
+pub(super) struct WebExecution<'a> {
+    pub gateway: &'a role_host::Gateway,
+    pub environment: &'a environment::Env,
+    pub progress: &'a dyn Fn(&str, &Value),
+}
+
 impl Job<'_> {
+    fn report(&self, phase: &str) {
+        if let Some(web) = &self.web {
+            (web.progress)(phase, &self.state);
+        }
+    }
     fn running(&self) -> Result<()> {
         self.lease.held().map_err(|e| e.to_string())?;
         if *self.cancel.borrow() {
@@ -196,6 +217,7 @@ impl Job<'_> {
                 .map_err(|_| "informalization_checkpoint_changed:outline".into());
         }
         let dir = self.dir.join(format!("extraction-{}", uuid()?));
+        self.report("extracting");
         let limit = self.deadline.min(deadline(
             Instant::now(),
             integer(&self.request["maxCompileSeconds"]),
@@ -253,6 +275,7 @@ impl Job<'_> {
             integer(&self.request["batching"]["maxSourceBytes"]) as usize,
         );
         self.batch_state(arr(&batches))?;
+        self.report("");
         let mut accepted = Vec::new();
         for (index, batch) in arr(&batches).iter().enumerate() {
             while self.state["batches"][index]["status"] != "approved" {
@@ -369,6 +392,7 @@ impl Job<'_> {
                     remove(record, &["feedback", "previous"]);
                     record["accepted"] = json!({"writer":writer, "writerInputDigest":input["inputDigest"], "audits":audits});
                     self.save(true)?;
+                    self.report("");
                 } else {
                     let feedback = format!(
                         "Independent auditors did not approve this explanation. Check each finding against the Lean source and revise:\n{}",
@@ -382,6 +406,7 @@ impl Job<'_> {
             ));
         }
         self.running()?;
+        self.report("finishing");
         evidence::publish_reviewed(self.dir, self.request, &self.state, || {
             self.lease.held().map_err(|e| e.to_string())
         })?;
@@ -408,6 +433,7 @@ impl Job<'_> {
                     self.running()?;
                     self.state["error"] = clipped(&error).into();
                     self.save(true)?;
+                    self.report("retrying");
                     tokio::time::sleep_until(
                         self.deadline
                             .min(Instant::now() + Duration::from_millis(600 * attempt)),
@@ -507,6 +533,13 @@ impl Job<'_> {
         }
         records.push(record);
         self.save(true)?;
+        self.report(if slot.auditor.is_some() {
+            "auditing"
+        } else if slot.round > 1 {
+            "revising"
+        } else {
+            "writing"
+        });
         let limit = self.deadline.min(deadline(
             Instant::now(),
             integer(&self.request["maxTurnSeconds"]),
@@ -539,47 +572,83 @@ impl Job<'_> {
             deadline: limit,
         };
         let mut failure = None;
-        let result = tokio::select! {
-            result = role_host::run(role_input, |method, data| {
-                match method {
-                    "turn/acknowledged" => {
-                        let reused = arr(&self.state["sessions"]).iter().enumerate()
-                            .any(|(i, s)| i != index && s["threadId"] == data["threadId"]);
-                        let record = &mut self.state["sessions"][index];
-                        record["threadId"] = data["threadId"].clone();
-                        record["turnId"] = data["turnId"].clone();
-                        record["status"] = "running".into();
-                        record["turns"] = 1.into();
-                        record["usageAccounting"]["startedTurns"] = 1.into();
-                        record["usageAccounting"]["pending"] = true.into();
-                        self.save(true)?;
-                        if reused {
-                            return Err("informalization_role_thread_reused".into());
-                        }
+        let max = integer(&self.request["maxTotalTokens"]);
+        let spent =
+            integer(&resume::token_budget(self.request, &self.state)["reportedTotalTokens"]);
+        let remaining = (max != 0).then(|| max.saturating_sub(spent));
+        let web = self.web.as_ref().map(|web| (web.gateway, web.environment));
+        let observe = |method: &str, data: &Value| {
+            match method {
+                "turn/acknowledged" => {
+                    let reused = arr(&self.state["sessions"])
+                        .iter()
+                        .enumerate()
+                        .any(|(i, s)| i != index && s["threadId"] == data["threadId"]);
+                    let record = &mut self.state["sessions"][index];
+                    record["threadId"] = data["threadId"].clone();
+                    record["turnId"] = data["turnId"].clone();
+                    record["status"] = "running".into();
+                    record["turns"] = 1.into();
+                    record["usageAccounting"]["startedTurns"] = 1.into();
+                    record["usageAccounting"]["pending"] = true.into();
+                    self.save(true)?;
+                    if reused {
+                        return Err("informalization_role_thread_reused".into());
                     }
-                    "thread/tokenUsage/updated" if data["tokenUsage"]["total"].is_object() => {
-                        self.state["sessions"][index]["usage"] = data["tokenUsage"]["total"].clone();
-                        self.save(true)?;
-                        if resume::token_budget(self.request, &self.state)["status"] == "exhausted" {
-                            return Err("math_total_token_limit".into());
-                        }
-                    }
-                    "turn/completed" => {
-                        failure = failure_diagnostic(&data["turn"]["error"]);
-                    }
-                    _ => {}
                 }
-                Ok(())
-            }) => result,
-            _ = cancel.wait_for(|done| *done) => Err("This operation was aborted".into()),
+                "thread/tokenUsage/updated" if data["tokenUsage"]["total"].is_object() => {
+                    self.state["sessions"][index]["usage"] = data["tokenUsage"]["total"].clone();
+                    self.save(true)?;
+                    self.report("");
+                    if resume::token_budget(self.request, &self.state)["status"] == "exhausted" {
+                        return Err("math_total_token_limit".into());
+                    }
+                }
+                "turn/completed" => {
+                    failure = failure_diagnostic(&data["turn"]["error"]);
+                }
+                "relay/settled" => {
+                    let record = &mut self.state["sessions"][index];
+                    record["requestUsageAccounting"] = data["accounting"].clone();
+                    if data["usage"].is_object() {
+                        record["usage"] = data["usage"].clone();
+                    }
+                    record["isolationReceipt"] = data["isolationReceipt"].clone();
+                }
+                _ => {}
+            }
+            Ok(())
+        };
+        let result = if let Some((gateway, environment)) = web {
+            tokio::select! {
+                result = role_host::run_gateway(role_input, gateway, environment, observe) => result,
+                _ = cancel.wait_for(|done| *done) => Err("This operation was aborted".into()),
+            }
+        } else if cli_harness::selected(role) {
+            cli_harness::run(role_input, remaining, cancel, observe)
+                .await
+                .map_err(|error| {
+                    if error == "math_cli_sealed_role_timeout" {
+                        "informalization_role_timeout".into()
+                    } else {
+                        error
+                    }
+                })
+        } else {
+            tokio::select! {
+                result = role_host::run(role_input, observe) => result,
+                _ = cancel.wait_for(|done| *done) => Err("This operation was aborted".into()),
+            }
         };
         let record = &mut self.state["sessions"][index];
         let observed = observation(record);
+        let has_reported_turn = observed.tokens.is_some()
+            && record["usageAccounting"]["startedTurns"] == 1
+            && record["requestUsageAccounting"]["incomplete"] != true;
         record["usageAccounting"]["pending"] = false.into();
-        record["usageAccounting"]["reportedTurns"] =
-            u64::from(observed.tokens.is_some() && observed.started > 0.).into();
+        record["usageAccounting"]["reportedTurns"] = u64::from(has_reported_turn).into();
         record["usageAccounting"]["incomplete"] =
-            (observed.started > 0. && observed.tokens.is_none()).into();
+            (record["usageAccounting"]["startedTurns"] == 1 && !has_reported_turn).into();
         let result = match result {
             Ok(result) => result,
             Err(error) => {
@@ -666,26 +735,37 @@ fn failure_diagnostic(error: &Value) -> Option<Value> {
 fn retryable(error: &str) -> bool {
     error
         .strip_prefix("informalization_role_incomplete:")
-        .is_some_and(|error| {
-            matches!(
-                error.rsplit(':').next().unwrap_or(""),
-                "rateLimitExceeded"
-                    | "flexUnavailable"
-                    | "serverOverloaded"
-                    | "httpConnectionFailed"
-                    | "responseStreamConnectionFailed"
-                    | "internalServerError"
-                    | "responseStreamDisconnected"
-                    | "responseTooManyFailedAttempts"
-            )
-        })
+        .is_some_and(|error| retryable_code(error.rsplit(':').next().unwrap_or("")))
+}
+
+pub(super) fn retryable_code(code: &str) -> bool {
+    matches!(
+        code,
+        "rateLimitExceeded"
+            | "flexUnavailable"
+            | "serverOverloaded"
+            | "httpConnectionFailed"
+            | "responseStreamConnectionFailed"
+            | "internalServerError"
+            | "responseStreamDisconnected"
+            | "responseTooManyFailedAttempts"
+    )
 }
 
 pub(super) async fn execute(directory: &Path, root: &Path, frozen: &Value) -> Result<Value> {
+    execute_with_signals(directory, root, frozen, None).await
+}
+
+pub(super) async fn execute_with_signals(
+    directory: &Path,
+    root: &Path,
+    frozen: &Value,
+    web: Option<WebExecution<'_>>,
+) -> Result<Value> {
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|e| e.to_string())?;
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let (sender, cancel) = watch::channel(false);
-    let work = execute_with_cancel(directory, root, frozen, cancel);
+    let work = execute_job(directory, root, frozen, cancel, web);
     tokio::pin!(work);
     tokio::select! {
         result = &mut work => result,
@@ -700,11 +780,24 @@ pub(super) async fn execute_with_cancel(
     frozen: &Value,
     cancel: watch::Receiver<bool>,
 ) -> Result<Value> {
+    execute_job(directory, root, frozen, cancel, None).await
+}
+
+async fn execute_job(
+    directory: &Path,
+    root: &Path,
+    frozen: &Value,
+    cancel: watch::Receiver<bool>,
+    web: Option<WebExecution<'_>>,
+) -> Result<Value> {
     let request = &frozen["request"];
     resume::check_build(request, root)?;
     let request_digest = digest(request);
     let profile_digest = resume::profile_digest(request)?;
-    let env = formalize::resume::environment()?;
+    let env = match &web {
+        Some(web) => web.environment.clone(),
+        None => formalize::resume::environment()?,
+    };
     let environment_digest = digest(&Value::Object(environment::projected(&env)));
     let lease = Lease::acquire(directory, "run.lock").map_err(|e| e.to_string())?;
     let mut state = informalization::read_run_state(directory)?.unwrap_or_else(|| {
@@ -746,6 +839,7 @@ pub(super) async fn execute_with_cancel(
         started,
         elapsed_before,
         deadline,
+        web,
     };
     job.save(true)?;
     if let Err(error) = job.run_batches().await {

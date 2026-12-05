@@ -1,12 +1,10 @@
-//! Read an owner's current run and its immutable pages. The job host publishes its in-memory
-//! snapshots to the session registry, including hydrated observations that predate source blobs.
+//! Read an owner's current run, checkpoint and immutable evidence pages.
 use crate::{
     ErrBox, ReadError, Resp, api_json, community_json,
     identity::{digest, record, run_list::Access},
-    run_archive, run_observations,
+    proof_explanations, run_archive, run_observations,
 };
 use serde_json::{Value, json};
-use std::{fs, io, path::Path};
 use url::Url;
 
 pub const SAMPLE: &str = "00000000-0000-4000-8000-00000000a001";
@@ -30,6 +28,9 @@ pub fn route(path: &str) -> Option<(&str, &str)> {
             | "share"
             | "trajectory"
             | "trajectory/version"
+            | "explanations"
+            | "explanations/item"
+            | "explanations/markdown"
     ) {
         return Some((id, op));
     }
@@ -89,44 +90,8 @@ pub(super) fn number(raw: &str) -> Option<u64> {
     n.filter(|n| n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(n))
         .map(|n| n as u64)
 }
-pub(super) fn page(
-    dir: &Path,
-    after: u64,
-    limit: usize,
-) -> Result<(Vec<Value>, u64, u64), ReadError> {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((vec![], 0, 0)),
-        Err(e) => return Err(e.into()),
-    };
-    let mut sequences = Vec::new();
-    for entry in entries {
-        let name = entry?.file_name();
-        if let Some(n) = name
-            .to_str()
-            .and_then(|n| n.strip_suffix(".json"))
-            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|n| n.parse::<u64>().ok())
-        {
-            sequences.push(n);
-        }
-    }
-    sequences.sort_unstable();
-    let mut items = Vec::new();
-    for n in sequences.iter().filter(|n| **n > after).take(limit) {
-        // Allow an incremental reader to retry a record interrupted during immutable creation.
-        let Ok(Some(item)) = record(&dir.join(format!("{n}.json"))) else {
-            break;
-        };
-        items.push(item);
-    }
-    Ok((
-        items,
-        sequences.first().copied().unwrap_or(0),
-        sequences.last().copied().unwrap_or(0),
-    ))
-}
-fn by_id<'a>(values: &'a Value, id: &str) -> Option<&'a Value> {
+pub(super) use crate::record_file::page;
+pub(crate) fn by_id<'a>(values: &'a Value, id: &str) -> Option<&'a Value> {
     values.as_array()?.iter().find(|value| value["id"] == id)
 }
 fn field(to: &mut Value, key: &str, value: Option<&Value>) {
@@ -136,7 +101,7 @@ fn field(to: &mut Value, key: &str, value: Option<&Value>) {
         obj.shift_remove(key);
     }
 }
-fn receipt(run: &Value, mut saved: Value, id: &str) -> Value {
+pub(super) fn receipt(run: &Value, mut saved: Value, id: &str) -> Value {
     let obs = &run["observation"];
     if !obs.is_null() {
         saved["observation"] = obs.clone();
@@ -212,7 +177,11 @@ fn body(
                 return Err(ReadError::Http(409, "运行尚未结束，且结果尚未生成。"));
             }
             if op == "download" {
-                return run_archive::bundle(run, &dir, sample);
+                let catalog = sample
+                    .is_none()
+                    .then(|| run["knowledgeCatalogDigest"].as_str())
+                    .flatten();
+                return run_archive::bundle(run, &dir, sample, catalog);
             }
             Ok(json!({"schema":"theorem-os.web-export.v1","run":run}))
         }
@@ -276,33 +245,22 @@ fn body(
             let query = |k: &str| url.query_pairs().find(|(key, _)| key == k).map(|(_, v)| v);
             let version = query("version");
             let commit = query("commit");
-            for frame in frames.iter().rev() {
-                if source {
-                    if let Some(saved) =
-                        run_observations::items(frame, "sources").iter().find(|s| {
-                            s["taskId"] == item
-                                && version
-                                    .as_ref()
-                                    .is_none_or(|v| s["taskVersion"].as_str() == Some(v.as_ref()))
-                                && commit
-                                    .as_ref()
-                                    .is_none_or(|v| s["commit"].as_str() == Some(v.as_ref()))
-                        })
-                    {
-                        return Ok(json!({"source":saved}));
-                    }
-                } else if let Some(found) = by_id(&frame["checks"], &item) {
-                    return Ok(json!({"check":found}));
-                }
+            if source {
+                return run_observations::task_source(
+                    &frames,
+                    &item,
+                    version.as_deref(),
+                    commit.as_deref(),
+                )
+                .map(|saved| json!({"source":saved}))
+                .ok_or(ReadError::Http(404, "该任务版本没有已保存的源码。"));
             }
-            Err(ReadError::Http(
-                404,
-                if source {
-                    "该任务版本没有已保存的源码。"
-                } else {
-                    "检查回执不存在或未保存。"
-                },
-            ))
+            frames
+                .iter()
+                .rev()
+                .find_map(|frame| by_id(&frame["checks"], &item))
+                .map(|check| json!({"check":check}))
+                .ok_or(ReadError::Http(404, "检查回执不存在或未保存。"))
         }
         _ => {
             let (kind, item) = op.split_once('/').unwrap();
@@ -325,7 +283,8 @@ pub fn response(
     url: &Url,
     sample: Option<&Value>,
     accept: &str,
-) -> Result<Resp, ErrBox> {
+    explanations: proof_explanations::ReadView,
+) -> Result<Option<Resp>, ErrBox> {
     let (id, op) = route(url.path()).unwrap();
     let run = sample
         .map(|s| &s["run"])
@@ -334,6 +293,23 @@ pub fn response(
         None => api_json(Err(MISSING), accept)?,
         Some(run) if matches!(op, "outline" | "verification-kit") => {
             crate::proof_download::response(run, op, accept)?
+        }
+        Some(run) if op == "explanations" || op.starts_with("explanations/") => {
+            let dir = app
+                .data
+                .join("owners")
+                .join(&access.owner)
+                .join("runs")
+                .join(id);
+            proof_explanations::response(
+                run,
+                &dir,
+                url,
+                op,
+                sample.is_some(),
+                accept,
+                explanations,
+            )?
         }
         Some(run) => match body(run, &access, app, url, sample) {
             Ok(value) => {
@@ -360,5 +336,5 @@ pub fn response(
     if let Some(cookie) = access.cookie {
         res.headers_mut().append("set-cookie", cookie.parse()?);
     }
-    Ok(res)
+    Ok(Some(res))
 }

@@ -1,67 +1,44 @@
 import { submissionStorageKey } from './ownedDrafts';
-type Identity = { requestId: string; digest: string };
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : value !== null && typeof value === 'object'
-      ? Object.fromEntries(
-          Object.entries(value)
-            .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-            .map(([key, item]) => [key, canonical(item)]),
-        )
-      : value;
-async function digestOf(value: unknown) {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)));
-  return [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+
+type SubmissionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type NativeIdentity = {
+  readonly unresolved: boolean;
+  prepare(visible: object): Promise<string>;
+  clear(requestId?: string): void;
+};
+type Runtime = { SubmissionIdentity: new (storage: SubmissionStorage, key: string) => NativeIdentity };
+let runtime: Runtime | undefined;
+
+export function setSubmissionIdentityRuntime(module: Runtime) {
+  runtime = module;
 }
-/** An uncertain POST keeps its identity through retries and refreshes; credentials are never retained here. */
+
+/** An uncertain POST keeps its identity through retries and refreshes. */
 export class SubmissionIdentity {
-  private pending?: Identity;
-  private generation = 0;
+  private native?: NativeIdentity;
+
   constructor(
-    private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
+    private readonly storage: SubmissionStorage,
     private readonly storageKey = submissionStorageKey,
   ) {}
-  private restore() {
-    if (!this.pending)
-      try {
-        const saved = JSON.parse(this.storage.getItem(this.storageKey) ?? 'null');
-        if (saved && /^[a-f0-9-]{36}$/u.test(saved.requestId) && /^[a-f0-9]{64}$/u.test(saved.digest))
-          this.pending = saved;
-      } catch {
-        /* Keep an in-memory identity if persistence is unavailable. */
-      }
+
+  private implementation() {
+    if (!this.native && runtime) this.native = new runtime.SubmissionIdentity(this.storage, this.storageKey);
+    return this.native;
   }
+
   get unresolved() {
-    this.restore();
-    return Boolean(this.pending);
+    return this.implementation()?.unresolved ?? false;
   }
+
   async prepare<T extends { apiKey: string; saveKey?: boolean; requestId?: string }>(input: T): Promise<string> {
-    const generation = this.generation;
+    const native = this.implementation();
+    if (!native) throw new Error('The submission identity runtime is unavailable');
     const { apiKey: _key, saveKey: _save, requestId: _id, ...visible } = input;
-    const digest = await digestOf(canonical(visible));
-    if (generation !== this.generation) throw new Error('Submission identity changed');
-    this.restore();
-    // Preserve uncertain Lean submissions made before identities used canonical object ordering.
-    const previous = this.pending;
-    const matches = previous?.digest === digest || Boolean(previous && previous.digest === (await digestOf(visible)));
-    if (generation !== this.generation) throw new Error('Submission identity changed');
-    this.pending = { requestId: matches ? previous!.requestId : crypto.randomUUID(), digest };
-    try {
-      this.storage.setItem(this.storageKey, JSON.stringify(this.pending));
-    } catch {
-      /* Same-page retries remain safe. */
-    }
-    return this.pending.requestId;
+    return native.prepare(visible);
   }
+
   clear(requestId?: string) {
-    if (requestId && this.pending?.requestId !== requestId) return;
-    this.generation++;
-    this.pending = undefined;
-    try {
-      this.storage.removeItem(this.storageKey);
-    } catch {
-      /* Storage is optional. */
-    }
+    this.implementation()?.clear(requestId);
   }
 }

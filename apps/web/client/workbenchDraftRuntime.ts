@@ -1,0 +1,86 @@
+import { setBackgroundReviewRuntime } from './backgroundReview';
+import type { TaskDraft } from './draft';
+import { setTaskDraftRuntime } from './draft';
+import { setDraftRecoveryRuntime } from './draftRecovery';
+import { setOwnedDraftsRuntime } from './ownedDrafts';
+import { setChatAnswerRuntime } from './chatAnswer';
+import { setChatArtifactRuntime } from './chatArtifactNavigation';
+import { setChatMathematicsRuntime } from './chatMathematics';
+import { setChatReadingPositionRuntime } from './chatReadingPosition';
+import { setChatConversationRuntime } from './chatConversations';
+import { setChatHistoryRuntime } from './chatHistory';
+import { setChatHistoryViewRuntime } from './chatHistoryView';
+import { setChatOriginalRuntime } from './chatOriginal';
+import { setProblemDraftLifecycleRuntime } from './problemDraftLifecycle';
+import { setPersonalApprovalRuntime } from './personalApprovalStore';
+import { setResearchDiscussionRuntime } from './researchDiscussionDraft';
+import { setResearchDraftStoreRuntime } from './researchDraftStore';
+import { setResearchTransportRuntime } from './researchTransport';
+import { setRunSnapshotRuntime } from './runSnapshot';
+import { setChatDraftRuntime } from './chatDraft';
+import { setChatReferenceRuntime } from './chatReference';
+import { setSubmissionIdentityRuntime } from './submissionIdentity';
+import { loadLeanSource } from './sourceText';
+
+type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export type DraftAutosave = {
+  ready: boolean;
+  changed(): void;
+  save(): void;
+  restore(apply: (draft: TaskDraft) => void): boolean;
+  reset(): void;
+};
+export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
+  Parameters<typeof setDraftRecoveryRuntime>[0] &
+  Parameters<typeof setOwnedDraftsRuntime>[0] &
+  Parameters<typeof setChatAnswerRuntime>[0] &
+  Parameters<typeof setChatArtifactRuntime>[0] &
+  Parameters<typeof setChatMathematicsRuntime>[0] &
+  Parameters<typeof setChatReadingPositionRuntime>[0] &
+  Parameters<typeof setChatConversationRuntime>[0] &
+  Parameters<typeof setChatHistoryRuntime>[0] &
+  Parameters<typeof setChatHistoryViewRuntime>[0] &
+  Parameters<typeof setChatOriginalRuntime>[0] &
+  Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
+  Parameters<typeof setPersonalApprovalRuntime>[0] &
+  Parameters<typeof setResearchDiscussionRuntime>[0] &
+  Parameters<typeof setResearchDraftStoreRuntime>[0] &
+  Parameters<typeof setResearchTransportRuntime>[0] &
+  Parameters<typeof setRunSnapshotRuntime>[0] &
+  Parameters<typeof setChatDraftRuntime>[0] &
+  Parameters<typeof setChatReferenceRuntime>[0] &
+  Parameters<typeof setSubmissionIdentityRuntime>[0] & {
+    DraftAutosave: new (
+      storage: DraftStorage,
+      capture: () => TaskDraft,
+      translate: typeof import('../i18n').t,
+      status: HTMLElement,
+    ) => DraftAutosave;
+  };
+
+export async function loadWorkbenchDrafts() {
+  const runtime = await loadLeanSource();
+  if (!runtime) return;
+  setTaskDraftRuntime(runtime);
+  setBackgroundReviewRuntime(runtime);
+  setDraftRecoveryRuntime(runtime);
+  setOwnedDraftsRuntime(runtime);
+  setChatAnswerRuntime(runtime);
+  setChatArtifactRuntime(runtime);
+  setChatMathematicsRuntime(runtime);
+  setChatReadingPositionRuntime(runtime);
+  setChatConversationRuntime(runtime);
+  setChatHistoryRuntime(runtime);
+  setChatHistoryViewRuntime(runtime);
+  setChatOriginalRuntime(runtime);
+  setProblemDraftLifecycleRuntime(runtime);
+  setPersonalApprovalRuntime(runtime);
+  setResearchDiscussionRuntime(runtime);
+  setResearchDraftStoreRuntime(runtime);
+  setResearchTransportRuntime(runtime);
+  setRunSnapshotRuntime(runtime);
+  setChatDraftRuntime(runtime);
+  setChatReferenceRuntime(runtime);
+  setSubmissionIdentityRuntime(runtime);
+  return runtime;
+}

@@ -488,11 +488,6 @@ export class WebCommunity {
     }
     return built;
   }
-  reviewSubmission(task: Pick<CommunityTask, 'module' | 'environment'>, source: string) {
-    if (!this.runner) fail(503, '证明校验服务暂不可用。');
-    const reason = communitySubmissionReason(task, source);
-    if (reason) fail(400, reason);
-  }
   /** Publishing compiles the frozen module once, so a task that cannot even state its goal never opens. */
   async createTask(actor: CommunityActor, raw: unknown) {
     if (!actor.admin) fail(403, '只有管理员可以发布社区题目。');
@@ -677,11 +672,6 @@ export class WebCommunity {
       backend.finishCommunitySubmission(root, id, passed, reason?.slice(0, 1500), this.iso(), this.activityFile());
     });
     return true;
-  }
-  /** Read the frozen inputs. The native worker owns scheduling and every receipt write. */
-  async checkPersisted(id: string) {
-    const item = this.submissionRecord(id);
-    return this.checkProof(this.readTask(item.taskId), item);
   }
   private async checkProof(before: CommunityTask, item: CommunitySubmission) {
     // The static rules are re-applied so a rule tightened after submission still holds for queued work.

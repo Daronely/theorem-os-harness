@@ -227,7 +227,6 @@ try {
   mark(
     'the Lean composer and its preview fit 1440, 375 and 320px views, the preview opens in place of the composer, and settings dialogs fit',
   );
-  // The chat-first layout shows no pane separator (#pane-resizer is hidden in every view), so no keyboard resizing is checked.
 
   const previewSource = 'namespace Preview\n\n-- α preview\ntheorem preview : True := by\n  trivial\nend Preview\n';
   const previewTask = '预览更新任务\n保留原始 Lean 声明。';

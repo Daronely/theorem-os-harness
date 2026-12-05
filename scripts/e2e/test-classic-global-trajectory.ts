@@ -10,10 +10,11 @@ import type { Browser, BrowserContext, Locator, Page } from 'playwright';
 import { readWebConfig } from '../../apps/web/config';
 import type { WebRunner } from '../../apps/web/runner';
 import { createWebService } from '../../apps/web/server';
-import { compareSources } from '../../apps/web/client/sourceDiff';
+import { compareSources } from '../../tests/helpers/sourceDiffReference';
 import { proseSegments, type ProseSegment } from '../../apps/web/client/explainText';
-import { processMessage, readableProcessText } from '../../docs/web/processText';
+import { processMessage, readableProcessText } from '../../tests/helpers/archiveProcessTextReference';
 import type { ProofWalkthrough } from '../../docs/web/proofWalkthroughTypes';
+import '../../tests/helpers/richProseRuntime';
 import type { ArchiveCatalog, ArchiveProcess, ArchiveRecord } from '../../docs/web/types';
 import { workflowNote } from '../../docs/web/workflowNotes';
 import { freePort, settled, startBrowser } from './web-scenario';
@@ -38,10 +39,7 @@ const figureCount = detailedRecords.reduce(
   0,
 );
 assert.equal(figureCount, 8, 'The built archive must include all eight mathematical figures');
-assert.ok(
-  (await fs.readFile(path.join(staticRoot, 'classics/site.js'), 'utf8')).includes('data-workflow-stage'),
-  'Build the complete archived research workflow before running this browser check',
-);
+await fs.access(path.join(staticRoot, 'classics/public-browser.js'));
 await fs.mkdir(output, { recursive: true });
 const data = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-complete-flow-'));
 const port = await freePort(),
@@ -219,11 +217,8 @@ const figureAssetVersion = digest(await fs.readFile(path.join(staticRoot, 'class
   16,
 );
 const figureAssetRequests: string[] = [];
-const solutionAssetVersion = digest(await fs.readFile(path.join(staticRoot, 'classics/data/solution-route.js'))).slice(
-  0,
-  16,
-);
-const solutionAssetRequests: string[] = [];
+const mathAssetVersion = digest(await fs.readFile(path.join(staticRoot, 'classics/data/math.js'))).slice(0, 16);
+const mathAssetRequests: string[] = [];
 
 async function observe(context: BrowserContext, label: string, cacheEnabled = false) {
   // Routing disables HTTP caching; the cache scenario only observes request events.
@@ -245,9 +240,8 @@ async function observe(context: BrowserContext, label: string, cacheEnabled = fa
         url.href,
       );
     if (url.pathname.endsWith('/data/proof-figures.js')) figureAssetRequests.push(url.href);
-    if (url.pathname.endsWith('/data/solution-route.js')) solutionAssetRequests.push(url.href);
-    if (cacheEnabled && /\/(?:site\.js|process\.css|solution-route\.js)$/u.test(url.pathname))
-      cacheAssets.push(url.href);
+    if (url.pathname.endsWith('/data/math.js')) mathAssetRequests.push(url.href);
+    if (cacheEnabled && /\/(?:site\.js|process\.css|math\.js)$/u.test(url.pathname)) cacheAssets.push(url.href);
   });
   context.on('page', page => {
     page.on('pageerror', error => errors.push(label + ': ' + error.message));
@@ -1352,17 +1346,17 @@ async function verifyAssets(page: Page) {
     assert.ok(url, 'The page must load ' + file);
     assert.equal(url.searchParams.get('v'), assetVersions[file], file + ' must use its final content hash');
   }
-  const routes = await page.evaluate(() =>
+  const math = await page.evaluate(() =>
     performance
       .getEntriesByType('resource')
       .map(resource => resource.name)
-      .filter(value => new URL(value).pathname.endsWith('/data/solution-route.js')),
+      .filter(value => new URL(value).pathname.endsWith('/data/math.js')),
   );
-  assert.equal(routes.length, 1, 'Opening and switching saved runs must reuse one lazy route renderer per page');
+  assert.equal(math.length, 1, 'Opening and switching saved runs must reuse one KaTeX asset per page');
   assert.equal(
-    new URL(routes[0]!).searchParams.get('v'),
-    solutionAssetVersion,
-    'The lazy route renderer must use its final content hash',
+    new URL(math[0]!).searchParams.get('v'),
+    mathAssetVersion,
+    'The KaTeX asset must use its final content hash',
   );
 }
 async function verifyWorkflow(page: Page, record: ArchiveRecord, run: Run, locale: 'zh' | 'en') {
@@ -2122,10 +2116,20 @@ try {
   active = cachedPage;
   await enter(cachedPage, threeState, 'zh');
   await verifyAssets(cachedPage);
+  const final = finalRun(threeState);
+  const sourceMode = cachedPage.locator('[data-solution-mode="source"]');
+  await sourceMode.press('Enter');
+  assert.equal(await sourceMode.getAttribute('aria-pressed'), 'true');
+  assert.equal(await sourceMode.evaluate(button => button === document.activeElement), true);
   const history = threeState.process!.runs.find(
     run => run.runId !== threeState.campaign!.runId && run.tasks.length > 0,
   )!;
   await chooseRun(cachedPage, threeState, history);
+  await cachedPage.locator('[data-solution-mode="recorded"]').click();
+  await chooseRun(cachedPage, threeState, final);
+  assert.equal(await cachedPage.locator('.solution-route').getAttribute('data-solution-route-basis'), 'source');
+  await chooseRun(cachedPage, threeState, history);
+  assert.equal(await cachedPage.locator('.solution-route').getAttribute('data-solution-route-basis'), 'recorded');
   await verifyAssets(cachedPage);
   await cachedPage.reload();
   await global(cachedPage, threeState, history);
@@ -2136,18 +2140,12 @@ try {
     assert.ok(requests.length >= 2);
     assert.ok(requests.every(url => url.searchParams.get('v') === assetVersions[file]));
   }
-  const cachedRoutes = cacheAssets
-    .map(value => new URL(value))
-    .filter(url => url.pathname.endsWith('/data/solution-route.js'));
-  assert.equal(
-    cachedRoutes.length,
-    2,
-    'Each document loads the lazy route renderer once, including a normal cached refresh',
-  );
-  assert.ok(cachedRoutes.every(url => url.searchParams.get('v') === solutionAssetVersion));
+  const cachedMath = cacheAssets.map(value => new URL(value)).filter(url => url.pathname.endsWith('/data/math.js'));
+  assert.equal(cachedMath.length, 2, 'Each document loads the KaTeX asset once, including a normal cached refresh');
+  assert.ok(cachedMath.every(url => url.searchParams.get('v') === mathAssetVersion));
   await cached.close();
   active = undefined;
-  mark('normal cache-enabled navigation and refresh keep the chosen run and use final content-versioned assets');
+  mark('run switching keeps each route mode and refresh reuses the content-versioned assets');
   assert.equal(runnerCalls, 0);
   assert.deepEqual(writes, []);
   assert.deepEqual(apiReads, []);
@@ -2159,10 +2157,10 @@ try {
     figureAssetRequests.every(value => new URL(value).searchParams.get('v') === figureAssetVersion),
     'Mathematical controls must load their separate script with its final content version',
   );
-  assert.ok(solutionAssetRequests.length > 0);
+  assert.ok(mathAssetRequests.length > 0);
   assert.ok(
-    solutionAssetRequests.every(value => new URL(value).searchParams.get('v') === solutionAssetVersion),
-    'All lazy route loads must use the final renderer content version',
+    mathAssetRequests.every(value => new URL(value).searchParams.get('v') === mathAssetVersion),
+    'All KaTeX loads must use the final renderer content version',
   );
   for (const value of processAssetRequests) {
     const url = new URL(value),
@@ -2223,8 +2221,8 @@ try {
         readingAssetRequests,
         figureAssetVersion,
         figureAssetRequests,
-        solutionAssetVersion,
-        solutionAssetRequests,
+        mathAssetVersion,
+        mathAssetRequests,
         paidModelCalls: false,
         runnerCalls,
         leanProcesses: 0,

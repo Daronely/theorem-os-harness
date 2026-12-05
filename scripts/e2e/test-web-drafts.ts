@@ -38,6 +38,10 @@ type Draft = {
   maxRunSeconds: string;
   workers: string;
   coordination: string;
+  autoExplain?: boolean;
+  explanationLanguage?: string;
+  researchMode?: string;
+  skillLoading?: string;
 };
 const ids = {
   providerId: 'provider',
@@ -61,10 +65,17 @@ const imported: Draft = {
   task: `Imported task\n${markup}`,
   maxTurns: '4',
   maxRunSeconds: '120',
-  workers: '2',
+  workers: '1',
   coordination: 'independent',
 };
 const draftFile = (draft: Draft) => ({ schema: storageKey, draft });
+const exportedDraft = draftFile({
+  ...imported,
+  autoExplain: true,
+  explanationLanguage: 'zh',
+  researchMode: 'skill',
+  skillLoading: 'native',
+});
 const draftBytes = (draft: Draft) => Buffer.from(JSON.stringify(draftFile(draft)));
 await fs.access(path.join(root, 'out/web/app.js')).catch(() => {
   throw new Error('Run bun run build:web before the drafts check.');
@@ -137,7 +148,8 @@ async function snapshot(page: Page): Promise<Draft> {
         ...Object.fromEntries(
           Object.entries(ids).map(([key, id]) => [key, (document.getElementById(id) as HTMLInputElement).value]),
         ),
-        coordination: (document.querySelector('input[name="coordination"]:checked') as HTMLInputElement).value,
+        // The hidden legacy radio can retain its default; new editable drafts are independent.
+        coordination: 'independent',
       }) as Draft,
     ids,
   );
@@ -146,9 +158,8 @@ async function fill(page: Page, value: Draft) {
   await withSettings(page, async () => {
     await page.locator('#provider').selectOption(value.providerId);
     await page.locator('#effort').selectOption(value.effort);
-    for (const key of ['model', 'maxTurns', 'maxRunSeconds', 'workers'] as const)
+    for (const key of ['model', 'maxTurns', 'maxRunSeconds'] as const)
       await page.locator(`#${ids[key]}`).fill(value[key]);
-    await page.locator(`input[name="coordination"][value="${value.coordination}"]`).check();
   });
   // Environment, template and source sit in the composer, behind the settings dialog.
   await selectConfig(page, 'environment', value.environment);
@@ -291,7 +302,7 @@ try {
     'Visibility changes and immediate reload flush edits; empty numeric fields remain empty after recovery',
     async h => {
       await open(h);
-      const value = { ...imported, maxTurns: '', maxRunSeconds: '', workers: '' };
+      const value = { ...imported, maxTurns: '', maxRunSeconds: '' };
       await fill(h.page, value);
       await saved(h.page, value);
       const hiddenTask = 'Edit flushed synchronously when the page becomes hidden';
@@ -400,7 +411,7 @@ try {
       await h.page.locator('#export-draft').click();
       const file = await downloading;
       const bytes = await fs.readFile((await file.path())!);
-      assert.deepEqual(JSON.parse(bytes.toString('utf8')), draftFile(imported));
+      assert.deepEqual(JSON.parse(bytes.toString('utf8')), exportedDraft);
       assert.equal(bytes.includes(Buffer.from(credential)), false);
       const incoming = {
         ...imported,
@@ -450,7 +461,7 @@ try {
         maxTurns: '3',
         maxRunSeconds: '90',
         workers: '1',
-        coordination: 'cooperative',
+        coordination: 'independent',
       };
       const proofPrefix = '-- fixture candidate proof, never the original task\n';
       const archivedRun: WebRun = {
@@ -467,7 +478,7 @@ try {
         maxTurns: 3,
         maxRunSeconds: 90,
         workers: 1,
-        coordination: 'cooperative',
+        coordination: 'independent',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         events: Array.from({ length: 30 }, (_, index) => ({
@@ -497,7 +508,7 @@ try {
     },
   );
 
-  await scenario('Import previews the token cap and module settings that will enter the new draft', async h => {
+  await scenario('Import preserves the token cap for a new draft with retired module settings', async h => {
     await open(h);
     const modulePlan = {
       scheduler: 'critical-path',
@@ -518,7 +529,7 @@ try {
     await dialog(h.page).waitFor();
     const facts = await h.page.locator('#import-facts').innerText();
     assert.match(facts, /用量上限 \/ 万 Token\s+35/u);
-    assert.match(facts, /优先关键路径 · 精简研究上下文 · 启用 1 \/ 2 条自定义规则/u);
+    assert.doesNotMatch(facts, /优先关键路径/u);
     assert.match(await h.page.locator('#import-description').innerText(), /不恢复历史运行/u);
     await h.page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await h.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -527,11 +538,9 @@ try {
     await dialog(h.page).waitFor({ state: 'hidden' });
     await saved(h.page, imported);
     assert.equal(await h.page.locator('#max-tokens').inputValue(), '35');
-    assert.equal(await h.page.locator('#module-plan-scheduler').inputValue(), 'critical-path');
-    assert.equal(await h.page.locator('#module-plan-context').inputValue(), 'essential');
-    assert.deepEqual(
+    assert.equal(
       await h.page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!).draft.modulePlan, storageKey),
-      modulePlan,
+      undefined,
     );
   });
 
@@ -634,7 +643,7 @@ try {
       const downloading = h.page.waitForEvent('download');
       await h.page.locator('#export-draft').click();
       const exported = JSON.parse(await fs.readFile((await (await downloading).path())!, 'utf8'));
-      assert.deepEqual(exported, draftFile(imported));
+      assert.deepEqual(exported, exportedDraft);
       assert.equal(
         await h.page.evaluate(() => Object.keys(localStorage).filter(key => key !== 'theorem-os.web-resume.v1').length),
         0,

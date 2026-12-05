@@ -566,7 +566,7 @@ try {
 
   await scenario('Syntax and literal search keep text nodes, selections and malicious code inert', async h => {
     const { page } = h;
-    const source = `import Mathlib\n/- outer /- theorem nested -/ exact sorry -/\ndef «quoted sorry» := "exact \\" theorem"\ndef answer := 42\ntheorem reader_fixture : True := by\n  exact True.intro\nexample : True := by sorry\n-- ${markup}\n-- a+b[0].*? \\tail`;
+    const source = `import Mathlib\n/- 😀 outer /- theorem nested -/ exact sorry -/\ndef «quoted sorry» := "exact \\" theorem"\ndef answer := 42\ntheorem reader_fixture : True := by\n  exact True.intro\nexample : True := by sorry\n-- ${markup}\n-- a+b[0].*? \\tail`;
     await fillConfig(page, 'source', source);
     await showSource(page);
     await plainTextNode(page, draftCode, source);
@@ -581,7 +581,8 @@ try {
     });
     for (const kind of ['comment', 'keyword', 'tactic', 'placeholder', 'string', 'number'])
       assert.ok(lexical[kind]!.length > 0, `Lean ${kind} must be highlighted`);
-    assert.ok(lexical.comment!.includes('/- outer /- theorem nested -/ exact sorry -/'));
+    assert.ok(lexical.comment!.includes('/- 😀 outer /- theorem nested -/ exact sorry -/'));
+    assert.deepEqual(lexical.placeholder, ['sorry']);
     await openFind(page);
     await search(page, 'True := by', '1/2');
     await search(page, 'a+b[0].*? \\tail', '1/1');

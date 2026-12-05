@@ -145,6 +145,10 @@ export function createStaticResponder(root: string) {
     const classic =
       file.startsWith(path.join(root, 'classics') + path.sep) &&
       actual.startsWith(path.join(realRoot, 'classics') + path.sep);
+    const webAssembly =
+      extension === '.wasm' &&
+      file.startsWith(path.join(root, 'browser') + path.sep) &&
+      actual.startsWith(path.join(realRoot, 'browser') + path.sep);
     const archiveType =
       classic &&
       (extension === '.json'
@@ -152,7 +156,7 @@ export function createStaticResponder(root: string) {
         : extension === '.lean'
           ? 'text/plain; charset=utf-8'
           : undefined);
-    const contentType = allowed[extension] || archiveType;
+    const contentType = allowed[extension] || (webAssembly ? 'application/wasm' : archiveType);
     if (!contentType) return '文件不存在。';
     sendStatic(request, response, file, extension, contentType, path.relative(root, file).split(path.sep).join('/'));
   };

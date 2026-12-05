@@ -1,6 +1,9 @@
 //! Finalize recorded model reviews under the original build, profile and writer lease.
 use super::*;
-use crate::{build, role_host};
+use crate::{
+    build,
+    role_host::{self, cli_harness},
+};
 use std::path::PathBuf;
 use std::{future::Future, time::Duration};
 use theoremos_lean::worker::Cancellation;
@@ -82,35 +85,26 @@ pub(super) fn active(flags: &Flags) -> bool {
     let Ok(version) = version(flags, saved.as_ref()) else {
         return false;
     };
-    if version == "v2"
-        && saved.as_ref().is_some_and(|v| {
-            v["outputDelivery"] != "native-schema"
-                || v["configuration"]["contextProtocol"] != "kernel-v3"
-        })
-    {
-        return false;
-    }
     let requested = flags
         .get("environment")
         .copied()
         .unwrap_or(if version == "v2" { "auto" } else { "mathlib" });
-    if !matches!(requested, "standard" | "mathlib" | "auto") {
+    if !matches!(
+        (version, requested),
+        (_, "standard" | "mathlib") | ("v2", "auto" | "mathlib-4.8")
+    ) {
         return false;
     }
-    if requested == "auto" && version == "v2" {
-        let prepared = build::native_root().ok().and_then(|root| {
-            flags
-                .get("directory")
-                .and_then(|dir| formal_eval::read(Path::new(dir), &root).ok())
-        });
-        if prepared
-            .is_some_and(|p| p.bundle["provenance"]["sourceToolchain"] == "leanprover/lean4:v4.8.0")
-        {
-            return false;
-        }
-    }
-    configuration(flags, saved.as_ref().unwrap_or(&Value::Null), requested)
-        .is_ok_and(|config| role_host::supports(&config))
+    configuration(flags, saved.as_ref().unwrap_or(&Value::Null), requested).is_ok_and(|config| {
+        (cli_harness::selected(&config)
+            && auto::sealed_cli_configuration(&config).is_ok_and(|(cli, _)| {
+                auto::sealed_responses_configuration(&cli)
+                    && (cli["session"]["mode"] != "reported"
+                        || build::is_native_manifest(Path::new(s(&config["buildManifestRef"]))))
+            }))
+            || (role_host::supports(&config)
+                && role_host::sandbox::codex(s(&config["executable"])).is_ok())
+    })
 }
 
 pub(super) fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -130,12 +124,21 @@ pub(super) async fn lean_task<T, F>(task: impl FnOnce(Cancellation) -> F) -> Res
 where
     F: Future<Output = Result<T>>,
 {
+    cancellable(|receive| task(Cancellation::new(receive))).await
+}
+
+pub(super) async fn cancellable<T, F>(
+    task: impl FnOnce(tokio::sync::watch::Receiver<bool>) -> F,
+) -> Result<T>
+where
+    F: Future<Output = Result<T>>,
+{
     let (send, receive) = tokio::sync::watch::channel(false);
     let signal = tokio::spawn(async move {
         cancelled().await;
         send.send_replace(true);
     });
-    let result = task(Cancellation::new(receive)).await;
+    let result = task(receive).await;
     signal.abort();
     result
 }
@@ -179,6 +182,26 @@ pub(super) fn observe_attempt(
                     .and_then(|t| t["messageId"].as_str()),
                 Some(data["tokenUsage"]["total"].clone()),
             )?;
+            Ok(true)
+        }
+        "relay/settled" => {
+            let attempt = &mut state["attempts"][index];
+            attempt["isolationReceipt"] = data["isolationReceipt"].clone();
+            let message_id = attempt["turns"]
+                .as_array()
+                .and_then(|turns| turns.last())
+                .and_then(|turn| turn["messageId"].as_str())
+                .map(str::to_owned);
+            if data["usage"].is_object() {
+                *attempt = review_state::usage(
+                    attempt,
+                    message_id.as_deref(),
+                    Some(data["usage"].clone()),
+                )?;
+            }
+            if !data["usage"].is_object() || data["accounting"]["incomplete"] == true {
+                *attempt = review_state::usage(attempt, message_id.as_deref(), None)?;
+            }
             Ok(true)
         }
         _ => Ok(false),
@@ -243,8 +266,19 @@ pub(super) fn binding(config: &Value, root: &Path) -> Result<(String, bool)> {
     let build: Value = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
     let profile = Path::new(s(&config["profile"]));
     io::canonical(profile)?;
-    let raw = io::text(&profile.join("config.toml"), 2_000_000)?;
-    let table: toml::Table = toml::from_str(&raw).map_err(|e| e.to_string())?;
+    let config_file = profile.join("config.toml");
+    let raw =
+        if cli_harness::selected(config) && !config_file.try_exists().map_err(|e| e.to_string())? {
+            None
+        } else {
+            Some(io::text(&config_file, 2_000_000)?)
+        };
+    let table: toml::Table = raw
+        .as_deref()
+        .map(toml::from_str)
+        .transpose()
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     let catalog = match table.get("model_catalog_json").and_then(|v| v.as_str()) {
         None => None,
         Some(file) => {
@@ -256,7 +290,8 @@ pub(super) fn binding(config: &Value, root: &Path) -> Result<(String, bool)> {
             Some(hash(io::text(&path, 2_000_000)?))
         }
     };
-    let mut identity = json!({"build":build, "profileSha256":hash(raw), "catalog":catalog});
+    let mut identity =
+        json!({"build":build, "profileSha256":raw.as_deref().map(hash), "catalog":catalog});
     let harness = config.get("agentHarness");
     if let Some(harness) = harness {
         auto::verify_sealed_role(config)?;
@@ -287,6 +322,7 @@ pub(super) fn role_instructions(base: &str, native_output: bool) -> String {
 pub(super) fn check_sandbox(
     attempt: &Value,
     env: &Value,
+    config: &Value,
     input: String,
     instructions: String,
     schema: String,
@@ -301,6 +337,8 @@ pub(super) fn check_sandbox(
             instructions,
             schema,
             library_digest: None,
+            cli_profile_digest: cli_harness::selected(config)
+                .then(|| s(&config["agentHarness"]["configurationDigest"]).to_owned()),
         },
         attempt.get("isolationReceipt"),
     )
@@ -397,7 +435,7 @@ pub(super) fn direct(
         &mut state,
         &request_digest,
         &instructions,
-        Some(environment),
+        Some((environment, &config)),
     )?;
     if completed.len() != cases.len() && !active {
         return Err("formalization_review_receipt_missing".into());

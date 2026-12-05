@@ -208,15 +208,13 @@ fn valid_entry(v: &Value) -> bool {
             .is_some_and(|v| (1..=128).contains(&v.encode_utf16().count()))
 }
 
-fn queue(run: Run, version: &str) -> Result<Value> {
-    run.current()?;
-    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?
-        .trim()
-        .to_owned();
-    let entry = json!({"id":id,"planVersion":version});
-    if !valid_entry(&entry) {
+pub(crate) fn queue(run: Run, entry: &Value) -> Result<Value> {
+    if !valid_entry(entry) {
         return Err("math_plan_approval_invalid".into());
     }
+    run.current()?;
+    let id = entry["id"].as_str().unwrap();
+    let version = entry["planVersion"].as_str().unwrap();
     let directory = run.state.parent().unwrap();
     let lease = Lease::acquire(directory, "plan-approvals.lock")?;
     let state = run.current()?;
@@ -275,7 +273,7 @@ fn queue(run: Run, version: &str) -> Result<Value> {
     if !stat.is_file() || stat.nlink() != 1 {
         return Err("math_plan_approval_log_invalid".into());
     }
-    let mut bytes = serde_json::to_vec(&entry)?;
+    let mut bytes = serde_json::to_vec(entry)?;
     bytes.push(b'\n');
     fd.write_all(&bytes)?;
     fd.sync_all()?;
@@ -322,8 +320,10 @@ pub fn run(args: &[String]) -> std::result::Result<(), String> {
     if input.is_empty() || version.is_empty() {
         return Err("--run and --approve-plan are required".into());
     }
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| e.to_string())?;
+    let entry = json!({"id":id.trim(),"planVersion":version});
     let receipt = Run::open(input)
-        .and_then(|run| queue(run, version))
+        .and_then(|run| queue(run, &entry))
         .map_err(|e| e.to_string())?;
     println!("{receipt}");
     Ok(())

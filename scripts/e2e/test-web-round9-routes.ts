@@ -47,7 +47,7 @@ const bundle = await build({
 const fixtureJs = bundle.outputFiles[0]!.text;
 const fixtureCss = await fs.readFile(path.join(root, 'apps/web/solutionRoute.css'), 'utf8');
 const fixtureHtml =
-  '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/__route-fixture.css"></head><body><div id="route"></div><script src="/__route-fixture.js"></script></body></html>';
+  '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/__route-fixture.css"></head><body><div id="route"></div><script src="/classics/public-browser.js"></script><script src="/__route-fixture.js"></script></body></html>';
 const dataRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-round9-routes-'));
 const port = await freePort(),
   origin = `http://127.0.0.1:${port}`;

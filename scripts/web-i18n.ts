@@ -31,6 +31,38 @@ export function bundleSources() {
   return [...client, web('formalizationReasons.ts'), web('presentation.ts'), web('report.ts')].sort();
 }
 
+/** Saved mathematical content can use its own language independently of the interface. */
+export function contentEnglishKeys() {
+  // The share entry passes translators to Rust. Its own labels follow the interface language.
+  const share = web('client', 'share.ts');
+  const sources = bundleSources().filter(file => file !== share && /\btranslator\s*\(/u.test(read(file)));
+  return new Map([
+    ...scanBundle(sources).keys,
+    ...explanationRouteKeys(),
+    ...rustLabelKeys('share/reading/route', quotedRustLabels),
+  ]);
+}
+
+function explanationRouteKeys() {
+  return rustLabelKeys('explanation_solution_route', quotedRustLabels);
+}
+
+// These model builders pass localized labels through their graph fields, sections and translators.
+const quotedRustLabels = /"([^"\\\r\n]+)"/gu;
+
+function rustLabelKeys(module: string, pattern: RegExp) {
+  const file = `rust/browser/src/${module}.rs`;
+  const source = read(path.join(root, file));
+  const keys = new Map<string, string>();
+  for (const match of source.matchAll(pattern)) {
+    const key = match[1];
+    if (han.test(key) && !/\{[a-z_]/iu.test(key)) {
+      keys.set(key, `${file}:${source.slice(0, match.index).split('\n').length}`);
+    }
+  }
+  return keys;
+}
+
 // These existing tables feed tx() with a Chinese/English pair rather than literal arguments.
 const bilingualTables = new Map([
   ['apps/web/client/researchShared.tsx', 'statusNames'],
@@ -104,6 +136,25 @@ export function scanBundle(files = bundleSources()) {
         if (english) visit(english);
         return;
       }
+      if (
+        ts.isConditionalExpression(node) &&
+        (node.condition.getText(source) === 'english' ||
+          (ts.isBinaryExpression(node.condition) &&
+            node.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+            ['language', 'locale'].includes(
+              ts.isPropertyAccessExpression(node.condition.left)
+                ? node.condition.left.name.text
+                : node.condition.left.getText(source),
+            ) &&
+            ts.isStringLiteralLike(node.condition.right) &&
+            node.condition.right.text === 'en')) &&
+        ts.isStringLiteralLike(node.whenTrue) &&
+        node.whenTrue.text.trim() &&
+        !han.test(node.whenTrue.text) &&
+        ts.isStringLiteralLike(node.whenFalse) &&
+        han.test(node.whenFalse.text)
+      )
+        return;
       if (
         ts.isCallExpression(node) &&
         ts.isIdentifier(node.expression) &&
@@ -431,7 +482,72 @@ export function errorKeys() {
 
 export function requiredKeys() {
   const { keys, stray } = scanBundle();
-  return { keys: new Map([...errorKeys(), ...serverKeys(), ...pageKeys(), ...keys]), stray };
+  return {
+    keys: new Map([
+      ...errorKeys(),
+      ...nativeHttpErrors(),
+      ...serverKeys(),
+      ...pageKeys(),
+      ...nativeBrowserKeys(),
+      ...explanationRouteKeys(),
+      ...keys,
+    ]),
+    stray,
+  };
+}
+
+function nativeBrowserKeys() {
+  const pageModules = [
+    'chat_answer',
+    'login',
+    'share',
+    'share/facts',
+    'share/reading',
+    'share/reading/markup',
+    'share/receiver',
+  ];
+  const modelModules = [
+    'background_review',
+    'correspondence_view',
+    'draft_autosave',
+    'formalization_evidence_view',
+    'share/reading/route',
+    'task_draft',
+    'workbench_editor',
+    'workbench_editor_navigation',
+    'workbench_editor_review',
+    'workbench_explanation',
+    'workbench_formalization',
+    'workbench_formalization/controller',
+    'workbench_formalization/form',
+    'workbench_lean_feedback',
+    'workbench_solution_route',
+    'workbench_solution_route/evidence',
+  ];
+  const translator = /\b(?:self|page)\.(?:t|invalid|error)\(\s*"([^"\\]+)"/gu;
+  return new Map([
+    ...pageModules.flatMap(module => [...rustLabelKeys(module, translator)]),
+    ...modelModules.flatMap(module => [...rustLabelKeys(module, quotedRustLabels)]),
+  ]);
+}
+
+function nativeHttpErrors() {
+  const keys = new Map<string, string>();
+  const sources = path.join(root, 'rust/web/src');
+  for (const name of fs.readdirSync(sources, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (!name.endsWith('.rs')) continue;
+    const file = path.join(sources, name);
+    const content = read(file);
+    // Native routes return these literal messages through the same localizeMessage path.
+    for (const match of content.matchAll(/\b(?:ReadError::Http|error)\(\s*[45]\d{2}\s*,\s*"([^"\\]+)"/gu)) {
+      const message = match[1];
+      if (han.test(message) && !keys.has(message)) {
+        const line = content.slice(0, match.index).split('\n').length;
+        keys.set(message, `${path.relative(root, file)}:${line}`);
+      }
+    }
+  }
+  return keys;
 }
 
 if (import.meta.main) {

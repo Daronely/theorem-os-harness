@@ -14,6 +14,8 @@ Claude Code uses its installed native executable with a generated minimal profil
 
 Role prompts and output paths refer to `/workspace` and `/profile`. Native tools can write role outputs and run the pinned Lean binary at `/opt/lean/bin/lean`; source protocol files remain read-only. The existing host validator and independent proof acceptance still decide whether an output is accepted. Native completion is execution evidence. Sealed roles do not import host conversations, skills or native child agents; workflows reconstruct fresh attempts from frozen inputs.
 
+With a Rust-only build, `informalize` runs generic CLI roles that use the Responses protocol and a fresh or host-generated session. The CLI command receives the sealed role's prompt and writes the reviewed handoff to `OUTPUT.json`. The Rust relay checks the configured model and effort and records usage reported by the provider. Other generic CLI protocols and session modes use the source checkout.
+
 The independent statement audit uses the native final response on Codex, Claude Code and OpenCode. A generic CLI instead writes `/workspace/AUDIT-REVIEW.json` through the validated-file contract. After confirming writer shutdown and unchanged frozen inputs, the host rereads and validates that handoff, then writes the immutable `OUTPUT.json` and evidence bindings. Valid stdout cannot replace an invalid handoff. The audit remains a semantic opinion and does not establish proof acceptance.
 
 Automatic-library builds can retain the Codex planner while selecting a portable proof backend separately:
@@ -27,6 +29,10 @@ theorem-os auto-library --phase prepare ... \
 ```
 
 The proof backend receives the normal solver workflow, isolation and independent Lean checks. Its expected executable/configuration binding is checked before and after each nested solver run; it cannot silently change while a build resumes. The planner's sealed-role requirement remains in force.
+
+With a Rust-only build manifest, prepare an automatic library build with `--prover-agent-team N` to let a Codex Lead delegate to members during each module proof. The capacity includes the Lead and ranges from 2 to 8. Omit the option for one prover. The build saves the chosen capacity for resume, and the library module still needs independent Lean verification before publication.
+
+The same Rust build accepts `--harness cli --harness-profile DIR --model MODEL` for automatic library planning with a sealed Responses profile. Use `--prover-harness codex --prover-harness-profile DIR` to select a separate Codex proof profile. Provider usage counts against the build's `--max-total-tokens` limit.
 
 `openSession` remains an explicit fixture/preset injection for offline tests. It cannot override an explicitly frozen production `agentHarness`; a conflict is rejected. Production adapter choice is recorded as the real harness ID, never as `injected-preset`. Fixed-response tests verify these execution contracts and compatibility; they do not establish mathematical success or efficiency gains.
 

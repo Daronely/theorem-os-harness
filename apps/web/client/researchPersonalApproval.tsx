@@ -7,11 +7,10 @@ import {
   checkPersonalApproval,
   completePersonalApprovalReview,
   observedPersonalApproval,
-  personalApprovalSettled,
   readPersonalApproval,
-  removePersonalApproval,
-  requirePersonalApprovalReview,
+  recordPersonalApproval,
   savePersonalApproval,
+  sendPersonalApproval,
   type PersonalApprovalAttempt,
 } from './personalApprovalStore';
 
@@ -61,12 +60,10 @@ export function InlinePersonalApproval({
   };
   const resolve = (attempt: PersonalApprovalAttempt, result: WebCommandResult) => {
     if (pendingRef.current?.id !== attempt.id) return;
-    const settled = personalApprovalSettled(attempt, result);
+    const settled = recordPersonalApproval(localStorage, owner, run.id, attempt, result);
     setReceipt(result);
     setSubmitted(attempt);
     if (settled) {
-      if (result.status !== 'approved') requirePersonalApprovalReview(localStorage, owner, run.id);
-      removePersonalApproval(localStorage, owner, run.id, attempt.id);
       setPending(undefined);
       setConfirmed('');
       if (result.status !== 'approved')
@@ -149,15 +146,7 @@ export function InlinePersonalApproval({
       setPending(attempt);
       setSubmitted(attempt);
       completePersonalApprovalReview(localStorage, owner, run.id);
-      resolve(
-        attempt,
-        (
-          await api<{ receipt: WebCommandResult }>(`${root}/plan-approval`, {
-            method: 'POST',
-            body: JSON.stringify(attempt),
-          })
-        ).receipt,
-      );
+      resolve(attempt, await sendPersonalApproval(root, attempt, api));
       refresh();
     } catch (cause) {
       setError(

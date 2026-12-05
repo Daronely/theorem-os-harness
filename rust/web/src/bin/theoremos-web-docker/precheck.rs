@@ -122,7 +122,7 @@ async fn execute(check: Check, name: &str, controls: &mut mpsc::Receiver<String>
             }
             if units > 1024 * 1024 {
                 let _ = child.kill().await;
-                return Ok(None);
+                return Result::Ok(None);
             }
         }
         Ok(child.wait().await.map_err(|_| "无法读取检查结果。")?.code())

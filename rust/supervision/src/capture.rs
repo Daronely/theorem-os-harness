@@ -102,6 +102,17 @@ pub async fn run(
     capture(cmd, limit, timeout, cancelled, None).await
 }
 
+/// Observe the complete stdout stream while retaining only bounded output previews.
+pub async fn run_with_stdout(
+    cmd: Command,
+    limit: usize,
+    timeout: Option<Duration>,
+    cancelled: impl Future<Output = ()>,
+    stdout: impl FnMut(&[u8]),
+) -> io::Result<Value> {
+    capture_preview(cmd, limit, timeout, cancelled, None, false, stdout).await
+}
+
 /// Pass an already-open mount or namespace report descriptor to the child. Keep it
 /// close-on-exec in the parent, including while other threads start subprocesses.
 pub fn inherit(cmd: &mut Command, fd: OwnedFd) -> i32 {
@@ -134,7 +145,16 @@ pub async fn capture(
     cancelled: impl Future<Output = ()>,
     namespace_pipe: Option<tokio::net::UnixStream>,
 ) -> io::Result<Value> {
-    capture_preview(cmd, limit, timeout, cancelled, namespace_pipe, false).await
+    capture_preview(
+        cmd,
+        limit,
+        timeout,
+        cancelled,
+        namespace_pipe,
+        false,
+        |_| {},
+    )
+    .await
 }
 
 /// The external evaluator reports its trailing output and hashes both complete streams.
@@ -150,6 +170,7 @@ pub async fn capture_tail(
         std::future::pending(),
         Some(namespace_pipe),
         true,
+        |_| {},
     )
     .await
 }
@@ -161,6 +182,7 @@ async fn capture_preview(
     cancelled: impl Future<Output = ()>,
     namespace_pipe: Option<tokio::net::UnixStream>,
     tail: bool,
+    mut observe_stdout: impl FnMut(&[u8]),
 ) -> io::Result<Value> {
     let started = Instant::now();
     cmd.stdin(Stdio::null())
@@ -234,7 +256,12 @@ async fn capture_preview(
                 owner.namespace=identity;
                 if stopping {owner.kill();}
             }
-            n=stdout.read(&mut obuf), if out_open=>{let n=n?;out_open=n>0;out.push(&obuf[..n],limit);}
+            n=stdout.read(&mut obuf), if out_open=>{
+                let n=n?;
+                out_open=n>0;
+                out.push(&obuf[..n],limit);
+                if out_open { observe_stdout(&obuf[..n]); }
+            }
             n=stderr.read(&mut ebuf), if err_open=>{let n=n?;err_open=n>0;err.push(&ebuf[..n],limit);}
             waited=child.wait(), if status.is_none()=>{status=Some(waited?);owner.exited=session::exit_ticks();if stopping{owner.kill();}}
             _=&mut deadline, if !stopping=>{timed_out=true;}

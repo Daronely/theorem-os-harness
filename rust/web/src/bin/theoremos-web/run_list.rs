@@ -1,4 +1,4 @@
-//! Live run lists use the job revisions already published to the session registry.
+//! Read persisted run records and overlay queue positions from the active scheduler.
 use super::*;
 use http_body_util::BodyExt;
 use hyper::body::{Bytes, Frame};
@@ -10,45 +10,172 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub(crate) struct Access {
     pub owner: String,
+    pub session_id: String,
     pub cookie: Option<String>,
     pub view: Value,
+    projection: Option<Projection>,
     changes: Option<(watch::Receiver<String>, oneshot::Receiver<()>)>,
 }
-impl Sessions {
-    pub(super) fn run_view(&self, owner: &str) -> Value {
-        self.runs.get(owner).cloned().unwrap_or_else(|| {
-            let generation = self
-                .settings
-                .as_ref()
-                .and_then(|s| s.context["runVersionId"].as_str())
-                .unwrap_or("");
-            let version = digest(&format!("{generation}/{owner}/0"));
-            json!({"runs":[],"version":format!("\"{version}\"")})
-        })
+
+struct Projection {
+    owner: String,
+    queue: HashMap<String, Value>,
+    actions: HashMap<String, Value>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Selection<'a> {
+    Owner,
+    Single(&'a str),
+    List,
+    Stream,
+}
+
+fn valid_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn read_run(dir: &Path, owner: &str, id: &str) -> Result<Option<Value>, ReadError> {
+    let dir = dir.join(id);
+    let Some(mut saved) = record(&dir.join("run.json"))? else {
+        return Ok(None);
+    };
+    if saved["owner"] != owner || saved["run"]["id"] != id {
+        return Ok(None);
     }
-    pub(super) fn publish_runs(&mut self, owner: String, version: String, runs: Value) {
-        if let Some(watch) = self.run_changes.get(&owner) {
+    let mut run = saved["run"].take();
+    if let Some(sequence) = saved["observationSequence"].as_u64()
+        && let Some(frame) = record(&dir.join("observations").join(format!("{sequence}.json")))?
+    {
+        run["observation"] = crate::run_observations::hydrate(&dir, vec![frame])?.remove(0);
+    }
+    Ok(Some(run))
+}
+
+pub(crate) fn read_owned(root: &Path, owner: &str, id: &str) -> Result<Option<Value>, ReadError> {
+    if !valid_id(id) {
+        return Ok(None);
+    }
+    read_run(
+        &root.join("owners").join(digest(owner)).join("runs"),
+        owner,
+        id,
+    )
+}
+
+pub(crate) fn read_owned_runs(root: &Path, owner: &str) -> Result<Vec<Value>, ReadError> {
+    let dir = root.join("owners").join(digest(owner)).join("runs");
+    let mut runs = Vec::new();
+    match std::fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                if let Some(id) = entry.file_name().to_str().filter(|id| valid_id(id))
+                    && let Some(run) = read_run(&dir, owner, id)?
+                {
+                    runs.push(run);
+                }
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    runs.sort_by(|a, b| {
+        b["createdAt"]
+            .as_str()
+            .cmp(&a["createdAt"].as_str())
+            .then_with(|| b["id"].as_str().cmp(&a["id"].as_str()))
+    });
+    Ok(runs)
+}
+
+impl Projection {
+    fn read(&self, root: &Path, selection: &Selection<'_>) -> Result<Value, ReadError> {
+        let owner = &self.owner;
+        let mut runs = match selection {
+            Selection::Owner => return Ok(Value::Null),
+            Selection::Single(id) => read_owned(root, owner, id)?.into_iter().collect(),
+            Selection::List | Selection::Stream => read_owned_runs(root, owner)?,
+        };
+        for run in &mut runs {
+            let id = run["id"].as_str().unwrap_or_default();
+            if run["status"] == "queued"
+                && let Some(position) = self.queue.get(id)
+            {
+                run["queue"] = position.clone();
+            }
+            let id = run["id"].as_str().unwrap_or_default();
+            if let Some(actions) = self.actions.get(id)
+                && actions["count"].as_u64() >= run["actions"]["count"].as_u64()
+                && actions["dropped"].as_u64() >= run["actions"]["dropped"].as_u64()
+            {
+                run["actions"] = actions.clone();
+            }
+        }
+        let version = match selection {
+            Selection::List | Selection::Stream => format!(
+                "\"{}\"",
+                digest(&format!("{owner}/{}", serde_json::to_string(&runs)?))
+            ),
+            _ => String::new(),
+        };
+        Ok(json!({"runs":runs,"version":version}))
+    }
+}
+
+impl Sessions {
+    pub(crate) fn forget_run_projection(&mut self, owner: &str) {
+        self.run_actions.remove(owner);
+        self.run_changes.remove(owner);
+    }
+
+    pub(crate) fn retire_run(&mut self, owner: String, id: &str) {
+        if let Some(actions) = self.run_actions.get_mut(&owner) {
+            actions.remove(id);
+        }
+        self.wake_runs(&owner, &format!("deleted/{id}"));
+    }
+
+    pub(crate) fn archive_run(&mut self, owner: String, id: &str, summary: &Value) {
+        self.wake_runs(&owner, &format!("archive/{id}/{}", summary["id"]));
+    }
+
+    fn projection(&self, owner: &str) -> Projection {
+        Projection {
+            owner: owner.into(),
+            queue: self.research.positions(owner),
+            actions: self.run_actions.get(owner).cloned().unwrap_or_default(),
+        }
+    }
+
+    pub(super) fn run_view(&self, root: &Path, owner: &str) -> Result<Value, ReadError> {
+        self.projection(owner).read(root, &Selection::List)
+    }
+
+    pub(crate) fn wake_runs(&mut self, owner: &str, version: &str) {
+        if let Some(watch) = self.run_changes.get(owner) {
             if watch.receiver_count() == 0 {
-                self.run_changes.remove(&owner);
+                self.run_changes.remove(owner);
             } else {
                 watch.send_if_modified(|last| {
-                    if *last == version {
+                    if last == version {
                         return false;
                     }
-                    last.clone_from(&version);
+                    *last = version.into();
                     true
                 });
             }
         }
-        self.runs
-            .insert(owner, json!({"runs":runs,"version":version}));
     }
     pub(crate) fn run_list(
         &mut self,
         root: &Path,
         cookies: &str,
         secure: bool,
-        stream: bool,
+        selection: Selection<'_>,
     ) -> Result<Option<Access>, ReadError> {
         let Some(settings) = &self.settings else {
             return Ok(None);
@@ -86,17 +213,17 @@ impl Sessions {
             session.id.clone()
         };
         let cookie = (!auth).then(|| browser::session_cookie(&session, settings, secure));
-        let view = self.run_view(&owner);
-        let changes = if stream {
+        let projection = (!matches!(selection, Selection::Owner)).then(|| self.projection(&owner));
+        let changes = if matches!(selection, Selection::Stream) {
             self.run_changes
                 .retain(|_, watch| watch.receiver_count() > 0);
             let watch = self
                 .run_changes
                 .entry(owner.clone())
-                .or_insert_with(|| watch::channel(view["version"].as_str().unwrap_or("").into()).0);
+                .or_insert_with(|| watch::channel(String::new()).0);
             let changes = watch.subscribe();
             let (close, revoked) = oneshot::channel();
-            let streams = self.streams.entry(session.id).or_default();
+            let streams = self.streams.entry(session.id.clone()).or_default();
             streams.retain(|tx| !tx.is_closed());
             streams.push(close);
             Some((changes, revoked))
@@ -105,8 +232,10 @@ impl Sessions {
         };
         Ok(Some(Access {
             owner: digest(&owner),
+            session_id: session.id,
             cookie,
-            view,
+            view: Value::Null,
+            projection,
             changes,
         }))
     }
@@ -139,14 +268,29 @@ fn event(version: &str) -> Bytes {
     ))
 }
 impl Access {
-    pub(crate) fn response(self, tag: &str, encoding: &str) -> Result<crate::Resp, crate::ErrBox> {
+    pub(crate) fn load(&mut self, root: &Path, selection: Selection<'_>) -> Result<(), ReadError> {
+        if let Some(projection) = &self.projection {
+            self.view = projection.read(root, &selection)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn response(
+        self,
+        tag: &str,
+        encoding: &str,
+        root: PathBuf,
+        sessions: Arc<Mutex<Sessions>>,
+    ) -> Result<crate::Resp, crate::ErrBox> {
         let version = self.view["version"]
             .as_str()
             .ok_or_else(|| io::Error::other("invalid run version"))?;
         let mut response = if let Some((mut changes, revoked)) = self.changes {
             let (tx, rx) = mpsc::channel(4);
+            let mut version = version.to_owned();
+            let owner = self.projection.unwrap().owner;
             tx.try_send(Bytes::from_static(b"retry: 5000\n\n")).unwrap();
-            tx.try_send(event(version)).unwrap();
+            tx.try_send(event(&version)).unwrap();
             tokio::spawn(async move {
                 let interval = std::time::Duration::from_secs(20);
                 let mut heartbeat =
@@ -156,7 +300,18 @@ impl Access {
                         _=tx.closed()=>break,
                         result=changes.changed()=>{
                             if result.is_err(){break;}
-                            event(changes.borrow_and_update().as_str())
+                            let projection = sessions.lock().unwrap().projection(&owner);
+                            let root = root.clone();
+                            let result = tokio::task::spawn_blocking(move || {
+                                projection.read(&root, &Selection::List)
+                            }).await;
+                            let Ok(Ok(view)) = result else { break };
+                            let next = view["version"].as_str().unwrap_or_default();
+                            if next == version {
+                                continue;
+                            }
+                            version = next.to_owned();
+                            event(&version)
                         },
                         _=heartbeat.tick()=>Bytes::from_static(b": keep-alive\n\n"),
                     };
@@ -206,10 +361,8 @@ mod tests {
         let now = chrono::Utc::now().timestamp_millis();
         let mut sessions = Sessions::default();
         sessions.update(Update::Start {
-            settings: serde_json::from_value(
-                json!({"ttl":60000,"locale":"en","context":{"runVersionId":"fixture"}}),
-            )
-            .unwrap(),
+            settings: serde_json::from_value(json!({"ttl":60000,"locale":"en","context":{}}))
+                .unwrap(),
             sessions: vec![Session {
                 id: "visit".to_owned(),
                 csrf: "unused".to_owned(),
@@ -218,12 +371,22 @@ mod tests {
                 password_reset_until: None,
             }],
         });
-        let list = sessions
-            .run_list(directory.path(), "theoremos_session=visit", false, true)
+        let mut list = sessions
+            .run_list(
+                directory.path(),
+                "theoremos_session=visit",
+                false,
+                Selection::Stream,
+            )
             .unwrap()
             .unwrap();
+        list.load(directory.path(), Selection::Stream).unwrap();
         let view = list.view.clone();
-        let mut response = list.response("", "").unwrap().into_body();
+        let sessions = Arc::new(Mutex::new(sessions));
+        let mut response = list
+            .response("", "", directory.path().into(), sessions.clone())
+            .unwrap()
+            .into_body();
         assert_eq!(
             response
                 .frame()
@@ -244,18 +407,36 @@ mod tests {
                 .unwrap(),
             event(view["version"].as_str().unwrap())
         );
-        sessions.publish_runs("another".into(), "unrelated".into(), json!([]));
-        sessions.publish_runs("visit".into(), "second".into(), json!([]));
+        let run = directory
+            .path()
+            .join("owners")
+            .join(digest("visit"))
+            .join("runs")
+            .join("disposable");
+        crate::record_file::write_record(
+            &run.join("run.json"),
+            &json!({"owner":"visit","run":{"id":"disposable"}}),
+        )
+        .unwrap();
+        let version = {
+            let mut sessions = sessions.lock().unwrap();
+            sessions.wake_runs("another", "unrelated");
+            sessions.wake_runs("visit", "second");
+            sessions.run_view(directory.path(), "visit").unwrap()["version"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
         let changed = tokio::time::timeout(std::time::Duration::from_secs(2), response.frame())
             .await
             .unwrap();
         assert_eq!(
             changed.unwrap().unwrap().into_data().unwrap(),
-            event("second")
+            event(&version)
         );
-        sessions.publish_runs("visit".into(), "third".into(), json!([]));
+        sessions.lock().unwrap().wake_runs("visit", "third");
         tokio::task::yield_now().await;
-        sessions.forget("visit");
+        sessions.lock().unwrap().forget("visit");
         assert!(response.frame().await.is_none());
     }
 }

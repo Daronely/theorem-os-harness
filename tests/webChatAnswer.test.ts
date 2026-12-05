@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatAnswers, explanationStepQuestion } from '../apps/web/client/chatAnswer';
 import type {

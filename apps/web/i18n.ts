@@ -1,4 +1,4 @@
-import { en } from './i18n/en';
+import { en } from '#workbench-english';
 import { errors } from './i18n/errors';
 import { libraryTrials } from './i18n/libraryTrials';
 

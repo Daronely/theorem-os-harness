@@ -1,6 +1,5 @@
 /** Glossary, run presentation, reports, login and share pages, and the shared Preact components. */
 export const common: Record<string, string> = {
-  原题: 'Original problem',
   '你提交的 Lean 文件，用 sorry 留出待证明的定理。':
     'The Lean file you submit, with the theorems to prove left as sorry.',
   '每个用 sorry 留空的定理都是一个目标。研究过程中定理的声明不能改，只有证明部分会被填写。':
@@ -10,7 +9,6 @@ export const common: Record<string, string> = {
   'Agent 写出、还没经过最终验收的证明。': 'A proof an Agent wrote that has not passed final acceptance yet.',
   '候选可能已经通过局部检查，但只有独立验收通过后才算证明完成。':
     'A candidate may already pass local checks, but the proof only counts as done after independent acceptance.',
-  独立验收: 'Independent acceptance',
   '用干净的 Lean 环境重新检查完整原题，这是唯一算数的结论。':
     'A fresh Lean environment rechecks the complete original problem. This is the only result that counts.',
   '验收在与 Agent 隔离的环境中进行：检查所有目标定理的声明没有被改动、没有 sorry 或额外公理，并由 Lean 内核确认。Agent 自己的检查不能代替它。':
@@ -25,7 +23,6 @@ export const common: Record<string, string> = {
   '任务之间“谁要先完成”的关系图。': 'A graph of which tasks must finish before others.',
   '实线指向的任务要等前面的任务都完成；虚线是几条可选路线，完成一条即可。悬停卡片可以看到上下游，按住 Ctrl 或 ⌘ 滚动可以缩放。':
     'A solid line means the task waits for every task before it; dashed lines are alternative routes, and finishing one is enough. Hover a card to see what it depends on and what uses it; hold Ctrl or ⌘ and scroll to zoom.',
-  证明路线: 'Proof route',
   '通往原题的一种证明思路；几条路线中完成一条即可。':
     'One way of proving the original problem; finishing any one route is enough.',
   任务合同: 'Task contract',
@@ -75,17 +72,9 @@ export const common: Record<string, string> = {
     'Limits on turns, time and token usage. The run stops when it reaches any of them.',
   '模型调用按服务商价格计入你自己的 API 账户。已检查的成果会保留在报告里。':
     "Model calls are billed to your own API account at the provider's prices. Checked results stay in the report.",
-  结果: 'Result',
   你的操作: 'Your actions',
   配置: 'Settings',
   '{0}是什么': 'What is {0}?',
-  '登录页面已过期，已经刷新，请重新输入。': 'The sign-in page expired and was refreshed. Enter your details again.',
-  '登录失败，请稍后重试。': 'Sign-in failed. Try again later.',
-  '请输入有效的邮箱地址。': 'Enter a valid email address.',
-  '请输入图中的 5 位数字。': 'Enter the 5 digits in the image.',
-  '验证码已发送至 {0}，{1} 分钟内有效。': 'Code sent to {0}. It is valid for {1} minutes.',
-  '{0} 秒后可重新发送': 'Resend in {0} s',
-  '请输入邮件中的 6 位验证码。': 'Enter the 6-digit code from the email.',
   '({0}) 研究已结束 · {1}': '({0}) Research finished · {1}',
   '({0}) 等你批准计划 · {1}': '({0}) Plan awaiting approval · {1}',
   '{0} 项进行中 · {1}': '{0} in progress · {1}',
@@ -94,7 +83,6 @@ export const common: Record<string, string> = {
   '方式：{0}': 'Method: {0}',
   '链接不完整，请向分享者重新获取。': 'The link is incomplete. Ask the owner for it again.',
   '暂时无法读取分享内容，请稍后重试。': 'Cannot load the shared content right now. Try again later.',
-  '暂时无法连接服务，请稍后重试。': 'Cannot reach the service right now. Try again later.',
   全部术语: 'All terms',
   '{0}：{1}': '{0}: {1}',
   调度: 'Scheduling',
@@ -112,8 +100,6 @@ export const common: Record<string, string> = {
   '结束时通知我 · 已开启': 'Notify me when done · on',
   结束时通知我: 'Notify me when done',
   通知已被浏览器阻止: 'Notifications are blocked by the browser',
-  写下原题: 'Write the problem',
-  连接模型: 'Connect a model',
   '在研究配置里选择服务商，填入自己的 API Key。Key 只用于调用服务商，是否保存由你决定。':
     'Choose a provider in the research settings and enter your own API key. The key is only used to call the provider, and you decide whether it is kept.',
   等待验收: 'Wait for acceptance',
@@ -123,7 +109,6 @@ export const common: Record<string, string> = {
   '{0} · 无需 API Key': '{0} · no API key needed',
   使用步骤: 'How it works',
   '候选源码已更新 · 尚未验收': 'Candidate source updated · not accepted yet',
-  查看报告: 'View report',
   证明任务: 'Proof tasks',
   实际工作中: 'Actually working',
   以完整报告独立判断: 'Judged independently from the full report',
@@ -159,89 +144,6 @@ export const common: Record<string, string> = {
   '查看进行中的研究：{0}': 'View research in progress: {0}',
   打开命令面板: 'Open command palette',
   '账号：{0}': 'Account: {0}',
-  排队: 'Queued',
-  准备环境: 'Preparing environment',
-  构造证明: 'Building proof',
-  检查候选证明: 'Checking candidate proof',
-  重新运行: 'Run again',
-  'API Key 未通过认证': 'API key rejected',
-  '服务商拒绝了这个 API Key。请确认密钥属于所选服务商、没有过期且有模型权限，然后换一个密钥重新运行。':
-    'The provider rejected this API key. Check that it belongs to the selected provider, has not expired and can use the model, then run again with a different key.',
-  '更换 API Key': 'Change API key',
-  服务商限制了请求: 'The provider throttled requests',
-  '账户额度不足，或同时发出的请求超过了服务商的并发上限。请检查余额和并发配额，或稍后再试。':
-    "The account is out of credit, or concurrent requests exceeded the provider's limit. Check your balance and concurrency quota, or try again later.",
-  减少团队人数: 'Use a smaller team',
-  '多次重试后仍无法连上模型服务，或请求超时。已检查的成果保存在报告中。请确认服务商状态后重新运行。':
-    "The model service could not be reached after several retries, or requests timed out. Checked results are saved in the report. Check the provider's status and run again.",
-  已达到模型用量上限: 'Model usage cap reached',
-  '本次运行的模型用量已到上限，后续调用已停止。已检查的成果保存在报告中。':
-    'This run reached its model usage cap and further calls stopped. Checked results are saved in the report.',
-  已达到解题时间预算: 'Solve time budget reached',
-  '运行在解题预算内没有完成，已检查的成果保存在报告中。可以提高解题预算后重新运行。':
-    'The run did not finish within the solve budget. Checked results are saved in the report. You can raise the solve budget and run again.',
-  提高解题预算: 'Raise solve budget',
-  运行环境出错: 'Run environment error',
-  '隔离运行环境没有正常完成，与题目和 API Key 无关。请重新运行；如果再次出现，请点「反馈问题」告诉我们，并附上运行档案。':
-    'The isolated run environment did not finish normally; this is unrelated to your problem or API key. Run again, and if it happens again, tell us through Report a problem and attach the run archive.',
-  'Lean 原题无法载入': 'The Lean problem could not be loaded',
-  '原题没有通过载入检查。请确认源码能在所选证明环境中编译，且每个目标定理都保留了原始声明。':
-    'The problem failed the load check. Make sure the source compiles in the selected proof environment and every goal theorem keeps its original statement.',
-  修改原题: 'Edit the problem',
-  'Agent 返回了无效结果': 'The Agent returned an invalid result',
-  '模型多次返回了格式无效的结果。可以换一个模型或提高推理强度后重新运行。':
-    'The model returned malformed results several times. Try another model or a higher reasoning effort and run again.',
-  '服务重启，运行已中断': 'Service restarted; run interrupted',
-  '服务在运行期间重启，本次运行没有恢复执行。已有的观测与证据已保留，可以重新运行。':
-    'The service restarted during the run and the run did not resume. Existing observations and evidence were kept; you can run again.',
-  运行没有完成: 'The run did not finish',
-  '运行在得到验收结果前停止了。报告中保留了已有记录，可以重新运行。':
-    'The run stopped before an acceptance result. The report keeps the records so far; you can run again.',
-  '服务商没有返回完整的用量回执，为避免超出用量上限，后续调用已停止。已检查的成果保存在报告中。':
-    'The provider did not return a complete usage receipt, so further calls stopped to avoid exceeding the usage cap. Checked results are saved in the report.',
-  '{0}的解题预算用完时，还没有得到通过验收的完整证明。已检查的成果保存在报告中，可以提高解题预算后重新运行。':
-    'The {0} solve budget ran out before a full proof passed acceptance. Checked results are saved in the report; you can raise the solve budget and run again.',
-  '{0}的解题预算（已是上限）用完时，还没有得到通过验收的完整证明。已检查的成果保存在报告中。可以在研究任务里补充证明思路，或换一个模型后重新运行。':
-    'The {0} solve budget (already the highest allowed) ran out before a full proof passed acceptance. Checked results are saved in the report. You can add proof ideas to the research task, or switch models, and run again.',
-  补充研究任务: 'Add to the research task',
-  '没有通过 Lean 检查的完整候选证明，所以没有进行独立验收。':
-    'No complete candidate proof passed the Lean check, so independent acceptance did not run.',
-  '独立验收没有在时限内完成。': 'Independent acceptance did not finish within its time limit.',
-  '运行在独立验收之前停止，没有进行独立验收。':
-    'The run stopped before independent acceptance, so acceptance did not run.',
-  证明环境准备超时: 'Proof environment preparation timed out',
-  '准备证明环境超过了 {0}的准备时限，解题没有开始。准备时限是固定的，和解题预算无关，提高解题预算不会改变它。Mathlib 环境第一次准备较慢，可以直接重新运行；反复出现时请点「反馈问题」。':
-    'Preparing the proof environment went past its {0} preparation limit, so solving never started. The preparation limit is fixed and separate from the solve budget; raising the solve budget does not change it. Mathlib is slow to prepare the first time, so you can simply run again; if it keeps happening, use “Report a problem”.',
-  没有得到完整证明: 'No complete proof found',
-  'Agent 用完了轮次，或没有可以继续的研究路线。已检查的成果保存在报告中。可以提高轮次上限、增加 Agent，或在任务说明里补充思路。':
-    'The Agents used up their turns or ran out of routes to continue. Checked results are saved in the report. Raise the turn limit, add Agents, or add ideas to the task description.',
-  研究轮次已用完: 'Research turns used up',
-  'Agent 用完了全部研究轮次，还没有得到完整证明。已检查的成果保存在报告中。可以提高轮次上限、增加 Agent，或在任务说明里补充思路。':
-    'The Agents used every research turn without reaching a complete proof. Checked results are saved in the report. Raise the turn limit, add Agents, or add ideas to the task description.',
-  没有可以继续的研究路线: 'No research route left to continue',
-  '轮次还有剩余，但计划中的研究路线都已停滞或用尽。已检查的成果保存在报告中。可以在任务说明里补充思路，或换一个模型后重新运行。':
-    'Turns remain, but every planned research route has stalled or run out. Checked results are saved in the report. Add ideas to the task description, or run again with another model.',
-  提高轮次上限: 'Raise turn limit',
-  '等待可用的运行环境。': 'Waiting for a free run environment.',
-  '{0}/{1} 个运行位正在使用': '{0}/{1} run slots in use',
-  '前面还有 {0} 个任务，{1}。轮到后自动开始，可以关闭页面。':
-    '{0} tasks ahead, {1}. It starts automatically when its turn comes; you can close this page.',
-  '下一个开始运行。': 'Starts next.',
-  '排在第 1 位，{0}，有任务结束后自动开始。可以关闭页面。':
-    'First in line, {0}. It starts automatically when a task finishes; you can close this page.',
-  '任务已停止。': 'Task stopped.',
-  '{0}准备中，解题尚未开始；解题预算从构造证明开始计时。':
-    'Preparing {0}; solving has not started. The solve budget starts counting once the proof is being built.',
-  'Mathlib 依赖': 'Mathlib dependencies',
-  'Lean 环境': 'Lean environment',
-  '正在独立验证完整原题。': 'Independently verifying the complete original problem.',
-  '正在构造与检查候选证明。': 'Building and checking candidate proofs.',
-  '完整原题通过独立 Lean 验收。': 'The complete original problem passed independent Lean acceptance.',
-  '候选证明未通过独立 Lean 验收。': 'The candidate proof failed independent Lean acceptance.',
-  '候选未满足验收约束，详情见报告。': 'The candidate did not meet the acceptance constraints; see the report.',
-  '运行环境或模型会话发生错误。': 'The run environment or a model session failed.',
-  '本次研究尚未得到通过完整原题验收的证明。':
-    'This research has not produced a proof that passed acceptance of the complete original problem.',
   验收源码摘要: 'Accepted source digest',
   'Lean 工具链': 'Lean toolchain',
   依赖摘要: 'Dependency digest',
@@ -267,13 +169,6 @@ export const common: Record<string, string> = {
   候选检查未通过: 'Candidate check failed',
   验收超时: 'Acceptance timed out',
   研究轮次: 'Research turns',
-  求解耗时: 'Solve time',
-  '{0} 秒': '{0} s',
-  '{0} 分 {1} 秒': '{0} min {1} s',
-  '{0} 分钟': '{0} min',
-  '{0} 小时 {1} 分': '{0} h {1} min',
-  '{0} 小时': '{0} h',
-  '总 Token': 'Total tokens',
   '求解运行 ID': 'Solver run ID',
   '题目 ID': 'Problem ID',
   候选提交: 'Candidate commit',
@@ -285,16 +180,11 @@ export const common: Record<string, string> = {
   交付内容: 'Delivery',
   研究全文: 'Full finding',
   使用的前提: 'Premises',
-  输入版本: 'Input versions',
   尚待证明: 'Remaining obligations',
   证据引用: 'Evidence references',
   实际引用: 'Actual references',
-  检查回执: 'Check receipts',
   提交版本: 'Commit',
   要解决的问题: 'Objective',
-  数学陈述: 'Mathematical statement',
-  'Lean 声明': 'Lean statement',
-  推导思路: 'Intended argument',
   参考资料: 'References',
   研究所服务的目标: 'Goals served by this research',
   最近的反馈: 'Latest feedback',

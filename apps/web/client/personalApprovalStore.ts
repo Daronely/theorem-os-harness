@@ -2,92 +2,61 @@ import type { WebCommandResult, WebObservation } from '../collaboration';
 
 export type PersonalApprovalAttempt = { id: string; planVersion: string };
 type ApprovalStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-export const personalApprovalKey = (owner: string, runId: string) =>
-  `theoremos:personal-approval:v1:${encodeURIComponent(JSON.stringify([owner, runId]))}`;
-const reviewKey = (owner: string, runId: string) =>
-  `theoremos:personal-approval-review:v1:${encodeURIComponent(JSON.stringify([owner, runId]))}`;
-export function personalApprovalNeedsReview(storage: ApprovalStorage, owner: string, runId: string): boolean {
-  return storage.getItem(reviewKey(owner, runId)) !== null;
-}
-export function requirePersonalApprovalReview(storage: ApprovalStorage, owner: string, runId: string) {
-  storage.setItem(reviewKey(owner, runId), 'required');
-}
-export function completePersonalApprovalReview(storage: ApprovalStorage, owner: string, runId: string) {
-  storage.removeItem(reviewKey(owner, runId));
-}
-
-/** Only the original command identity is retained; no source, credentials or profile is stored. */
-export function readPersonalApproval(
-  storage: ApprovalStorage,
-  owner: string,
-  runId: string,
-): PersonalApprovalAttempt | undefined {
-  const raw = storage.getItem(personalApprovalKey(owner, runId));
-  if (raw === null) return;
-  const value = JSON.parse(raw) as Partial<PersonalApprovalAttempt> | null;
-  if (
-    !value ||
-    typeof value.id !== 'string' ||
-    !value.id ||
-    typeof value.planVersion !== 'string' ||
-    !value.planVersion
-  )
-    throw new Error('Invalid saved approval identity');
-  return { id: value.id, planVersion: value.planVersion };
-}
-export function savePersonalApproval(
-  storage: ApprovalStorage,
-  owner: string,
-  runId: string,
-  attempt: PersonalApprovalAttempt,
-) {
-  storage.setItem(personalApprovalKey(owner, runId), JSON.stringify(attempt));
-}
-export function removePersonalApproval(storage: ApprovalStorage, owner: string, runId: string, id: string) {
-  if (readPersonalApproval(storage, owner, runId)?.id === id) storage.removeItem(personalApprovalKey(owner, runId));
-}
-
-/** A transport failure or unknown result never settles the owner's decision. */
-export function personalApprovalSettled(attempt: PersonalApprovalAttempt, receipt: WebCommandResult): boolean {
-  if (receipt.id !== attempt.id) throw new Error('Approval receipt does not match the original submission');
-  return ['approved', 'rejected', 'failed'].includes(receipt.status);
-}
-export function observedPersonalApproval(
-  attempt: PersonalApprovalAttempt,
-  observation?: WebObservation,
-): WebCommandResult | undefined {
-  const approval = observation?.inspection.planApproval;
-  if (approval?.approvedId === attempt.id)
-    return { id: attempt.id, status: 'approved', planVersion: approval.approvedVersion };
-  const rejected = approval?.rejections.find(item => item.id === attempt.id);
-  if (rejected)
-    return { id: attempt.id, status: 'rejected', reason: rejected.reason, planVersion: rejected.planVersion };
-}
-
-/** Read first; only an explicit retry of a missing receipt may resend the original exact plan. */
-export async function checkPersonalApproval({
-  root,
-  attempt,
-  request,
-  missing,
-  retry,
-  currentPlanVersion,
-}: {
+type ApprovalRequest = (url: string, init?: RequestInit) => Promise<{ receipt: WebCommandResult }>;
+type CheckOptions = {
   root: string;
   attempt: PersonalApprovalAttempt;
-  request(url: string, init?: RequestInit): Promise<{ receipt: WebCommandResult }>;
+  request: ApprovalRequest;
   missing(error: unknown): boolean;
   retry: boolean;
   currentPlanVersion?: string;
-}): Promise<WebCommandResult | undefined> {
-  let receipt: WebCommandResult;
-  try {
-    receipt = (await request(`${root}/commands/${encodeURIComponent(attempt.id)}`)).receipt;
-  } catch (cause) {
-    if (!missing(cause)) throw cause;
-    if (!retry || currentPlanVersion !== attempt.planVersion) return;
-    receipt = (await request(`${root}/plan-approval`, { method: 'POST', body: JSON.stringify(attempt) })).receipt;
-  }
-  personalApprovalSettled(attempt, receipt);
-  return receipt;
+};
+type ApprovalRuntime = {
+  PersonalApproval: {
+    read(storage: ApprovalStorage, owner: string, runId: string): PersonalApprovalAttempt | undefined;
+    save(storage: ApprovalStorage, owner: string, runId: string, attempt: PersonalApprovalAttempt): void;
+    needs_review(storage: ApprovalStorage, owner: string, runId: string): boolean;
+    complete_review(storage: ApprovalStorage, owner: string, runId: string): void;
+    record(
+      storage: ApprovalStorage,
+      owner: string,
+      runId: string,
+      attempt: PersonalApprovalAttempt,
+      receipt: WebCommandResult,
+    ): boolean;
+    observed(attempt: PersonalApprovalAttempt, observation?: WebObservation): WebCommandResult | undefined;
+    send(root: string, attempt: PersonalApprovalAttempt, request: ApprovalRequest): Promise<WebCommandResult>;
+    check(
+      root: string,
+      attempt: PersonalApprovalAttempt,
+      request: ApprovalRequest,
+      missing: CheckOptions['missing'],
+      retry: boolean,
+      currentPlanVersion?: string,
+    ): Promise<WebCommandResult | undefined>;
+  };
+};
+let runtime: ApprovalRuntime | undefined;
+
+export function setPersonalApprovalRuntime(module: ApprovalRuntime) {
+  runtime = module;
+}
+
+function approval() {
+  if (!runtime) throw new Error('The personal approval runtime is unavailable');
+  return runtime.PersonalApproval;
+}
+
+export const readPersonalApproval: ReturnType<typeof approval>['read'] = (...args) => approval().read(...args);
+export const savePersonalApproval: ReturnType<typeof approval>['save'] = (...args) => approval().save(...args);
+export const personalApprovalNeedsReview: ReturnType<typeof approval>['needs_review'] = (...args) =>
+  approval().needs_review(...args);
+export const completePersonalApprovalReview: ReturnType<typeof approval>['complete_review'] = (...args) =>
+  approval().complete_review(...args);
+export const recordPersonalApproval: ReturnType<typeof approval>['record'] = (...args) => approval().record(...args);
+export const observedPersonalApproval: ReturnType<typeof approval>['observed'] = (...args) =>
+  approval().observed(...args);
+export const sendPersonalApproval: ReturnType<typeof approval>['send'] = (...args) => approval().send(...args);
+export function checkPersonalApproval({ root, attempt, request, missing, retry, currentPlanVersion }: CheckOptions) {
+  return approval().check(root, attempt, request, missing, retry, currentPlanVersion);
 }

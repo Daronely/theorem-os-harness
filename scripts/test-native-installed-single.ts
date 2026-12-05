@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -142,8 +143,13 @@ try {
   // run published its accepted commit there. Its archived worktree stays fixed.
   await exec('git', ['reset', '--hard', original.baseCommit], { cwd: work, env });
   const continuationArgs = args.map(value => (value === output ? continuation : value));
-  await invoke(...continuationArgs, '--startup-only');
+  const fileSkill = ['--research-mode', 'skill', '--skill-loading', 'file'];
+  await invoke(...continuationArgs, '--startup-only', ...fileSkill);
+  await invoke(...continuationArgs, '--startup-only', '--resume');
   const newPrepared = read(continuation);
+  const fileSkillIdentity = read(newPrepared.stateFile).researchSkill;
+  assert.equal(fileSkillIdentity.loading, 'file');
+  assert.equal(read(newPrepared.stateFile).agentSessionPlan.skillLoading, 'file');
   const newRuntime = path.dirname(newPrepared.stateFile);
   const newTree = path.join(newRuntime, 'worktree');
   const sourceDraft = path.join(path.dirname(result.stateFile), 'worktree', 'RESEARCH.md');
@@ -180,7 +186,7 @@ try {
   const fixtureResume = () =>
     exec(binary, [...continuationArgs, '--resume'], {
       cwd,
-      env: { ...env, FIXTURE_CONTINUATION_QUERY: 'carryover', FIXTURE_REPLAY_PROOF: '' },
+      env: { ...env, FIXTURE_CONTINUATION_QUERY: 'carryover', FIXTURE_REPLAY_PROOF: '', FIXTURE_SKILL_LOADING: 'file' },
       timeout: 90_000,
     });
   await fixtureResume();
@@ -190,9 +196,70 @@ try {
   assert.equal(continued.evaluator.verification.verification.results[0].theoremName, 'packed');
   await fixtureResume();
   assert.deepEqual(read(continuation), continued);
+  assert.deepEqual(read(continued.stateFile).researchSkill, fileSkillIdentity);
   assert.equal(fs.readFileSync(turns, 'utf8').trim().split('\n').length, 2);
+
+  await exec('git', ['reset', '--hard', original.baseCommit], { cwd: work, env });
+  const attachedOutput = path.join(cwd, 'attached.json');
+  const attachedArgs = args.map(value => (value === output ? attachedOutput : value));
+  const attachmentFile = path.join(cwd, 'old-notes.md');
+  const inputFile = path.join(cwd, 'continuation-input.json');
+  const hash = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
+  const writeAttachment = (text: string) => {
+    fs.writeFileSync(attachmentFile, text);
+    fs.writeFileSync(
+      inputFile,
+      JSON.stringify({
+        schema: 'theorem-os.continuation-input.v1',
+        taskDigest: state.taskDigest,
+        problemReceiptDigest: state.problem.receiptDigest,
+        attachments: [
+          {
+            id: 'old-notes',
+            kind: 'research-notes',
+            path: path.basename(attachmentFile),
+            bytes: Buffer.byteLength(text),
+            sha256: hash(text),
+          },
+        ],
+      }),
+    );
+  };
+  const notes = 'Fixture carryover research note from an explicit attachment.\n';
+  writeAttachment(notes);
+  const manifestArgs = ['--continuation-manifest', inputFile];
+  await invoke(...attachedArgs, '--startup-only', '--research-mode', 'skill', ...manifestArgs);
+  const attachedState = read(read(attachedOutput).stateFile);
+  assert.equal(attachedState.researchMode, 'skill');
+  assert.equal(attachedState.agentSessionPlan.skillLoading, 'native');
+  assert.deepEqual(attachedState.researchSkill, { ...fileSkillIdentity, loading: 'native' });
+  assert.match(attachedState.researchSkill.digest, /^[a-f0-9]{64}$/);
+  const attachedRuntime = path.dirname(attachedState.worktree);
+  assert.equal(
+    hash(fs.readFileSync(path.join(attachedRuntime, 'continuation.json'))),
+    attachedState.continuationDigest,
+  );
+  assert.equal(
+    (await exec('git', ['rev-parse', 'HEAD'], { cwd: attachedState.worktree, env })).stdout.trim(),
+    original.baseCommit,
+  );
+  writeAttachment('A different attachment.\n');
+  await assert.rejects(invoke(...attachedArgs, '--resume', ...manifestArgs), /math_resume_continuation_changed/);
+  await assert.rejects(invoke(...attachedArgs, '--resume', '--skill-loading', 'file'), /math_resume_identity_changed/);
+  fs.unlinkSync(attachmentFile);
+  fs.unlinkSync(inputFile);
+  await exec(binary, [...attachedArgs, '--resume'], {
+    cwd,
+    env: { ...env, FIXTURE_CONTINUATION_QUERY: 'carryover', FIXTURE_SKILL_LOADING: 'native' },
+    timeout: 90_000,
+  });
+  const attached = read(attachedOutput);
+  assert.equal(attached.status, 'evaluated_passed');
+  assert.equal(read(attached.stateFile).continuationDigest, attachedState.continuationDigest);
+  assert.deepEqual(read(attached.stateFile).researchSkill, attachedState.researchSkill);
+  assert.equal(fs.readFileSync(turns, 'utf8').trim().split('\n').length, 3);
   console.log(
-    'Installed Rust CLI used the frozen library pack, imported historical sources, and independently accepted both runs in Lean.',
+    'Installed Rust CLI independently accepted proofs in Lean with a frozen library pack, native and file Skill loading, and frozen continuation material.',
   );
 } catch (error) {
   if (fs.existsSync(output)) console.error(JSON.stringify(read(output)));

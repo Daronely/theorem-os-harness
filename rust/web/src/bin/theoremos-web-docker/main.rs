@@ -1,8 +1,16 @@
-//! Proof-container lifecycle. The workbench supplies the frozen request on stdin, validates
-//! worker messages, and acknowledges the final stream before the container and volume are removed.
+//! Proof-container lifecycle. The workbench supplies a frozen request on stdin.
+//! The supervisor validates live messages and recovered receipts before forwarding them.
 mod language;
 mod paper;
 mod precheck;
+#[path = "../../proof_action.rs"]
+mod proof_action;
+mod proof_launch;
+#[path = "../../proof_message.rs"]
+mod proof_message;
+#[path = "../../proof_observation.rs"]
+mod proof_observation;
+mod proof_stream;
 #[path = "../../worker_image.rs"]
 mod worker_image;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -19,20 +27,17 @@ use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, Command},
     sync::mpsc,
+    time::{Instant, MissedTickBehavior},
 };
 
 const JOURNAL: &str = "/var/theoremos-proof";
 const MAX_FRAME: usize = 16 * 1024 * 1024;
 const MISSING: &str = "运行环境已退出，未返回验收结果。";
+const TIMEOUT: &str = "运行环境超过允许的执行时间。";
+const HEARTBEAT: Duration = Duration::from_secs(5);
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Launch {
-    image: String,
-    worker_control: bool,
-    request: Value,
-}
+use proof_launch::{Deadline, Launch, Request};
 fn docker() -> Command {
     let mut cmd = Command::new("docker");
     cmd.kill_on_drop(true)
@@ -100,6 +105,9 @@ fn create(spec: &Launch, name: &str, environment: &str) -> Command {
     if spec.worker_control {
         cmd.args(["--env", "THEOREMOS_WORKER_CONTROL=1"]);
     }
+    if spec.native_proof {
+        cmd.args(["--label", "org.theoremos.proof-runtime=rust"]);
+    }
     if environment == "mathlib" {
         cmd.args([
             "--device=/dev/fuse:/dev/fuse:rw",
@@ -113,21 +121,44 @@ fn create(spec: &Launch, name: &str, environment: &str) -> Command {
         ]);
     }
     cmd.args([&spec.image, environment]);
+    if spec.native_proof {
+        cmd.arg("run-native");
+    }
     cmd
 }
 
 async fn worker_command(name: &str, command: &Value) -> Result<Value> {
+    let status_error = "无法读取运行环境的命令入口。";
+    let mut inspect = docker();
+    inspect
+        .args([
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            r#"{{index .Config.Labels "org.theoremos.proof-runtime"}}"#,
+            name,
+        ])
+        .stdout(Stdio::piped());
+    let metadata = tokio::time::timeout(Duration::from_secs(3), inspect.output())
+        .await
+        .map_err(|_| status_error)?
+        .map_err(|_| status_error)?;
+    if !metadata.status.success() {
+        return Err(status_error);
+    }
     let mut cmd = docker();
-    cmd.args([
-        "exec",
-        "--interactive",
-        name,
-        "bun",
-        "apps/web/worker-command.ts",
-        "--observation-source-refs",
-    ])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped());
+    cmd.args(["exec", "--interactive", name]);
+    if metadata.stdout.strip_suffix(b"\n") == Some(b"rust") {
+        cmd.args(["/usr/local/bin/theorem-os", "__web-proof-command"]);
+    } else {
+        cmd.args([
+            "bun",
+            "apps/web/worker-command.ts",
+            "--observation-source-refs",
+        ]);
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = cmd.spawn().map_err(|_| "无法向运行环境投递命令。")?;
     let collect = async {
         let mut input = child.stdin.take().unwrap();
@@ -187,11 +218,20 @@ async fn command() -> Result<()> {
     }
     let name = format!("theoremos-web-{id}");
     tokio::select! {
-        result=worker_command(&name,command)=>send(&json!({"kind":"value","value":result?})),
+        result=worker_command(&name,command)=>{
+            let value = result?;
+            let value = if command["type"] == "capture" {
+                proof_stream::Stream::new(id).decode_capture(value)
+                    .ok_or("运行环境未返回有效的归档检查点。")?
+            } else {
+                value
+            };
+            send(&json!({"kind":"value","value":value}))
+        },
         _=control(&mut controls)=>Ok(()),
     }
 }
-fn replay(path: &Path, id: &str) -> Result<()> {
+fn replay(path: &Path, stream: &mut proof_stream::Stream<'_>) -> Result<()> {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
         return Ok(());
     }
@@ -199,6 +239,7 @@ fn replay(path: &Path, id: &str) -> Result<()> {
         "transitions.json",
         "observation.json",
         "artifact.json",
+        "catalog.json",
         "terminal.json",
     ] {
         let entry = fs::OpenOptions::new()
@@ -217,18 +258,18 @@ fn replay(path: &Path, id: &str) -> Result<()> {
         else {
             continue;
         };
-        if record["webRunId"] != id {
+        if record["webRunId"] != stream.id {
             continue;
         }
         if let Some(messages) = record["messages"].as_array() {
             for message in messages {
-                send(&json!({"kind":"journal","value":message}))?;
+                stream.read(message.clone(), true)?;
             }
         }
     }
     Ok(())
 }
-async fn recover(name: &str, id: &str) -> Result<()> {
+async fn recover(name: &str, stream: &mut proof_stream::Stream<'_>) -> Result<()> {
     let mut wait = docker();
     wait.args(["wait", name]);
     if !ok(wait, 60).await {
@@ -244,7 +285,7 @@ async fn recover(name: &str, id: &str) -> Result<()> {
     if !ok(cp, 15).await {
         return Err(MISSING);
     }
-    replay(&path, id)
+    replay(&path, stream)
 }
 async fn line(
     reader: &mut (impl AsyncBufRead + Unpin),
@@ -269,20 +310,33 @@ async fn line(
         }
     }
 }
-async fn stop(name: &str, child: &mut Child, connected: bool) {
+async fn stop(
+    name: &str,
+    child: &mut Child,
+    stream: &mut proof_stream::Stream<'_>,
+    connected: bool,
+) {
     if connected && let Ok(value) = worker_command(name, &json!({"type":"capture"})).await {
-        let _ = send(&json!({"kind":"capture","value":value}));
+        let _ = stream.capture(value);
     }
     let _ = child.kill().await;
 }
 async fn control(controls: &mut mpsc::Receiver<String>) -> Option<String> {
     loop {
         let op = controls.recv().await?;
-        if op != "heartbeat" {
+        if !matches!(op.as_str(), "pause" | "resume" | "heartbeat") {
             return Some(op);
         }
     }
 }
+
+async fn expires(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn supervise(
     name: &str,
     id: &str,
@@ -309,6 +363,12 @@ async fn supervise(
         }
     });
     send(&json!({"kind":"attached"}))?;
+    let mut stream = proof_stream::Stream::new(id);
+    let start = Instant::now();
+    let mut deadline = Deadline::for_request(&spec.request, start);
+    let plan_approval = spec.request["input"]["planApproval"] == true;
+    let mut heartbeat = tokio::time::interval_at(start + HEARTBEAT, HEARTBEAT);
+    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut input = child.stdin.take().unwrap();
     let mut request = serde_json::to_vec(&spec.request).map_err(|_| "运行请求无效。")?;
     request.push(b'\n');
@@ -322,19 +382,21 @@ async fn supervise(
     });
     tokio::pin!(input_task);
     let mut wrote = false;
-    let mut input = None;
+    let mut input: Option<tokio::process::ChildStdin> = None;
     loop {
         tokio::select! {
-            op = controls.recv() => match op.as_deref() {
-                Some("heartbeat") => {
-                    if let Some(pipe) = input.as_mut() {
-                        let _ = tokio::time::timeout(
-                            Duration::from_millis(100), AsyncWriteExt::write_all(pipe, b"\n")
-                        ).await;
-                    }
+            _ = expires(deadline.at()) => {
+                stop(name, &mut child, &mut stream, true).await;
+                return Err(TIMEOUT);
+            }
+            _ = heartbeat.tick(), if input.is_some() => {
+                if let Some(pipe) = input.as_mut() {
+                    let _ = tokio::time::timeout(Duration::from_millis(100), pipe.write_all(b"\n")).await;
                 }
+            }
+            op = controls.recv() => match op.as_deref() {
                 Some("cancel") | None => {
-                    stop(name, &mut child, op.is_some()).await;
+                    stop(name, &mut child, &mut stream, op.is_some()).await;
                     return Ok(());
                 }
                 _ => {}
@@ -344,9 +406,18 @@ async fn supervise(
                 input = result.ok().flatten();
             },
             frame = frames.recv() => match frame {
-                Some(Ok(Some(raw))) => send(&json!({"kind": "worker", "line": String::from_utf8_lossy(&raw)}))?,
+                Some(Ok(Some(raw))) => {
+                    if let Ok(value) = serde_json::from_str(&String::from_utf8_lossy(&raw))
+                        && let Some(waiting) = stream.read(value, false)?
+                        && plan_approval
+                        && let Err(message) = deadline.set_waiting(waiting, Instant::now())
+                    {
+                        stop(name, &mut child, &mut stream, true).await;
+                        return Err(message);
+                    }
+                }
                 Some(Err(err)) => {
-                    stop(name, &mut child, true).await;
+                    stop(name, &mut child, &mut stream, true).await;
                     return Err(err);
                 }
                 _ => break,
@@ -356,44 +427,39 @@ async fn supervise(
     drop(input);
     tokio::select! {
         _ = child.wait() => {},
+        _ = expires(deadline.at()) => {
+            stop(name, &mut child, &mut stream, true).await;
+            return Err(TIMEOUT);
+        }
         op = control(controls) => {
-            stop(name, &mut child, op.is_some()).await;
+            stop(name, &mut child, &mut stream, op.is_some()).await;
             return Ok(());
         }
     }
-    // A worker cannot authorize its own acceptance. Ask the workbench, which has now validated
-    // every preceding message, whether a terminal receipt arrived before the attach stream closed.
-    send(&json!({"kind":"drained"}))?;
-    match control(controls).await.as_deref() {
-        Some("done") => Ok(()),
-        Some("recover") => {
-            tokio::select! {
-                result = recover(name, id) => {
-                    if let Err(err) = result {
-                        stop(name, &mut child, true).await;
-                        return Err(err);
-                    }
-                }
-                op = control(controls) => {
-                    stop(name, &mut child, op.is_some()).await;
-                    return Ok(());
-                }
+    if stream.result {
+        return Ok(());
+    }
+    if !stream.worker_error {
+        let recovery = tokio::select! {
+            result = recover(name, &mut stream) => result,
+            op = control(controls) => {
+                stop(name, &mut child, &mut stream, op.is_some()).await;
+                return Ok(());
             }
-            send(&json!({"kind":"drainedJournal"}))?;
-            match control(controls).await.as_deref() {
-                Some("done") => Ok(()),
-                Some("cancel") => {
-                    stop(name, &mut child, true).await;
-                    Ok(())
-                }
-                _ => Err(MISSING),
-            }
+        };
+        if stream.result {
+            return recovery;
         }
-        op @ (Some("cancel") | None) => {
-            stop(name, &mut child, op.is_some()).await;
-            Ok(())
+        if let Err(error) = recovery {
+            stop(name, &mut child, &mut stream, true).await;
+            return Err(error);
         }
-        _ => Err(MISSING),
+    }
+    stop(name, &mut child, &mut stream, true).await;
+    if stream.worker_error {
+        Ok(())
+    } else {
+        Err(MISSING)
     }
 }
 
@@ -418,19 +484,24 @@ fn launch<T: DeserializeOwned>() -> Result<(T, mpsc::Receiver<String>)> {
     Ok((spec, receiver))
 }
 async fn proof() -> Result<()> {
-    let (spec, mut controls) = launch::<Launch>()?;
-    let id = run_id(spec.request["id"].as_str().unwrap_or(""))?.to_owned();
-    let environment = spec.request["input"]["environment"]
+    let (request, mut controls) = launch::<Request>()?;
+    let id = run_id(request.request["id"].as_str().unwrap_or(""))?.to_owned();
+    let environment = request.request["input"]["environment"]
         .as_str()
-        .unwrap_or("standard");
-    if !matches!(environment, "mathlib" | "standard")
-        || spec.image.is_empty()
-        || spec.image.starts_with('-')
+        .unwrap_or("standard")
+        .to_owned();
+    if !matches!(environment.as_str(), "mathlib" | "standard")
+        || request.image.is_empty()
+        || request.image.starts_with('-')
     {
         return Err("运行请求无效。");
     }
+    let spec = tokio::select! {
+        selected = request.select() => selected?,
+        _ = control(&mut controls) => return Ok(()),
+    };
     let name = format!("theoremos-web-{id}");
-    let created = ok(create(&spec, &name, environment), 30).await;
+    let created = ok(create(&spec, &name, &environment), 30).await;
     let result = if !created {
         Err("无法创建隔离运行环境，请检查 Docker 与 worker 镜像。")
     } else {

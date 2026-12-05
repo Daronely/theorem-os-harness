@@ -55,6 +55,96 @@ fn archive(dir: &Path, entry: &Value) -> Result<Archive> {
     .map_err(ReadError::Invalid)
 }
 
+fn materialize(dir: &Path, entry: &Value) -> Result<Value> {
+    let base = archive(dir, entry)?
+        .materialize()
+        .map_err(ReadError::Invalid)?;
+    let canonical = theoremos_lean::configuration::canonical_json(&base) + "\n";
+    if entry["digest"] != crate::identity::digest(&canonical) {
+        return Err(ReadError::Invalid("math_knowledge_identity_changed".into()));
+    }
+    Ok(base)
+}
+
+pub(super) fn workspace_catalog(root: &Path, owner: &str) -> Result<Option<Value>> {
+    let dir = root.join("owners").join(crate::identity::digest(owner));
+    let catalogs = record(&dir.join("catalogs.json"))?.unwrap_or_else(|| json!([]));
+    catalogs
+        .as_array()
+        .ok_or_else(|| ReadError::Invalid("web_knowledge_catalog_invalid".into()))?
+        .last()
+        .map(|latest| materialize(&dir, latest))
+        .transpose()
+}
+
+pub(super) fn workspace_record(root: &Path, owner: &str, id: &str) -> Result<Value> {
+    const MISSING: ReadError = ReadError::Http(404, "研究记录不存在或不属于当前会话。");
+    if owner == "public" {
+        return Err(ReadError::Http(401, "请先登录。"));
+    }
+    if !digest(id) {
+        return Err(MISSING);
+    }
+    let base = workspace_catalog(root, owner)?.ok_or(MISSING)?;
+    let find = |field| {
+        base[field]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["id"] == id)
+    };
+    if let Some(entry) = find("entries") {
+        return Ok(json!({
+            "id":entry["id"],"name":entry["name"],"type":entry["type"],
+            "description":entry["description"],"declaration":entry["declaration"],
+            "premises":entry["premises"],"environmentDigest":entry["environmentDigest"],
+        }));
+    }
+    if let Some(finding) = find("routeFindings") {
+        let scope = &finding["scope"];
+        return Ok(json!({
+            "id":finding["id"],"name":finding["summary"],"type":scope["source"]["statement"],
+            "description":finding["finding"],"declaration":finding["notes"],
+            "premises":scope["source"]["premises"],"environmentDigest":scope["environmentDigest"],
+        }));
+    }
+    Err(MISSING)
+}
+
+pub(super) fn proof_catalog(
+    dir: &Path,
+    selected: Option<&Value>,
+    from: Option<&str>,
+) -> Result<(Option<Value>, Option<Value>)> {
+    let records = record(&dir.join("catalogs.json"))?.unwrap_or_else(|| json!([]));
+    let records = records
+        .as_array()
+        .ok_or_else(|| ReadError::Invalid("web_knowledge_catalog_invalid".into()))?;
+    let selected = if let Some(selected) = selected {
+        Some(selected.clone())
+    } else if let Some(id) = from {
+        record(&dir.join("runs").join(id).join("run.json"))?
+            .and_then(|item| item["run"].get("knowledgeDigest").cloned())
+    } else {
+        records
+            .iter()
+            .rev()
+            .find(|item| {
+                item["entries"].as_u64().unwrap_or(0) > 0
+                    || item["routeFindings"].as_u64().unwrap_or(0) > 0
+            })
+            .and_then(|item| item.get("digest").cloned())
+    };
+    let Some(selected_digest) = selected.as_ref().and_then(Value::as_str) else {
+        return Ok((selected, None));
+    };
+    let entry = records
+        .iter()
+        .find(|item| item["digest"] == selected_digest)
+        .ok_or(ReadError::Http(404, "所选知识目录不存在或不属于当前会话。"))?;
+    let base = materialize(dir, entry)?;
+    Ok((selected, Some(base)))
+}
+
 fn invalid_knowledge(error: String) -> ReadError {
     let invalid = error.strip_prefix("math_knowledge_").is_some_and(|code| {
         matches!(code, "invalid_query" | "invalid_dependency_options")

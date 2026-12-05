@@ -147,12 +147,16 @@ try {
     run.model = 'author-model-must-not-be-copied';
     run.workers = 7;
     const snapshot = shareSnapshot(run)!;
+    snapshot.metrics.push({ label: '总 Token', value: '64000' });
     const token = crypto.randomUUID().replaceAll('-', '');
     service.storage.saveRun(author, run);
     service.storage.saveShare(author, run.id, { token, createdAt: snapshot.sharedAt, snapshot });
     phase = `${language}-anonymous-share`;
     await page.goto(`${origin}/share.html?lang=${language}#${token}`);
     await page.locator('[data-share-receiver]').waitFor();
+    await page.locator('.share-research-info summary').click();
+    assert.ok((await page.locator('#share-facts dd').allTextContents()).includes(language === 'en' ? '64K' : '6.4 万'));
+    await page.locator('.share-research-info summary').click();
     assert.equal(sessions, 0);
     assert.deepEqual(await context.cookies(origin), []);
     assert.deepEqual(writes, []);
@@ -169,6 +173,36 @@ try {
     await page.waitForURL(url => url.pathname === '/login.html');
     const returnNonce = new URL(page.url()).searchParams.get('shareReturn');
     assert.ok(returnNonce);
+    if (language === 'en') {
+      const destinations = await page.evaluate(async ({ nonce, token }) => {
+        const modulePath = '/browser/workbench.js';
+        const browser = await import(modulePath);
+        await browser.default();
+        const key = `theorem-os.share-return.${nonce}`;
+        const original = sessionStorage.getItem(key)!;
+        const resolve = () => browser.share_login_destination(location.search);
+        try {
+          sessionStorage.setItem(key, JSON.stringify({ action: 'prepare', language: 'en', readingId: 'reader_123' }));
+          const reading = resolve();
+          const rejected = [
+            '{',
+            JSON.stringify({ action: 'delete', language: 'en', token }),
+            JSON.stringify({ action: 'bookmark', language: 'en', readingId: 'https://example.invalid' }),
+            JSON.stringify({ action: 'bookmark', language: 'en', token: `${token}#bad` }),
+          ].map(raw => {
+            sessionStorage.setItem(key, raw);
+            return resolve() === undefined;
+          });
+          sessionStorage.setItem(key, JSON.stringify({ ...JSON.parse(original), url: 'https://example.invalid' }));
+          return { reading, rejected, restored: resolve() };
+        } finally {
+          sessionStorage.setItem(key, original);
+        }
+      }, { nonce: returnNonce, token });
+      assert.equal(destinations.reading, `share.html?action=prepare&lang=en&shareReturn=${returnNonce}&reading=reader_123`);
+      assert.deepEqual(destinations.rejected, [true, true, true, true]);
+      assert.equal(destinations.restored, `share.html?action=bookmark&lang=en&shareReturn=${returnNonce}#${token}`);
+    }
     for (const lang of [language === 'zh' ? 'en' : 'zh', language]) {
       await page.locator('#locale-switch').click();
       await page.waitForURL(url => url.searchParams.get('lang') === lang);

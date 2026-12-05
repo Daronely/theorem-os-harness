@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebStorage } from '../apps/web/storage';
 import { WebResearchProjects } from '../apps/web/researchProjects';
@@ -12,6 +13,7 @@ import { mathDigest } from '../src/math/mathRuntimeIo';
 import type { WebRun } from '../apps/web/shared';
 import type { WebFormalization } from '../apps/web/formalizationTypes';
 import { matchesProblemRun } from '../apps/web/problemDraftSubmission';
+import { deferred } from './helpers/async';
 import {
   captureProblemDraftSubmission,
   completeProblemDraftSubmission,
@@ -533,5 +535,40 @@ describe('problem draft submission lifecycle', () => {
     expect(problemDraftSyncPending(owner)).toBe(false);
     expect(request).not.toHaveBeenCalled();
     expect(readProblemDraftBinding(owner, 'natural').revision).toBe(2);
+  });
+  it('shares an archive retry in flight and preserves the binding for a newer draft', async () => {
+    stubTab();
+    const owner = crypto.randomUUID();
+    rememberProblemDraftBinding(owner, 'natural', {
+      draftKey: 'submitted',
+      revision: 1,
+      title: 'Submitted draft',
+      draftId: 'draft-one',
+      versionId: 'version-one',
+    });
+    const snapshot = captureProblemDraftSubmission(owner, natural);
+    const archiveStarted = deferred(),
+      finishArchive = deferred();
+    const requests: string[] = [];
+    const request: ProblemDraftRequest = async <T>(url: string, init?: RequestInit) => {
+      requests.push(init?.method ?? 'GET');
+      if (init?.method === 'PATCH') {
+        archiveStarted.resolve();
+        await finishArchive.promise;
+        return {} as T;
+      }
+      expect(url).toContain('/draft-one?version=version-one');
+      return { item: { version: { value: natural, summary: 'Submitted draft' } } } as T;
+    };
+    const submission = { kind: 'formalization', id: 'accepted' } as const;
+    const completion = completeProblemDraftSubmission(snapshot, submission, request);
+    await archiveStarted.promise;
+    rememberProblemDraftBinding(owner, 'natural', { draftKey: 'newer', revision: 2, title: 'Newer draft' });
+    const retry = completeProblemDraftSubmission(snapshot, submission, request);
+    finishArchive.resolve();
+    expect(await Promise.all([completion, retry])).toEqual([true, true]);
+    expect(requests).toEqual(['GET', 'PATCH']);
+    expect(problemDraftSyncPending(owner)).toBe(false);
+    expect(readProblemDraftBinding(owner, 'natural')).toMatchObject({ draftKey: 'newer', revision: 2 });
   });
 });

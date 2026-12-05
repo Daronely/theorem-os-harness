@@ -1,4 +1,7 @@
 import type { WorkerFormalizationAuditInput } from '../apps/web/formalizationAuditTypes';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebFormalizations } from '../apps/web/formalizations';
 import { WebStorage } from '../apps/web/storage';
@@ -59,6 +62,7 @@ const request: WebFormalizationRequest = {
 };
 describe('background semantic review and immediate compiled statement handoff', () => {
   let runner: Runner, storage: WebStorage, service: WebFormalizations;
+  let dataRoot: string | undefined;
   const proofs: { evidence: DirectFormalizationEvidence; source: string }[] = [];
   beforeEach(() => {
     runner = new Runner();
@@ -73,6 +77,10 @@ describe('background semantic review and immediate compiled statement handoff', 
   afterEach(async () => {
     vi.useRealTimers();
     await service.close();
+    if (dataRoot) {
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+      dataRoot = undefined;
+    }
   });
   async function compile(
     owner = 'alice',
@@ -155,15 +163,21 @@ describe('background semantic review and immediate compiled statement handoff', 
   );
 
   it('allows confirmation during review, and persists it when the audit completes later', async () => {
+    dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'web-formalization-confirm-'));
+    storage = new WebStorage(dataRoot);
+    service = new WebFormalizations(runner, storage);
     const first = await compile(),
       digest = first.value.report!.evidenceSha256;
-    expect(service.confirm('alice', first.id, digest).status).toBe('confirmed');
+    expect(first.value.backgroundReview!.status).toBe('running');
+    const confirmed = service.confirm('alice', first.id, digest);
+    expect(confirmed.status).toBe('confirmed');
     runner.audits[0].send({ type: 'audit-result', result: formalizationAuditFixture(first.evidence) });
     runner.audits[0].resolve();
     await settle();
     expect(service.read('alice', first.id)).toMatchObject({
       status: 'confirmed',
       confirmation: 'manual',
+      confirmedAt: confirmed.confirmedAt,
       backgroundReview: { status: 'approved' },
     });
   });

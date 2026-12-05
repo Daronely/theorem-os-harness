@@ -72,6 +72,39 @@ impl Exchange {
         self.send(endpoint.clone(), bearer, streaming, body).await
     }
 
+    pub async fn start_gateway(
+        &self,
+        endpoint: &reqwest::Url,
+        bearer: String,
+        streaming: bool,
+        body: String,
+    ) -> Result<(u16, String)> {
+        if endpoint.scheme() != "http" || endpoint.path() != "/v1/responses" {
+            return Err("upstream_endpoint_invalid");
+        }
+        self.send(endpoint.clone(), bearer, streaming, body).await
+    }
+
+    /// The configured sealed-role endpoint may also be an explicit loopback service.
+    pub async fn start_sealed(
+        &self,
+        endpoint: &reqwest::Url,
+        bearer: String,
+        streaming: bool,
+        body: String,
+    ) -> Result<(u16, String)> {
+        if endpoint.scheme() != "https"
+            && !(endpoint.scheme() == "http"
+                && matches!(
+                    endpoint.host_str(),
+                    Some("localhost" | "127.0.0.1" | "[::1]")
+                ))
+        {
+            return Err("upstream_endpoint_invalid");
+        }
+        self.send(endpoint.clone(), bearer, streaming, body).await
+    }
+
     async fn send(
         &self,
         endpoint: impl reqwest::IntoUrl,

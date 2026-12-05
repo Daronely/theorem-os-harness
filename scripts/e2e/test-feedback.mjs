@@ -405,6 +405,7 @@ try {
     assert.equal(await noJS.locator('#feedback-fallback').isVisible(), true);
     assert.equal(await noJS.locator('#feedback-fallback a').getAttribute('href'), issueDestination);
     assert.equal(await noJS.locator('#feedback-fallback a').isVisible(), true);
+    assert.equal(await noJS.locator('#feedback-fallback a svg.lucide-arrow-up-right').isVisible(), true);
     await checkWidth(noJS, `JavaScript-disabled ${fallbackUrl}`);
   }
   await noJS.screenshot({ path: path.join(output, 'feedback-no-script.png'), fullPage: true });

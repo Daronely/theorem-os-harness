@@ -31,22 +31,81 @@ mod community;
 mod community_account;
 #[path = "../../community_admission.rs"]
 mod community_admission;
+mod community_lean;
 #[path = "../../community_lock.rs"]
 mod community_lock;
 mod community_routes;
 mod community_worker;
+mod conversations;
+mod explanation_queue;
+mod failed_explain;
+#[path = "../../formalization_binding.rs"]
+mod formalization_binding;
+#[path = "../../formalization_confirmation.rs"]
+mod formalization_confirmation;
+mod formalization_queue;
+mod formalization_reads;
+mod formalization_write;
 mod identity;
+mod installed_library;
 mod knowledge_reads;
+mod language_worker;
 mod login_return;
 mod module_plans;
 mod operations;
+mod papers;
+mod prechecks;
 mod product;
+mod proof_budget_origin;
+mod proof_continuation;
+mod proof_control;
+mod proof_dispatch;
 mod proof_download;
+mod proof_execution;
+mod proof_explanations;
+mod proof_formalization;
+mod proof_input;
+#[path = "../../proof_message.rs"]
+#[allow(dead_code)]
+mod proof_message;
+mod proof_notifications;
+mod proof_policy;
+mod proof_replay;
+mod proof_scheduler;
+mod proof_submit;
+mod provider_config;
+mod quota;
 #[path = "../../record_file.rs"]
 mod record_file;
+mod research_asset_material;
+mod research_asset_provenance;
+mod research_asset_routes;
+mod research_asset_usage;
+mod research_asset_verify;
+#[path = "../../research_assets.rs"]
+mod research_assets;
+mod research_configuration;
+mod research_projects;
+mod research_publication;
+mod research_rates;
+#[path = "../../run_admission.rs"]
+mod run_admission;
 mod run_archive;
+mod run_delete;
+#[path = "../../run_execution.rs"]
+mod run_execution;
+#[path = "../../run_lifecycle.rs"]
+mod run_lifecycle;
 mod run_observations;
+#[path = "../../run_projection.rs"]
+mod run_projection;
+mod run_queue;
 mod run_reads;
+#[path = "../../run_share_lock.rs"]
+mod run_share_lock;
+mod run_shares;
+#[path = "../../run_telemetry.rs"]
+mod run_telemetry;
 mod run_write;
 mod session_http;
 #[path = "../../static_files.rs"]
@@ -56,7 +115,7 @@ mod trajectory_index;
 mod vault;
 mod workspace_catalog;
 use community::{Community, ReadError};
-use identity::{Identity, Sessions};
+use identity::{Identity, Sessions, run_list};
 use static_files::StaticFiles;
 
 type ErrBox = Box<dyn Error + Send + Sync>;
@@ -64,6 +123,7 @@ type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 type Resp = Response<Body>;
 const PRIVATE_PEER: &str = "x-theoremos-socket-peer";
 struct App {
+    formalizations: Option<Arc<formalization_queue::Queue>>,
     public: Url,
     host: String,
     secure: bool,
@@ -74,10 +134,23 @@ struct App {
     data: PathBuf,
     commit: Option<String>,
     worker_image: String,
+    prechecks: Arc<prechecks::Queue>,
+    publications: Option<Arc<research_publication::Queue>>,
+    papers: Arc<papers::queue::Queue>,
+    paper_pdf: papers::pdf::Pdf,
+    proof_commands: proof_control::Commands,
+    proof_scheduler: proof_scheduler::Scheduler,
+    proof_helper: PathBuf,
+    proof_socket: Option<PathBuf>,
+    proof_submissions: tokio::sync::Mutex<()>,
+    candidate_checks: research_projects::candidate_check::Checks,
+    conversations: Arc<conversations::Store>,
+    public_only: bool,
     upstream: Option<PathBuf>,
     limits: Value,
     worker: Option<community_worker::Worker>,
-    trajectories: trajectory::Trajectories,
+    community_checker: community_lean::Checker,
+    trajectories: Arc<trajectory::Trajectories>,
     sessions: Arc<Mutex<Sessions>>,
     account_changes: tokio::sync::Mutex<()>,
     readiness: session_http::Readiness,
@@ -157,7 +230,7 @@ fn security(response: &mut Resp, secure: bool) {
         ),
         (
             "content-security-policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     ] {
         h.insert(k, HeaderValue::from_static(v));
@@ -391,7 +464,7 @@ impl App {
         mut req: Request<Incoming>,
         path: String,
         peer: IpAddr,
-        socket: &Path,
+        socket: Option<&Path>,
     ) -> Result<Resp, ErrBox> {
         let app = self.clone();
         let cookies = req
@@ -427,7 +500,12 @@ impl App {
         let mut access = match gate {
             Err(e) => return api_json(Err(e), &accept),
             Ok(None) if admission => return Ok(error(503, "服务暂时不可用。")),
-            Ok(None) => return forward(req, socket, peer).await,
+            Ok(None) => {
+                return match socket {
+                    Some(socket) => forward(req, socket, peer).await,
+                    None => Ok(error(401, "会话已过期，请刷新页面。")),
+                };
+            }
             Ok(Some(access)) => access,
         };
         if let Some((id, actor)) = access.credential {
@@ -436,7 +514,6 @@ impl App {
                 Ok(body) if admission => {
                     let gate = community_routes::Access {
                         app: self.clone(),
-                        socket: socket.with_file_name("checker.sock"),
                         cookies,
                         session: id,
                         token,
@@ -492,7 +569,7 @@ impl App {
         mut req: Request<Incoming>,
         route: String,
         peer: IpAddr,
-        socket: &Path,
+        socket: Option<&Path>,
     ) -> Result<Resp, ErrBox> {
         let accept = field(req.headers(), "accept-encoding").to_owned();
         let cookies = req
@@ -505,7 +582,6 @@ impl App {
         let csrf = field(req.headers(), "x-csrf-token").to_string();
         let app = self.clone();
         let first = cookies.clone();
-        let mail_socket = socket.with_file_name("jobs.sock");
         let gate = tokio::task::spawn_blocking(move || {
             app.sessions
                 .lock()
@@ -515,7 +591,12 @@ impl App {
         .await?;
         let mut gate = match gate {
             Ok(Some(gate)) => gate,
-            Ok(None) => return forward(req, socket, peer).await,
+            Ok(None) => {
+                return match socket {
+                    Some(socket) => forward(req, socket, peer).await,
+                    None => Ok(error(401, "会话已过期，请刷新页面。")),
+                };
+            }
             Err(e) => return api_json(Err(e), &accept),
         };
         if gate.reply.status != 200 {
@@ -543,7 +624,6 @@ impl App {
         let reply = tokio::task::spawn_blocking(move || {
             let _password_slot = password_slot;
             let result = identity::auth::Action {
-                mail_socket: &mail_socket,
                 sessions: &app.sessions,
                 root: &app.data,
                 cookies: &cookies,
@@ -666,7 +746,7 @@ impl App {
             }
             let route = url.path();
             let accept = field(req.headers(), "accept-encoding").to_owned();
-            if upstream.is_some()
+            if !self.public_only
                 && ((route == "/api/admin/accounts" && req.method() == "PATCH")
                     || (route == "/api/admin/overview" && req.method() == "GET")
                     || (route == "/api/admin/allowlist"
@@ -674,20 +754,50 @@ impl App {
             {
                 return identity::admin_accounts::handle(self, req, &accept).await;
             }
-            if upstream.is_some() && route == "/api/admin/operations" && req.method() == "GET" {
+            if !self.public_only && route == "/api/admin/operations" && req.method() == "GET" {
                 return operations::read(self, &req, &accept).await;
             }
             if route == "/api/product/status" && req.method() == "GET" {
                 return self.product_status(false).await;
             }
-            if upstream.is_some()
+            // Both backends write project records. Keep one writer while
+            // the other project mutations are still in the dispatcher.
+            if !self.public_only
+                && let Some(route) = research_projects::route(req.method().as_str(), &path)
+                && (upstream.is_none() || route.serves_with_dispatcher())
+            {
+                return research_projects::handle(self, req, url, route, &accept).await;
+            }
+            if !self.public_only
+                && route == "/api/research/workspace/rates"
+                && matches!(req.method().as_str(), "GET" | "PUT")
+            {
+                return research_rates::handle(self, req, &accept).await;
+            }
+            if !self.public_only
+                && let Some(route) = research_asset_routes::route(req.method().as_str(), &path)
+                && let Some(queue) = self.publications.as_ref()
+            {
+                return research_asset_routes::handle(self, queue, req, url, route, &accept).await;
+            }
+            if !self.public_only && route == "/api/research/configuration" && req.method() == "POST"
+            {
+                return research_configuration::handle(self, req, &accept).await;
+            }
+            if !self.public_only
+                && req.method() == "POST"
+                && let Some(provider) = identity::provider_check::route(route)
+            {
+                return identity::provider_check::handle(self, req, provider, &accept).await;
+            }
+            if !self.public_only
                 && ((req.method() == "PUT" && route == "/api/admin/maintenance")
                     || (req.method() == "POST" && route == "/api/module-plans")
                     || (req.method() == "DELETE" && module_plans::delete_id(route).is_some()))
             {
                 return self.settings_write(req, url, &accept).await;
             }
-            if upstream.is_some()
+            if !self.public_only
                 && req.method() == "GET"
                 && (knowledge_reads::route(route).is_some() || workspace_catalog::route(route))
             {
@@ -702,11 +812,12 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(";");
                 let reply = tokio::task::spawn_blocking(move || {
-                    let access = app
-                        .sessions
-                        .lock()
-                        .unwrap()
-                        .run_list(&app.data, &cookies, app.secure, false);
+                    let access = app.sessions.lock().unwrap().run_list(
+                        &app.data,
+                        &cookies,
+                        app.secure,
+                        run_list::Selection::Owner,
+                    );
                     match access {
                         Ok(Some(access)) if workspace_catalog::route(target.path()) => {
                             workspace_catalog::response(&app.data, access, target.path(), &accepted)
@@ -725,7 +836,7 @@ impl App {
                     return Ok(reply);
                 }
             }
-            if upstream.is_some()
+            if !self.public_only
                 && req.method() == "GET"
                 && matches!(route, "/api/runs" | "/api/runs/stream")
             {
@@ -739,21 +850,103 @@ impl App {
                 let stream = route == "/api/runs/stream";
                 let app = self.clone();
                 let view = tokio::task::spawn_blocking(move || {
-                    app.sessions
+                    let selection = if stream {
+                        run_list::Selection::Stream
+                    } else {
+                        run_list::Selection::List
+                    };
+                    let access = app
+                        .sessions
                         .lock()
                         .unwrap()
-                        .run_list(&app.data, &cookies, app.secure, stream)
+                        .run_list(&app.data, &cookies, app.secure, selection)?;
+                    let Some(mut access) = access else {
+                        return Ok(None);
+                    };
+                    access.load(&app.data, selection)?;
+                    Ok(Some(access))
                 })
                 .await?;
                 match view {
                     Ok(Some(access)) => {
-                        return access.response(field(req.headers(), "if-none-match"), &accept);
+                        return access.response(
+                            field(req.headers(), "if-none-match"),
+                            &accept,
+                            self.data.clone(),
+                            self.sessions.clone(),
+                        );
                     }
                     Err(e) => return api_json(Err(e), &accept),
                     Ok(None) => {}
                 }
             }
-            if upstream.is_some()
+            if !self.public_only
+                && req.method() == "GET"
+                && let Some(read) = formalization_reads::route(route)
+            {
+                let cookies = req
+                    .headers()
+                    .get_all("cookie")
+                    .iter()
+                    .filter_map(|value| value.to_str().ok())
+                    .collect::<Vec<_>>()
+                    .join(";");
+                let app = self.clone();
+                let target = url.clone();
+                let accepted = accept.clone();
+                let access = tokio::task::spawn_blocking(move || {
+                    app.sessions.lock().unwrap().run_list(
+                        &app.data,
+                        &cookies,
+                        app.secure,
+                        run_list::Selection::Owner,
+                    )
+                })
+                .await?;
+                match access {
+                    Ok(Some(access)) => {
+                        let list = matches!(read, formalization_reads::Route::List);
+                        let readiness = if list {
+                            self.readiness.probe(&self.worker_image).await
+                        } else {
+                            Value::Null
+                        };
+                        let app = self.clone();
+                        let reply = tokio::task::spawn_blocking(move || {
+                            let sessions = app.sessions.lock().unwrap();
+                            let generation = if list {
+                                match sessions.formalization_generation(
+                                    &app.data,
+                                    &access.session_id,
+                                    &readiness,
+                                ) {
+                                    Ok(Some(value)) => Some(value),
+                                    Ok(None) => return Ok(None),
+                                    Err(error) => return api_json(Err(error), &accepted).map(Some),
+                                }
+                            } else {
+                                None
+                            };
+                            let live = app.formalizations.as_ref().map_or_else(
+                                || sessions.formalization_live(&access.owner),
+                                |queue| queue.views(&access.owner),
+                            );
+                            drop(sessions);
+                            formalization_reads::response(
+                                access, &app.data, &target, &accepted, live, generation,
+                            )
+                            .map(Some)
+                        })
+                        .await??;
+                        if let Some(reply) = reply {
+                            return Ok(reply);
+                        }
+                    }
+                    Err(error) => return api_json(Err(error), &accept),
+                    Ok(None) => {}
+                }
+            }
+            if !self.public_only
                 && req.method() == "GET"
                 && let Some((id, op)) = run_reads::route(route)
             {
@@ -775,21 +968,65 @@ impl App {
                     let target = url.clone();
                     let accepted = accept.clone();
                     let read = tokio::task::spawn_blocking(move || {
-                        let mut sessions = app.sessions.lock().unwrap();
-                        let access = match sessions.run_list(&app.data, &cookies, app.secure, false)
-                        {
+                        let (run_id, op) = run_reads::route(target.path()).unwrap();
+                        let selection = if sample {
+                            run_list::Selection::Owner
+                        } else {
+                            run_list::Selection::Single(run_id)
+                        };
+                        let resolved = app
+                            .sessions
+                            .lock()
+                            .unwrap()
+                            .run_list(&app.data, &cookies, app.secure, selection);
+                        let mut access = match resolved {
                             Ok(Some(access)) => access,
                             Ok(None) => return Ok(None),
                             Err(e) => return api_json(Err(e), &accepted).map(Some),
                         };
+                        if let Err(error) = access.load(&app.data, selection) {
+                            return api_json(Err(error), &accepted).map(Some);
+                        }
+                        let sessions = app.sessions.lock().unwrap();
                         let example = if sample {
                             sessions.sample().cloned()
                         } else {
                             None
                         };
+                        let mut explanations = proof_explanations::ReadView::default();
+                        if matches!(op, "explanations" | "explanations/item") && example.is_none() {
+                            explanations.active = sessions.explanation_views(&access.owner, run_id);
+                        }
+                        if op == "explanations" {
+                            let run = example
+                                .as_ref()
+                                .map(|sample| &sample["run"])
+                                .or_else(|| run_reads::by_id(&access.view["runs"], run_id));
+                            if let Some(run) = run
+                                && run["result"]["proof"]
+                                    .as_str()
+                                    .is_some_and(|proof| !proof.is_empty())
+                            {
+                                match sessions.explanation_generation(
+                                    &app.data,
+                                    &access.session_id,
+                                    run,
+                                    example.is_some(),
+                                ) {
+                                    Ok(value) => explanations.generation = Some(value),
+                                    Err(error) => return api_json(Err(error), &accepted).map(Some),
+                                }
+                            }
+                        }
                         drop(sessions);
-                        run_reads::response(access, &app, &target, example.as_ref(), &accepted)
-                            .map(Some)
+                        run_reads::response(
+                            access,
+                            &app,
+                            &target,
+                            example.as_ref(),
+                            &accepted,
+                            explanations,
+                        )
                     })
                     .await??;
                     if let Some(reply) = read {
@@ -797,24 +1034,66 @@ impl App {
                     }
                 }
             }
-            if let Some(socket) = upstream
+            if !self.public_only
                 && req.method() == "POST"
-                && (route == "/api/runs" || run_write::cancellation(route).is_some())
+                && let Some(id) = proof_explanations::create_route(route)
             {
-                return run_write::handle(
-                    self,
-                    req,
-                    run_write::cancellation(route).map(str::to_owned),
-                    socket,
-                )
-                .await;
+                return proof_explanations::create(self, req, id.to_owned(), &accept).await;
             }
-            if let Some(socket) = upstream
-                && identity::auth::handles(route, req.method().as_str())
+            if !self.public_only
+                && let Some((id, operation)) = papers::route(route)
             {
-                return self.auth_write(req, route.to_owned(), peer, socket).await;
+                return papers::handle(self, req, &url, id.to_owned(), operation, &accept).await;
             }
-            if let Some(socket) = upstream
+            if !self.public_only
+                && let Some(route) = conversations::route(route)
+            {
+                return conversations::handle(self, req, route, &accept).await;
+            }
+            if !self.public_only
+                && req.method() == "POST"
+                && let Some(id) = failed_explain::route(route)
+            {
+                return failed_explain::handle(self, req, id.to_owned(), &accept).await;
+            }
+            if !self.public_only
+                && let Some(id) = run_shares::route(req.method().as_str(), route)
+            {
+                return run_shares::write(self, req, id.to_owned(), &accept).await;
+            }
+            if let Some(queue) = &self.formalizations
+                && let Some(operation) = formalization_write::route(req.method().as_str(), route)
+            {
+                return formalization_write::handle(self, queue, req, operation, &accept).await;
+            }
+            if !self.public_only
+                && req.method() == "DELETE"
+                && let Some(id) = run_delete::route(route)
+            {
+                return run_delete::handle(self, req, id.to_owned(), &accept).await;
+            }
+            if !self.public_only
+                && let Some(id) = proof_explanations::control_route(req.method().as_str(), route)
+            {
+                let id = id.to_owned();
+                return proof_explanations::control(self, &req, url, id, &accept).await;
+            }
+            if !self.public_only && req.method() == "POST" && route == "/api/precheck" {
+                return prechecks::handle(self, req, &accept).await;
+            }
+            if !self.public_only
+                && req.method() == "POST"
+                && let Some(operation) = run_write::route(route)
+            {
+                return run_write::handle(self, req, operation, upstream).await;
+            }
+            if !self.public_only && route == "/api/auth/account" && req.method() == "DELETE" {
+                return identity::account_delete::handle(self, req, &accept).await;
+            }
+            if !self.public_only && identity::auth::handles(route, req.method().as_str()) {
+                return self.auth_write(req, route.to_owned(), peer, upstream).await;
+            }
+            if !self.public_only
                 && req.method() == "POST"
                 && (matches!(
                     route,
@@ -826,10 +1105,10 @@ impl App {
                 ) || community_account::task_action(route).is_some())
             {
                 return self
-                    .community_write(req, route.to_owned(), peer, socket)
+                    .community_write(req, route.to_owned(), peer, upstream)
                     .await;
             }
-            if upstream.is_some()
+            if !self.public_only
                 && ((route == "/api/session" && req.method() == "GET")
                     || (route == "/api/auth/logout" && req.method() == "POST"))
             {
@@ -892,7 +1171,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(";");
                 let token = bearer(req.headers()).map(str::to_owned);
-                let only = upstream.is_none();
+                let only = self.public_only;
                 let response =
                     tokio::task::spawn_blocking(move || -> Result<Option<Resp>, ErrBox> {
                         let now = chrono::Utc::now().timestamp_millis();
@@ -961,8 +1240,8 @@ impl App {
         let relative = path.trim_start_matches('/');
         let home = relative.is_empty()
             || static_files::asset_path(relative).as_deref() == Some(Path::new("index.html"));
-        if home && (self.gated || upstream.is_none()) {
-            if let Some(socket) = upstream {
+        if home && (self.gated || self.public_only) {
+            if !self.public_only {
                 let cookies = req
                     .headers()
                     .get_all("cookie")
@@ -981,19 +1260,22 @@ impl App {
                 .await?;
                 match signed {
                     Ok(Some(true)) => {}
-                    Ok(Some(false)) => {
+                    Ok(None) if upstream.is_some() => {
+                        let query = &url[url::Position::AfterPath..url::Position::AfterQuery];
+                        *req.uri_mut() = format!("/index.html{query}").parse()?;
+                        return forward(req, upstream.unwrap(), peer).await;
+                    }
+                    Ok(Some(false) | None) => {
                         return Ok(Response::builder()
                             .status(302)
                             .header(
                                 "location",
-                                format!("/login.html{}", login_return::query(&url)),
+                                format!(
+                                    "/login.html{}",
+                                    login_return::query(url.query().unwrap_or(""))
+                                ),
                             )
                             .body(full(Bytes::new()))?);
-                    }
-                    Ok(None) => {
-                        let query = &url[url::Position::AfterPath..url::Position::AfterQuery];
-                        *req.uri_mut() = format!("/index.html{query}").parse()?;
-                        return forward(req, socket, peer).await;
                     }
                     Err(e) => return api_json(Err(e), ""),
                 }
@@ -1016,6 +1298,16 @@ impl App {
             "index.html"
         } else {
             relative
+        };
+        let english = url
+            .query_pairs()
+            .find(|(key, _)| key == "lang")
+            .is_some_and(|(_, value)| value == "en");
+        let relative = match (relative, english) {
+            ("guide.html", true) => "guide.en.html",
+            ("terms.html", true) => "terms.en.html",
+            ("privacy.html", true) => "privacy.en.html",
+            _ => relative,
         }
         .to_owned();
         let accept = field(req.headers(), "accept-encoding").to_owned();
@@ -1048,16 +1340,18 @@ async fn wait_child(child: &mut Option<Child>) -> io::Result<std::process::ExitS
 }
 async fn run() -> Result<(), ErrBox> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let only = match args.as_slice() {
-        [] => false,
-        [a] if a == "--public-only" => true,
+    let (only, compatibility) = match args.as_slice() {
+        [] => (false, false),
+        [a] if a == "--public-only" => (true, false),
+        [a] if a == "--native-only" => (false, false),
+        [a] if a == "--compatibility" => (false, true),
         [a] if a == "--help" || a == "-h" => {
             println!(
-                "theoremos-web [--public-only]\nStart the workbench HTTP service. --public-only serves built pages and anonymous community reads without Bun."
+                "theoremos-web [--compatibility | --public-only]\nStart the Rust workbench HTTP service. --compatibility enables the legacy Bun dispatcher. --public-only serves public pages and anonymous community reads."
             );
             return Ok(());
         }
-        _ => return Err("Usage: theoremos-web [--public-only]".into()),
+        _ => return Err("Usage: theoremos-web [--compatibility | --public-only]".into()),
     };
     let listen = env::var("THEOREMOS_WEB_HOST").unwrap_or_else(|_| "127.0.0.1".into());
     let port = env::var("THEOREMOS_WEB_PORT")
@@ -1077,11 +1371,8 @@ async fn run() -> Result<(), ErrBox> {
         return Err("Invalid public origin".into());
     }
     let host = public[url::Position::BeforeHost..url::Position::AfterPort].to_string();
-    let default_auth = if matches!(public.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")) {
-        "none"
-    } else {
-        "email"
-    };
+    let loopback = matches!(public.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    let default_auth = if loopback { "none" } else { "email" };
     let gated = match env::var("THEOREMOS_WEB_AUTH")
         .ok()
         .as_deref()
@@ -1102,14 +1393,114 @@ async fn run() -> Result<(), ErrBox> {
                 .tempdir()?,
         )
     };
-    let upstream = socket_dir.as_ref().map(|d| d.path().join("backend.sock"));
+    let upstream = socket_dir
+        .as_ref()
+        .filter(|_| compatibility)
+        .map(|d| d.path().join("backend.sock"));
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
     let incoming = TcpListener::bind((listen.as_str(), port)).await?;
-    let sessions = Arc::new(Mutex::new(Sessions::default()));
+    let data = theoremos_library::io::absolute(&PathBuf::from(
+        env::var_os("THEOREMOS_WEB_DATA_ROOT")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "out/web-data".into()),
+    ))?;
+    if !only {
+        run_delete::recover(&data)
+            .map_err(|error| io::Error::other(format!("Cannot recover deleted runs: {error:?}")))?;
+        proof_execution::recover(&data).map_err(|error| {
+            io::Error::other(format!("Cannot recover the proof queue: {error:?}"))
+        })?;
+    }
+    let worker_image = env::var("THEOREMOS_WEB_WORKER_IMAGE")
+        .ok()
+        .filter(|image| !image.is_empty())
+        .unwrap_or_else(|| "theorem-os-worker:local".into());
+    let helper = match env::var_os("THEOREMOS_WEB_DOCKER_HOST") {
+        Some(path) => PathBuf::from(path),
+        None => env::current_exe()?.with_file_name("theoremos-web-docker"),
+    };
+    let providers = if only {
+        None
+    } else {
+        Some(provider_config::Providers::from_env(gated)?)
+    };
+    let trajectories = Arc::new(trajectory::Trajectories::default());
+    let sessions = Arc::new(Mutex::new(Sessions::with_providers(providers)));
+    if !only && !compatibility {
+        sessions
+            .lock()
+            .unwrap()
+            .start_native(&data, &worker_image, gated, loopback)?;
+    }
+    let publications = (!only)
+        .then(|| {
+            research_publication::Queue::open(
+                data.clone(),
+                sessions.clone(),
+                research_asset_verify::Checker::new(helper.clone(), worker_image.clone()),
+            )
+        })
+        .transpose()
+        .map_err(|error| {
+            io::Error::other(format!("Cannot recover research publications: {error:?}"))
+        })?;
+    let formalizations = (!only)
+        .then(|| {
+            formalization_queue::Queue::open(data.clone(), helper.clone(), worker_image.clone())
+        })
+        .transpose()
+        .map_err(|error| io::Error::other(format!("Cannot recover formalizations: {error:?}")))?;
+    let explanations = (!only)
+        .then(|| {
+            explanation_queue::Queue::start(
+                data.clone(),
+                helper.clone(),
+                worker_image.clone(),
+                Arc::downgrade(&sessions),
+            )
+        })
+        .transpose()
+        .map_err(|error| {
+            io::Error::other(format!("Cannot recover proof explanations: {error:?}"))
+        })?;
+    let papers = papers::queue::Queue::new(data.clone());
+    let conversations = conversations::Store::new(data.clone(), !only)
+        .map_err(|error| io::Error::other(format!("Cannot recover conversations: {error:?}")))?;
+    if !only {
+        papers
+            .recover()
+            .map_err(|error| io::Error::other(format!("Cannot recover paper drafts: {error:?}")))?;
+    }
+    {
+        let mut session_state = sessions.lock().unwrap();
+        session_state.explanations = explanations.clone();
+        session_state.papers = Some(papers.clone());
+        session_state.conversations = Some(conversations.clone());
+        if let Some(queue) = &publications {
+            session_state.publications = Arc::downgrade(queue);
+        }
+    }
+    let proof_socket = socket_dir.as_ref().map(|dir| dir.path().join("proof.sock"));
+    let proof_dispatch = proof_socket
+        .as_ref()
+        .map(|socket| {
+            proof_dispatch::Dispatch::listen(
+                socket,
+                helper.clone(),
+                worker_image.clone(),
+                !compatibility,
+            )
+        })
+        .transpose()?;
     let mut child = if let Some(socket) = &upstream {
         let session_socket = socket.with_file_name("sessions.sock");
-        identity::listen(&session_socket, sessions.clone())?;
+        identity::listen(
+            &session_socket,
+            data.clone(),
+            sessions.clone(),
+            trajectories.clone(),
+        )?;
         let mut cmd = Command::new("bun");
         // A local Cargo build places the addon alongside the executable. Images set the explicit path.
         if env::var_os("THEOREMOS_WEB_STATIC_ADDON").is_none() {
@@ -1118,24 +1509,17 @@ async fn run() -> Result<(), ErrBox> {
                 cmd.env("THEOREMOS_WEB_STATIC_ADDON", addon);
             }
         }
-        if env::var_os("THEOREMOS_WEB_DOCKER_HOST").is_none() {
-            cmd.env(
-                "THEOREMOS_WEB_DOCKER_HOST",
-                env::current_exe()?.with_file_name("theoremos-web-docker"),
-            );
-        }
+        cmd.env("THEOREMOS_WEB_DOCKER_HOST", &helper);
         Some(
             cmd.arg("apps/web/server.ts")
                 .env("THEOREMOS_WEB_BACKEND_SOCKET", socket)
                 .env("THEOREMOS_WEB_SESSION_SOCKET", session_socket)
+                .env("THEOREMOS_WEB_PROOF_SOCKET", proof_socket.as_ref().unwrap())
                 .env(
                     "THEOREMOS_WEB_JOBS_SOCKET",
                     socket.with_file_name("jobs.sock"),
                 )
-                .env(
-                    "THEOREMOS_WEB_CHECKER_SOCKET",
-                    socket.with_file_name("checker.sock"),
-                )
+                .env("THEOREMOS_WEB_NATIVE_COMMUNITY", "1")
                 .kill_on_drop(true)
                 .spawn()?,
         )
@@ -1154,18 +1538,20 @@ async fn run() -> Result<(), ErrBox> {
     }
     let static_root =
         PathBuf::from(env::var_os("THEOREMOS_WEB_STATIC_ROOT").unwrap_or_else(|| "out/web".into()));
-    let data = PathBuf::from(
-        env::var_os("THEOREMOS_WEB_DATA_ROOT").unwrap_or_else(|| "out/web-data".into()),
-    );
-    let limits = serde_json::from_str(include_str!("../../../community-limits.json"))?;
-    let worker = upstream
-        .as_ref()
-        .map(|socket| {
-            community_worker::Worker::start(data.clone(), socket.with_file_name("checker.sock"))
+    let limits: Value = serde_json::from_str(include_str!("../../../community-limits.json"))?;
+    let community_checker = community_lean::Checker::new(helper.clone(), worker_image.clone());
+    let worker = (!only)
+        .then(|| {
+            community_worker::Worker::start(
+                data.clone(),
+                community_checker.clone(),
+                limits["sourceBytes"].as_u64().unwrap() as usize,
+            )
         })
         .transpose()
         .map_err(|e| io::Error::other(format!("Community restart failed: {e:?}")))?;
     let app = Arc::new(App {
+        formalizations: formalizations.clone(),
         secure: public.scheme() == "https",
         public,
         host,
@@ -1179,13 +1565,29 @@ async fn run() -> Result<(), ErrBox> {
                 && s.bytes()
                     .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         }),
-        worker_image: env::var("THEOREMOS_WEB_WORKER_IMAGE")
-            .ok()
-            .filter(|image| !image.is_empty())
-            .unwrap_or_else(|| "theorem-os-worker:local".into()),
+        prechecks: prechecks::Queue::new(helper.clone(), worker_image.clone()),
+        publications: publications.clone(),
+        papers: papers.clone(),
+        conversations: conversations.clone(),
+        public_only: only,
+        proof_commands: proof_control::Commands::new(helper.clone()),
+        proof_scheduler: proof_scheduler::Scheduler::default(),
+        proof_helper: helper.clone(),
+        proof_socket,
+        proof_submissions: tokio::sync::Mutex::new(()),
+        candidate_checks: research_projects::candidate_check::Checks::default(),
+        paper_pdf: papers::pdf::Pdf::new(
+            helper,
+            env::var("THEOREMOS_WEB_TEX_IMAGE")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "theorem-os-tex:local".into()),
+        ),
+        worker_image,
         upstream,
         worker,
-        trajectories: trajectory::Trajectories::default(),
+        community_checker,
+        trajectories,
         limits,
         sessions,
         account_changes: tokio::sync::Mutex::new(()),
@@ -1197,12 +1599,27 @@ async fn run() -> Result<(), ErrBox> {
             .transpose()?,
         rates: Mutex::new(HashMap::new()),
     });
+    let (proof_stop, proof_shutdown) = tokio::sync::watch::channel(());
+    if let Some(queue) = &formalizations {
+        queue.attach(&app);
+    }
+    let proof_scheduler = tokio::spawn(proof_scheduler::Scheduler::drive(
+        app.clone(),
+        proof_shutdown,
+    ));
+    let publication_workers = publications
+        .as_ref()
+        .map(research_publication::Queue::workers);
+    if gated && !only {
+        let service = app.clone();
+        tokio::spawn(async move { identity::account_delete::recover(&service).await });
+    }
     eprintln!("TheoremOS web listening on {}", incoming.local_addr()?);
-    loop {
+    let backend_status = loop {
         tokio::select! {
-            _ = term.recv() => break,
-            _ = int.recv() => break,
-            status = wait_child(&mut child) => return Err(format!("Workbench backend exited: {}", status?).into()),
+            _ = term.recv() => break None,
+            _ = int.recv() => break None,
+            status = wait_child(&mut child) => break Some(status),
             accepted = incoming.accept() => {
                 let (stream, peer) = accepted?;
                 let service = app.clone();
@@ -1215,14 +1632,42 @@ async fn run() -> Result<(), ErrBox> {
                 });
             }
         }
+    };
+    proof_scheduler::Scheduler::close(&app).await;
+    drop(proof_stop);
+    proof_scheduler.await?;
+    if let Some(queue) = explanations {
+        queue.close().await;
     }
-    if let Some(mut child) = child {
+    if let Some(queue) = publications {
+        queue.stop();
+    }
+    if let Some(workers) = publication_workers {
+        for worker in workers {
+            worker.await?;
+        }
+    }
+    if let Some(queue) = formalizations {
+        queue.close().await;
+    }
+    papers.close();
+    conversations.close().await;
+    app.paper_pdf.close().await;
+    if backend_status.is_none()
+        && let Some(mut child) = child
+    {
         if let Some(id) = child.id() {
             unsafe {
                 libc::kill(id as i32, libc::SIGTERM);
             }
         }
         child.wait().await?;
+    }
+    if let Some(dispatch) = proof_dispatch {
+        dispatch.close().await?;
+    }
+    if let Some(status) = backend_status {
+        return Err(format!("Workbench backend exited: {}", status?).into());
     }
     Ok(())
 }

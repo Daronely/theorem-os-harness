@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Page } from 'playwright';
@@ -27,6 +28,7 @@ await fs.access(path.join(root, 'out/web/app.js')).catch(() => {
 await fs.mkdir(output, { recursive: true });
 const port = await freePort(),
   origin = `http://127.0.0.1:${port}`;
+const data = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-web-precheck-'));
 const compiled: string[] = [],
   aborted: string[] = [];
 let starts = 0;
@@ -84,6 +86,7 @@ const service = createWebService(
     THEOREMOS_WEB_PORT: String(port),
     THEOREMOS_WEB_PUBLIC_URL: origin,
     THEOREMOS_WEB_STATIC_ROOT: path.join(root, 'out/web'),
+    THEOREMOS_WEB_DATA_ROOT: data,
   }),
   runner,
 );
@@ -91,7 +94,7 @@ const mark = (text: string) => console.log(`PASS ${text}`);
 const good = 'theorem fixture_add (a b : Nat) : a + b = b + a := by\n  sorry\n';
 // The error sits after a wide character on its line, so a UTF-16 column would select the wrong text.
 const broken =
-  'theorem fixture_add (a b : Nat) : a + b = b + a := by\n  sorry\n\ntheorem fixture_two (x : Nat) : x = x := by\n  -- 𝔽 note\n  exact foo x\n';
+  'theorem fixture_add (a b : Nat) : a + b = b + a := by\n  sorry\n\ntheorem fixture_two (x : Nat) : x = x := by\n  -- 𝔽 note\n  let _tag := "𝔽"; exact foo x\n';
 
 async function setSource(page: Page, source: string) {
   await page.evaluate(value => {
@@ -279,7 +282,8 @@ try {
   }
 } finally {
   await browser?.close();
-  service.server.close();
+  await service.close();
+  await fs.rm(data, { recursive: true, force: true });
 }
 console.log(
   'Precheck checks passed: automatic check, error listing and selection, submission block and dismissal, structural failures, superseding, unavailable checker, phone layout.',

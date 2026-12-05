@@ -16,7 +16,7 @@ import {
 } from '../../apps/web/shared';
 import { localeStorageKey } from '../../apps/web/i18n';
 import { themeStorageKey } from '../../apps/web/client/themePreference';
-import { leanGutter, refLines, stepAtLine } from '../../apps/web/client/explainText';
+import { leanGutter, refLines, stepAtLine } from '../../tests/helpers/explanationGutterReference';
 import { webExplanationEvidence, type FixtureUnit } from '../../tests/helpers/webExplanationFixture';
 import { audit } from './web-a11y';
 import { contrastProblems } from './web-contrast';

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Queue {
     running: usize,
     waiting: Vec<String>,
@@ -24,11 +24,10 @@ impl Queue {
         report
     }
 }
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub struct Queues {
-    research: Queue,
+    #[serde(default)]
     formalization: Queue,
-    explanation: Queue,
     precheck: Queue,
     conversation: Queue,
     paper: Queue,
@@ -36,9 +35,7 @@ pub struct Queues {
 impl Queues {
     pub fn report(&self) -> Value {
         json!({
-            "research": self.research.report(false),
             "formalization": self.formalization.report(false),
-            "explanation": self.explanation.report(false),
             "precheck": self.precheck.report(true),
             "conversation": self.conversation.report(false),
             "paper": self.paper.report(false),
@@ -46,7 +43,7 @@ impl Queues {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MailFailures {
     smtp: u64,
@@ -90,6 +87,10 @@ pub async fn read(app: &Arc<App>, req: &Request<Incoming>, accept: &str) -> Resu
         let service = app.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut body = service.sessions.lock().unwrap().operations()?;
+            body["queues"]["precheck"] = service.prechecks.counts();
+            if let Some(queue) = &service.formalizations {
+                body["queues"]["formalization"] = queue.counts();
+            }
             let maintenance = identity::record(&service.data.join("operations/maintenance.json"))?
                 .is_some_and(|v| v["enabled"] == true);
             body["maintenance"] = maintenance.into();

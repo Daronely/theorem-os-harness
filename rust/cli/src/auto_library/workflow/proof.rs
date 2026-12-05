@@ -180,7 +180,6 @@ impl Workflow<'_> {
             result_path(directory).to_string_lossy().into_owned(),
             "--build-manifest".into(),
             string(&self.request["buildManifestRef"]).into(),
-            "--workers=1".into(),
             format!("--model={}", string(&prover["model"])),
             format!("--effort={}", string(&prover["effort"])),
             format!("--max-turns={}", number(&prover["maxTurns"])),
@@ -191,6 +190,18 @@ impl Workflow<'_> {
             ),
             "--no-explanations".into(),
         ];
+        // The preflight and proof must freeze the same delegation strategy for solver resume.
+        // Independent verification uses a separate workspace and does not start model turns.
+        if directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("prove-"))
+            && let Some(capacity) = prover["agentTeam"].as_u64()
+        {
+            args.push(format!("--agent-team={capacity}"));
+        } else {
+            args.push("--workers=1".into());
+        }
         let startup_only = flags.iter().any(|f| f == "--startup-only");
         if runtime_path(directory).join("state.json").is_file() {
             flags.push("--resume".into());
@@ -550,7 +561,11 @@ impl Workflow<'_> {
         if report["status"] != "prepared" && report["reason"] != "math_library_pack_failed" {
             self.solve(
                 &case,
-                vec!["--startup-only".into(), "--max-run-seconds=0".into()],
+                vec![
+                    "--startup-only".into(),
+                    "--check-statement".into(),
+                    "--max-run-seconds=0".into(),
+                ],
             )
             .await?;
             report = result(&case)?;

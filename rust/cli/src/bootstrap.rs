@@ -3,10 +3,11 @@ use serde_json::json;
 use std::path::Path;
 use theoremos_library::{author::read_pack, io, lean_task};
 
-const HELP: &str = "theorem-os bootstrap-lean-task --source FILE --task-file FILE --workspace DIR [--environment ID] [--library-pack FILE] [--definition-targets NAME,NAME]
+const HELP: &str = "theorem-os bootstrap-lean-task --source FILE --task-file FILE --workspace DIR [--environment ID | --lake-project DIR] [--library-pack FILE] [--definition-targets NAME,NAME]
 
 Freeze a Lean source file and its task description in a new Git workspace.
 The default environment is standard Lean. An explicit library pack must be frozen.
+Use --lake-project to freeze an existing lakefile.toml and Git-pinned lake-manifest.json for the native Rust build.
 Use --definition-targets with comma-separated qualified names to mark construction holes.
 Print the preparation receipt as JSON.";
 
@@ -19,6 +20,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "workspace",
             "environment",
             "library-pack",
+            "lake-project",
             "definition-targets",
         ],
     )?;
@@ -36,6 +38,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     });
     if flags.contains_key("environment") {
         input["environment"] = json!(required(&flags, "environment")?);
+    }
+    if flags.contains_key("lake-project") {
+        let project = io::resolve(Path::new(required(&flags, "lake-project")?))?;
+        input["lakeProject"] = json!({
+            "lakefile": io::text(&project.join("lakefile.toml"), lean_task::SOURCE_LIMIT)?,
+            "manifest": io::text(&project.join("lake-manifest.json"), lean_task::SOURCE_LIMIT)?,
+        });
     }
     if flags.contains_key("definition-targets") {
         let names: Vec<_> = required(&flags, "definition-targets")?

@@ -108,7 +108,8 @@ pub struct Import {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Header {
-    directives_end: usize,
+    /// UTF-16 offset after the optional module and prelude directives.
+    pub directives_end: usize,
     pub imports: Vec<Import>,
 }
 pub fn header(source: &str) -> Result<Header, String> {

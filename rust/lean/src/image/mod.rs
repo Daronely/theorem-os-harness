@@ -12,10 +12,27 @@ use crate::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 pub const HELPER: &str = include_str!("../../../../resources/mathSealedEnvironmentHelper.py");
 pub const METADATA: &str = ".deepscientist-proof-environment.json";
+const ROOT_ENV: &str = "THEOREMOS_PROOF_ENVIRONMENT_ROOT";
+
+fn root() -> PathBuf {
+    env::var_os(ROOT_ENV)
+        .filter(|path| !path.is_empty())
+        .map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from)
+}
+
+pub fn cache_root() -> PathBuf {
+    root().join(format!("theoremos-proof-environments-{}", unsafe {
+        libc::getuid()
+    }))
+}
+
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }

@@ -226,8 +226,10 @@ export class WebConversations {
     private readonly storage: WebStorage,
     private readonly resources: Resources,
     private readonly answer: Answer,
+    recover = true,
   ) {
     // A process restart cannot resume an upstream request; retain the question and a visible retryable interruption.
+    if (!recover) return;
     for (const owner of storage.listRecords(['owners']))
       for (const file of storage.listRecords(['owners', owner, 'conversations'])) {
         const key = ['owners', owner, 'conversations', file],

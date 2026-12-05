@@ -2,16 +2,7 @@
 export const admin: Record<string, string> = {
   当前登录账号: 'Signed in as',
   账号创建: 'Account created',
-  用户名或邮箱: 'Username or email',
-  '请输入用户名或邮箱。': 'Enter your username or email.',
-  使用用户名或邮箱密码登录: 'Sign in with username or email and password',
-  '可使用已分配的用户名和密码，或已获准邮箱的验证码登录。':
-    'Use your assigned username and password, or a code sent to an approved email address.',
-  '用户名账号由管理员分配；忘记密码请联系管理员。邮箱账号可用验证码找回。':
-    'Usernames are assigned by an administrator. Contact them to reset a forgotten password. Email accounts can use a verification code.',
   输入用户名或邮箱以确认: 'Enter your username or email to confirm',
-  输入用户名或邮箱确认删除: 'Enter your username or email to confirm deletion',
-  '请输入当前账号的用户名或邮箱以确认删除。': "Enter this account's username or email to confirm deletion.",
   '输入当前密码和至少 12 位的新密码。忘记密码请联系管理员重置。':
     'Enter your current password and a new password of at least 12 characters. Contact an administrator if you forgot your password.',
   '管理员可查看用户名或邮箱、账号状态、用量和使用时间，看不到其他账号的题目、证明和运行记录。':
@@ -75,17 +66,5 @@ export const admin: Record<string, string> = {
     'Registration is open. The allowlist only records invitations. To restrict an account, suspend it in the account list.',
   '暂停会阻止登录并停止正在进行的任务，已有记录保留；恢复后可重新登录。管理员账号不能暂停。':
     'Suspending blocks sign-in and stops active tasks while keeping existing records. Restoring allows sign-in again. Admin accounts cannot be suspended.',
-  '这个账号目前无法使用，请联系支持。': 'This account is currently unavailable. Please contact support.',
-  '管理员账号不能暂停。': 'Admin accounts cannot be suspended.',
-  '使用条款已更新，请刷新页面后重新确认。':
-    'The terms have changed. Refresh this page and agree to the current version.',
-  '使用条款已更新，请先确认后继续。': 'The terms have changed. Review and accept them to continue.',
   '请检查账号与暂停状态。': 'Check the account and suspension status.',
-  请确认更新后的条款: 'Review the updated terms',
-  '使用条款已更新。请阅读当前版本并确认，已有记录和运行会保留。':
-    'The terms have changed. Read and accept the current version to continue. Your existing records and runs are kept.',
-  同意并继续: 'Agree and continue',
-  '不同意更新后的条款时，你仍可以退出或删除账号。删除会清除账号下的记录，无法恢复。':
-    'If you do not agree to the updated terms, you can still sign out or delete your account. Deletion permanently removes your account records.',
-  '登录页面打开过于频繁，请十分钟后重试。': 'Too many new sign-in pages. Please try again in ten minutes.',
 };

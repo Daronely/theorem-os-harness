@@ -3,9 +3,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
 import { readFormalizationArtifact } from '../src/math/formalization';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
+import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { nativeRoleFixture } from '../tests/helpers/nativeRoleFixture';
 import preset from '../resources/formalization-replay/preset.json';
 
@@ -16,13 +19,19 @@ try {
   const binary = path.join(temp, 'bin/theorem-os');
   fs.mkdirSync(path.dirname(binary));
   fs.copyFileSync(process.env.THEOREMOS_TEST_CLI || path.resolve('target/release/theorem-os'), binary);
-  const { executable, profile } = nativeRoleFixture(
-    path.join(temp, 'peer'),
-    `
+  const answers = `
 preset = json.loads(${JSON.stringify(JSON.stringify(preset))})
 def answer(data, params):
     assert 'goldReference' not in json.dumps([data, params])
     schema = params.get('outputSchema')
+    if data.get('protocol') == 'lean-refutation-v1':
+        assert set(data) == {'schema', 'protocol', 'snapshotDigest', 'source', 'sourceSha256',
+            'environment', 'toolchain', 'targets', 'universeInstantiation'}
+        assert set(data['targets'][0]) == {'name', 'type'}
+        proof = 'by intro h; exact (by decide : 0 + 1 ≠ 0) (h 0)' if 'n + 1 = n' in data['source'] else 'by decide'
+        return {'snapshotDigest': data['snapshotDigest'], 'summary': 'Probe at n = 0',
+            'refutations': [dict(target='left', opens=[], proof=proof, explanation='Set n = 0.'),
+                            dict(target='right', opens=[], proof='by sorry', explanation='Forbidden proof.')]}
     if 'planningRound' in data:
         assert 'taskKind' in schema['properties']
         assert 'retrieval' not in data
@@ -90,6 +99,13 @@ def answer(data, params):
         result['source'] = result['source'].replace('n + 0 = n', 'n = 0 + n')
         result['coverage'][0]['originalText'] = data['statement']
         return submit(result)
+    if data['problemId'] == 'refute':
+        result = preset['candidates'][2]
+        if data['round'] == 1:
+            result['source'] = result['source'].replace('n + 0 = n', 'n + 1 = n', 1)
+        else:
+            assert 'formalization_refuted: Lean proved the negation of left' in data['feedback']
+        return submit(result)
     if data['problemId'] in ('older', 'older-tampered'):
         result = preset['candidates'][2]
         if data['round'] == 1:
@@ -119,8 +135,8 @@ def answer(data, params):
         result['source'] = 'import Mathlib.Data.Nat.Basic\\n' + result['source']
         return submit(result)
     return submit(preset['candidates'][2])
-`,
-  );
+`;
+  const { executable, profile } = nativeRoleFixture(path.join(temp, 'peer'), answers);
 
   const toolchain = path.join(os.homedir(), '.elan/toolchains/leanprover--lean4---v4.36.0/bin');
   const envFile = path.join(temp, 'formalize.env');
@@ -176,7 +192,7 @@ def answer(data, params):
     'reference-mismatch',
     'older',
     'older-tampered',
-    ...(mathlib ? ['mathlib', 'retrieval1', 'retrieval2', 'retrieval3'] : []),
+    ...(mathlib ? ['mathlib', 'retrieval1', 'retrieval2', 'retrieval3', 'refute'] : []),
   ];
   for (const problem of problems) {
     const retrievalVersion = problem.startsWith('retrieval') ? Number(problem.at(-1)) : 0;
@@ -184,6 +200,7 @@ def answer(data, params):
     const task = path.join(temp, `${problem}.txt`);
     const referenceFile = path.join(temp, `${problem}.lean`);
     const hasReference = problem === 'reference' || problem === 'reference-mismatch';
+    const refute = problem === 'refute';
     if (hasReference)
       fs.writeFileSync(
         referenceFile,
@@ -206,7 +223,7 @@ def answer(data, params):
       '--task-file',
       task,
       '--environment',
-      problem === 'mathlib' || retrievalVersion ? 'mathlib' : 'standard',
+      problem === 'mathlib' || retrievalVersion || refute ? 'mathlib' : 'standard',
       '--profile',
       profile,
       '--codex',
@@ -223,6 +240,7 @@ def answer(data, params):
         ? ['--compatibility-names', namesFile, '--compatibility-provenance', 'fixture']
         : []),
       ...(problem === 'statement' ? ['--statement-only'] : []),
+      ...(refute ? ['--falsification', 'lean-refutation-v1', '--max-refutation-seconds', '120'] : []),
       ...(hasReference
         ? [
             '--reference-file',
@@ -258,6 +276,54 @@ def answer(data, params):
     const stateFile = path.join(dir, 'state.json');
     const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert(state.sessions.every((record: any) => record.isolationReceipt?.input === 'read-only'));
+    if (refute) {
+      const [first, second] = fs
+        .readdirSync(dir)
+        .filter(name => /^round-[12]-/.test(name))
+        .sort();
+      const roundTwo = path.join(dir, second);
+      const resultFile = path.join(roundTwo, 'refutation-result.json');
+      const read = (file: string) => JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.equal(read(path.join(dir, first, 'refutation-result.json')).probes[0].status, 'refuted');
+      assert.equal(read(resultFile).probes[0].status, 'not-refuted');
+      assert.equal(read(resultFile).rejected[0].reason, 'forbidden token sorry');
+      assert.deepEqual(
+        state.sessions.filter((session: any) => session.role === 'refute').map((session: any) => session.round),
+        [1, 2],
+      );
+      assert.equal(
+        state.sessions.some((session: any) => session.round === 1 && session.role === 'compare'),
+        false,
+      );
+      assert.equal(state.rejectedCandidates.length, 1);
+
+      // Reenter the accepted round before publication using its saved model work.
+      // Replacing only the advisory summary must never turn the invalid probe into a veto.
+      const altered = read(resultFile);
+      altered.probes[0].status = 'refuted';
+      fs.writeFileSync(resultFile, canonicalMathJson(altered));
+      const generation = state.sessions.find((session: any) => session.round === 2 && session.role === 'generate');
+      const inputs = read(path.join(dir, generation.workspace, 'INPUT.json'));
+      const planning = state.sessions.find((session: any) => session.round === 2 && session.role === 'plan');
+      const planningInput = read(path.join(dir, planning.workspace, 'INPUT.json'));
+      fs.renameSync(path.join(dir, 'artifact'), path.join(dir, 'artifact-before-resume'));
+      fs.renameSync(path.join(dir, 'workspace'), path.join(dir, 'workspace-before-resume'));
+      fs.renameSync(path.join(dir, 'task.md'), path.join(dir, 'task-before-resume.md'));
+      fs.writeFileSync(
+        stateFile,
+        JSON.stringify({
+          ...state,
+          status: 'running',
+          activeRound: {
+            directory: second,
+            feedback: inputs.feedback,
+            previousCandidate: inputs.previousCandidate,
+            planning: { round: planningInput.planningRound, feedback: planningInput.feedback },
+            elaborationDigest: mathDigest(canonicalMathJson(read(path.join(roundTwo, 'elaboration-result.json')))),
+          },
+        }),
+      );
+    }
     if (problem === 'statement') {
       // Restore the filesystem and state left just before the durable artifact rename.
       const active = fs.readdirSync(dir).find(name => name.startsWith('round-'))!;
@@ -298,7 +364,7 @@ def answer(data, params):
     } else if (problem === 'older') {
       assert.equal(state.rounds, 2);
       assert.doesNotMatch(fs.readFileSync(path.join(dir, 'artifact/Statement.lean'), 'utf8'), /Nat\.add/);
-    } else if (problem === 'independent' || hasReference || retrievalVersion) {
+    } else if (problem === 'independent' || hasReference || retrievalVersion || refute) {
       assert.equal(inspected.artifact.reviewAgreement, 'unanimous');
       const evidence = readFormalizationArtifact(path.join(dir, 'artifact')) as any;
       if (retrievalVersion)
@@ -308,6 +374,12 @@ def answer(data, params):
       if (hasReference) {
         assert.equal(evidence.workflow.reference.status, 'established');
         assert.equal(evidence.workflow.reference.pairs[0].referenceTarget, 'goldReferenceLeft');
+      }
+      if (refute) {
+        assert(!evidence.sessions.some((receipt: any) => receipt.role === 'refute'));
+        const round = fs.readdirSync(dir).find(name => name.startsWith('round-2-'))!;
+        const result = JSON.parse(fs.readFileSync(path.join(dir, round, 'refutation-result.json'), 'utf8'));
+        assert.equal(result.probes[0].status, 'not-refuted');
       }
     } else {
       assert.match(
@@ -320,6 +392,154 @@ def answer(data, params):
   console.log(
     'Installed Rust formalize covers Lean failure and repair, statement-only, independent fidelity and reference checks, and resumes approved requests.',
   );
+  const genericProfile = path.join(temp, 'cli-profile');
+  const agent = path.join(temp, 'formalize-agent.py');
+  const credential = 'formalization-fixture-secret';
+  fs.mkdirSync(genericProfile);
+  fs.writeFileSync(
+    agent,
+    `#!/usr/bin/python3
+import json, os, pathlib, sys, urllib.request
+${answers}
+model, effort, session = sys.argv[1:]
+assert session and 'FORMALIZATION_FIXTURE_KEY' not in os.environ
+assert 'OUTPUT.json' in pathlib.Path('ROLE.md').read_text()
+assert 'Read the frozen INPUT.json' in sys.stdin.read()
+body = json.dumps(dict(model=model, reasoning=dict(effort=effort), input='fixture')).encode()
+request = urllib.request.Request(os.environ['GENERIC_CLI_RELAY_URL'] + '/responses', data=body, headers={
+    'Content-Type': 'application/json', 'Authorization': 'Bearer ' + os.environ['GENERIC_CLI_RELAY_KEY']})
+with urllib.request.urlopen(request, timeout=10) as response:
+    assert json.load(response)['status'] == 'completed'
+data = json.loads(pathlib.Path('INPUT.json').read_text())
+schema = json.loads(pathlib.Path('OUTPUT.schema.json').read_text())
+reply = answer(data, {'outputSchema': schema})
+pathlib.Path('OUTPUT.json.tmp').write_text(json.dumps(reply))
+pathlib.Path('OUTPUT.json.tmp').rename('OUTPUT.json')
+`,
+    { mode: 0o700 },
+  );
+  let served = 0;
+  const server = createServer(async (req, response) => {
+    try {
+      assert.equal(req.url, '/v1/responses');
+      assert.equal(req.headers.authorization, `Bearer ${credential}`);
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const request = JSON.parse(Buffer.concat(chunks).toString());
+      assert.equal(request.model, 'formalization-fixture');
+      assert.deepEqual(request.reasoning, { effort: 'high' });
+      assert.equal(request.store, false);
+      served++;
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.end(
+        JSON.stringify({ status: 'completed', usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 } }),
+      );
+    } catch (error) {
+      response.writeHead(500).end(String(error));
+    }
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    assert(address && typeof address === 'object');
+    fs.writeFileSync(
+      path.join(genericProfile, 'cli.json'),
+      JSON.stringify({
+        schema: 'theorem-os.cli-harness.v1',
+        executable: agent,
+        args: ['{model}', '{effort}'],
+        session: { mode: 'generated', startArgs: ['{sessionId}'], resumeArgs: ['{sessionId}'] },
+        efforts: ['high'],
+        sealedRole: {
+          runtime: { interpreter: '/usr/bin/python3' },
+          provider: {
+            wireApi: 'responses',
+            baseUrl: `http://127.0.0.1:${address.port}/v1`,
+            apiKeyEnvironment: 'FORMALIZATION_FIXTURE_KEY',
+          },
+          client: { baseUrlEnvironment: 'GENERIC_CLI_RELAY_URL', apiKeyEnvironment: 'GENERIC_CLI_RELAY_KEY' },
+        },
+      }),
+    );
+    const run = promisify(execFile);
+    const call = async (dir: string, phase: string, expected: number, ...args: string[]) => {
+      try {
+        const { stdout } = await run(binary, ['formalize', '--phase', phase, '--directory', dir, ...args], {
+          cwd: temp,
+          env: { ...env, FORMALIZATION_FIXTURE_KEY: credential },
+          timeout: 120_000,
+        });
+        assert.equal(expected, 0, stdout);
+        return JSON.parse(stdout);
+      } catch (error) {
+        const result = error as { code?: number; stdout?: string; stderr?: string };
+        assert.equal(result.code, expected, `${result.stderr ?? ''}\n${result.stdout ?? ''}`);
+        return JSON.parse(result.stdout!);
+      }
+    };
+    for (const limit of [24, 4]) {
+      const dir = path.join(temp, `generic-${limit}`);
+      await call(
+        dir,
+        'prepare',
+        0,
+        '--problem',
+        'generic',
+        '--task-file',
+        path.join(temp, 'independent.txt'),
+        '--environment',
+        'standard',
+        '--review-mode',
+        'independent',
+        '--build-manifest',
+        buildManifestRef,
+        '--harness',
+        'cli',
+        '--harness-profile',
+        genericProfile,
+        '--harness-executable',
+        agent,
+        '--model',
+        'formalization-fixture',
+        '--max-total-tokens',
+        String(limit),
+      );
+      const expected = limit === 4 ? 2 : 0;
+      const report = await call(dir, 'run', expected);
+      const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+      assert.deepEqual(
+        state.sessions.map((session: { role: string }) => session.role),
+        limit === 4 ? ['plan'] : ['plan', 'generate', 'backtranslate', 'compare', 'compare'],
+      );
+      assert.equal(report.tokenBudget.reportedTotalTokens, limit === 4 ? 4 : 20);
+      assert.equal(report.tokenBudget.enforcement, 'provider-observed-upstream-request-limit');
+      assert(
+        state.sessions.every(
+          (session: { requestUsageAccounting: { reportedRequests: number } }) =>
+            session.requestUsageAccounting.reportedRequests === 1,
+        ),
+      );
+      if (limit === 4) {
+        assert.equal(report.tokenBudget.reason, 'math_total_token_limit');
+      } else {
+        assert.equal(report.status, 'approved');
+        const evidence = readFormalizationArtifact(path.join(dir, 'artifact'));
+        assert.equal(evidence.workflow?.reviews.length, 2);
+      }
+      const before = served;
+      await call(dir, 'run', expected);
+      assert.equal(served, before);
+    }
+    assert.equal(served, 6);
+    console.log(
+      'Installed Rust formalize ran independent review through a sealed Responses CLI and enforced its saved token budget on resume.',
+    );
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }

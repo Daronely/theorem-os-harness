@@ -398,7 +398,7 @@ html.practice-root {
   color: var(--gray-600);
   margin-top: 10px;
 }
-.practice-history > dl {
+#practice-history-record > dl {
   display: flex;
   flex-wrap: wrap;
   gap: 20px 36px;

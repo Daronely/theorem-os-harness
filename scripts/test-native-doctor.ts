@@ -104,7 +104,18 @@ try {
     }
   }
   helper('bun', '[ "$1" = "--version" ] || exit 88\necho 1.0.0');
-  assert.equal((await compare([])).status, 1);
+  const oldBun = await run(variants[1]!, []);
+  assert.equal(oldBun.status, 0, oldBun.stdout);
+  assert.equal(read(oldBun).checks.find((check: { id: string }) => check.id === 'bun-version').status, 'warn');
+  for (const name of ['bun', 'node']) fs.unlinkSync(path.join(bin, name));
+  const rustOnly = await run(variants[1]!, flags);
+  assert.equal(rustOnly.status, 0, rustOnly.stdout);
+  assert.deepEqual(
+    read(rustOnly).checks.filter((check: { id: string }) => ['node', 'bun'].includes(check.id))
+      .map(({ id, status }: { id: string; status: string }) => [id, status]),
+    [['node', 'warn'], ['bun', 'warn']],
+  );
+  helper('node', 'echo v22.1.0');
   helper('bun', '[ "$1" = "--version" ] || exit 88\necho 1.4.0');
   setProvider('env_key="FIXTURE_PROVIDER_SECRET"');
   await compare([]);

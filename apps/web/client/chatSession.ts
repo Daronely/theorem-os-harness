@@ -1,9 +1,4 @@
-import type {
-  WebConversation,
-  WebConversationMessage,
-  WebConversationRequest,
-  WebConversationSummary,
-} from '../conversationTypes';
+import type { WebConversation, WebConversationMessage } from '../conversationTypes';
 import {
   webFormalizationDefaults,
   webFormalizationLimits,
@@ -14,15 +9,19 @@ import type { WebRun, WebSavedKey, WebSession } from '../shared';
 import { locale, localizeMessage, t } from '../i18n';
 import { researchExamples } from '../problemExamples';
 import { webTaskEnvironment } from '../environment';
-import {
-  renderChatComposer,
-  renderChatHistory,
-  renderChatOriginal,
-  renderChatThread,
-  type ChatBudgets,
-  type ChatProvider,
-} from './ui/ChatWorkspace';
+import { renderChatComposer, renderChatThread, type ChatBudgets, type ChatProvider } from './ui/ChatWorkspace';
 import { ChatReadingPosition } from './chatReadingPosition';
+import { chatOriginalView } from './chatOriginal';
+import {
+  chatMessageReceived,
+  chatReadRetryAt,
+  chatSendRefused,
+  conversationReads,
+  prepareChatMessage,
+  sameTaskLinks,
+  type ChatRequest,
+  type TaskLinks,
+} from './chatConversations';
 import type { AgentActivity } from './agentActivity';
 import type { FormalizationActivityStore } from './formalizationActivityStore';
 import { buildSolveProcess, type SolveProcess } from './solveProcess';
@@ -32,13 +31,13 @@ import type { ChatArtifactKind } from './chatArtifactNavigation';
 import { clockTime } from './collaborationUi';
 import type { PlanApprovalProps } from './ui/RunHeader';
 import {
-  decodeChatDraft,
+  chatDraftStorage,
   editableChatSettings,
-  encodeChatDraft,
   historicalChatSettings,
   readEditedProblemId,
   type ChatDraft,
   type ChatDraftSettings,
+  type ChatDraftPosition,
   type ChatGuidanceDraft,
   type ChatPendingGuidance,
   type ChatPendingMessage,
@@ -60,26 +59,17 @@ import { loadRunGuidanceFeedback } from './runGuidanceFeedback';
 import type { ResearchFeedback } from '../researchProjectTypes';
 import { backgroundReviewPending } from './backgroundReview';
 import { ChatAnswers } from './chatAnswer';
+import { chatHistory } from './chatHistory';
+import { chatHistoryView } from './chatHistoryView';
+import { isAcceptedRun, isFaultedRun, isRejectedRun, planAwaitingApproval, runProgress } from '../presentation';
 import { chatMathematics } from './chatMathematics';
 import { detailLevel } from './detailLevel';
 import { forgetKey, ownedTabKeyStorage, rememberedKey, rememberKey } from './keyMemory';
 
 const running = (item?: { status: string }) => item?.status === 'queued' || item?.status === 'running';
 const reason = (error: unknown) => localizeMessage(error instanceof Error ? error.message : String(error));
-type TaskLinks = Pick<WebConversation, 'runId' | 'formalizationId' | 'followFormalization'>;
-const sameTaskLinks = (left?: TaskLinks, right?: TaskLinks) =>
-  left?.runId === right?.runId &&
-  left?.formalizationId === right?.formalizationId &&
-  left?.followFormalization === right?.followFormalization;
-type ReadOptions = RequestInit & { firstResponseTimeoutMs?: number };
-type Request = {
-  <T>(url: string, init?: ReadOptions): Promise<T>;
-  <T>(url: string, init: ReadOptions, etag: (value: string | null) => void): Promise<T | undefined>;
-};
-type DraftPosition = { start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number };
-type ConversationSnapshot = { conversation: WebConversation; etag: string | null };
 type Options = {
-  request: Request;
+  request: ChatRequest;
   draftScope: string;
   keyRequired(providerId: string): boolean;
   session(): WebSession | undefined;
@@ -115,11 +105,8 @@ type Options = {
 export class ChatSession {
   private conversation?: WebConversation;
   // Only the current tab keeps recent messages. Actions use the conversation confirmed by the server.
-  private readonly recentConversations = new Map<string, ConversationSnapshot>();
-  private summaries: WebConversationSummary[] = [];
-  private historyLoaded = false;
-  private historyFailed = false;
-  private historyRevision = 0;
+  private readonly recentConversations: ReturnType<typeof conversationReads>;
+  private readonly history: ReturnType<typeof chatHistory>;
   private run?: WebRun;
   private formalization?: WebFormalization;
   private capabilities?: WebFormalizationCapabilities;
@@ -175,12 +162,13 @@ export class ChatSession {
   private readonly unsavedDrafts = new Set<string>();
   private readonly submissionIdentity: SubmissionIdentity;
   private readonly quotedDrafts = new Map<string, string[]>();
-  private readonly draftPositions = new Map<string, DraftPosition>();
+  private readonly draftPositions = new Map<string, ChatDraftPosition>();
   private renderedDraftId?: string;
   private readonly thread = document.querySelector<HTMLElement>('#research-chat-thread')!;
   private readonly composer = document.querySelector<HTMLElement>('#natural-research')!;
   private readonly list = document.querySelector<HTMLElement>('#chat-history-list')!;
-  private readonly originalPanel = document.querySelector<HTMLElement>('#chat-original-panel')!;
+  private readonly historyView: ReturnType<typeof chatHistoryView>;
+  private readonly originalView = chatOriginalView(document.querySelector<HTMLElement>('#chat-original-panel')!);
   private readonly livePanel = document.querySelector<HTMLElement>('#chat-live-panel')!;
   private liveRenderer?: typeof import('./ui/LiveWorkspace').renderLiveWorkspace;
   private liveLoading?: Promise<void>;
@@ -199,6 +187,24 @@ export class ChatSession {
   private lastAnswerRefresh = 0;
 
   constructor(private readonly options: Options) {
+    this.recentConversations = conversationReads(options.request);
+    this.history = chatHistory(options.request);
+    this.historyView = chatHistoryView(this.list, (action, id, title) => {
+      switch (action) {
+        case 'open':
+          return void this.open(id);
+        case 'retry':
+          return void this.refreshHistory();
+        case 'records':
+          return void this.loadCapabilities();
+        case 'rename':
+          return this.renameConversation(id, title);
+        case 'delete':
+          return this.deleteConversation(id);
+        case 'deleteRecord':
+          return this.deleteRecord(id);
+      }
+    });
     this.answers = new ChatAnswers(options.request, locale, () => {
       this.redraw();
       this.schedule();
@@ -298,7 +304,8 @@ export class ChatSession {
     const previous = this.options.draftScope;
     this.ownerRevision++;
     this.readRevision++;
-    this.historyRevision++;
+    this.history.clear();
+    this.historyView.clear();
     this.capabilitiesRevision++;
     this.clearRecentConversations();
     this.answers.clear();
@@ -314,20 +321,7 @@ export class ChatSession {
     this.renderedDraftId = undefined;
     this.options.draftScope = scope;
     this.reading.bind(scope);
-    try {
-      for (const key of Object.keys(sessionStorage)) {
-        if (
-          key.startsWith(`theorem-os.chat-draft.${previous}.`) ||
-          key.startsWith(`theorem-os.chat-reading.${previous}.`)
-        )
-          sessionStorage.removeItem(key);
-      }
-    } catch {
-      /* In-memory ownership also resets when storage is unavailable. */
-    }
-    this.summaries = [];
-    this.historyLoaded = false;
-    this.historyFailed = false;
+    chatDraftStorage.clear(previous);
     this.capabilities = undefined;
     this.formalizations = [];
     this.providerId = '';
@@ -373,7 +367,7 @@ export class ChatSession {
       await this.openRun(run);
       await capabilities;
       if (owner !== this.ownerRevision) return;
-      if (!this.historyLoaded && !this.historyFailed) await this.refreshHistory();
+      if (!this.history.loaded && !this.history.failed) await this.refreshHistory();
     }
     if (owner === this.ownerRevision) this.schedule();
   }
@@ -449,32 +443,20 @@ export class ChatSession {
     };
     this.drafts.set(id, draft);
     this.hasDraftSettings = true;
-    const key = `theorem-os.chat-draft.${this.options.draftScope}.${id}`;
-    const positionKey = `theorem-os.chat-draft.${this.options.draftScope}.${editorId}.position`;
-    try {
-      sessionStorage.setItem(key, encodeChatDraft(draft));
-      if (quotes.length) sessionStorage.setItem(`${key}.quotes`, JSON.stringify(quotes));
-      else sessionStorage.removeItem(`${key}.quotes`);
-      if (editing) {
-        const position = this.draftPositions.get(editorId);
-        if (position) sessionStorage.setItem(positionKey, JSON.stringify(position));
-        else sessionStorage.removeItem(positionKey);
-      }
+    if (
+      chatDraftStorage.save(
+        this.options.draftScope,
+        id,
+        draft,
+        quotes,
+        editing ? editorId : undefined,
+        editing ? this.draftPositions.get(editorId) : undefined,
+      )
+    )
       this.unsavedDrafts.delete(id);
-    } catch {
-      this.unsavedDrafts.add(id);
-      // Keep a previously saved guidance identity even if later edits could not be saved.
-      if (!this.pendingGuidance)
-        try {
-          sessionStorage.removeItem(key);
-          sessionStorage.removeItem(`${key}.quotes`);
-          sessionStorage.removeItem(`${key}.position`);
-          sessionStorage.removeItem(`${key}.guidance.position`);
-        } catch {
-          /* The current draft remains in memory. */
-        }
-    }
+    else this.unsavedDrafts.add(id);
   }
+
   private downloadDraft() {
     const text = this.editorText || this.draft || this.guidanceDraft?.text || this.originalBackup?.text || '';
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
@@ -485,39 +467,8 @@ export class ChatSession {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   private restoredDraft(id: string) {
-    if (!this.quotedDrafts.has(id)) {
-      let quotes: string[] = [];
-      try {
-        const saved: unknown = JSON.parse(
-          sessionStorage.getItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}.quotes`) ?? '[]',
-        );
-        if (Array.isArray(saved) && saved.every(block => typeof block === 'string' && block.length > 0)) quotes = saved;
-      } catch {
-        /* Plain drafts from earlier versions need no quote metadata. */
-      }
-      this.quotedDrafts.set(id, quotes);
-    }
-    let draft = this.drafts.get(id);
-    if (!draft)
-      try {
-        const key = `theorem-os.chat-draft.${this.options.draftScope}.${id}`;
-        const raw = sessionStorage.getItem(key);
-        if (raw !== null)
-          draft = decodeChatDraft(raw, () => {
-            // Only the old shared guidance editor stored its selection under the discussion key.
-            try {
-              const position = sessionStorage.getItem(`${key}.position`);
-              if (position !== null) {
-                sessionStorage.setItem(`${key}.guidance.position`, position);
-                sessionStorage.removeItem(`${key}.position`);
-              }
-            } catch {
-              /* Restore the text even if its selection cannot be migrated. */
-            }
-          });
-      } catch {
-        /* In-memory drafts remain available. */
-      }
+    if (!this.quotedDrafts.has(id)) this.quotedDrafts.set(id, chatDraftStorage.quotes(this.options.draftScope, id));
+    const draft = this.drafts.get(id) ?? chatDraftStorage.read(this.options.draftScope, id);
     this.references = draft?.references ?? [];
     if (draft?.settings) {
       const {
@@ -565,26 +516,8 @@ export class ChatSession {
     if (!input || !this.editorText) return;
     let position = this.draftPositions.get(id);
     if (!position) {
-      try {
-        const saved = JSON.parse(
-          sessionStorage.getItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}.position`) ?? 'null',
-        );
-        if (
-          saved &&
-          Number.isInteger(saved.start) &&
-          saved.start >= 0 &&
-          Number.isInteger(saved.end) &&
-          saved.end >= saved.start &&
-          ['forward', 'backward', 'none'].includes(saved.direction) &&
-          Number.isFinite(saved.top) &&
-          saved.top >= 0
-        ) {
-          position = saved as DraftPosition;
-          this.draftPositions.set(id, position);
-        }
-      } catch {
-        /* A draft can be restored without a saved editing position. */
-      }
+      position = chatDraftStorage.position(this.options.draftScope, id);
+      if (position) this.draftPositions.set(id, position);
     }
     if (position) {
       input.setSelectionRange(position.start, position.end, position.direction);
@@ -842,14 +775,7 @@ export class ChatSession {
     this.editedProblem = id;
     this.draft = this.restoredDraft(this.draftId);
     const saved =
-      this.drafts.has(this.draftId) ||
-      (() => {
-        try {
-          return sessionStorage.getItem(`theorem-os.chat-draft.${this.options.draftScope}.${this.draftId}`) !== null;
-        } catch {
-          return false;
-        }
-      })();
+      this.drafts.has(this.draftId) || chatDraftStorage.read(this.options.draftScope, this.draftId) !== undefined;
     if (!saved && original !== undefined) {
       const { maxRunSeconds, maxTotalTokens, research, ...historical } = editableChatSettings(
         settings,
@@ -1011,44 +937,15 @@ export class ChatSession {
   focus() {
     this.composer.querySelector<HTMLTextAreaElement>('textarea')?.focus({ preventScroll: true });
   }
-  private async readConversation(id: string): Promise<ConversationSnapshot> {
-    const previous = this.recentConversations.get(id);
-    const knownTag = previous?.etag;
-    let etag: string | null = null;
-    const result = await this.options.request<{ conversation: WebConversation }>(
-      `/api/conversations/${encodeURIComponent(id)}`,
-      {
-        signal: this.threadReads.signal,
-        firstResponseTimeoutMs: 6000,
-        ...(knownTag ? { headers: { 'If-None-Match': knownTag } } : {}),
-      },
-      value => {
-        etag = value;
-      },
-    );
-    if (result?.conversation) return { conversation: result.conversation, etag };
-    if (result === undefined && previous && knownTag && this.recentConversations.get(id) === previous) return previous;
-    throw Object.assign(new Error(t('服务器返回了无法读取的响应')), { status: 0 });
-  }
-  private setConversation(conversation: WebConversation, etag: string | null = null) {
+  private setConversation(conversation: WebConversation, etag?: string | null) {
     this.reading.select(conversation.id);
-    this.recentConversations.delete(conversation.id);
-    this.recentConversations.set(conversation.id, { conversation, etag });
-    if (this.recentConversations.size > 8) {
-      const oldest = this.recentConversations.keys().next().value;
-      if (oldest) this.recentConversations.delete(oldest);
-    }
+    this.recentConversations.remember(conversation, etag ?? undefined);
     this.conversation = conversation;
     this.currentId = conversation.id;
     this.readError = '';
     this.options.onConversation();
     const message = this.pendingMessage;
-    if (
-      message &&
-      conversation.messages.some(
-        item => item.role === 'user' && item.kind === 'text' && item.requestId === message.requestId,
-      )
-    ) {
+    if (message && chatMessageReceived(conversation, message)) {
       // The receipt can arrive through a refresh after the POST response was lost. Only consume its own draft.
       this.pendingMessage = undefined;
       if (withLibraryReferences(this.draft, this.references, locale) === message.text) {
@@ -1102,7 +999,7 @@ export class ChatSession {
       error && typeof error === 'object' && 'retryAt' in error && typeof error.retryAt === 'number' ? error.retryAt : 0;
     if (status === 401 || status === 404 || (status === 403 && !retryAt)) {
       if (status === 401) this.clearRecentConversations();
-      else this.recentConversations.delete(this.currentId);
+      else this.recentConversations.forget(this.currentId);
       if (this.conversation) {
         this.conversation = undefined;
         this.run = undefined;
@@ -1113,11 +1010,7 @@ export class ChatSession {
         this.options.onSelection();
       }
     }
-    const now = Date.now();
-    // Give a temporary failure one prompt recovery attempt before returning to the normal refresh interval.
-    const transient = status === 0 || (typeof status === 'number' && status >= 500 && status < 600);
-    const retrySoon = transient && !this.threadRetryAt;
-    this.threadRetryAt = retryAt > now ? retryAt : retrySoon ? now + 1200 : 0;
+    this.threadRetryAt = chatReadRetryAt(error, Date.now(), this.threadRetryAt);
   }
   async open(id: string, mode: 'push' | 'replace' = 'push') {
     if (this.currentId === id && (this.conversation || this.loading)) {
@@ -1150,7 +1043,7 @@ export class ChatSession {
     this.options.onSelection();
     this.draw();
     try {
-      const { conversation, etag } = await this.readConversation(id);
+      const { conversation, etag } = await this.recentConversations.read(id, this.threadReads.signal);
       if (generation !== this.generation) return;
       this.setConversation(conversation, etag);
       const task = this.loadTask(generation);
@@ -1264,38 +1157,14 @@ export class ChatSession {
     return pending;
   }
   private async readTask(conversation: WebConversation, signal: AbortSignal, current: () => boolean) {
-    const init = { signal };
-    const readRun = async (id: string) => {
-      // Live updates and the workbench's fallback poll already maintain this list.
-      const listed = this.options.connected() && this.options.runs().find(run => run.id === id);
-      return listed || (await this.options.request<{ run: WebRun }>(`/api/runs/${id}`, init)).run;
-    };
-    const [formal, run] = await Promise.allSettled([
-      conversation.formalizationId
-        ? this.options.request<{ formalization: WebFormalization }>(
-            `/api/formalizations/${conversation.formalizationId}`,
-            init,
-          )
-        : undefined,
-      conversation.runId ? readRun(conversation.runId) : undefined,
-    ]);
-    if (!current()) return;
-    const failed = [formal, run].find(
-      result =>
-        result.status === 'rejected' &&
-        !(result.reason && typeof result.reason === 'object' && result.reason.status === 404),
+    const task = await this.recentConversations.read_task(
+      conversation,
+      signal,
+      () => (this.options.connected() ? this.options.runs() : undefined),
+      current,
     );
-    if (failed?.status === 'rejected') throw failed.reason;
-    let formalization = formal.status === 'fulfilled' ? formal.value?.formalization : undefined;
-    if (!conversation.followFormalization && conversation.runId && formalization?.runId !== conversation.runId)
-      formalization = undefined;
-    let received = run.status === 'fulfilled' ? run.value : undefined;
-    // A compiled revision can be published while the conversation response still names the previous candidate.
-    const currentRunId = formalization?.runId ?? conversation.runId;
-    if (currentRunId && currentRunId !== conversation.runId) {
-      received = await readRun(currentRunId);
-      if (!current()) return;
-    } else if (currentRunId && run.status === 'rejected') throw run.reason;
+    if (!task || !current()) return;
+    const { formalization, run: received } = task;
     const next = received && retainLatestRun(received, this.run);
     const hadRun = this.run;
     this.formalization = formalization;
@@ -1305,24 +1174,11 @@ export class ChatSession {
     if (next || hadRun) this.options.onSelection(next);
   }
   async refreshHistory() {
-    const revision = ++this.historyRevision;
-    try {
-      const { conversations } = await this.options.request<{ conversations: WebConversationSummary[] }>(
-        '/api/conversations',
-      );
-      if (revision !== this.historyRevision) return;
-      this.summaries = conversations;
-      this.historyLoaded = true;
-      this.historyFailed = false;
-      this.drawHistory();
-      this.updateOverview();
-    } catch {
-      // Keep a loaded history on a transient read error; one never loaded says so instead of looking empty.
-      if (revision === this.historyRevision && !this.historyLoaded) {
-        this.historyFailed = true;
-        this.drawHistory();
-      }
-    }
+    const owner = this.ownerRevision;
+    const refreshed = await this.history.refresh();
+    if (!refreshed || owner !== this.ownerRevision) return;
+    this.drawHistory();
+    if (refreshed === 'loaded') this.updateOverview();
   }
   private refreshLists() {
     if (this.listRead) return this.listRead;
@@ -1384,7 +1240,7 @@ export class ChatSession {
       owner = this.ownerRevision;
     try {
       if (this.currentId) {
-        const { conversation, etag } = await this.readConversation(this.currentId);
+        const { conversation, etag } = await this.recentConversations.read(this.currentId, this.threadReads.signal);
         if (generation !== this.generation || revision !== this.readRevision) return;
         const linkChanged = !this.conversation || !sameTaskLinks(conversation, this.conversation);
         if (conversation !== this.conversation) this.setConversation(conversation, etag);
@@ -1454,10 +1310,7 @@ export class ChatSession {
       draftText = this.draft,
       references = this.references;
     const message = conversation
-      ? (this.pendingMessage ?? {
-          requestId: crypto.randomUUID(),
-          text: retryText ?? withLibraryReferences(draftText, references, locale),
-        })
+      ? (this.pendingMessage ?? prepareChatMessage(retryText ?? withLibraryReferences(draftText, references, locale)))
       : undefined;
     const text = seed?.original ?? message?.text ?? retryText ?? withLibraryReferences(draftText, references, locale);
     if (conversation?.messages.some(message => message.kind === 'text' && message.status === 'pending')) return;
@@ -1479,11 +1332,7 @@ export class ChatSession {
         this.pendingMessage = message;
         this.messageErrorId = '';
         this.rememberDraft();
-        const input: WebConversationRequest = { text, apiKey: key, requestId: message!.requestId };
-        ({ conversation: next } = await this.post<{ conversation: WebConversation }>(
-          `/api/conversations/${conversation.id}/messages`,
-          input,
-        ));
+        next = await this.recentConversations.send(conversation.id, message!, key);
       } else {
         const settings = {
           providerId: this.providerId,
@@ -1565,13 +1414,7 @@ export class ChatSession {
         if (message) {
           this.messageErrorId = message.requestId;
           // A definitive refusal did not accept this send. Let the reader correct its draft or key.
-          const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-          if (
-            typeof status === 'number' &&
-            status >= 400 &&
-            status < 500 &&
-            this.pendingMessage?.requestId === message.requestId
-          ) {
+          if (chatSendRefused(error, this.pendingMessage, message)) {
             this.pendingMessage = undefined;
             this.messageErrorId = '';
             this.rememberDraft();
@@ -1870,41 +1713,49 @@ export class ChatSession {
     }
   }
   private drawHistory() {
-    renderChatHistory(this.list, {
-      items: this.summaries,
-      selectedId: this.currentId,
-      onOpen: id => void this.open(id),
-      failed: this.historyFailed,
-      onRetry: () => void this.refreshHistory(),
-      onRename: (id, title) => this.renameConversation(id, title),
-      onDelete: id => this.deleteConversation(id),
-      records:
-        this.formalization && !this.formalizations.some(item => item.id === this.formalization!.id)
-          ? [...this.formalizations, this.formalization]
-          : this.formalizations,
-      runs: this.run
-        ? [...(this.options.runs?.() ?? []).filter(run => run.id !== this.run!.id), this.run]
-        : this.options.runs?.(),
-      recordLimit: this.capabilities?.limits.recordsPerOwner ?? webFormalizationLimits.recordsPerOwner,
-      onRefreshRecords: () => void this.loadCapabilities(),
-      onDeleteRecord: id => this.deleteRecord(id),
-    });
+    const records =
+      this.formalization && !this.formalizations.some(item => item.id === this.formalization!.id)
+        ? [...this.formalizations, this.formalization]
+        : this.formalizations;
+    const runs = this.run
+      ? [...this.options.runs().filter(run => run.id !== this.run!.id), this.run]
+      : this.options.runs();
+    this.historyView.update(
+      JSON.stringify({
+        items: this.history.items,
+        selectedId: this.currentId,
+        failed: this.history.failed,
+        records: records.map(({ id, original, status, humanReview, runId }) => ({
+          id,
+          original,
+          status,
+          humanReview: humanReview ?? false,
+          runId,
+        })),
+        runs: runs.map(run => {
+          const pending = planAwaitingApproval(run);
+          const active = running(run);
+          return {
+            id: run.id,
+            awaiting: !!pending && !pending.leadRevising,
+            active,
+            failed: isFaultedRun(run) || isRejectedRun(run),
+            accepted: isAcceptedRun(run),
+            phase: active ? runProgress(run).phaseLabel : '',
+          };
+        }),
+        recordLimit: this.capabilities?.limits.recordsPerOwner ?? webFormalizationLimits.recordsPerOwner,
+      }),
+    );
   }
   private async renameConversation(id: string, title: string) {
     const owner = this.ownerRevision;
     try {
-      const { conversation } = await this.options.request<{ conversation: WebConversation }>(
-        `/api/conversations/${encodeURIComponent(id)}`,
-        { method: 'PATCH', body: JSON.stringify({ title }) },
-      );
-      if (owner !== this.ownerRevision) return;
-      this.historyRevision++;
-      this.summaries = this.summaries.map(item =>
-        item.id === id ? { ...item, title: conversation.title, updatedAt: conversation.updatedAt } : item,
-      );
+      const conversation = await this.history.rename(id, title);
+      if (!conversation || owner !== this.ownerRevision) return;
       if (this.currentId === id && this.conversation)
         this.setConversation({ ...this.conversation, title: conversation.title });
-      else this.recentConversations.delete(id);
+      else this.recentConversations.forget(id);
       this.drawHistory();
     } catch (error) {
       if (owner === this.ownerRevision) throw new Error(reason(error));
@@ -1913,22 +1764,8 @@ export class ChatSession {
   private async deleteConversation(id: string) {
     const owner = this.ownerRevision;
     try {
-      try {
-        await this.options.request(`/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      } catch (error) {
-        if (owner !== this.ownerRevision) return;
-        // A lost DELETE response is resolved by reading the list before offering another action.
-        const { conversations } = await this.options.request<{ conversations: WebConversationSummary[] }>(
-          '/api/conversations',
-        );
-        if (owner !== this.ownerRevision) return;
-        this.summaries = conversations;
-        if (conversations.some(item => item.id === id)) throw error;
-      }
-      if (owner !== this.ownerRevision) return;
-      this.historyRevision++;
-      this.summaries = this.summaries.filter(item => item.id !== id);
-      this.recentConversations.delete(id);
+      if (!(await this.history.remove(id)) || owner !== this.ownerRevision) return;
+      this.recentConversations.forget(id);
       if (this.currentId === id) {
         this.home(false);
         this.options.onNavigate('', 'replace');
@@ -1939,15 +1776,7 @@ export class ChatSession {
       this.draftPositions.delete(id);
       this.draftPositions.delete(`${id}.guidance`);
       this.unsavedDrafts.delete(id);
-      try {
-        sessionStorage.removeItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}`);
-        sessionStorage.removeItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}.quotes`);
-        sessionStorage.removeItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}.position`);
-        sessionStorage.removeItem(`theorem-os.chat-draft.${this.options.draftScope}.${id}.guidance.position`);
-        sessionStorage.removeItem(`theorem-os.chat-reading.${this.options.draftScope}.${id}`);
-      } catch {
-        /* Server deletion does not depend on browser storage. */
-      }
+      chatDraftStorage.drop(this.options.draftScope, id);
       this.drawHistory();
     } catch (error) {
       if (owner === this.ownerRevision) throw new Error(reason(error));
@@ -1956,18 +1785,10 @@ export class ChatSession {
   private async deleteRecord(id: string) {
     const owner = this.ownerRevision;
     try {
-      try {
-        await this.options.request(`/api/formalizations/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      } catch (error) {
-        if (owner !== this.ownerRevision) return;
-        const { formalizations } = await this.options.request<{ formalizations: WebFormalization[] }>(
-          '/api/formalizations',
-        );
-        if (owner !== this.ownerRevision) return;
-        this.formalizations = formalizations;
-        if (formalizations.some(item => item.id === id)) throw error;
-      }
-      if (owner !== this.ownerRevision) return;
+      const outcome = await this.history.remove_record(id);
+      if (!outcome || owner !== this.ownerRevision) return;
+      if (outcome.records) this.formalizations = outcome.records;
+      if ('error' in outcome) throw outcome.error;
       this.capabilitiesRevision++;
       this.formalizations = this.formalizations.filter(item => item.id !== id);
       if (this.formalization?.id === id) {
@@ -2207,7 +2028,7 @@ export class ChatSession {
       overview: {
         owner: this.options.draftScope,
         runs: this.options.runs(),
-        conversations: this.summaries,
+        conversations: this.history.items,
         formalizations: this.formalizations,
         request: this.options.request,
         onOpenRun: this.options.onOpenRun,
@@ -2651,7 +2472,7 @@ export class ChatSession {
     });
   }
   private drawOriginal() {
-    renderChatOriginal(this.originalPanel, { formalization: this.formalization, run: this.run });
+    this.originalView.update(this.formalization, this.run);
   }
   /** The panel beside the conversation; it keeps the process it was last drawn with while the task did not change. */
   private drawLive(solve: ReturnType<ChatSession['solve']>, can: { guide: boolean; edit: boolean }) {

@@ -596,11 +596,10 @@ body[data-view='draft'] .topbar .model-menu :is(#current-model, svg:last-child) 
   flex-shrink: 0;
 }
 body[data-view='draft'][data-entry='lean'] .workspace {
-  display: flex;
   justify-content: center;
   overflow-y: auto;
 }
-body[data-view='draft'][data-entry='lean'] :is(.runs-workspace, .pane-resizer, .mobile-switch) {
+body[data-view='draft'][data-entry='lean'] :is(.runs-workspace, .mobile-switch) {
   display: none;
 }
 body[data-view='draft'][data-entry='lean'] .composer {

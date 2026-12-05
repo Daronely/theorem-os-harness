@@ -39,7 +39,7 @@ fn review(e: &Value, review: &Value, role: Option<(&Value, &Value)>) -> Result<S
     }
     Ok(digest(&input))
 }
-fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
+pub(super) fn compiled(e: &Value, exports: &Value) -> Result<()> {
     let r = &e["request"];
     let candidate = &e["candidate"];
     if e["requestDigest"] != digest(r)
@@ -49,17 +49,11 @@ fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
         || r["maxRounds"]
             .as_f64()
             .is_some_and(|n| n > 0. && e["round"].as_f64().unwrap() > n)
-        || e["execution"] != r["execution"]
-        || e["modelInvoked"] != (r["execution"] == "model")
     {
         return Err("formalization_evidence_input_mismatch".into());
     }
     let source = text(&candidate["source"]);
     let targets = check_candidate(r, candidate)?;
-    let names = arr(&targets)
-        .iter()
-        .map(|t| text(&t["name"]))
-        .collect::<HashSet<_>>();
     let projection = arr(&e["snapshot"]["targets"])
         .iter()
         .map(|t| json!({"name":t["name"],"declarationHash":t["declarationHash"]}))
@@ -78,14 +72,25 @@ fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
     {
         return Err("formalization_evidence_compilation_mismatch".into());
     }
-    context::check(e, exports)?;
+    context::check(e, exports)
+}
+fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
+    let r = &e["request"];
+    let candidate = &e["candidate"];
+    if e["execution"] != r["execution"] || e["modelInvoked"] != (r["execution"] == "model") {
+        return Err("formalization_evidence_input_mismatch".into());
+    }
+    compiled(e, exports)?;
     if e["schema"] != "theorem-os.formalization-evidence.v4" {
         let mut translations = arr(&e["translation"]["targets"])
             .iter()
             .map(|t| text(&t["name"]))
             .collect::<Vec<_>>();
         translations.sort_unstable();
-        let mut expected = names.iter().copied().collect::<Vec<_>>();
+        let mut expected = arr(&e["targets"])
+            .iter()
+            .map(|t| text(&t["name"]))
+            .collect::<Vec<_>>();
         expected.sort_unstable();
         if e["translation"]["snapshotDigest"] != e["snapshotDigest"]
             || e["translationDigest"] != digest(&e["translation"])
@@ -104,7 +109,7 @@ fn common(e: &Value, env: &Value, exports: &Value) -> Result<()> {
         || input["round"] != e["round"]
         || input["toolchain"] != env["toolchain"]
         || output != *candidate
-        || formalization_source::erase(source)? != source
+        || formalization_source::erase(text(&candidate["source"]))? != candidate["source"]
     {
         return Err(if r.get("workflow").is_some() {
             "formalization_workflow_evidence_invalid"

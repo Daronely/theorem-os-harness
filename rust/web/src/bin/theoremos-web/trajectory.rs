@@ -19,6 +19,20 @@ type Cached = (String, Arc<Mutex<Index>>);
 #[derive(Default)]
 pub struct Trajectories(Mutex<VecDeque<Cached>>);
 impl Trajectories {
+    pub(super) fn forget(&self, dir: &Path) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|(name, _)| name != &dir.to_string_lossy());
+    }
+
+    pub(super) fn forget_owner(&self, dir: &Path) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|(name, _)| !Path::new(name).starts_with(dir));
+    }
+
     fn index(&self, name: String) -> Result<Arc<Mutex<Index>>> {
         let mut cache = self.0.lock().unwrap();
         let entry = if let Some(n) = cache.iter().position(|(key, _)| key == &name) {
@@ -33,6 +47,76 @@ impl Trajectories {
         }
         Ok(index)
     }
+
+    pub(super) fn explanation(&self, dir: &Path, selection: &Selection) -> Result<Value> {
+        let cache = self.index(dir.to_string_lossy().into_owned())?;
+        let mut index = cache.lock().unwrap();
+        let mut behind = extend(&mut index, dir, None)?;
+        for _ in 0..50 {
+            if !behind || (selection.at.is_some() && selection.matches(&index).is_some()) {
+                break;
+            }
+            behind = extend(&mut index, dir, None)?;
+        }
+        let (version, checks) = selection
+            .matches(&index)
+            .ok_or(ReadError::Http(404, "这个检查没有记录或已超出保留范围。"))?;
+        let failed: Vec<_> = checks
+            .iter()
+            .copied()
+            .filter(|check| check["passed"] != true)
+            .collect();
+        if (selection.receipt.is_some() && checks.len() > 1) || failed.len() > 1 {
+            return Err(ReadError::Http(
+                409,
+                "这个版本有多次检查，请选择要解释的一次。",
+            ));
+        }
+        if failed.is_empty() {
+            return Err(ReadError::Http(409, "没有未通过的 Lean 检查可以解释。"));
+        }
+        selection.detail(&index, version, &failed, dir, None)
+    }
+
+    fn version(&self, dir: &Path, sample: Option<&Value>, selection: &Selection) -> Result<Value> {
+        let cache = self.index(match sample {
+            Some(_) => "sample".into(),
+            None => dir.to_string_lossy().into_owned(),
+        })?;
+        let mut index = cache.lock().unwrap();
+        let mut behind = extend(&mut index, dir, sample)?;
+        for _ in 0..50 {
+            if !behind || selection.matches(&index).is_some() {
+                break;
+            }
+            behind = extend(&mut index, dir, sample)?;
+        }
+        let (version, checks) = selection
+            .matches(&index)
+            .ok_or(ReadError::Http(404, "这个版本没有记录或已超出保留范围。"))?;
+        selection.detail(&index, version, &checks, dir, sample)
+    }
+
+    pub(super) fn checked_source(
+        &self,
+        dir: &Path,
+        task: &str,
+        commit: &str,
+    ) -> Result<Option<Value>> {
+        let selection = Selection {
+            task: task.into(),
+            commit: commit.into(),
+            version: None,
+            receipt: None,
+            at: None,
+        };
+        match self.version(dir, None, &selection) {
+            Ok(value) => Ok(value.get("source").cloned()),
+            Err(ReadError::Http(404, _)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn read(
         &self,
         dir: &Path,
@@ -45,25 +129,22 @@ impl Trajectories {
                 .find(|(key, _)| key == k)
                 .map(|(_, v)| v.into_owned())
         };
-        let selection = if version {
-            Some(Selection::new(&query)?)
-        } else {
-            None
-        };
+        if version {
+            return Ok(json!({"version":self.version(dir, sample, &Selection::new(&query)?)?}));
+        }
         let invalid = ReadError::Http(400, "轨迹游标无效。");
         let after = number(&query("after").unwrap_or_default());
         let since = number(&query("since").unwrap_or_default());
         let instance = query("instance");
-        if !version
-            && (after.is_none()
-                || since.is_none()
-                || instance.as_ref().is_some_and(|s| {
-                    s.is_empty()
-                        || s.len() > 64
-                        || !s
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-                }))
+        if after.is_none()
+            || since.is_none()
+            || instance.as_ref().is_some_and(|s| {
+                s.is_empty()
+                    || s.len() > 64
+                    || !s
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
         {
             return Err(invalid);
         }
@@ -73,19 +154,7 @@ impl Trajectories {
             dir.to_string_lossy().into_owned()
         })?;
         let mut index = cache.lock().unwrap();
-        let mut behind = extend(&mut index, dir, sample)?;
-        if let Some(selection) = selection {
-            for _ in 0..50 {
-                if !behind || selection.matches(&index).is_some() {
-                    break;
-                }
-                behind = extend(&mut index, dir, sample)?;
-            }
-            let (v, checks) = selection
-                .matches(&index)
-                .ok_or(ReadError::Http(404, "这个版本没有记录或已超出保留范围。"))?;
-            return Ok(json!({"version":selection.detail(&index,v,&checks,dir,sample)?}));
-        }
+        let behind = extend(&mut index, dir, sample)?;
         let fresh = instance.as_deref() != Some(&index.instance);
         let (after, since) = if fresh {
             (0, 0)
@@ -144,12 +213,12 @@ fn extend(index: &mut Index, dir: &Path, sample: Option<&Value>) -> Result<bool>
     index.extend(&events, &frames);
     Ok(events.len() >= 5000 || frames.len() >= 40)
 }
-struct Selection {
-    task: String,
-    commit: String,
-    version: Option<String>,
-    receipt: Option<String>,
-    at: Option<u64>,
+pub(super) struct Selection {
+    pub(super) task: String,
+    pub(super) commit: String,
+    pub(super) version: Option<String>,
+    pub(super) receipt: Option<String>,
+    pub(super) at: Option<u64>,
 }
 impl Selection {
     fn new(query: &impl Fn(&str) -> Option<String>) -> Result<Self> {

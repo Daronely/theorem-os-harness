@@ -58,6 +58,9 @@ pub(crate) struct Relay {
     model: String,
     effort: String,
     https_endpoint: Option<url::Url>,
+    gateway_endpoint: Option<url::Url>,
+    role_requests: Option<RoleRequests>,
+    generic_role: bool,
 }
 
 impl Relay {
@@ -80,7 +83,14 @@ impl Relay {
             model: model.to_owned(),
             effort: effort.to_owned(),
             https_endpoint,
+            gateway_endpoint: None,
+            role_requests: None,
+            generic_role: false,
         })
+    }
+
+    pub(super) fn set_gateway_endpoint(&mut self, endpoint: Option<url::Url>) {
+        self.gateway_endpoint = endpoint;
     }
 
     pub fn url(&self) -> String {
@@ -109,7 +119,71 @@ impl Relay {
             model: model.into(),
             effort: effort.into(),
             https_endpoint: profile.https_endpoint,
+            gateway_endpoint: None,
+            role_requests: None,
+            generic_role: false,
         })
+    }
+
+    pub(crate) fn bind_gateway_role(
+        socket: &std::path::Path,
+        endpoint: url::Url,
+        credential: Rc<Credential>,
+        model: &str,
+        effort: &str,
+        schema: Option<&Value>,
+    ) -> Result<Self> {
+        let profile = super::direct::IsolatedRoleProfile {
+            provider: "sub2api",
+            https_endpoint: None,
+            credential,
+        };
+        let mut relay = Self::bind_role(socket, profile, model, effort, schema)?;
+        relay.gateway_endpoint = Some(endpoint);
+        Ok(relay)
+    }
+
+    pub(crate) fn bind_generic_role(
+        socket: &std::path::Path,
+        credential: Rc<Credential>,
+        endpoint: url::Url,
+        model: &str,
+        effort: &str,
+        remaining_tokens: Option<u64>,
+    ) -> Result<Self> {
+        let profile = super::direct::IsolatedRoleProfile {
+            provider: "cli",
+            https_endpoint: Some(endpoint),
+            credential,
+        };
+        let mut relay = Self::bind_role(socket, profile, model, effort, None)?;
+        relay.generic_role = true;
+        relay.meter_role(remaining_tokens, None);
+        Ok(relay)
+    }
+
+    pub(crate) fn meter_role(
+        &mut self,
+        remaining_tokens: Option<u64>,
+        on_usage: Option<Box<dyn Fn(u64)>>,
+    ) {
+        self.role_requests = Some(RoleRequests {
+            remaining_tokens,
+            on_usage,
+            ..Default::default()
+        });
+    }
+
+    pub(crate) fn meter_shared_role(&mut self, budget: Rc<RoleRequests>) {
+        self.role_requests = Some(RoleRequests {
+            shared: Some(budget),
+            ..Default::default()
+        });
+    }
+
+    /// Called after the worker exits and any remaining relay responses have been dropped.
+    pub(crate) fn role_usage(&self) -> (Value, Option<Value>) {
+        self.role_requests.as_ref().unwrap().summary()
     }
 
     async fn accept(&self) -> io::Result<Stream> {
@@ -192,7 +266,7 @@ impl Relay {
     }
 
     async fn handle<'a, 'state>(
-        &self,
+        &'a self,
         request: Request<Incoming>,
         ledger: Option<&'a Ledger<'state>>,
     ) -> RelayResult<(String, Output<'a, 'state>)> {
@@ -243,6 +317,18 @@ impl Relay {
             .await
             .map_err(|_| (408, "relay_request_timeout"))??;
         let body = String::from_utf8(bytes).map_err(|_| (400, "invalid_request_json"))?;
+        let body = if self.generic_role {
+            let mut value: Value =
+                serde_json::from_str(&body).map_err(|_| (400, "invalid_request_json"))?;
+            value
+                .as_object_mut()
+                .ok_or((400, "invalid_request_json"))?
+                .entry("store")
+                .or_insert(Value::Bool(false));
+            value.to_string()
+        } else {
+            body
+        };
         responses_admission::admit(
             &body,
             &self.model,
@@ -263,15 +349,33 @@ impl Relay {
             .map(|l| l.begin(thread.as_deref()))
             .transpose()
             .map_err(|e| (403, e))?;
+        let role_attempt = self
+            .role_requests
+            .as_ref()
+            .map(RoleRequests::begin)
+            .transpose()
+            .map_err(|error| (403, error))?;
         let exchange = Exchange::default();
         let upstream = tokio::time::timeout(IDLE, async {
             match &self.https_endpoint {
+                Some(endpoint) if self.generic_role => {
+                    exchange
+                        .start_sealed(endpoint, key.clone(), streaming, body)
+                        .await
+                }
                 Some(endpoint) => {
                     exchange
                         .start_https(endpoint, key.clone(), streaming, body)
                         .await
                 }
-                None => exchange.start(8080, key.clone(), streaming, body).await,
+                None => match &self.gateway_endpoint {
+                    Some(endpoint) => {
+                        exchange
+                            .start_gateway(endpoint, key.clone(), streaming, body)
+                            .await
+                    }
+                    None => exchange.start(8080, key.clone(), streaming, body).await,
+                },
             }
         })
         .await;
@@ -314,6 +418,7 @@ impl Relay {
             observer: Observer::new(streaming_response),
             streaming: streaming_response,
             attempt,
+            role_attempt,
             redactor: Redactor {
                 secret: key,
                 tail: Vec::new(),
@@ -324,10 +429,124 @@ impl Relay {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct RoleRequests {
+    remaining_tokens: Option<u64>,
+    on_usage: Option<Box<dyn Fn(u64)>>,
+    state: RefCell<RoleRequestState>,
+    shared: Option<Rc<Self>>,
+}
+
+#[derive(Default)]
+struct RoleRequestState {
+    started: u64,
+    reported: u64,
+    pending: u64,
+    usage: serde_json::Map<String, Value>,
+}
+
+impl RoleRequests {
+    pub(crate) fn budget(limit: u64) -> Rc<Self> {
+        Rc::new(Self {
+            remaining_tokens: (limit != 0).then_some(limit),
+            ..Default::default()
+        })
+    }
+
+    fn begin(&self) -> std::result::Result<RoleAttempt<'_>, &'static str> {
+        let mut state = self.state.borrow_mut();
+        if let Some(remaining) = self.remaining_tokens {
+            if state.started != state.reported + state.pending {
+                return Err("math_model_usage_unavailable");
+            }
+            if state
+                .usage
+                .get("totalTokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0)
+                >= remaining
+            {
+                return Err("math_total_token_limit");
+            }
+        }
+        let shared = self
+            .shared
+            .as_ref()
+            .map(|budget| budget.begin())
+            .transpose()?;
+        state.started += 1;
+        state.pending += 1;
+        Ok(RoleAttempt {
+            tally: self,
+            settled: false,
+            shared: shared.map(Box::new),
+        })
+    }
+
+    fn summary(&self) -> (Value, Option<Value>) {
+        let state = self.state.borrow();
+        (
+            json!({"startedRequests":state.started,"reportedRequests":state.reported,
+                "pendingRequests":0,"incomplete":state.started != state.reported}),
+            (!state.usage.is_empty()).then(|| Value::Object(state.usage.clone())),
+        )
+    }
+}
+
+struct RoleAttempt<'a> {
+    tally: &'a RoleRequests,
+    settled: bool,
+    shared: Option<Box<Self>>,
+}
+
+impl RoleAttempt<'_> {
+    fn finish(mut self, receipt: &Value) {
+        if let Some(shared) = self.shared.take() {
+            shared.finish(receipt);
+        }
+        self.settled = true;
+        let mut state = self.tally.state.borrow_mut();
+        state.pending -= 1;
+        if let Some(usage) = receipt["usage"].as_object() {
+            let mut merged = state.usage.clone();
+            let valid = usage.iter().all(|(key, value)| {
+                let previous = merged.get(key).and_then(Value::as_u64).unwrap_or(0);
+                let Some(total) = value
+                    .as_u64()
+                    .and_then(|number| previous.checked_add(number))
+                    .filter(|&total| total <= 9_007_199_254_740_991)
+                else {
+                    return false;
+                };
+                merged.insert(key.clone(), total.into());
+                true
+            });
+            if valid {
+                state.usage = merged;
+                state.reported += u64::from(receipt["complete"] == true);
+                let total = state.usage.get("totalTokens").and_then(Value::as_u64);
+                drop(state);
+                if let Some((notify, total)) = self.tally.on_usage.as_ref().zip(total) {
+                    notify(total);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for RoleAttempt<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.tally.state.borrow_mut().pending -= 1;
+        }
+    }
+}
+
 struct Output<'a, 'state> {
     exchange: Exchange,
     observer: Observer,
     attempt: Option<Attempt<'a, 'state>>,
+    role_attempt: Option<RoleAttempt<'a>>,
     redactor: Redactor,
     streaming: bool,
     idle: tokio::time::Instant,
@@ -372,6 +591,9 @@ impl Output<'_, '_> {
         let mut receipt = self.observer.finish(failure);
         if let Some(id) = receipt["providerRequestId"].as_str() {
             receipt["providerRequestId"] = id.replace(&self.redactor.secret, "[redacted]").into();
+        }
+        if let Some(attempt) = self.role_attempt.take() {
+            attempt.finish(&receipt);
         }
         if let Some(attempt) = self.attempt.take() {
             attempt.finish(receipt);

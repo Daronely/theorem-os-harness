@@ -33,6 +33,7 @@ import {
   type WorkerFormalizationMessage,
   type WorkerFormalizationAuditMessage,
 } from './formalizationTypes';
+import { nativeWeb } from './nativeWeb';
 import type { WebRunner } from './runner';
 import type { WebProvider } from './shared';
 import { WebStorage, WebStorageError, type WebCreation } from './storage';
@@ -239,6 +240,32 @@ export class WebFormalizations {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
   onQueueChange?: () => void;
+  onReadChange?: () => void;
+  readState() {
+    return Object.fromEntries(
+      [...this.jobs].flatMap(
+        ([
+          key,
+          {
+            record: { formalization },
+          },
+        ]) =>
+          active(formalization)
+            ? [
+                [
+                  key,
+                  {
+                    progress: formalization.progress,
+                    updatedAt: formalization.updatedAt,
+                    activity: formalization.activity,
+                    queue: this.view(formalization).queue,
+                  },
+                ],
+              ]
+            : [],
+      ),
+    );
+  }
   queueState() {
     const waiting = [
       ...[...this.jobs.values()]
@@ -310,9 +337,8 @@ export class WebFormalizations {
     if (value.compiled) this.compiled(record);
     return value.status === 'review' || value.status === 'confirmed' ? this.withReport(record) : this.view(value);
   }
-  private withReport(record: Record) {
-    const evidence = this.evidence(record),
-      value = record.formalization;
+  private withReport(record: Record, evidence = this.evidence(record)) {
+    const value = record.formalization;
     let backgroundReview = value.backgroundReview;
     if (backgroundReview?.result) {
       try {
@@ -355,6 +381,20 @@ export class WebFormalizations {
   }
   confirm(owner: string, id: string, sha256: string): WebFormalization {
     const record = this.required(owner, id);
+    const root = this.storage.root;
+    const backend = root && nativeWeb();
+    if (root && backend) {
+      // Run synchronously with the queue so a later audit save preserves the confirmation.
+      const result = JSON.parse(backend.confirmFormalization(root, owner, id, sha256)) as
+        | { status: number; error: string }
+        | {
+            evidence: FormalizationEvidence;
+            fields: Pick<WebFormalization, 'status' | 'confirmation' | 'confirmedAt' | 'updatedAt'> | null;
+          };
+      if ('error' in result) throw new WebStorageError(result.status, result.error);
+      if (result.fields) Object.assign(record.formalization, result.fields);
+      return this.withReport(record, result.evidence);
+    }
     if (!['review', 'confirmed'].includes(record.formalization.status))
       throw new WebStorageError(409, '请等待形式化完成并核对原意。');
     const evidence = this.evidence(record);
@@ -693,6 +733,7 @@ export class WebFormalizations {
     job.input.apiKey = '';
   }
   private persist(job: Job, force = false) {
+    this.onReadChange?.();
     if (!this.current(job) || (!force && Date.now() - job.persistedAt < 5_000)) return;
     job.persistedAt = Date.now();
     this.save(job.record);

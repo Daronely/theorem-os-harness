@@ -59,6 +59,7 @@ function build(edit: Record<string, string | null> = {}) {
     'out/web/assets/fonts/NotoSansSC-ui.woff2': 'noto',
     'out/web/explain.html': page('explain'),
     'out/web/explain.js': 'window.explainBundle = 1;',
+    'out/web-report/explanation-runtime.js': 'window.theoremosExplanationLean = class {};',
     'out/web-report/formalization.html': page('formalization'),
     'out/web-report/formalization.js': 'window.formalizationBundle = 1;',
     ...edit,
@@ -82,7 +83,7 @@ describe('static report pages', () => {
     const html = staticReportHtml(build(), formalization);
     expect(html).toContain(
       `<meta charset="utf-8">\n  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; ` +
-        `script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">`,
+        `script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">`,
     );
     expect(html).toContain('<script>document.documentElement.dataset.theme = "light";</script>');
     expect(html).toContain(
@@ -115,8 +116,9 @@ describe('static report pages', () => {
 
   it('builds the explanation page from out/web and the formalization page from out/web-report', () => {
     const root = build();
-    expect(staticReportHtml(root, { page: 'explain', data: { title: 'x' } } as unknown as StaticReportPage)).toContain(
-      'window.explainBundle = 1;',
+    const html = staticReportHtml(root, { page: 'explain', data: { title: 'x' } } as unknown as StaticReportPage);
+    expect(html).toContain(
+      '<script>window.theoremosExplanationLean = class {};</script><script>window.explainBundle = 1;</script>',
     );
     expect(staticReportHtml(root, formalization)).not.toContain('window.explainBundle');
   });

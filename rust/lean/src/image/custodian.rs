@@ -321,7 +321,7 @@ fn run(args: &[String]) -> io::Result<()> {
     // live on the disk selected by the caller.
     let temp = tempfile::Builder::new()
         .prefix("math-sealed-environment-")
-        .tempdir_in("/var/tmp")?;
+        .tempdir_in(super::root())?;
     let point = temp.path().join("mount");
     fs::create_dir(&point)?;
     let (image, hash) = image(

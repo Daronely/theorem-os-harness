@@ -1,5 +1,8 @@
 //! Create the public worktree and bind its task, environment and library to one root commit.
-use super::{ENVIRONMENTS, Env, PROJECT, Result, SUBMISSION, contract, digest, inspect};
+use super::{
+    ENVIRONMENTS, Env, PROJECT, Result, SOURCE_LIMIT, SUBMISSION, contract, digest, inspect,
+    lake_project_environment,
+};
 use crate::{
     author::pack::{self, Pack},
     host_release, io,
@@ -30,6 +33,14 @@ struct Input {
     #[serde(default, deserialize_with = "crate::catalog::optional")]
     definition_targets: Option<Vec<String>>,
     library_pack: Option<Value>,
+    lake_project: Option<LakeProject>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LakeProject {
+    lakefile: String,
+    manifest: String,
 }
 pub fn bytes_for(env: &Value) -> Result<Map<String, Value>> {
     let id = env["id"].as_str().unwrap();
@@ -178,17 +189,41 @@ pub fn bootstrap(
         return Err("lean_task_input_invalid".into());
     }
     let id = input.environment.as_deref().unwrap_or("standard");
-    let env = ENVIRONMENTS
+    let standard = ENVIRONMENTS
         .iter()
         .find(|e| e["id"] == id)
         .ok_or("lean_task_environment_unavailable")?;
+    let config = vars.get("THEOREMOS_LIBRARY_HOST_CONFIG");
+    let (env, files, lake_project) = if let Some(lake) = input.lake_project {
+        if input.environment.is_some()
+            || config.is_some()
+            || release.is_some()
+            || lake.lakefile.len() > SOURCE_LIMIT
+            || lake.manifest.len() > SOURCE_LIMIT
+        {
+            return Err("lean_task_custom_lake_conflict".into());
+        }
+        theoremos_solver::statement::validate_pinned_lake(&lake.lakefile, &lake.manifest)?;
+        let project = json!({
+            "lakefile": digest(&lake.lakefile),
+            "manifest": digest(&lake.manifest),
+        });
+        let mut files = bytes_for(standard)?;
+        files["lakefile.toml"] = lake.lakefile.into();
+        files["lake-manifest.json"] = lake.manifest.into();
+        (lake_project_environment(&project), files, Some(project))
+    } else {
+        (standard.clone(), bytes_for(standard)?, None)
+    };
     let mut seed = json!({"schema":"theorem-os.lean-task-seed.v1","task":task,"sourceHash":digest(&input.source),"environment":id,"environmentDigest":env["dependencyDigest"]});
+    if let Some(project) = lake_project {
+        seed["lakeProject"] = project;
+    }
     if let Some(definitions) = input.definition_targets {
         seed["definitionTargets"] = json!(definitions);
     }
     let (declarations, obligations) = inspect(&input.source, &seed, None)?;
     let contract = contract(&input.source, task);
-    let config = vars.get("THEOREMOS_LIBRARY_HOST_CONFIG");
     if config.is_some_and(|path| !Path::new(path).is_absolute()) {
         return Err("library_host_config_path_invalid".into());
     }
@@ -198,7 +233,6 @@ pub fn bootstrap(
     if release.is_some() && explicit_pack {
         return Err("lean_task_library_sources_conflict".into());
     }
-    let files = bytes_for(env)?;
     let workspace = io::absolute(workspace)?;
     let effective = if let Some(path) = config {
         let target = host_release::Target {
@@ -298,7 +332,7 @@ pub fn bootstrap(
         .map_err(|e| e.to_string())?;
     let file = workspace.join("active-problem.json");
     let mut receipt = json!({"schema":"theorem-os.lean-task.v1","kind":"lean-task","workspaceRoot":workspace,"projectRoot":project,"activeProblemPath":file,"baseCommit":trim(&run(&["rev-parse","HEAD"])?),"toolchain":env["toolchain"],"environment":id,"environmentDigest":env["dependencyDigest"],"contract":contract,"trustedFiles":trusted,"solverOwnedFiles":owned,"publicObligations":obligations,"declarations":declarations});
-    for key in ["libraryPack", "libraryBinding"] {
+    for key in ["libraryPack", "libraryBinding", "lakeProject"] {
         if let Some(v) = seed.get(key) {
             receipt[key] = v.clone();
         }

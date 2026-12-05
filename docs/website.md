@@ -27,11 +27,14 @@
 ## 本地预览
 
 ```bash
-bun install --frozen-lockfile
-bun run build:site
+rustup target add wasm32-unknown-unknown
+sh scripts/install-wasm-bindgen.sh "$HOME/.cargo/bin"
+cargo build --locked --release -p theoremos-web --bin theoremos-web-assets
+target/release/theoremos-web-assets dependencies .
+target/release/theoremos-web-assets site build .
 ```
 
-打开 `out/site/index.html`。使用相对资源路径，档案数据打包进脚本，支持直接打开本地文件，也支持 GitHub Pages 的 `/TheoremOS/` 子路径，浏览器检查覆盖该子路径。
+上面的命令适用于 Linux 和 macOS 的 x86_64 和 arm64。依赖安装需要 `tar`，并从 `bun.lock` 读取版本和校验和。已经用 `bun install --frozen-lockfile` 安装依赖的工作区可以直接运行最后一条命令。生成的 `out/site/index.html` 可以直接打开，也可发布到 GitHub Pages 的 `/TheoremOS/` 子路径。
 
 首页的成果数量、归属和官方结果链接由档案生成，构建时写入 HTML；浏览器不支持 JavaScript 时也能查看首页正文、静态模块图谱和成果入口。组件切换、回放与手机导航使用独立的小型脚本，档案源码在进入 `archive.html` 时加载。静态站点构建不依赖工作台服务。
 
@@ -68,21 +71,20 @@ bun run build:site
 
 - `docs/index.html`、`docs/landing.css`：宣传首页内容和响应式样式。
 - `docs/en/*.html`：三个页面的英文版。改中文页时同步修改英文页。
-- `docs/web/site.ts`：公开仓库地址、内测入口、站点域名与访问统计开关、语言判断与切换。
-- `docs/privacy.html`、`docs/legal.css`、`docs/web/legal.ts`：隐私与条款页。页面内容描述 `apps/web` 的实际行为（Key 经 stdin 传入容器、运行记录 30 天会话过期后整目录删除），改动这些行为时同步修改页面。
-- `docs/web/landing.ts`：组件切换、模块图谱、回放和手机导航。
-- `docs/web/replay.ts`、`docs/replay.css`：首页、证明档案和工作台经典解答共用的四步回放与播放控制。
-- `docs/web/presentation.ts`：预设回放展示和从真实档案生成的成果表格。
-- `docs/archive.html`、`docs/site.css`、`docs/web/app.ts`：证明档案界面。
-- `docs/feedback.html`、`docs/feedback.css`、`docs/web/feedback.ts`：反馈表单、全文预览和 GitHub Issues 跳转。
-- `scripts/build-site.ts`：构建中英文页面、浏览器脚本和公开数据，并复制素材与许可证。
+- `docs/web/site.ts`：公开仓库地址、内测入口、语言判断与切换。
+- `docs/privacy.html`、`docs/legal.css`、`rust/browser/src/public_pages.rs`：隐私与条款页。页面内容描述 `apps/web` 的实际行为（Key 经 stdin 传入容器、运行记录 30 天会话过期后整目录删除），改动这些行为时同步修改页面。
+- `rust/browser/src/landing.rs`：首页的组件切换、模块图谱、预览、入场动画和手机导航。
+- `rust/browser/src/replay.rs`、`docs/replay.css`：证明档案和工作台经典解答共用的四步回放与播放控制。
+- `docs/archive.html`、`docs/site.css`、`rust/browser/src/archive_page.rs`：证明档案模板、样式和 Rust WebAssembly 入口。
+- `docs/feedback.html`、`docs/feedback.css`、`rust/browser/src/public_feedback.rs`：反馈表单、全文预览和 GitHub Issues 跳转。
+- `rust/web/src/bin/theoremos-web-assets.rs`：通过 `site build` 构建中英文页面、浏览器脚本和公开数据，并复制素材与许可证。
 - `docs/site-repo/`：公开仓库独有的文件（README、Issue 表单）。
 
 首页沿用暖纸色底、墨色文字、陶土色主按钮与衬线标题，组件区使用原有浅色底。首屏将原题到 Lean 证明的说明与申请、工作台入口并列为单栏排版，不再嵌入回放或源码，手机端只做纵向留白收缩。工作台区用自然语言入口和 Lean 源码片段说明操作流程；源码、模块和完整预览的手机断点为 600 像素。开始区说明白名单内测、平台免费与自备模型 Key，提供申请流程、邮件申请和已有资格用户的工作台入口。
 
-四步回放的候选源码读取自 `src/math/localExample.ts`，回执读取自 `docs/assets/replay.json`；切换演示不会启动模型或 Lean。档案的「验收回放」和工作台经典解答使用同一套播放器。默认停在最终验收，点击播放后从候选开始，可暂停续播、手动选步和重新播放；离屏、页面隐藏或切回档案列表会暂停，返回后由用户继续播放。反馈步骤是对预设示例的检查说明，并非原始诊断日志。档案回放未启用 JavaScript 时仍能阅读最终证明和原始回执。源码与回放记录改动后需要重新构建。
+四步回放的候选源码保存在中英文回放模板中，回执读取自 `docs/assets/replay.json`；切换演示不会启动模型或 Lean。档案的「验收回放」和工作台经典解答使用同一套播放器。默认停在最终验收，点击播放后从候选开始，可暂停续播、手动选步和重新播放；离屏、页面隐藏或切回档案列表会暂停，返回后由用户继续播放。反馈步骤是对预设示例的检查说明，并非原始诊断日志。档案回放未启用 JavaScript 时仍能阅读最终证明和原始回执。源码与回放记录改动后需要重新构建。
 
-首屏两行标题使用 GSAP 遮罩入场，成果按行出现，组件选项依次进入，产品图轻微缩放落定；组件切换采用短过渡。系统启用减少动态效果时，内容即时切换。GSAP 固定版本与锁文件一起管理，版权和许可链接随静态产物保留在 `assets/licenses/gsap-NOTICE.txt`。
+首页由 Rust 调用浏览器动画接口。首屏标题依次入场，成果按行出现，模块选项和详情切换使用短过渡。系统启用减少动态效果时，内容即时切换。
 
 完整原题验收独立于五类研究决策。组件用大字号索引展示，手机端五个标签完整排列为网格，支持键盘选择。模块区只保留交互式模块图谱，与左侧组件同步选中。2026-11-16 起首页去掉了工作台入口截图、Lean 源码截图、方案库截图标签页和截图放大弹窗，研究流程改为三栏文字步骤（600px 以下竖排）。研究流程下方的演示块取自经典题库中的 Hadamard 立方纤维问题（`research/openai-math/HadamardCubeFiber`）：原题带 sorry，写出证明，两次任务检查，再通过完整原题的 Lean 内核验收。演示只截取证明的主干，不再出现「已录制回放」「未调用模型」之类的标记；该题的真实记录里没有失败检查，所以演示不再编造一次失败的候选。手机端代码块可横向滑动，右侧渐隐提示还有内容。证明区保留 Dimitrov 案例、全部官方验收表格与原始归属说明，并以原生链接进入完整档案，查看 10 条官方验收、18 条本地验收和 1 条研究快照。参考官网与应用取舍记录在 [design-references.md](design-references.md)，本轮方向、素材来源与审查记录见 [design-taste.md](design-taste.md)。
 
@@ -94,13 +96,13 @@ bun run build:site
 
 ## 访问统计
 
-统计使用 [Umami Cloud](https://cloud.umami.is) 免费版，不使用 Cookie。在 Umami 添加网站后，把 Website ID 填入 `docs/web/site.ts` 的 `analyticsWebsiteId` 并重新构建：构建会给每个页面加上统计脚本（只在正式域名上计数，本地预览不计），并保留隐私页中带 `<!-- analytics -->` 标记的说明段落。ID 为空时不加脚本，也删除这段说明。首页的申请按钮、邮件链接和反馈页的发布按钮带 `data-umami-event`，在 Umami 的 Events 页可以看到点击次数。
+统计使用 [Umami Cloud](https://cloud.umami.is) 免费版，不使用 Cookie。在 Umami 添加网站后，把 Website ID 填入 `docs/site-config.json` 的 `analyticsWebsiteId` 并重新构建：构建会给每个页面加上统计脚本（只在正式域名上计数，本地预览不计），并保留隐私页中带 `<!-- analytics -->` 标记的说明段落。ID 为空时不加脚本，也删除这段说明。首页的申请按钮、邮件链接和反馈页的发布按钮带 `data-umami-event`，在 Umami 的 Events 页可以看到点击次数。
 
 ## 域名
 
 正式域名 `theoremos.top` 在阿里云注册，DNS 托管在 Cloudflare（NS 为 `fay` / `houston.ns.cloudflare.com`）。站点是 Worker `theorem-os` 的静态资源，路由 `theoremos.top/*` 指向它；根域名的 AAAA `100::`（代理）只是让路由生效的占位记录，`www` 跳转到根域名。HTTP 一律 301 到 HTTPS，证书由 Cloudflare 自动签发。静态资源设置 `html_handling: auto-trailing-slash`（`/x.html` 307 到 `/x`，保留查询参数）和 `not_found_handling: 404-page`。
 
-`docs/web/site.ts` 的 `pagesOrigin` 为 `https://huggingmath.github.io/TheoremOS`，`customDomain` 为 `theoremos.top`。首页直接使用正式域名，其余页面源文件中的 Pages 绝对地址（`og:image`、`hreflang`）由构建替换为正式域名，并写出 `CNAME`。换域名时同步更新首页绝对地址和 `customDomain`、重新构建发布，再运行 `node scripts/capture/promo.mjs` 更新分享卡片上的网址。工作台里的官网链接在 `apps/web/client/feedback.ts` 的 `siteUrl` 和各页面的 `data-site` 链接里，需要一起改。
+`docs/site-config.json` 的 `pagesOrigin` 为 `https://huggingmath.github.io/TheoremOS`，`customDomain` 为 `theoremos.top`。首页直接使用正式域名，其余页面源文件中的 Pages 绝对地址（`og:image`、`hreflang`）由构建替换为正式域名，并写出 `CNAME`。换域名时同步更新首页绝对地址和 `customDomain`、重新构建发布，再运行 `node scripts/capture/promo.mjs` 更新分享卡片上的网址。工作台里的官网链接在 `apps/web/client/feedback.ts` 的 `siteUrl` 和各页面的 `data-site` 链接里，需要一起改。
 
 ## 验证
 
@@ -139,7 +141,7 @@ bun run test:site
 bun run export:site /home/lzh/theorem-os-site
 ```
 
-`export:site` 要求目标是 origin 为 `HuggingMath/TheoremOS` 且没有未提交改动的克隆。它清空除 `.git` 以外的内容，按上面的清单复制，再扫描本机路径、私有仓库链接、API Key 与内网地址；发现问题即停止并提示恢复方法。脚本不提交，检查 `git status` 后再手动提交推送。推送后把同一份目录上传到 Worker `theorem-os` 的静态资源（Cloudflare 的 assets upload session → upload → 更新脚本三步，API token 只需 Workers Scripts Write，用完撤回），并确认 `https://theoremos.top/` 已更新。公开仓库的 Pages 保持 **Deploy from a branch → main → / (root)**，用于旧地址跳转。
+`export:site` 要求目标是 origin 为 `HuggingMath/TheoremOS` 且没有未提交改动的克隆。Rust 导出器先在临时目录按清单准备文件，检查本机路径、私有仓库链接、API Key 和内网地址。扫描通过才替换目标中除 `.git` 以外的内容。脚本不提交，检查 `git status` 后再手动提交推送。推送后把同一份目录上传到 Worker `theorem-os` 的静态资源（Cloudflare 的 assets upload session → upload → 更新脚本三步，API token 只需 Workers Scripts Write，用完撤回），并确认 `https://theoremos.top/` 已更新。公开仓库的 Pages 保持 **Deploy from a branch → main → / (root)**，用于旧地址跳转。
 
 ## 视觉素材
 

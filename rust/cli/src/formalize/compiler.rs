@@ -99,7 +99,9 @@ pub(super) async fn prepare_runtime(
         ));
     }
     let mut runtime = env.clone();
-    let _mount = if name == "mathlib" {
+    let environment =
+        lean_task::current_environment(name).ok_or("formalization_environment_invalid")?;
+    let _mount = if environment["mathlibRevision"].is_string() {
         let trusted = runtime["DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS"]
             .as_str()
             .unwrap_or("");
@@ -108,13 +110,10 @@ pub(super) async fn prepare_runtime(
         mkdir(&project.join(".lake"))?;
         std::os::unix::fs::symlink(&packages, project.join(".lake/packages"))
             .map_err(|e| e.to_string())?;
-        let cache = format!("/var/tmp/theoremos-proof-environments-{}", unsafe {
-            libc::getuid()
-        });
         let image = theoremos_lean::image::open_bounded(
             project.to_owned(),
             packages,
-            cache.into(),
+            theoremos_lean::image::cache_root(),
             Value::Object(runtime.clone()),
             time_left(deadline, stage)?,
             cancel.clone(),
@@ -148,6 +147,8 @@ pub(crate) async fn compile(
     let environment =
         lean_task::current_environment(name).ok_or("formalization_environment_invalid")?;
     let project = project(dir, name)?;
+    let library_pack = super::library::select(request, &[&source])?;
+    let library_files = super::library::install(&project, library_pack.as_ref())?;
     let protocol = request["contextProtocol"].as_str();
     let options = json!({
         "detailedContext":request["schema"] == "theorem-os.formalization-request.v3",
@@ -204,7 +205,15 @@ pub(crate) async fn compile(
                 error_text(report).chars().take(2000).collect::<String>()
             ));
         }
-        let compiled = elaboration::finish(dir, &source, name, &json!({}), &options, report, None)?;
+        let compiled = elaboration::finish(
+            dir,
+            &source,
+            name,
+            &library_files,
+            &options,
+            report,
+            library_pack.as_ref(),
+        )?;
         frozen(&dir.join("elaboration.json"), &(compiled.clone() + "\n"))?;
         theoremos_library::formalization::with_archive_json(&compiled, Ok)
     }

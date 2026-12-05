@@ -26,7 +26,7 @@ Set `THEOREMOS_LIBRARY_HOST_CONFIG` to an absolute host-owned JSON path in the p
 
 Task mappings are exact and unique. Ordinary tasks use the `lean-task-…` statement identity already used in their contracts; Lean-Eval tasks additionally require the pinned benchmark commit. An unlisted task fails. A host can explicitly select `{ "mode": "unrestricted" }` for one listed identity. Campaign orchestration must supply reviewed mappings for its concrete tasks; automatic external campaign discovery is pending.
 
-The reader checks bounded artifact bytes, the trusted release pin, Lean 4.34.1, and every pinned Git dependency's name, URL, commit, subdirectory, config file and manifest file. It rejects local path dependencies and unsupported lock shapes. Package ordering, root package name, scope labels, input branch names and inherited flags are excluded from the compatibility digest because resolved Git identities determine dependency code. The source lock's exact bytes remain bound separately. No Lean/Lake process runs during configuration parsing.
+The reader checks bounded artifact bytes, the trusted release pin, the fixed Lean/Mathlib pair, and every pinned Git dependency's name, URL, commit, subdirectory, config file and manifest file. The release format accepts the pinned Lean 4.34.1 and 4.36.0 environments. It rejects local path dependencies and unsupported lock shapes. Package ordering, root package name, scope labels, input branch names and inherited flags are excluded from the compatibility digest because resolved Git identities determine dependency code. The source lock's exact bytes remain bound separately. No Lean/Lake process runs during configuration parsing.
 
 The ordinary task bootstrap (including its CLI and ordinary Web callers) and held-out bootstrap share this resolver. When configured, raw `libraryPack`, `--library-pack`, and direct in-memory policy overrides fail. Only the effective pack is installed. Full release metadata stays in host storage. For CLI bootstrap, set the environment variable before invoking `bootstrap-lean-eval`; there is no task-controlled configuration flag.
 
@@ -94,6 +94,13 @@ The installed-library context and automatic application path recheck the current
 host binding before use, including runs without `--knowledge-base`. Subsequent
 worker contexts recheck it as well. Frozen installed modules remain available
 through this task-authorized path.
+
+The Rust-only CLI can prepare, solve and resume ordinary Lean 4.36 Mathlib tasks
+with a matching host-selected release. It rechecks the binding before dispatch
+and before accepting results from the independent verifier. Team member starts
+and checked helper submissions use the same binding. Configured runs reject
+`continuation-seed`. The approved Lean 4.34.1 release uses the compatible hosted
+solver.
 
 The main runtime's separate `--library-catalog` feature exposes a complete release,
 including uninstalled modules. Its search, source retrieval, installation requests

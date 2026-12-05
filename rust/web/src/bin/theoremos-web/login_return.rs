@@ -1,10 +1,10 @@
-//! The home-page redirect retains only the public workbench's supported query fields.
+//! Return addresses shared by the server redirect and the browser sign-in flow.
+use form_urlencoded::{Serializer, parse};
 use std::collections::HashMap;
-use url::{Url, form_urlencoded::Serializer};
 
-pub fn query(url: &Url) -> String {
+pub fn query(search: &str) -> String {
     let mut params = HashMap::new();
-    for (key, value) in url.query_pairs() {
+    for (key, value) in parse(search.as_bytes()) {
         params.entry(key).or_insert(value);
     }
     let get = |key: &str| params.get(key).map(|v| v.as_ref()).unwrap_or("");
@@ -230,5 +230,76 @@ pub fn query(url: &Url) -> String {
         query
     } else {
         format!("?{query}")
+    }
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn destination(search: &str) -> String {
+    let search = search.strip_prefix('?').unwrap_or(search);
+    if let Some(value) =
+        parse(search.as_bytes()).find_map(|(key, value)| (key == "returnTo").then_some(value))
+        && !value.is_empty()
+        && !value.chars().any(|ch| ch == '\\' || ch.is_control())
+    {
+        let path = if value.starts_with("./") {
+            value[1..].to_owned()
+        } else if value.starts_with('/') {
+            value.into_owned()
+        } else {
+            format!("/{value}")
+        };
+        if matches!(
+            path.split(['?', '#']).next(),
+            Some(
+                "/" | "/index.html"
+                    | "/people.html"
+                    | "/theorems.html"
+                    | "/library.html"
+                    | "/formalize.html"
+                    | "/formalization.html"
+                    | "/explain.html"
+                    | "/workspace.html"
+                    | "/problem.html"
+                    | "/practice.html"
+                    | "/invite.html"
+                    | "/community.html"
+            )
+        ) {
+            return path;
+        }
+    }
+
+    let query = query(search);
+    if let Some(retained) = query.strip_prefix("?returnTo=") {
+        let (page, rest) = retained.split_once('&').unwrap_or((retained, ""));
+        if rest.is_empty() {
+            format!("{page}.html")
+        } else {
+            format!("{page}.html?{rest}")
+        }
+    } else {
+        format!("./{query}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::destination;
+
+    #[test]
+    fn preserves_internal_targets_and_filters_legacy_queries() {
+        assert_eq!(
+            destination("?returnTo=%2Flibrary.html%3Fentry%3Dproof%23source"),
+            "/library.html?entry=proof#source"
+        );
+        assert_eq!(
+            destination("?returnTo=workspace&tab=drafts&unknown=hidden&lang=en"),
+            "workspace.html?tab=drafts&lang=en"
+        );
+        assert_eq!(
+            destination("?returnTo=%2F%2Fother.example&run=a123&view=source"),
+            "./?run=a123&view=source"
+        );
+        assert_eq!(destination("?returnTo=%2Flibrary.html%5Cpath"), "./");
     }
 }

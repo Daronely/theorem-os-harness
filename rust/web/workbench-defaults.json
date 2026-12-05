@@ -1,0 +1,133 @@
+{
+  "base": {
+    "environments": [
+      {
+        "id": "standard",
+        "name": "Lean 标准库",
+        "description": "Lean 核心与标准库，无第三方数学依赖。"
+      },
+      {
+        "id": "mathlib",
+        "name": "TheoremOS 数学环境",
+        "description": "固定版本 Lean、Mathlib 与 TheoremOS 自有库，供形式化、证明和独立验收共同使用。"
+      }
+    ],
+    "templates": [
+      {
+        "id": "add-zero",
+        "name": "自然数加零",
+        "environment": "mathlib",
+        "source": "theorem add_zero_trial (n : Nat) : n + 0 = n := by sorry\n",
+        "task": "证明这个自然数加零定理，保持原题声明不变。使用 Lean 标准库，根据 Lean 编译反馈修复证明，并验收完整原题。"
+      },
+      {
+        "id": "sum-of-squares",
+        "name": "平方和公式",
+        "environment": "mathlib",
+        "source": "import Mathlib\n\nnamespace SumOfSquares\n\ntheorem sum_squares (n : ℕ) :\n    6 * (∑ i ∈ Finset.range (n + 1), i ^ 2) = n * (n + 1) * (2 * n + 1) := by\n  sorry\n\nend SumOfSquares\n",
+        "task": "证明原题中的全部定理，保持变量、类型、假设和结论不变。可使用 Mathlib 中已有引理；根据 Lean 编译反馈修复证明，并验收完整原题。"
+      },
+      {
+        "id": "cauchy-schwarz",
+        "name": "有限维柯西–施瓦茨不等式",
+        "environment": "mathlib",
+        "source": "import Mathlib\n\nnamespace FiniteCauchySchwarz\n\ntheorem inner_product_sq_le (n : ℕ) (a b : Fin n → ℝ) :\n    (∑ i, a i * b i) ^ 2 ≤ (∑ i, (a i) ^ 2) * (∑ i, (b i) ^ 2) := by\n  sorry\n\nend FiniteCauchySchwarz\n",
+        "task": "证明原题中的全部定理，保持变量、类型、假设和结论不变。可使用 Mathlib 中已有引理；根据 Lean 编译反馈修复证明，并验收完整原题。"
+      },
+      {
+        "id": "primes-unbounded",
+        "name": "素数无穷性",
+        "environment": "mathlib",
+        "source": "import Mathlib\n\nnamespace PrimesUnbounded\n\ntheorem prime_above (N : ℕ) : ∃ p : ℕ, Nat.Prime p ∧ N < p := by\n  sorry\n\nend PrimesUnbounded\n",
+        "task": "证明原题中的全部定理，保持变量、类型、假设和结论不变。可使用 Mathlib 中已有引理；根据 Lean 编译反馈修复证明，并验收完整原题。"
+      },
+      {
+        "id": "schur-cubic",
+        "name": "三次舒尔不等式",
+        "environment": "mathlib",
+        "source": "import Mathlib\n\nnamespace SchurCubic\n\ntheorem schur (a b c : ℝ) (ha : 0 ≤ a) (hb : 0 ≤ b) (hc : 0 ≤ c) :\n    a * b * (a + b) + b * c * (b + c) + c * a * (c + a) ≤\n      a ^ 3 + b ^ 3 + c ^ 3 + 3 * a * b * c := by\n  sorry\n\nend SchurCubic\n",
+        "task": "证明原题中的全部定理，保持变量、类型、假设和结论不变。可使用 Mathlib 中已有引理；根据 Lean 编译反馈修复证明，并验收完整原题。"
+      },
+      {
+        "id": "addition",
+        "name": "自然数加法",
+        "environment": "mathlib",
+        "source": "namespace Tutorial\n\ntheorem add_zero (n : Nat) : n + 0 = n := by sorry\n\ntheorem zero_add (n : Nat) : 0 + n = n := by sorry\n\nend Tutorial\n",
+        "task": "证明两个自然数加法定理，保持原题声明不变。根据 Lean 反馈修复候选，并验收完整原题。"
+      },
+      {
+        "id": "logic",
+        "name": "命题逻辑",
+        "environment": "mathlib",
+        "source": "namespace Logic\n\ntheorem and_comm (P Q : Prop) : P ∧ Q → Q ∧ P := by sorry\n\nend Logic\n",
+        "task": "构造这个命题逻辑定理的 Lean 证明，保留全部参数与命题。"
+      },
+      {
+        "id": "polynomial",
+        "name": "实数多项式",
+        "environment": "mathlib",
+        "source": "import Mathlib\n\nnamespace Algebra\n\ntheorem square_add (x y : ℝ) : (x + y) ^ 2 = x ^ 2 + 2 * x * y + y ^ 2 := by sorry\n\nend Algebra\n",
+        "task": "使用 Mathlib 证明实数平方展开，可使用 ring 策略。保留原题的全部变量、类型与声明。"
+      }
+    ],
+    "defaults": {
+      "model": "deepseek-flash",
+      "effort": "high",
+      "environment": "mathlib",
+      "maxTurns": 0,
+      "maxRunSeconds": 0,
+      "maxTotalTokens": 0,
+      "workers": 1,
+      "coordination": "cooperative"
+    },
+    "limits": {
+      "maxTurns": 20,
+      "maxRunSeconds": 900,
+      "maxWorkers": 4,
+      "maxTotalTokens": 100000000,
+      "maxSourceBytes": 131072,
+      "maxTaskBytes": 8000,
+      "maxRuns": 40
+    },
+    "precheck": true
+  },
+  "formalization": {
+    "enabled": true,
+    "limits": {
+      "maxOriginalBytes": 32768,
+      "maxRunSeconds": 1800,
+      "maxTotalTokens": 2000000,
+      "maxRounds": 3,
+      "maxPlanningRounds": 2,
+      "reviewers": 2,
+      "concurrency": 1,
+      "queueLimit": 8,
+      "perOwner": 2,
+      "recordsPerOwner": 20
+    },
+    "defaults": {
+      "maxRunSeconds": 0,
+      "maxTotalTokens": 0,
+      "research": {
+        "maxRunSeconds": 0,
+        "maxTurns": 0,
+        "maxTotalTokens": 0
+      }
+    }
+  },
+  "explanation": {
+    "maxRunSeconds": 0,
+    "maxTotalTokens": 0,
+    "maxRoundsPerBatch": 0,
+    "auditors": 2,
+    "concurrency": 1,
+    "queueLimit": 4,
+    "perOwner": 2,
+    "reference": {
+      "declarations": 14,
+      "seconds": 16200,
+      "tokens": 10750000
+    },
+    "runtime": true
+  }
+}

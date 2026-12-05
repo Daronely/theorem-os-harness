@@ -4,12 +4,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { Browser, BrowserContext, Page } from 'playwright';
 import { readWebConfig } from '../../apps/web/config';
 import type { WebRunner } from '../../apps/web/runner';
 import { createWebService } from '../../apps/web/server';
-import { buildArchiveRoadmap } from '../../docs/web/processRoadmap';
 import type { ArchiveCatalog, ArchiveProcess, ArchiveRecord } from '../../docs/web/types';
 import { freePort, settled, startBrowser } from './web-scenario';
 
@@ -24,9 +23,11 @@ const manifest = JSON.parse(await fs.readFile(path.join(root, 'research/openai-m
 };
 assert.deepEqual(catalog.records.map(record => record.id).sort(), manifest.records.map(record => record.id).sort());
 assert.ok(
-  (await fs.readFile(path.join(staticRoot, 'classics/site.js'), 'utf8')).includes('data-process-node'),
+  (await fs.readFile(path.join(staticRoot, 'classics/public-browser.js'), 'utf8')).includes('render_archive_roadmap'),
   'Run bun run build:web with the real archive roadmap before this check',
 );
+await import(pathToFileURL(path.join(staticRoot, 'classics/public-browser.js')).href);
+const { buildArchiveRoadmap } = await import('../../docs/web/processRoadmap');
 await fs.mkdir(output, { recursive: true });
 const data = await fs.mkdtemp(path.join(os.tmpdir(), 'theoremos-archive-roadmap-'));
 const port = await freePort(),

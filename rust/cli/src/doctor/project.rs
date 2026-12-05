@@ -106,15 +106,14 @@ async fn inspect(
             None,
         );
         if options.prepare && lean.is_some() && !checks.0.iter().any(|c| c["status"] == "fail") {
-            let default = format!("/var/tmp/theoremos-proof-environments-{}", unsafe {
-                libc::getuid()
-            });
+            let default = theoremos_lean::image::cache_root();
             let cache = options
                 .cache_dir
                 .as_deref()
                 .filter(|s| !s.is_empty())
+                .map(Path::new)
                 .unwrap_or(&default);
-            match theoremos_lean::image::warm(&project, &packages, Path::new(cache), env).await {
+            match theoremos_lean::image::warm(&project, &packages, cache, env).await {
                 Ok(stats) => checks.add(
                     "project-image",
                     "pass",

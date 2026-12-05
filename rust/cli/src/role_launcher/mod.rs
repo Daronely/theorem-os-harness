@@ -1,7 +1,7 @@
 //! Run the language-role command behind the namespace's private loopback relay.
 mod relay;
 
-use std::{env, io, os::unix::process::ExitStatusExt};
+use std::{env, fs, io, os::unix::process::ExitStatusExt, process::Stdio};
 use tokio::{
     process::Command,
     signal::unix::{SignalKind, signal},
@@ -36,6 +36,10 @@ async fn launch(args: &[String]) -> io::Result<u8> {
     relay::start(routes, control).await?;
     let mut command = Command::new(program);
     command.args(args).kill_on_drop(true);
+    if let Some(path) = env::var_os("FORMALIZATION_ROLE_STDIN") {
+        command.stdin(Stdio::from(fs::File::open(path)?));
+        command.env_remove("FORMALIZATION_ROLE_STDIN");
+    }
     // Python's close_fds=True also kept all inherited mount/socket descriptors out of the agent.
     let max_fd = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
     unsafe {

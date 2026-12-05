@@ -1,4 +1,5 @@
 use super::*;
+use crate::role_host::{self, cli_harness};
 use std::sync::LazyLock;
 use theoremos_library::lean_task::current_environment;
 pub(super) static CONTRACT: LazyLock<Value> =
@@ -80,7 +81,7 @@ pub(super) fn recover(
     state: &mut Value,
     req: &str,
     instructions: &str,
-    production_env: Option<&Value>,
+    production_env: Option<(&Value, &Value)>,
 ) -> Result<HashMap<String, Value>> {
     let mut completed = HashMap::new();
     for entry in fs::read_dir(run.join("receipts")).map_err(|e| e.to_string())? {
@@ -117,9 +118,9 @@ pub(super) fn recover(
         if receipt["outputFileSha256"] != hash(&raw) || receipt["outputDigest"] != digest(&output) {
             return Err(CHANGED.into());
         }
-        if let Some(env) = production_env {
+        if let Some((env, config)) = production_env {
             let [(_, input), (_, instructions), (_, schema)] = workspace_files(input, instructions);
-            model::check_sandbox(a, env, input, instructions, schema)?;
+            model::check_sandbox(a, env, config, input, instructions, schema)?;
         }
         let attempts = state["attempts"].as_array_mut().unwrap();
         if let Some(old) = attempts.iter_mut().find(|old| old["id"] == a["id"]) {
@@ -268,13 +269,20 @@ pub(super) fn execute_model(
         deadline: model::deadline(),
     };
     let result = model::runtime()?.block_on(async {
-        tokio::select! {
-            biased;
-            _ = model::cancelled() => Err("This operation was aborted".to_owned()),
-            result = crate::role_host::run(role, |method, data| {
-                if model::observe_attempt(state, index, method, data)? { save(state)?; }
-                Ok(())
-            }) => result,
+        let observe = |method: &str, data: &Value| {
+            if model::observe_attempt(state, index, method, data)? {
+                save(state)?;
+            }
+            Ok(())
+        };
+        if cli_harness::selected(case.config) {
+            model::cancellable(|cancel| cli_harness::run(role, None, cancel, observe)).await
+        } else {
+            tokio::select! {
+                biased;
+                _ = model::cancelled() => Err("This operation was aborted".to_owned()),
+                result = role_host::run(role, observe) => result,
+            }
         }
     });
     current()?;
@@ -287,6 +295,7 @@ pub(super) fn execute_model(
         model::check_sandbox(
             attempt,
             case.environment,
+            case.config,
             input_text,
             instructions,
             schema_text,

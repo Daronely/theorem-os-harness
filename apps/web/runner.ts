@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { createConnection } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -436,7 +437,11 @@ function decodeCommandResult(value: unknown, id: string, command: WebCommand): W
 }
 
 /** Both live output and recovered receipts pass through the same validation and ordering. */
-function proofMessages(input: WorkerInput, onMessage: (message: WorkerMessage) => void, watchdog: ExecutionDeadline) {
+function proofMessages(
+  input: WorkerInput,
+  onMessage: (message: WorkerMessage) => void,
+  setWaiting: (waiting: boolean) => void,
+) {
   let observedSequence = 0,
     libraryRound = 0,
     artifactAt = '';
@@ -445,8 +450,8 @@ function proofMessages(input: WorkerInput, onMessage: (message: WorkerMessage) =
   const observationStream = { runId: input.id, sources: new Map<string, string>() };
   const forward = (message: WorkerMessage) => {
     if (input.input.planApproval && message.type === 'progress') {
-      if (message.event === 'plan_approval_wait_started') watchdog.setWaiting(true);
-      else if (message.event === 'plan_approval_wait_ended') watchdog.setWaiting(false);
+      if (message.event === 'plan_approval_wait_started') setWaiting(true);
+      else if (message.event === 'plan_approval_wait_ended') setWaiting(false);
     }
     if (message.type === 'result') receivedResult = true;
     if (message.type === 'error') workerError = new Error(message.message);
@@ -493,7 +498,7 @@ function proofDeadline(input: WorkerInput, abort: () => void) {
   );
 }
 
-function readPaperPdf(output: string): WebPaperCompileOutput {
+function readLegacyPaperPdf(output: string): WebPaperCompileOutput {
   let packet: unknown;
   try {
     packet = JSON.parse(output.trim());
@@ -569,7 +574,6 @@ export class DockerWebRunner implements WebRunner {
             image,
             script,
             payload,
-            maxOutputBytes: webPaperLimits.maxPdfBytes * 2,
             maxRunSeconds: webPaperLimits.maxRunSeconds,
           },
           signal,
@@ -583,8 +587,18 @@ export class DockerWebRunner implements WebRunner {
               : 'paper_pdf_container_failed',
         );
       }
-      if (typeof output !== 'string') throw new WebPaperCompileError('paper_pdf_invalid_output');
-      return readPaperPdf(output);
+      if (object(output)) {
+        if (typeof output.pdfBase64 === 'string') return { pdf: Buffer.from(output.pdfBase64, 'base64') };
+        const error = output.error;
+        if (object(error) && error.code === 'paper_pdf_compile_failed')
+          throw new WebPaperCompileError(
+            error.code,
+            typeof error.detail === 'string' ? error.detail : undefined,
+            typeof error.file === 'string' ? error.file : undefined,
+            typeof error.line === 'number' ? error.line : undefined,
+          );
+      }
+      throw new WebPaperCompileError('paper_pdf_invalid_output');
     }
     const remove = () =>
       execute('docker', ['rm', '--force', '--volumes', name], { timeout: 15_000 }).then(
@@ -666,7 +680,7 @@ export class DockerWebRunner implements WebRunner {
         child.once('close', code => finish(code ? new WebPaperCompileError('paper_pdf_compile_failed') : undefined));
         child.stdin.end(payload);
       });
-      return readPaperPdf(output);
+      return readLegacyPaperPdf(output);
     } finally {
       await remove();
     }
@@ -679,6 +693,7 @@ export class DockerWebRunner implements WebRunner {
     const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
     if (host) {
       const value = await nativeDockerOperation(host, 'command', { id, command });
+      if (command.type === 'capture') return value as WebCommandResult;
       try {
         return decodeCommandResult(value, id, command);
       } catch {
@@ -984,33 +999,35 @@ export class DockerWebRunner implements WebRunner {
 
   private async runNativeProof(
     host: string,
-    image: string,
     input: WorkerInput,
     onMessage: (message: WorkerMessage) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    const child = spawn(host, [], { stdio: ['pipe', 'pipe', 'ignore'] });
-    child.stdin.on('error', () => {});
+    const socket = process.env.THEOREMOS_WEB_PROOF_SOCKET;
+    const connection = socket ? createConnection(socket) : undefined;
+    const child = connection ? undefined : spawn(host, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    const inputPipe = connection ?? child!.stdin;
+    const outputPipe = connection ?? child!.stdout;
+    inputPipe.on('error', () => {});
     const control = (word: string) => {
-      if (child.stdin.writable) child.stdin.write(word + '\n');
+      if (inputPipe.writable) inputPipe.write(word + '\n');
     };
     const abort = () => control('cancel');
     const closed = new Promise<number | null>(resolve => {
-      child.once('close', resolve);
+      if (connection) connection.once('close', () => resolve(null));
+      else child!.once('close', resolve);
     });
     let failure: Error | undefined;
-    child.once('error', () => {
+    const transport = connection ?? child!;
+    transport.once('error', () => {
       failure = new Error('无法启动 Rust 作业执行器。');
     });
-    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    const workerControl = this.cached?.workerControl === true;
-    let heartbeat: ReturnType<typeof setInterval> | undefined;
-    let watchdog: ExecutionDeadline | undefined;
-    let messages: ReturnType<typeof proofMessages> | undefined;
+    const lines = createInterface({ input: outputPipe, crlfDelay: Infinity });
+    let exitCode: number | undefined;
+    let workerError: Error | undefined;
+    let receivedResult = false;
     try {
-      child.stdin.write(
-        JSON.stringify({ image, workerControl, request: { ...input, observationSourceRefs: true } }) + '\n',
-      );
+      inputPipe.write(JSON.stringify(connection ? input : { image: this.config.workerImage, request: input }) + '\n');
       signal.addEventListener('abort', abort, { once: true });
       if (signal.aborted) abort();
       for await (const line of lines) {
@@ -1024,32 +1041,19 @@ export class DockerWebRunner implements WebRunner {
         switch (packet.kind) {
           case 'attached':
             this.active.add(input.id);
-            watchdog = proofDeadline(input, abort);
-            messages = proofMessages(input, onMessage, watchdog);
-            if (workerControl)
-              heartbeat = setInterval(() => {
-                if (!child.stdin.writableNeedDrain) control('heartbeat');
-              }, webWorkerHeartbeatMs);
             break;
-          case 'worker':
-            if (typeof packet.line === 'string') messages?.read(packet.line);
-            break;
-          case 'journal':
-            if (!signal.aborted) messages?.read(JSON.stringify(packet.value), true);
-            break;
-          case 'capture':
-            try {
-              messages?.capture(decodeCommandResult(packet.value, input.id, { type: 'capture' }));
-            } catch {
-              /* A run cancelled during bootstrap may have no complete checkpoint. */
+          case 'message': {
+            // The Rust supervisor validates the worker protocol on both live and recovery paths.
+            const message = packet.value as WorkerMessage;
+            if (message.type === 'error') workerError = new Error(message.message);
+            if (message.type === 'result') receivedResult = true;
+            if (!signal.aborted || ['observation', 'library_restart', 'catalog'].includes(message.type)) {
+              onMessage(message);
             }
             break;
-          case 'drained':
-          case 'drainedJournal':
-            clearInterval(heartbeat);
-            if (signal.aborted || (messages?.error && !messages.result)) control('cancel');
-            else if (messages?.result) control('done');
-            else control(packet.kind === 'drained' ? 'recover' : 'cancel');
+          }
+          case 'exit':
+            if (connection && typeof packet.code === 'number') exitCode = packet.code;
             break;
           case 'failure':
             if (typeof packet.message === 'string') failure = new Error(packet.message);
@@ -1059,14 +1063,12 @@ export class DockerWebRunner implements WebRunner {
       const code = await closed;
       if (failure) throw failure;
       if (signal.aborted) return;
-      if (code !== 0) throw new Error('Rust 作业执行器意外退出。');
-      if (!messages?.result) throw messages?.error ?? new Error('运行环境已退出，未返回验收结果。');
+      if ((connection ? exitCode : code) !== 0) throw new Error('Rust 作业执行器意外退出。');
+      if (!receivedResult && workerError) throw workerError;
     } finally {
-      watchdog?.stop();
-      clearInterval(heartbeat);
       signal.removeEventListener('abort', abort);
-      child.stdin.end();
-      child.stdout.resume();
+      inputPipe.end();
+      outputPipe.resume();
       await closed;
       this.active.delete(input.id);
     }
@@ -1076,6 +1078,8 @@ export class DockerWebRunner implements WebRunner {
     signal.throwIfAborted();
     if (retiredWebRunInputError(input.input)) throw new Error(retiredResearchCoordinationCode);
     let workerImage = this.config.workerImage;
+    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (host) return this.runNativeProof(host, input, onMessage, signal);
     if (input.input.nativeTeamCapacity) {
       await this.readiness();
       const capability = this.cached;
@@ -1085,8 +1089,6 @@ export class DockerWebRunner implements WebRunner {
       workerImage = capability.imageId;
       signal.throwIfAborted();
     }
-    const host = process.env.THEOREMOS_WEB_DOCKER_HOST;
-    if (host) return this.runNativeProof(host, workerImage, input, onMessage, signal);
     const name = `theoremos-web-${input.id}`;
     const environment = input.input.environment ?? 'standard';
     const mathlib = environment === 'mathlib';
@@ -1175,7 +1177,7 @@ export class DockerWebRunner implements WebRunner {
           void stop();
         };
         const watchdog = proofDeadline(input, abort);
-        const messages = proofMessages(input, onMessage, watchdog);
+        const messages = proofMessages(input, onMessage, waiting => watchdog.setWaiting(waiting));
         signal.addEventListener('abort', abort, { once: true });
         const finish = async (error?: Error) => {
           if (finished) return;
@@ -1394,7 +1396,13 @@ export class DockerWebRunner implements WebRunner {
     return this.formalizationContainer(
       input,
       message => {
-        if (message.type === 'progress' || message.type === 'activity' || message.type === 'result') onMessage(message);
+        if (
+          message.type === 'progress' ||
+          message.type === 'activity' ||
+          message.type === 'compiled' ||
+          message.type === 'result'
+        )
+          onMessage(message);
       },
       signal,
     );
@@ -1479,7 +1487,7 @@ export class DockerWebRunner implements WebRunner {
           ...(mathlib ? ['--device=/dev/fuse:/dev/fuse:rw'] : []),
           this.config.workerImage,
           input.environment,
-          'formalize',
+          'formalize-native',
         ],
         { timeout: 30_000, maxBuffer: 8_192 },
       );

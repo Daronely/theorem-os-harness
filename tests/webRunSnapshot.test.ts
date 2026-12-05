@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import type { WebRun } from '../apps/web/shared';
 import type { WebObservation } from '../apps/web/collaboration';
@@ -112,6 +113,20 @@ describe('shared workbench run snapshots', () => {
     });
     const unexpected = run({ observation: observation('other', 100) });
     expect(retainLatestRun(unexpected, current).observation?.solverRunId).toBe('current');
+  });
+
+  it('uses the legacy observation as a sequence floor while accepting newer Web run metadata', () => {
+    const current = run({ observation: observation('first', 8, 'approved') });
+    const staleRestart = run({
+      updatedAt: at(2),
+      phase: 'retrying',
+      solverAttempt: { solverRunId: 'second', round: 1, sequence: 7 },
+      observation: observation('second', 9),
+    });
+    const merged = retainLatestRun(staleRestart, current);
+    expect(merged.phase).toBe('retrying');
+    expect(merged.solverAttempt).toBeUndefined();
+    expect(merged.observation).toBe(current.observation);
   });
 
   it('starts a different research from its own snapshot', () => {

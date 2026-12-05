@@ -1,14 +1,16 @@
-//! The server owns the serial proof queue. The private checker returns only its isolated Lean verdict.
+//! Run the serial proof queue and persist verdicts from isolated Lean checks.
 use super::{
     community::{Community, ReadError, str_field},
     community_account::activity_file,
-    community_admission as journal, community_lock,
-    community_routes::checker,
+    community_admission as journal,
+    community_lean::Checker,
+    community_lock,
     record_file::write_record,
     session_http::millis,
 };
-use serde_json::json;
+use serde_json::Value;
 use std::{
+    future::Future,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -17,7 +19,7 @@ use tokio::sync::mpsc;
 #[derive(Clone)]
 pub struct Worker(mpsc::UnboundedSender<String>);
 impl Worker {
-    pub fn start(root: PathBuf, socket: PathBuf) -> Result<Self, ReadError> {
+    pub fn start(root: PathBuf, checker: Checker, source_limit: usize) -> Result<Self, ReadError> {
         let (sender, mut receiver) = mpsc::unbounded_channel();
         let worker = Self(sender);
         {
@@ -31,7 +33,12 @@ impl Worker {
         let retry = worker.clone();
         tokio::spawn(async move {
             while let Some(id) = receiver.recv().await {
-                if let Err(err) = process(&root, &socket, &id, &retry).await {
+                let result = process(&root, &id, &retry, |task, submission| {
+                    let checker = checker.clone();
+                    async move { checker.verdict(&task, &submission, source_limit).await }
+                })
+                .await;
+                if let Err(err) = result {
                     eprintln!("Community checker will retry {id}: {err:?}");
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     retry.wake(id);
@@ -64,16 +71,21 @@ async fn locked<T: Send + 'static>(
     .await
     .map_err(|e| ReadError::Invalid(e.to_string()))?
 }
-async fn process(root: &Path, socket: &Path, id: &str, worker: &Worker) -> Result<(), ReadError> {
+async fn process<Fut: Future<Output = Result<(bool, Option<String>), ReadError>>>(
+    root: &Path,
+    id: &str,
+    worker: &Worker,
+    check: impl FnOnce(Value, Value) -> Fut,
+) -> Result<(), ReadError> {
     let next = id.to_owned();
-    let needs_check = locked(root, worker, move |db, now| {
+    let input = locked(root, worker, move |db, now| {
         let name = format!("{next}.json");
         let parts = ["submissions", &name];
         let Some(mut submission) = db.record(&parts)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if !matches!(submission["status"].as_str(), Some("queued" | "checking")) {
-            return Ok(false);
+            return Ok(None);
         }
         let task_id = str_field(&submission, "taskId")?;
         let task = db
@@ -81,25 +93,19 @@ async fn process(root: &Path, socket: &Path, id: &str, worker: &Worker) -> Resul
             .ok_or(ReadError::Http(404, "社区题目不存在。"))?;
         if task["status"] != "open" {
             journal::verdict(db, &next, false, None, &millis(now), activity_file(now)?)?;
-            return Ok(false);
+            return Ok(None);
         }
         if submission["status"] != "checking" {
             submission["status"] = "checking".into();
             write_record(&db.path(&parts)?, &submission)?;
         }
-        Ok(true)
+        Ok(Some((task, submission)))
     })
     .await?;
-    if !needs_check {
+    let Some((task, submission)) = input else {
         return Ok(());
-    }
-    let reply = checker(socket, "/check", json!({"id":id}))
-        .await
-        .map_err(|e| ReadError::Invalid(format!("checker HTTP {}", e.0)))?;
-    let passed = reply["passed"]
-        .as_bool()
-        .ok_or_else(|| ReadError::Invalid("missing checker verdict".into()))?;
-    let reason = reply["reason"].as_str().map(str::to_owned);
+    };
+    let (passed, reason) = check(task, submission).await?;
     if !passed && reason.is_none() {
         return Err(ReadError::Invalid("missing rejection reason".into()));
     }
@@ -113,10 +119,8 @@ async fn process(root: &Path, socket: &Path, id: &str, worker: &Worker) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http_body_util::{BodyExt, Full};
-    use hyper::{Response, body::Bytes, service::service_fn};
-    use hyper_util::rt::TokioIo;
-    use std::{convert::Infallible, fs};
+    use serde_json::json;
+    use std::fs;
 
     #[tokio::test]
     async fn interrupted_verdict_recovers_points_receipt_and_event_without_rechecking() {
@@ -138,34 +142,18 @@ mod tests {
         .unwrap();
         // The award and receipt can be synced before a failure writing their public activity.
         fs::write(db.path(&["activity"]).unwrap(), b"fixture").unwrap();
-        let socket = root.join("checker.sock");
-        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let checker = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            hyper::server::conn::http1::Builder::new()
-                .serve_connection(
-                    TokioIo::new(stream),
-                    service_fn(
-                        move |req: hyper::Request<hyper::body::Incoming>| async move {
-                            assert_eq!(req.uri().path(), "/check");
-                            let bytes = req.into_body().collect().await.unwrap().to_bytes();
-                            assert_eq!(
-                                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
-                                json!({"id":id})
-                            );
-                            Ok::<_, Infallible>(Response::new(Full::new(Bytes::from_static(
-                                br#"{"passed":true}"#,
-                            ))))
-                        },
-                    ),
-                )
-                .await
-                .unwrap();
-        });
         let (sender, _rx) = mpsc::unbounded_channel();
         let queue = Worker(sender);
-        assert!(process(root, &socket, id, &queue).await.is_err());
-        checker.await.unwrap();
+        assert!(
+            process(root, id, &queue, |task, submission| async move {
+                assert_eq!(task["id"], "T1");
+                assert_eq!(submission["id"], id);
+                assert_eq!(submission["status"], "checking");
+                Ok((true, None))
+            })
+            .await
+            .is_err()
+        );
         assert!(db.path(&["admission.json"]).unwrap().is_file());
         assert_eq!(
             db.record(&submission).unwrap().unwrap()["status"],
@@ -174,8 +162,11 @@ mod tests {
         fs::remove_file(db.path(&["activity"]).unwrap()).unwrap();
         journal::recover(&db).unwrap();
         assert_eq!(db.record(&task).unwrap().unwrap()["points"], 11);
-        // A duplicate queue delivery finds a terminal receipt even though the checker is gone.
-        process(root, &socket, id, &queue).await.unwrap();
+        process(root, id, &queue, |_, _| async {
+            panic!("terminal receipt was checked again")
+        })
+        .await
+        .unwrap();
         let events = db.list(&["activity"]).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(

@@ -42,6 +42,7 @@ pub(super) const FLAGS: &[&str] = &[
     "prover-harness-executable",
     "prover-model",
     "prover-effort",
+    "prover-agent-team",
     "workers",
     "coordination",
     "max-modules",
@@ -79,8 +80,17 @@ pub(super) fn report(
     let workers = integer(flags, "workers", 1)?;
     let coordination = flags.get("coordination").copied().unwrap_or("independent");
     if workers != 1 || coordination == "cooperative" {
-        return Err("New automatic library builds use one prover. Prepare legacy multi-worker builds from their pinned historical revision.".into());
+        return Err("Use --prover-agent-team N for a Rust proof team. Legacy worker scheduling requires its pinned historical revision.".into());
     }
+    let team = if flags.contains_key("prover-agent-team") {
+        let capacity = integer(flags, "prover-agent-team", 0)?;
+        if !(2..=8).contains(&capacity) {
+            return Err("--prover-agent-team must be between 2 and 8, including the Lead".into());
+        }
+        Some(capacity)
+    } else {
+        None
+    };
     let manifest_file = file(flags, "build-manifest")?;
     let manifest = verify(&manifest_file, root)?;
     if manifest.len() > 8_000_000 {
@@ -131,6 +141,21 @@ pub(super) fn report(
     super::harness::configure(flags, "", &mut request["planner"], &profile)?;
     let planner_profile = PathBuf::from(request["planner"]["profile"].as_str().unwrap());
     super::harness::configure(flags, "prover-", &mut request["prover"], &planner_profile)?;
+    let native_manifest = serde_json::from_str::<Value>(manifest)
+        .is_ok_and(|m| m["schema"] == "theorem-os.native-build-manifest.v1");
+    let cli_planner = native_manifest && super::supports_sealed_responses_cli(&request["planner"]);
+    if let Some(capacity) = team {
+        let codex = |role: &Value| role.get("agentHarness").is_none_or(|h| h["id"] == "codex");
+        if !(codex(&request["planner"]) || cli_planner) || !codex(&request["prover"]) {
+            return Err(
+                "--prover-agent-team requires a Codex prover and a supported native planner".into(),
+            );
+        }
+        if !matches!(environment, "standard" | "mathlib") || !native_manifest {
+            return Err("--prover-agent-team requires a manifest from theorem-os build --native-only and a standard or Mathlib 4.36 task".into());
+        }
+        request["prover"]["agentTeam"] = capacity.into();
+    }
     super::harness::current(&request)?;
     let mut base = flags
         .contains_key("base-pack")

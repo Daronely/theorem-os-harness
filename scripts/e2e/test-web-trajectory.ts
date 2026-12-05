@@ -132,7 +132,7 @@ const explained: {
 let answerNext = () => {},
   dropped = 0;
 const explanation =
-  '**原因**：`rfl` 只在两边按定义算出来相同的时候成立。`Nat` 的加法对第二个参数递归，`0 + n` 算不下去。\n\n改用引理：\n\n```lean\ntheorem zero_add (n : Nat) : 0 + n = n := by\n  exact Nat.zero_add n\n```';
+  '**原因**：`rfl` 只在两边按定义算出来相同的时候成立。`Nat` 的加法对第二个参数递归，`0 + n` 算不下去。\n\n改用引理：\n\n```lean\ntheorem zero_add (n : Nat) : 0 + n = n := by\n  exact Nat.zero_add n\n```\n\n<em>原始回答</em>';
 const provider = http.createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on('data', chunk => chunks.push(chunk));
@@ -178,8 +178,10 @@ const input: WebRunInput = {
   task: sample.run.task,
   maxTurns: 12,
   maxRunSeconds: 300,
-  workers: 3,
-  coordination: 'cooperative',
+  // New requests use the current API. The stub replays the historical multi-worker recording.
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const mark = (check: string) => console.log(`PASS ${check}`);
 /** The account's line for each Agent, as one line of text. */
@@ -237,8 +239,16 @@ try {
   page.setDefaultTimeout(10_000);
   const errors: string[] = [],
     requests: URL[] = [];
+  let failedVersionRequest: string | undefined;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
+    if (
+      message.location().url === failedVersionRequest &&
+      message.text().startsWith('Failed to load resource: the server responded with a status of 500')
+    ) {
+      failedVersionRequest = undefined;
+      return;
+    }
     if (message.type() === 'error' || message.type() === 'warning') errors.push(message.text());
   });
   page.on('request', request => {
@@ -791,13 +801,20 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openSettings(page);
   await page.locator('#api-key').fill(input.apiKey);
+  const submitted = page.waitForResponse(
+    response => new URL(response.url()).pathname === '/api/runs' && response.request().method() === 'POST',
+  );
   await page.locator('#settings-submit').click();
+  const reply = await submitted;
+  assert.equal(reply.status(), 201, await reply.text());
+  const { run: continuation } = (await reply.json()) as { run: { id: string } };
+  const continuedId = continuation.id;
+  await waitForRun({ page }, continuedId, run => run.status === 'completed');
+  await page.locator(`[data-run-id="${continuedId}"][aria-pressed="true"]`).waitFor({ state: 'attached' });
   await page.locator('body[data-view="run"]').waitFor({ state: 'attached' });
   await showArtifacts(page);
   const note = page.locator('[data-run-continuation]');
   await note.waitFor();
-  const continuedId = (await page.locator('.detail-heading').getAttribute('data-run'))!;
-  await waitForRun({ page }, continuedId, run => run.status === 'completed');
   await page.locator(`.detail-heading[data-run="${continuedId}"]`).getByText('运行结束', { exact: true }).waitFor();
   assert.match(await note.innerText(), /从「zero_add · 第 2 次」继续/u);
   assert.equal(continued.length, 1);
@@ -940,6 +957,8 @@ try {
     'bold and code spans are kept, without their marks',
   );
   assert.match(await answer.locator('.trajectory-ask-code').innerText(), /exact Nat\.zero_add n/u);
+  assert.equal(await answer.locator('p').last().innerText(), '<em>原始回答</em>');
+  assert.equal(await answer.locator('em').count(), 0);
   assert.equal(
     (await answer.locator('.trajectory-ask-code .lean-keyword').count()) > 0,
     true,
@@ -1014,7 +1033,41 @@ try {
   const failedChecks = step(page, '[data-kind="attempt"][data-tone="failed"]');
   const firstCheck = failedChecks.filter({ hasText: 'The rfl tactic failed.' });
   const secondCheck = failedChecks.filter({ hasText: 'Different diagnostic for this check.' });
-  await open(page, firstCheck, 'ask');
+  const versionReads: URLSearchParams[] = [];
+  const versionRoute = (url: URL) => url.pathname === `/api/runs/${rechecked.id}/trajectory/version`;
+  await page.route(versionRoute, async route => {
+    const url = route.request().url();
+    versionReads.push(new URL(url).searchParams);
+    if (versionReads.length === 1) {
+      failedVersionRequest = url;
+      await route.fulfill({ status: 500, json: { error: 'Fixture read failed' } });
+    } else await route.continue();
+  });
+  await open(page, firstCheck, 'feedback');
+  const retry = viewer(page).getByRole('button', { name: '重试', exact: true });
+  await viewer(page).getByText('Fixture read failed', { exact: false }).waitFor();
+  await retry.click();
+  const diagnostic = viewer(page).locator('.trajectory-feedback');
+  await diagnostic.getByText('The rfl tactic failed.', { exact: false }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await viewer(page).waitFor({ state: 'detached' });
+  await open(page, secondCheck, 'feedback');
+  await diagnostic.getByText('Different diagnostic for this check.', { exact: false }).first().waitFor();
+  assert.doesNotMatch(await diagnostic.innerText(), /The rfl tactic failed/u);
+  await page.keyboard.press('Escape');
+  await viewer(page).waitFor({ state: 'detached' });
+  await open(page, firstCheck, 'feedback');
+  await diagnostic.getByText('The rfl tactic failed.', { exact: false }).first().waitFor();
+  assert.equal(versionReads.length, 3, 'reopening the first check reuses its successful retry');
+  assert.equal(versionReads[0]!.toString(), versionReads[1]!.toString());
+  assert.equal(versionReads[1]!.get('commit'), versionReads[2]!.get('commit'));
+  assert.ok(versionReads[1]!.get('receiptId'));
+  assert.notEqual(versionReads[1]!.get('checkAt'), versionReads[2]!.get('checkAt'));
+  await page.unroute(versionRoute);
+  mark(
+    'a failed version read can be retried, and cached diagnostics remain separate for two checks of the same commit',
+  );
+  await viewer(page).locator('[data-viewer-mode="ask"]').click();
   await question.fill('What did the first check say?');
   if (await viewer(page).locator('[data-ask-key]').count())
     await viewer(page).locator('[data-ask-key]').fill(input.apiKey);

@@ -132,10 +132,6 @@ export const formalize: Record<string, string> = {
   查看当前代码: 'View current code',
   '下载 Lean 陈述': 'Download Lean statement',
   '代码已可使用，审核在后台同步进行。': 'The code is ready to use. Review continues in the background.',
-  '冻结的 Lean 陈述已通过独立验收；原题含义请查看形式化记录。':
-    'The frozen Lean statement passed independent acceptance. See the formalization record for its correspondence to the original problem.',
-  'Lean 陈述编译通过；原题含义请查看形式化记录。':
-    'The Lean statement compiled successfully. See the formalization record for its correspondence to the original problem.',
   后台审核排队中: 'Background review queued',
   后台审核中: 'Background review in progress',
   后台审核通过: 'Background review passed',
@@ -174,12 +170,9 @@ export const formalize: Record<string, string> = {
   原题对应片段: 'Corresponding problem fragments',
   '在干净环境里重新检查完整 Lean 陈述': 'Recheck the complete Lean statement in a clean environment',
   发送: 'Send',
-  '输入你想解决的数学问题…': 'Enter the mathematical problem you want to solve…',
   模型设置: 'Model settings',
   '随后证明时间：{0}；轮次：{1}；Token：{2}，共用本次 Key。':
     'Proof time: {0}; turns: {1}; tokens: {2}, using the same key.',
-  解题记录: 'Problem history',
-  当前解题: 'Current problem',
   解题进度: 'Solution progress',
   形式化原题: 'Formalize the problem',
   检查原题一致性: 'Check fidelity to the problem',
@@ -202,7 +195,6 @@ export const formalize: Record<string, string> = {
     'The problem or proof environment has changed. The result below belongs to the previous input. Generate a new Lean statement, review it, then continue your research.',
   '当前输入尚未生成匹配的陈述。用这份记录的原题与环境替换当前输入？':
     'The current input has no matching statement yet. Replace it with this record’s problem and environment?',
-  '用这段文字替换当前输入的原题？': 'Replace the current problem with this text?',
   继续证明研究: 'Continue to proof research',
   研究例题: 'Research examples',
   入门示例: 'Introductory examples',

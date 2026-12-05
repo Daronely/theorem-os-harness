@@ -8,7 +8,28 @@
 </head>
 <body class="research-page" data-research-page="invite">
   <a class="skip-link" href="#main">跳到主要内容</a>
-  <div id="research-root"><main id="main" class="research-loading" role="status">正在读取研究邀请…</main></div>
-  <noscript><p>请启用 JavaScript 查看研究邀请。</p></noscript><script src="research.js" type="module"></script>
+  <header class="topbar simple-topbar">
+    <a class="brand" href="./" data-invite-nav="workbench" aria-label="TheoremOS"><img src="assets/mark.svg" alt="" width="26" height="26"><span>Theorem<span class="brand-os">OS</span></span></a>
+    <nav class="topbar-primary research-nav" aria-label="当前位置" data-invite-label-en="Current location">
+      <a class="topbar-control" href="./" data-invite-nav="workbench"><i data-lucide="arrow-left"></i><span data-invite-en="Workbench">工作台</span></a>
+      <span class="navigation-current" data-navigation-current aria-current="page" data-invite-en="Research invitation">研究邀请</span>
+    </nav>
+    <details class="navigation-menu" data-navigation-menu>
+      <summary data-navigation-toggle aria-controls="research-navigation-panel"><i data-lucide="ellipsis"></i><span data-invite-en="Menu">菜单</span></summary>
+      <div id="research-navigation-panel" class="navigation-panel" data-navigation-panel>
+        <nav class="navigation-links" aria-label="研究空间" data-invite-label-en="Research space">
+          <a href="workspace.html" data-invite-nav="workspace" data-invite-en="My research">我的研究</a>
+          <a href="theorems.html" data-invite-nav="theorems" data-invite-en="Theorems">定理</a>
+          <a href="people.html" data-invite-nav="people" data-invite-en="Mathematicians">数学家</a>
+          <a href="library.html" data-invite-nav="library" data-invite-en="Library">数学库</a>
+          <a href="workspace.html?tab=help" data-invite-nav="help" data-invite-en="Help">帮助</a>
+        </nav>
+        <div class="navigation-actions"><button id="invite-locale" type="button" class="navigation-item locale-switch" hidden></button></div>
+      </div>
+    </details>
+  </header>
+  <div id="invite-notifications" hidden></div>
+  <main id="main" class="research-loading" tabindex="-1" aria-busy="true"><p role="status">正在读取研究邀请…</p></main>
+  <noscript><p>请启用 JavaScript 查看研究邀请。</p></noscript><script src="invite.js" type="module"></script>
 </body>
 </html>

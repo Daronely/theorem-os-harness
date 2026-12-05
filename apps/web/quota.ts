@@ -49,6 +49,7 @@ export class WebQuota {
   constructor(
     private readonly storage: WebStorage,
     private readonly limits: WebQuotaLimits = webQuotaDefaults,
+    private readonly native?: (request: object) => { allowed?: boolean; error?: string },
   ) {}
 
   private windowMs() {
@@ -88,6 +89,10 @@ export class WebQuota {
 
   /** Recreating an address continues its unexpired allowance; earlier account-id records need no migration. */
   restore(accountId: string, email: string): void {
+    if (this.native) {
+      this.native({ op: 'quota', action: 'restore', accountId, login: email });
+      return;
+    }
     const existing = this.storage.getRecord<UsageRecord>(this.path(accountId));
     if (existing?.schema === schema && Date.now() < this.end(existing)) return;
     const where = this.retainedPath(email),
@@ -106,6 +111,10 @@ export class WebQuota {
 
   /** Maintenance removes expired summaries even when their address never signs up again. */
   prune(): void {
+    if (this.native) {
+      this.native({ op: 'quota', action: 'prune' });
+      return;
+    }
     for (const file of this.storage.listRecords(['usage-retained'])) {
       if (!/^[a-f0-9]{64}\.json$/u.test(file)) continue;
       const where = ['usage-retained', file],
@@ -142,6 +151,11 @@ export class WebQuota {
    * requests in a row cannot both pass on the last unit.
    */
   take(accountId: string, kind: WebQuotaKind): void {
+    if (this.native) {
+      const reply = this.native({ op: 'quota', action: 'take', accountId, kind });
+      if (!reply.allowed) throw this.refuse(kind);
+      return;
+    }
     const limit = this.limits[kind];
     if (!(limit > 0)) throw this.refuse(kind);
     const record = this.read(accountId);
@@ -173,6 +187,10 @@ export class WebQuota {
   }
   /** Gives a unit back when the work it was counted for never started; it never raises a count above zero. */
   refund(accountId: string, kind: WebQuotaKind): void {
+    if (this.native) {
+      this.native({ op: 'quota', action: 'refund', accountId, kind });
+      return;
+    }
     const record = this.read(accountId);
     if (record.counts[kind] <= 0) return;
     record.counts[kind] -= 1;
@@ -180,6 +198,10 @@ export class WebQuota {
   }
   /** Delete account-owned usage; retain only the current window's keyed summary when its verified address is known. */
   forget(accountId: string, email?: string) {
+    if (this.native) {
+      this.native({ op: 'quota', action: 'forget', accountId, login: email });
+      return;
+    }
     const record = this.read(accountId);
     if (email && Object.values(record.counts).some(count => count > 0))
       this.storage.saveRecord(this.retainedPath(email), {

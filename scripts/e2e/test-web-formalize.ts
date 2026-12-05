@@ -49,7 +49,19 @@ const report: WebFormalizationReport = {
   toolchain: 'leanprover/lean4:v4.19.0',
   mathlibRevision: null,
   targets: [{ name: 'addition', lines: { start: 1, end: 2 } }],
-  correspondences: [],
+  correspondences: [
+    {
+      aspect: 'domains',
+      relation: 'direct',
+      original: 'natural number n',
+      originalStart: original.indexOf('natural number n'),
+      originalEnd: original.indexOf('natural number n') + 'natural number n'.length,
+      leanText: 'n : Nat',
+      lean: [{ line: 1, start: 18, end: 25 }],
+      reviewers: 1,
+      explanations: [],
+    },
+  ],
   coverage: [],
   backtranslation: {
     mathematics: 'For each natural number n, adding zero leaves n unchanged.',
@@ -102,6 +114,7 @@ async function setup(
     capabilities?: WebFormalizationCapabilities;
     conversation?: WebConversation;
     loseCreationResponse?: boolean;
+    beforeSession?: (page: Page) => Promise<void>;
   } = {},
 ) {
   const context = await browser.newContext({ viewport: { width: options.width ?? 1440, height: 1000 } });
@@ -124,6 +137,7 @@ async function setup(
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (url.pathname === '/api/session') {
       if (options.actualSession) return route.continue();
+      await options.beforeSession?.(page);
       return json({ csrfToken: 'fixture-csrf', auth: 'none' });
     }
     if (method !== 'GET') {
@@ -269,8 +283,17 @@ try {
     assert.equal(writes.length, 0);
     assert.equal(await page.locator('#formalize-effort').inputValue(), 'high');
     assert.equal(await page.locator('#formalize-start').isDisabled(), true);
-    await page.locator('#formalize-original').fill(original);
     await page.locator('#formalize-key').fill('fixture-secret-key');
+    const byteLimit = capabilities.limits.maxOriginalBytes;
+    await page.locator('#formalize-original').fill('证'.repeat(Math.floor(byteLimit / 3) + 1));
+    await page.locator('#formalize-start').click();
+    await page
+      .locator('#formalize-error')
+      .filter({ hasText: `原题超过 ${byteLimit} 字节` })
+      .waitFor();
+    assert.equal(writes.length, 0);
+    assert.equal(await page.locator('#formalize-key').inputValue(), 'fixture-secret-key');
+    await page.locator('#formalize-original').fill(original);
     await page.locator('#formalize-start').click();
     await page.locator('#formalize-progress').filter({ hasText: '规划陈述' }).waitFor();
     assert.equal(writes.length, 1);
@@ -298,6 +321,11 @@ try {
     assert.equal(await page.locator('#formalize-confirm').isDisabled(), true);
     assert.match(await page.locator('#formalize-prose').innerText(), /The statement preserves/u);
     assert.match(await page.locator('#formalize-code').innerText(), /sorry/u);
+    const fragment = page.locator('#formalize-prose .formal-original [data-action="correspondence"]');
+    await fragment.press('Space');
+    assert.equal(await page.locator('#formalize-code .lean-row.is-active').getAttribute('data-line'), '1');
+    await page.locator('#formalize-code .lean-row[data-line="1"]').click();
+    assert.equal(await page.locator('#formalize-prose .formal-correspondence.is-active').count(), 1);
     assert.equal(await page.locator('#formalize-use').isVisible(), false);
     await page.screenshot({ path: path.join(output, 'review-1440.png'), fullPage: true });
     await page.locator('#formalize-checked').check();
@@ -320,6 +348,46 @@ try {
   console.log(
     'PASS exact original input, key lifecycle, persisted read-only refresh, reviewed evidence and explicit confirmation',
   );
+  {
+    const source = '-- 原文 𐐀\r\ntheorem fixture : True := by\r\n  sorry\r\n';
+    const item: WebFormalization = {
+      ...baseItem,
+      workflow: 'solve',
+      runId: 'local-proof-run',
+      compiled: { source, digest: 'a'.repeat(64), sourceSha256: 'b'.repeat(64), round: 1 },
+    };
+    const { page, context, writes } = await setup(browser, { items: [item] });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          async writeText(text: string) {
+            sessionStorage.setItem('fixture-copied-source', text);
+          },
+        },
+      });
+    });
+    const candidate = page.locator('#formalize-compiled');
+    await candidate.waitFor();
+    assert.equal(await candidate.locator('pre').textContent(), source);
+    assert.equal(
+      decodeURIComponent((await candidate.locator('[data-compiled-download]').getAttribute('href'))!.split(',')[1]!),
+      source,
+    );
+    await candidate.locator('[data-compiled-copy]').click();
+    await candidate.getByRole('button', { name: '代码已复制' }).waitFor();
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture-copied-source')), source);
+    assert.match(await page.locator('#formalize-progress').innerText(), /证明与后台审核同时进行/u);
+    assert.equal(await page.locator('#formalize-result-link').getAttribute('href'), '/?run=local-proof-run');
+    assert.equal(await page.locator('[data-stage="research"]').getAttribute('aria-current'), 'step');
+    item.status = 'confirmed';
+    item.report = report;
+    await page.locator('#formalize-review').waitFor();
+    assert.equal(await candidate.isVisible(), false);
+    assert.equal(await page.locator(`[data-id="${item.id}"]`).getAttribute('aria-pressed'), 'true');
+    assert.equal(writes.length, 0);
+    await context.close();
+  }
+  console.log('PASS compiled candidate keeps its source bytes and selected record through automatic review polling');
   for (const chosenEffort of ['high', 'max'] as const) {
     const { page, context, writes } = await setup(browser);
     await page.locator('#formalize-effort').selectOption(chosenEffort);
@@ -412,6 +480,60 @@ try {
     'PASS standalone uncertain submission survives refresh while explicit record and example links retain their targets',
   );
   {
+    const draftKey = 'theorem-os.natural-research-draft.v2:fixture-csrf.false';
+    const edited = 'Edited before the session response 🙂';
+    const { page, context, writes } = await setup(browser, {
+      items: [{ ...baseItem }],
+      beforeSession: async page => {
+        await page.evaluate(key => {
+          sessionStorage.setItem(key, JSON.stringify({ original: 'An older draft', effort: 'max' }));
+        }, draftKey);
+        await page.locator('#formalize-original').fill(edited);
+        await page.locator('#formalize-effort').selectOption('low');
+      },
+    });
+    assert.equal(await page.locator('#formalize-original').inputValue(), edited);
+    const saved = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key)!), draftKey);
+    assert.equal(saved.original, edited);
+    assert.equal(saved.effort, 'low');
+    assert.equal(saved.researchEffort, undefined);
+    assert.equal(writes.length, 0);
+    const embedded = await page.evaluate(async () => {
+      const modulePath = '/browser/workbench.js';
+      const wasm = await import(modulePath);
+      await wasm.default();
+      const draft = new wasm.FormalizationDraft(true, false, 'en', 'mathlib');
+      const key = 'theorem-os.natural-research-draft.v2:fixture-csrf.true';
+      const snapshot = {
+        original: 'Embedded private draft',
+        environment: 'standard',
+        effort: 'low',
+        researchEffort: 'max',
+        selected: 'embedded-record',
+        example: '',
+      };
+      sessionStorage.setItem(key, JSON.stringify(snapshot));
+      const restored = draft.restore('fixture-csrf', { ...snapshot, selected: 'ignored-standalone-link' }, () => true);
+      draft.remember_selection({ ...snapshot, selected: 'next-record' });
+      return {
+        restored,
+        savedSelection: JSON.parse(sessionStorage.getItem(key)!).selected,
+        submissionKey: draft.submission_key('fixture-csrf'),
+        address: location.search,
+      };
+    });
+    assert.equal(embedded.restored.original, 'Embedded private draft');
+    assert.equal(embedded.restored.environment, 'standard');
+    assert.equal(embedded.restored.researchEffort, 'max');
+    assert.equal(embedded.restored.autoExplain, undefined);
+    assert.equal(embedded.restored.explanationLanguage, undefined);
+    assert.equal(embedded.savedSelection, 'next-record');
+    assert.equal(embedded.submissionKey, 'theorem-os.formalization-submission.fixture-csrf.true');
+    assert.equal(embedded.address, '', 'Embedded selection does not change the host address');
+    await context.close();
+  }
+  console.log('PASS edits before the session survive and embedded drafts retain their own saved settings and key');
+  {
     const conversation: WebConversation = {
       id: '22222222-2222-4222-8222-222222222222',
       formalizationId: baseItem.id,
@@ -435,7 +557,7 @@ try {
     assert.equal(writes[0]!.path, `/api/formalizations/${baseItem.id}/confirm`);
     assert.match(await page.locator('#formalize-progress').innerText(), /已确认陈述/u);
     assert.doesNotMatch(await page.locator('#formalize-confirmed').innerText(), /带入研究草稿/u);
-    assert.match(await page.locator('#formalize-confirmed').innerText(), /双 Agent 研究.*审核研究计划/u);
+    assert.match(await page.locator('#formalize-confirmed').innerText(), /返回原对话继续研究并审核初始路线/u);
     await page.reload();
     await page.locator('#formalize-use').filter({ hasText: '返回对话' }).waitFor();
     await page.clock.install();

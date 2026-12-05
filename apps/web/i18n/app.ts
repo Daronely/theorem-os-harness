@@ -19,7 +19,6 @@ export const app: Record<string, string> = {
   没有匹配的角色: 'No matching profiles',
   '正在读取角色目录…': 'Loading profile catalog…',
   '当前执行器或运行镜像不支持原生团队。': 'The selected harness or worker image does not support native teams.',
-  不设置: 'Not set',
   技能加载: 'Skill loading',
   技能版本: 'Skill digest',
   原生加载: 'Native loading',
@@ -46,17 +45,6 @@ export const app: Record<string, string> = {
   已复制: 'Copied',
   '{0}已复制': '{0} copied',
   '复制失败，请选择版本文本复制。': 'Copy failed. Select the version text and copy it manually.',
-  '候选 Lean 陈述证明通过': 'Candidate Lean statement proved',
-  '候选 Lean 陈述已通过独立验收。': 'The candidate Lean statement passed independent acceptance.',
-  '原题含义：后台审核中；代码与已有 Lean 验收结果可继续使用。':
-    'Problem meaning: background review is in progress; the code and existing Lean acceptance remain available.',
-  '原题含义：审核要求修改陈述；已有代码与证明对应此候选。':
-    'Problem meaning: review requested a statement revision; the existing code and proof belong to this candidate.',
-  '原题含义：审核已停止，尚未审核通过；已有代码与 Lean 验收结果已保留。':
-    'Problem meaning: review stopped before approval; the code and Lean acceptance are preserved.',
-  '原题含义：此陈述已被新版本替代；已有代码与证明对应旧候选。':
-    'Problem meaning: a newer statement replaced this one; the existing code and proof belong to the previous candidate.',
-  '正在独立验证固定的 Lean 陈述。': 'Independently verifying the frozen Lean statement.',
   '候选 Lean 陈述已证明，原题含义仍在后台审核。':
     'The candidate Lean statement is proved; its correspondence to the original problem is still under review.',
   '证明与原题含义审核同时进行，已有代码可以立即使用。':
@@ -180,7 +168,6 @@ export const app: Record<string, string> = {
     'Prove every target in the confirmed problem, preserving all definitions, assumptions and declarations.',
   '已载入确认后的 Lean 原题，配置模型后即可开始证明。':
     'The confirmed Lean problem is loaded. Configure a model to start proving it.',
-  '请输入密码。': 'Enter your password.',
   '刚通过邮箱验证，可在 10 分钟内设置或重设密码。':
     'Your email was just verified. Set or reset your password within 10 minutes.',
   '输入当前密码和至少 12 位的新密码。忘记密码请用邮箱验证码重新登录。':
@@ -193,8 +180,6 @@ export const app: Record<string, string> = {
   '在当前编辑内容中定位；Esc 返回编辑，查找时 Enter / Shift+Enter 切换下一个 / 上一个匹配。Ctrl / ⌘ H 打开替换，替换框中 Enter 替换当前匹配。查找和替换均按字面文本处理。':
     'Navigate the current edit. Esc returns to editing; while finding, Enter / Shift+Enter move to the next / previous match. Ctrl / ⌘ H opens replace, and Enter in the replace box replaces the current match. Find and replace use literal text.',
   研究协作: 'Collaboration',
-  活动: 'Activity',
-  协作: 'Collaboration',
   证明: 'Proof',
   尚未验收: 'Not yet accepted',
   完整源码: 'Full source',
@@ -221,7 +206,6 @@ export const app: Record<string, string> = {
   'source code lean diff 源码 代码 对比': 'source code lean diff compare',
   'events activity log 活动 日志 事件': 'events activity log',
   'modules plan 模块 方案': 'modules plan',
-  '请求失败 ({0})': 'Request failed ({0})',
   '请求太频繁，请稍后再试。': 'Too many requests; try again shortly.',
   'Cloudflare 安全验证阻止了请求，请稍后重试': 'A Cloudflare security check blocked the request. Try again shortly.',
   '服务暂时不可用，请稍后重试': 'The service is temporarily unavailable. Try again shortly.',
@@ -236,7 +220,6 @@ export const app: Record<string, string> = {
   调整轮次: 'Adjust turns',
   调整预算: 'Adjust budget',
   '调整 Agent': 'Adjust Agents',
-  调整用量上限: 'Adjust usage cap',
   检查模块方案: 'Check module plan',
   正在提交研究: 'Submitting research',
   '连接中断，草稿可继续编辑': 'Disconnected; you can keep editing the draft',
@@ -307,15 +290,9 @@ export const app: Record<string, string> = {
   环境未就绪: 'Environment not ready',
   等待连接: 'Waiting for connection',
   正在提交: 'Submitting',
-  完整原题通过: 'Original problem accepted',
   '排队中 · 第 {0} 位': 'Queued · #{0}',
   排队中: 'Queued',
-  运行失败: 'Run failed',
-  验收未通过: 'Not accepted',
   没有验收结果: 'No acceptance verdict',
-  运行结束: 'Run finished',
-  解题时间用完: 'Solve time used up',
-  环境准备超时: 'Preparation timed out',
   '可以关闭页面，运行会在服务器上继续；结束后会发邮件到 {0}。':
     'You can close this page; the run continues on the server, and an email goes to {0} when it ends.',
   '可以关闭页面，运行会在服务器上继续；结束后回到研究记录查看结果。':
@@ -328,9 +305,6 @@ export const app: Record<string, string> = {
     'Loaded the original settings and raised the turn limit from {0} to {1}; enter an API key',
   还没有尝试: 'Not tried yet',
   '解题预算 {0}，从构造证明开始计时': 'Solve budget {0}, counted from when the proof is being built',
-  用量到达上限: 'Usage limit reached',
-  研究轮次用完: 'Turns used up',
-  研究路线用尽: 'No routes left',
   '{0} 项进行中': '{0} in progress',
   '{0} 项已结束': '{0} finished',
   '待同步 · {0}': 'Pending sync · {0}',
@@ -429,7 +403,6 @@ export const app: Record<string, string> = {
   反馈问题或建议: 'Send feedback',
   '在官网填写，确认后发布到 GitHub': 'Posted to GitHub after you confirm',
   'feedback bug report issue 反馈 问题 建议': 'feedback bug report issue problem suggestion',
-  反馈问题: 'Report a problem',
   '无需 API Key': 'No API key needed',
   'sample demo example 示例': 'sample demo example',
   当前研究: 'Current research',
@@ -442,7 +415,6 @@ export const app: Record<string, string> = {
     'The previous collaboration settings did not create a run. Your draft now uses the current research mode and is ready to submit again.',
   '[已隐藏]': '[hidden]',
   '连接需要恢复，未提交内容已保留。': 'The connection needs to recover; unsubmitted work was kept.',
-  研究已结束: 'Research finished',
   '取消请求已送达，请核对运行记录': 'Cancel request delivered; check your runs',
   已请求取消运行: 'Cancellation requested',
   复用配置重新研究: 'Research again with the same settings',
@@ -545,7 +517,6 @@ export const app: Record<string, string> = {
   关闭行号定位: 'Close go-to-line',
   '第 {0} 行 · 共 {1} 行': 'Line {0} of {1}',
   '编辑此处（第 {0} 行）': 'Edit here (line {0})',
-  请选择可用的服务商: 'Choose an available provider',
   请选择可用的证明环境: 'Choose an available proof environment',
   '请填写 Lean 源码': 'Enter the Lean source',
   请填写研究任务: 'Enter the research task',
@@ -558,8 +529,6 @@ export const app: Record<string, string> = {
   '请填写 API Key': 'Enter an API key',
   连接模型后即可提交: 'Connect a model to submit',
   没有找到链接里的研究记录: 'The run in this link was not found',
-  '目标声明没有改动，没有 sorry 或额外公理，Lean 内核在隔离环境中确认通过。':
-    'The target statements are unchanged, with no sorry or extra axioms, and the Lean kernel confirmed them in an isolated environment.',
   'API Key 长度须为 8–4096 个字符': 'API keys must be 8–4096 characters long',
   'API Key 只能包含英文可见字符，不能包含空格或换行':
     'API keys may contain only printable ASCII characters, with no spaces or line breaks',
@@ -571,7 +540,6 @@ export const app: Record<string, string> = {
   '有条件 {0} 个': '{0} conditional',
   '未完成 {0} 个': '{0} open',
   原题目标: 'Original target',
-  '已尝试 {0} 次': 'Attempted {0} times',
   最近反馈: 'Latest feedback',
   '{0}在协作中查看': '{0}View in Collaboration',
   '{0}查看通过检查的代码': '{0}View the checked code',
@@ -634,21 +602,6 @@ export const app: Record<string, string> = {
   '证明结构整理失败：{0}': 'Could not read the proof structure: {0}',
   '最近一次证明未通过 Lean 检查': 'The latest proof did not pass the Lean check',
   最近一次检查因环境原因未能完成: 'The latest check could not finish for environment reasons',
-  '研究已结束，原题已通过验收。': 'The research has ended and the original statement passed acceptance.',
-  '研究已结束，候选证明没有通过验收。': 'The research has ended and the candidate proof did not pass acceptance.',
-  '研究已取消，没有得到通过验收的完整证明。': 'The research was cancelled without an accepted full proof.',
-  '运行出错后中止，没有得到通过验收的完整证明。': 'The run stopped on an error without an accepted full proof.',
-  '研究已结束，没有得到通过验收的完整证明。': 'The research has ended without an accepted full proof.',
-  '研究已结束：解题时间用完，没有得到通过验收的完整证明。':
-    'The research has ended: the solve time ran out without an accepted full proof.',
-  '研究已结束：证明环境没有在准备时限内就绪，解题没有开始。':
-    'Research ended: the proof environment was not ready within its preparation limit, so solving never started.',
-  '研究已结束：用量到达上限，没有得到通过验收的完整证明。':
-    'The research has ended: model usage reached its limit without an accepted full proof.',
-  '研究已结束：研究轮次用完，没有得到通过验收的完整证明。':
-    'The research has ended: the Agents used all their turns without an accepted full proof.',
-  '研究已结束：研究路线用尽，没有得到通过验收的完整证明。':
-    'The research has ended: every research route ran out without an accepted full proof.',
   '可以在下方提供指导，补充思路或换一条路线。': 'You can give guidance below: add an idea or suggest another route.',
   '现在没有 Agent 在工作。': 'No Agent is working right now.',
   '另有 {0} 个 Agent 空闲、准备中或已停止。': '{0} more Agents are idle, preparing or stopped.',
@@ -778,7 +731,6 @@ export const app: Record<string, string> = {
   你的指导: 'Your guidance',
   审阅意见: 'Review',
   展开全文: 'Show full text',
-  独立验收完整原题: 'Independent check of the original problem',
   '从「{0}」继续': 'Continue from “{0}”',
   '已载入原始题目、执行配置和「{0}」的代码，请输入 API Key':
     'Loaded the original problem, settings and the code of “{0}”. Enter your API key',
@@ -830,18 +782,8 @@ export const app: Record<string, string> = {
   查看计划: 'View plan',
   修改计划: 'Edit plan',
   '给 Lead 留言': 'Leave the Lead a note',
-  等你批准计划: 'Waiting for your approval',
-  '这次运行在计划批准前结束，已保存的计划与研究材料仍可查看。':
-    'This run ended before its plan was approved. The saved plan and research materials remain available.',
-  'Lead 正在按你的留言修改研究计划，改完后再请你批准。':
-    'The Lead is revising the research plan from your note and will ask for your approval again.',
-  'Lead 已经拟好研究计划，等你批准后 Agent 才开始工作。':
-    'The Lead has drafted the research plan; the Agents start once you approve it.',
-  'Lead 正在拟定研究计划，拟好后会请你批准。':
-    'The Lead is drafting the research plan and will ask for your approval when it is ready.',
   证明尚未开始: 'Proving has not started',
   等计划批准: 'Awaiting plan approval',
-  'Lead 正在改计划': 'Lead revising plan',
   'Lean 已检查': 'Checked by Lean',
   'Lean 已检查 {0}': '{0} checked by Lean',
   '「Lean 已检查」的目标在运行中通过了 Lean 检查，但完整原题还没有通过独立验收，所以不算已证明。':

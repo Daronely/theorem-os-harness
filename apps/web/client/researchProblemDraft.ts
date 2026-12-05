@@ -2,7 +2,11 @@ import type { ArchiveIndex, ArchiveIndexRecord } from '../../../docs/web/types';
 import type { Locale } from '../../../docs/web/site';
 import type { ResearchProjectDetail, ResearchStatementVersion } from '../researchProjectTypes';
 import type { WebEnvironment } from '../shared';
-import { archiveReadingReturn, readProofReadingPosition } from '../../../docs/web/proofReadingLocation';
+import {
+  archiveReadingReturn,
+  loadProofReadingLocation,
+  readProofReadingPosition,
+} from '../../../docs/web/proofReadingLocation';
 import type { ProofReadingContexts } from '../../../docs/web/proofReadingContext';
 
 export const researchProblemDraftKeys = [
@@ -143,7 +147,11 @@ export async function loadResearchProblemDraft(
           'The archived statement version changed. Choose it again from the problem; your existing draft is preserved.',
         ),
       );
-    source = await reader.text(`/classics/data/proofs/${encodeURIComponent(record.id)}/Challenge.lean`);
+    const [originalSource] = await Promise.all([
+      reader.text(`/classics/data/proofs/${encodeURIComponent(record.id)}/Challenge.lean`),
+      loadProofReadingLocation(),
+    ]);
+    source = originalSource;
     title = reader.locale === 'en' ? record.en?.subtitle || record.title : record.subtitle || record.title;
     statement = reader.locale === 'en' ? (record.en?.summary ?? record.summary) : record.summary;
     environment = 'mathlib';

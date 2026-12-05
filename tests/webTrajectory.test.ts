@@ -8,22 +8,28 @@ import {
   trajectoryPage,
   trajectoryQuery,
   trajectoryVersionQuery,
+  trajectoryLimits,
   WebTrajectories,
   type TrajectoryPage,
 } from '../apps/web/trajectory';
 import {
   buildTrajectory,
+  createTrajectoryPages,
+  createTrajectoryReading,
   emptyTrajectory,
   mergeTrajectory,
   retryRuns,
   sameWords,
   stepTasks,
+  trajectoryPlanMarkup,
   trajectoryTally,
   trajectoryTaskNames,
   type TrajectoryStep,
 } from '../apps/web/client/trajectory';
 import { withFailedAttempt } from '../scripts/e2e/web-trajectory-fixture';
 import { translateWebProgress } from '../apps/web/progress';
+import { translator } from '../apps/web/i18n';
+import './helpers/workbenchDraftRuntime';
 
 const sample = loadWebSample()!;
 const first = (index = recordedTrajectory(sample.events, sample.observations)) =>
@@ -37,6 +43,56 @@ const steps = (file: WebSampleFile, status = file.run.status) =>
   });
 const of = <K extends TrajectoryStep['kind']>(list: TrajectoryStep[], kind: K) =>
   list.filter((step): step is Extract<TrajectoryStep, { kind: K }> => step.kind === kind);
+
+it('selects the latest check with the right task and uses saved source when continuing', () => {
+  const passed = of(steps(sample), 'attempt').find(step => step.outcome === 'passed' && step.ref?.version.source)!;
+  const ref = passed.ref!;
+  const reading = createTrajectoryReading([
+    { ...passed, at: 1, outcome: 'failed', ref: undefined },
+    { ...passed, at: 2 },
+    { ...passed, at: 3, ref: { ...ref, version: { ...ref.version, source: undefined } } },
+    { ...passed, at: 4, reused: true },
+    { ...passed, at: 5, taskId: 'elsewhere' },
+    { kind: 'live', at: 6, workers: [] },
+  ]);
+  try {
+    expect(reading.latest_attempt([passed.taskId], 'passed', true)).toBe(1);
+    expect(reading.latest_attempt([passed.taskId], 'passed', false)).toBe(2);
+    expect(reading.latest_attempt([passed.taskId], 'failed', false)).toBe(0);
+    expect(Array.from(reading.select(true, passed.taskId, 1, 3))).toEqual([1, 2, 5]);
+    expect(Array.from(reading.select(false, passed.taskId, 1, 3))).toEqual([0, 1, 2, 5]);
+  } finally {
+    reading.free();
+  }
+});
+
+it('renders recorded plan revisions with escaped task text and names inside the folded rows', () => {
+  const before = { id: 'goal', kind: 'lemma' as const, objective: 'Prove it …', dependsOn: [] };
+  const dependency = 'task"';
+  const after = { ...before, objective: 'Prove it <strong>by cases</strong>', dependsOn: [dependency] };
+  const plan = {
+    ...first().plans[0]!,
+    added: Array.from({ length: 12 }, (_, index) => ({ ...before, id: `added-${index}` })),
+    changed: [{ before, after }],
+    removed: [],
+    omitted: 0,
+  };
+  const html = trajectoryPlanMarkup(
+    plan,
+    false,
+    new Map([[dependency, '<img src=x>']]),
+    'plan-2',
+    translator('zh'),
+    text => text,
+  );
+  const folded = html.split('<details')[1]!;
+  expect(folded).toContain('data-detail-key="plan-2"');
+  expect(folded).toContain('另 1 项');
+  expect(folded).toContain('改为依赖');
+  expect(folded).toContain('title="task&quot;">&lt;img src=x&gt;</code>');
+  expect(folded).toContain('Prove it &lt;strong&gt;by cases&lt;/strong&gt;');
+  expect(html).not.toContain('<img');
+});
 
 describe('web trajectory index', () => {
   it('keeps milestone events, checked versions with their first source, plan revisions and the problem context', () => {
@@ -393,7 +449,8 @@ describe('web trajectory steps', () => {
         buildTrajectory({ data, status: 'running', createdAt: new Date(at).toISOString() }),
         'attempt',
       );
-      expect(firstAttempt).toMatchObject({ number: 1, outcome: 'failed', ref: undefined });
+      expect(firstAttempt).toMatchObject({ number: 1, outcome: 'failed' });
+      expect(firstAttempt?.ref).toBeUndefined();
       expect(lastAttempt).toMatchObject({
         number: 2,
         outcome: 'failed',
@@ -556,6 +613,70 @@ describe('web trajectory steps', () => {
     expect(other.versions.size).toBe(0);
     expect(other.events.length).toBeLessThan(count);
   });
+
+  it('keeps the opening plan and refreshes changed versions before evicting old records', () => {
+    const page = first();
+    const plan = page.plans[0]!,
+      version = page.versions[0]!;
+    const current = mergeTrajectory(emptyTrajectory(), {
+      ...page,
+      plans: Array.from({ length: trajectoryLimits.plans }, (_, index) => ({ ...plan, observation: index + 1 })),
+      versions: Array.from({ length: trajectoryLimits.versions }, (_, index) => ({ ...version, key: `v${index + 1}` })),
+    });
+    const merged = mergeTrajectory(current, {
+      ...page,
+      plans: [{ ...plan, observation: trajectoryLimits.plans + 1 }],
+      versions: [
+        { ...version, key: 'v1', revision: 999 },
+        { ...version, key: `v${trajectoryLimits.versions + 1}` },
+      ],
+    });
+    expect(merged).toBe(current);
+    expect(merged.plans.size).toBe(trajectoryLimits.plans);
+    expect(merged.plans.has(1)).toBe(true);
+    expect(merged.plans.has(2)).toBe(false);
+    expect(merged.plans.has(trajectoryLimits.plans + 1)).toBe(true);
+    expect(merged.versions.size).toBe(trajectoryLimits.versions);
+    expect(merged.versions.get('v1')?.revision).toBe(999);
+    expect(merged.versions.has('v2')).toBe(false);
+    expect(merged.versions.has(`v${trajectoryLimits.versions + 1}`)).toBe(true);
+  });
+});
+
+it('shares a trajectory read and fetches the next page with the cursor it just retained', async () => {
+  const index = recordedTrajectory(sample.events, sample.observations);
+  const opening = trajectoryPage(index, { after: 0, since: 0 }, false, 2);
+  const remaining = trajectoryPage(index, {
+    instance: opening.instance,
+    after: opening.cursor,
+    since: opening.revision,
+  });
+  const requests: string[] = [];
+  const changes: string[] = [];
+  const pages = createTrajectoryPages(
+    {} as Window,
+    'sample/archived',
+    emptyTrajectory(),
+    async <T>(url: string) => {
+      requests.push(url);
+      return { trajectory: requests.length === 1 ? opening : remaining } as T;
+    },
+    String,
+    change => changes.push(change),
+  );
+
+  const reading = pages.fetch('completed');
+  expect(pages.fetch('completed')).toBe(reading);
+  await reading;
+  expect(requests).toEqual([
+    '/api/runs/sample%2Farchived/trajectory?after=0&since=0',
+    `/api/runs/sample%2Farchived/trajectory?after=${opening.cursor}&since=${opening.revision}&instance=${opening.instance}`,
+  ]);
+  expect(changes).toEqual(['page', 'done']);
+  expect(pages.data.events).toEqual([...opening.events, ...remaining.events]);
+  expect(pages.loaded).toBe(true);
+  expect(pages.pending).toBeUndefined();
+  expect(pages.fetched_for).toBe('completed');
 });
 
 describe('objective revisions that only move whitespace', () => {

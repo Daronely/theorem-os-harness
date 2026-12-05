@@ -1,0 +1,47 @@
+name: Rust native images
+
+on:
+  push:
+    branches: [migration/rust]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-native-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, worker]
+    env:
+      IMAGE_TARGET: ${{ matrix.target }}
+      IMAGE_TAG: theorem-os-${{ matrix.target }}:ci
+      THEOREMOS_SOURCE_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Free disk for Lean, Mathlib and Codex
+        if: matrix.target == 'worker'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker image prune --all --force
+          df -h /
+      - name: Build the image from the checkout
+        run: |
+          docker buildx build --load --progress=plain \
+            --file apps/web/Dockerfile --target "$IMAGE_TARGET" --tag "$IMAGE_TAG" \
+            --build-arg "THEOREMOS_SOURCE_COMMIT=$THEOREMOS_SOURCE_COMMIT" .
+      - name: Verify the packaged Web service
+        if: matrix.target == 'web'
+        run: sh scripts/test-native-web-image.sh "$IMAGE_TAG"
+      - name: Verify the packaged worker and Lean toolchains
+        if: matrix.target == 'worker'
+        run: sh scripts/test-native-worker-image.sh "$IMAGE_TAG"

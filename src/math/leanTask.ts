@@ -67,6 +67,7 @@ const declarationSchema = z
   })
   .strict();
 const obligationSchema = z.object({ name: z.string().min(1), declarationHash: hash }).strict();
+const lakeProjectSchema = z.object({ lakefile: hash, manifest: hash }).strict();
 export const leanTaskReceiptSchema = z
   .object({
     schema: z.literal(schema),
@@ -78,6 +79,7 @@ export const leanTaskReceiptSchema = z
     toolchain: z.string().min(1),
     environment: inputSchema.shape.environment,
     environmentDigest: hash.optional(),
+    lakeProject: lakeProjectSchema.optional(),
     contract: z.record(z.unknown()),
     trustedFiles: z.array(z.string()),
     solverOwnedFiles: z.array(z.string()),
@@ -94,6 +96,7 @@ export const leanTaskSeedSchema = z
     sourceHash: hash,
     environment: inputSchema.shape.environment,
     environmentDigest: hash.optional(),
+    lakeProject: lakeProjectSchema.optional(),
     definitionTargets: inputSchema.shape.definitionTargets,
     libraryPack: libraryPackSchema.optional(),
     libraryBinding: effectiveLibraryBindingSchema.optional(),
@@ -346,12 +349,17 @@ export function bootstrapLeanTask(
 
 /** The initial Git tree and seed message remain authoritative when a receipt is edited. */
 export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
-  if (nativeProcess) return nativeProcess.authenticatedLeanTaskReceipt(file, process.env);
+  if (nativeProcess) {
+    const receipt = nativeProcess.authenticatedLeanTaskReceipt(file, process.env);
+    if (receipt.lakeProject) throw new Error('Custom Lake tasks require the native Rust build.');
+    return receipt;
+  }
   file = path.resolve(file);
   assertRegularFile(file);
   // The receipt repeats the source in its contract beside one declaration record per declaration.
   if (fs.statSync(file).size > 4 * LEAN_TASK_SOURCE_MAX_BYTES) throw new Error('lean_task_receipt_invalid');
   const parsed = leanTaskReceiptSchema.parse(readMathJson(file));
+  if (parsed.lakeProject) throw new Error('Custom Lake tasks require the native Rust build.');
   const workspace = path.dirname(file);
   assertMathCanonicalPath(workspace);
   const projectRoot = path.join(workspace, projectRelative);

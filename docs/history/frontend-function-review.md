@@ -104,7 +104,7 @@
 | 原意、Lean 声明、独立回译在线对照 | [reviewView.tsx](../../apps/web/client/reviewView.tsx#L103)、[声明对照入口](../../apps/web/client/reviewView.tsx#L149) |
 | 协作功能导航、计划与归档按钮 | [CollaborationSurface.tsx](../../apps/web/client/ui/CollaborationSurface.tsx#L17) |
 | 工作台 source 与 task 都必需 | [server.ts](../../apps/web/server.ts#L40)、[submission.ts](../../apps/web/client/submission.ts#L23) |
-| 形式化对照页只读离线，单独构建 | [formalization.ts](../../apps/web/client/formalization.ts#L8)、[build-web.ts](../../scripts/build-web.ts#L19) |
+| 形式化对照页只读离线，单独构建 | [formalization.ts](../../apps/web/client/formalization.ts#L8)、[Rust 资源构建入口](../../rust/web/src/bin/theoremos-web-assets.rs) |
 | 证明讲解主入口与生成条件 | [DetailPanel.tsx](../../apps/web/client/ui/DetailPanel.tsx#L115)、[server.ts](../../apps/web/server.ts#L168) |
 | 命令面板目前覆盖的能力 | [app.ts](../../apps/web/client/app.ts#L1998) |
 | 草稿保存范围、导入预览 | [app.ts](../../apps/web/client/app.ts#L730)、[app.ts](../../apps/web/client/app.ts#L798) |

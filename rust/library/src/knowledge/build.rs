@@ -17,23 +17,27 @@ pub(super) struct Builder {
 }
 impl Builder {
     pub(super) fn new(previous: Option<&str>) -> Result<Self> {
-        let mut base = match previous {
-            Some(file) => Archive::open(file, None)?.materialize()?,
-            None => {
-                json!({"schema":V1,"evidence":"recorded-not-replayed","requiresFreshCheck":true,"entries":[],"contexts":{},"sources":{}})
-            }
-        };
+        Ok(Self::with_catalog(
+            previous
+                .map(|file| Archive::open(file, None)?.materialize())
+                .transpose()?,
+        ))
+    }
+    pub(super) fn with_catalog(previous: Option<Value>) -> Self {
+        let mut base = previous.unwrap_or_else(|| {
+            json!({"schema":V1,"evidence":"recorded-not-replayed","requiresFreshCheck":true,"entries":[],"contexts":{},"sources":{}})
+        });
         let entries = std::mem::take(base["entries"].as_array_mut().unwrap())
             .into_iter()
             .map(|v| (v["id"].as_str().unwrap().into(), v))
             .collect();
-        Ok(Self {
+        Self {
             base,
             entries,
             count: 0,
             finding_count: 0,
             skipped: vec![],
-        })
+        }
     }
     pub fn context(&mut self, files: &Map<String, Value>) -> String {
         let mut context = Map::new();

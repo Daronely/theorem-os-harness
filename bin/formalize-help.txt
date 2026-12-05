@@ -12,6 +12,8 @@ prepare (offline): --problem ID --task-file FILE --build-manifest FILE
   [--context-protocol kernel-v2|kernel-v3] (kernel-v3 records imported-library overflow instead of failing the round)
   [--exemplar-corpus FILE] [--exemplar-count 8] [--exemplar-exclude ID,...] (frozen nearest NL/Lean pairs for planning and generation)
   [--compatibility-names FILE --compatibility-provenance TEXT] (frozen declaration list of an older evaluation library; written names it lacks are compile feedback)
+  [--library-catalog FILE --library-catalog-sha256 DIGEST] (Mathlib project library with explicit candidate imports)
+  [--falsification lean-refutation-v1] [--max-refutation-seconds 120] [--max-refuter-turn-seconds 0] (independent Mathlib mode)
   Execution limits default to 0 (unlimited); a positive safe integer sets an explicit limit.
   [--reference-file FILE --reference-pairs FILE --reference-provenance TEXT] [--max-reference-seconds 0]
 run: use the frozen request; starts or resumes generation and Lean elaboration, plus review only when configured.

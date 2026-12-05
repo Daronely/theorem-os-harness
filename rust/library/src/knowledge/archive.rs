@@ -129,6 +129,14 @@ fn fields(value: &Value, required: &[&str], optional: &[&str]) -> bool {
     })
 }
 impl Archive {
+    /// Validate a self-contained catalog carried in a worker response.
+    pub fn validate_inline(value: Value) -> Result<Value> {
+        if value["schema"] != V1 {
+            return Err("math_knowledge_schema_invalid".into());
+        }
+        Ok(Self::validated(PathBuf::new(), value, String::new())?.base)
+    }
+
     pub fn open(file: &str, pin: Option<&str>) -> Result<Self> {
         let file = io::resolve(Path::new(file))?;
         let text = io::text(&file, LIMIT)?;

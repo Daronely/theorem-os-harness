@@ -1,7 +1,41 @@
 export type ProofReadingPosition = { anchor: string; proofSha: string };
 
+type LocationRuntime = {
+  focused_problem_href(href: string, anchor: string): string;
+  read_proof_reading_position(parameters: URLSearchParams): ProofReadingPosition | undefined;
+  theorem_directory_return(value: string | undefined, currentHref: string): string | undefined;
+  archive_reading_return(
+    value: string | undefined,
+    proofId: string,
+    currentHref: string,
+    proofSha: string,
+  ): string | undefined;
+};
+
+let workbenchRuntime: (LocationRuntime & { default(): Promise<unknown> }) | undefined;
+let workbenchLoading: Promise<void> | undefined;
+const runtime = () =>
+  (globalThis as typeof globalThis & { theoremosPage?: LocationRuntime }).theoremosPage ?? workbenchRuntime;
+
+/** The hosted editor loads the shared browser module when it opens an archive handoff. */
+export function loadProofReadingLocation(): Promise<void> {
+  if (runtime() || typeof window === 'undefined') return Promise.resolve();
+  const path = '/browser/workbench.js';
+  return (workbenchLoading ??= import(path)
+    .then(async (module: NonNullable<typeof workbenchRuntime>) => {
+      await module.default();
+      workbenchRuntime = module;
+    })
+    .catch(() => {
+      workbenchLoading = undefined;
+    }));
+}
+
 /** A follow-up identifies a selected position; it never supplies the quoted mathematics. */
 export function focusedProblemHref(href: string, anchor: string): string {
+  const wasm = runtime();
+  if (wasm) return wasm.focused_problem_href(href, anchor);
+  // Headless rendering has no browser asset to initialize.
   const at = href.indexOf('?'),
     prefix = at < 0 ? href : href.slice(0, at);
   const parameters = new URLSearchParams(at < 0 ? '' : href.slice(at + 1));
@@ -11,6 +45,8 @@ export function focusedProblemHref(href: string, anchor: string): string {
 
 /** A position belongs to the exact accepted source, rather than a historical run. */
 export function readProofReadingPosition(parameters: URLSearchParams): ProofReadingPosition | undefined {
+  const wasm = runtime();
+  if (wasm) return wasm.read_proof_reading_position(parameters);
   const anchor = parameters.get('reading') ?? '',
     proofSha = parameters.get('readingSha') ?? '';
   return anchor.length <= 200 &&
@@ -22,6 +58,8 @@ export function readProofReadingPosition(parameters: URLSearchParams): ProofRead
 
 /** Only the originating workbench directory may be a proof's return destination. */
 export function theoremDirectoryReturn(value: string | null, currentHref: string): string | undefined {
+  const wasm = runtime();
+  if (wasm) return wasm.theorem_directory_return(value ?? undefined, currentHref);
   if (!value) return undefined;
   try {
     const current = new URL(currentHref),
@@ -51,6 +89,8 @@ export function archiveReadingReturn(
   currentHref: string,
   proofSha: string,
 ): string | undefined {
+  const wasm = runtime();
+  if (wasm) return wasm.archive_reading_return(value, proofId, currentHref, proofSha);
   if (!value) return undefined;
   try {
     const current = new URL(currentHref),

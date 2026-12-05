@@ -161,7 +161,8 @@ describe('durable web evidence and registered research configuration without mod
     store.saveSession({ id: 'alice', csrf: 'c'.repeat(64), touchedAt: 123 });
     store.saveRun('alice', { ...saved, apiKey: 'sk-must-not-persist' } as WebRun);
     store.saveCommand('alice', saved.id, 'guidance-1', { id: 'guidance-1', status: 'delivered' });
-    store.saveRun('alice', { ...saved, observation: observation(2) });
+    const unchecked = { ...taskSource, taskVersion: 'version-2', commit: 'b'.repeat(40) };
+    store.saveRun('alice', { ...saved, observation: { ...observation(2), sources: [unchecked], checks: [] } });
     const restarted = new WebStorage(root);
     expect(restarted.getSession('alice')).toEqual({ id: 'alice', csrf: 'c'.repeat(64), touchedAt: 123 });
     expect(restarted.loadRuns()).toHaveLength(1);
@@ -169,6 +170,8 @@ describe('durable web evidence and registered research configuration without mod
     expect(restarted.getRun('bob', saved.id)).toBeUndefined();
     expect(restarted.getObservation('alice', saved.id)?.sequence).toBe(2);
     expect(restarted.getTaskSource('alice', saved.id, 'lemma', 'version-1')).toEqual(taskSource);
+    expect(restarted.getTaskSource('alice', saved.id, 'lemma', 'version-2', unchecked.commit)).toEqual(unchecked);
+    expect(restarted.getTaskSource('alice', saved.id, 'lemma', 'version-2', taskSource.commit)).toBeUndefined();
     expect(restarted.getTaskSource('bob', saved.id, 'lemma')).toBeUndefined();
     expect(restarted.getCheckReceipt('alice', saved.id, 'local-receipt')?.record).toMatchObject({ conditional: true });
     expect(restarted.getCommand('alice', saved.id, 'guidance-1')?.status).toBe('delivered');

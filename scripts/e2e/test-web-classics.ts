@@ -245,6 +245,20 @@ try {
   mark('Two ordinary accounts have a visible permanent classic link before creating a run or entering a key');
   const aliceArchive = await openClassics(alice.page),
     bobArchive = await openClassics(bob.page);
+  currentCheck = 'Classic theme follows the saved preference after reload';
+  const themeToggle = aliceArchive.locator('.topbar [data-theme-toggle]');
+  const themeRoot = aliceArchive.locator('html');
+  const originalTheme = await themeRoot.getAttribute('data-theme');
+  const nextTheme = originalTheme === 'dark' ? 'light' : 'dark';
+  await themeToggle.click();
+  assert.equal(await themeRoot.getAttribute('data-theme'), nextTheme);
+  assert.equal(await themeToggle.getAttribute('aria-pressed'), String(nextTheme === 'dark'));
+  await aliceArchive.reload();
+  await aliceArchive.locator('.proof-row').first().waitFor();
+  assert.equal(await themeRoot.getAttribute('data-theme'), nextTheme);
+  assert.equal(await themeToggle.getAttribute('aria-pressed'), String(nextTheme === 'dark'));
+  await themeToggle.click();
+  assert.equal(await themeRoot.getAttribute('data-theme'), originalTheme);
   currentCheck = 'Compact classic navigation at desktop and phone widths';
   for (const archive of [aliceArchive, bobArchive]) {
     for (const width of [1440, 390, 320]) {

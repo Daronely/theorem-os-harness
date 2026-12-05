@@ -1,0 +1,35 @@
+[package]
+name = "theoremos-browser"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["workbench"]
+workbench = ["dep:form_urlencoded", "dep:theoremos-lean-source", "web-sys/EventSource", "web-sys/FocusEvent", "web-sys/MessageEvent", "web-sys/Selection"]
+public-site = []
+proof-figures = ["web-sys/DomMatrix", "web-sys/HtmlOutputElement", "web-sys/SvgGraphicsElement", "web-sys/SvgMatrix"]
+formalization-report = ["web-sys/Selection"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+form_urlencoded = { version = "1", optional = true }
+theoremos-lean-source = { path = "../lean-source", optional = true }
+js-sys = "0.3.107"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+unicode-general-category = "1.1"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+web-sys = { version = "0.3.107", features = [
+    "AbortController", "AbortSignal", "AddEventListenerOptions", "Animation", "css", "CssStyleDeclaration", "DomRect", "DomRectList", "DomRectReadOnly", "DomTokenList", "FontFaceSet",
+    "Crypto", "History", "HtmlCollection", "HtmlDetailsElement", "HtmlDialogElement", "HtmlFormElement", "HtmlOptionElement", "HtmlOptionsCollection",
+    "HtmlSelectElement", "HtmlTemplateElement", "InputEvent", "HtmlTextAreaElement", "IntersectionObserver", "IntersectionObserverEntry",
+    "IntersectionObserverInit", "KeyboardEvent", "MediaQueryList", "PageTransitionEvent",
+    "Performance", "ResizeObserver", "ResizeObserverEntry",
+    "Blob", "BlobPropertyBag", "Clipboard", "Document", "DocumentFragment", "Element", "Event", "EventTarget", "FocusOptions", "Headers",
+    "HtmlAnchorElement", "HtmlButtonElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement",
+    "Location", "MouseEvent", "Navigator", "Node", "NodeList", "PointerEvent", "Range", "RequestCache", "RequestCredentials", "RequestInit", "Response",
+    "TextDecoder", "TextDecoderOptions", "ScrollBehavior", "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Storage", "SubtleCrypto", "Text", "TreeWalker", "Url", "UrlSearchParams", "WheelEvent", "Window",
+] }

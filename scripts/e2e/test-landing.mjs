@@ -559,7 +559,7 @@ try {
     .evaluateAll(nodes => nodes.map(node => node.getAttribute('href') ?? node.getAttribute('src')).filter(Boolean));
   for (const relative of localPaths) {
     if (relative.startsWith('#') || /^[a-z]+:/i.test(relative)) continue;
-    assert.ok(fs.existsSync(path.join(site, relative.split('#')[0])), `Missing local resource: ${relative}`);
+    assert.ok(fs.existsSync(fileURLToPath(new URL(relative, url))), `Missing local resource: ${relative}`);
   }
   assert.ok(fs.existsSync(path.join(site, 'assets/social-preview.png')));
 
@@ -729,6 +729,9 @@ try {
   await noJS.goto(url);
   assert.equal(await noJS.locator('[data-accepted-proof]').count(), accepted.length);
   await checkFeaturedProof(noJS, 'JavaScript-disabled homepage');
+  const staticIcon = noJS.locator('.hero-actions svg.lucide-arrow-up-right').first();
+  assert.equal(await staticIcon.isVisible(), true);
+  assert.equal(await staticIcon.getAttribute('aria-hidden'), 'true');
   await checkWorkbench(noJS, 'JavaScript-disabled homepage');
   await checkProductImages(noJS, 'JavaScript-disabled homepage');
   await checkGraphReadability(noJS, '1440px JavaScript-disabled module map', false);

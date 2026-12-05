@@ -1,19 +1,20 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import {
   checkPersonalApproval,
   completePersonalApprovalReview,
   observedPersonalApproval,
   personalApprovalNeedsReview,
-  personalApprovalSettled,
-  personalApprovalKey,
   readPersonalApproval,
-  removePersonalApproval,
-  requirePersonalApprovalReview,
+  recordPersonalApproval,
   savePersonalApproval,
 } from '../apps/web/client/personalApprovalStore';
 import type { WebObservation } from '../apps/web/collaboration';
-import { discussionDraftMatches, type DiscussionDraft } from '../apps/web/client/researchDiscussionDraft';
-import { discussionContextHref } from '../apps/web/client/researchDiscussionContext';
+import {
+  discussionContextHref,
+  discussionDraftMatches,
+  type DiscussionDraft,
+} from '../apps/web/client/researchDiscussionDraft';
 
 function fixture() {
   const values = new Map<string, string>();
@@ -39,16 +40,27 @@ describe('personal approval recovery and saved discussion identity', () => {
     expect(readPersonalApproval(storage, 'bob', 'run-a')).toBeUndefined();
     expect(readPersonalApproval(storage, 'alice', 'run-b')).toBeUndefined();
     savePersonalApproval(storage, 'alice', 'run-a', { id: 'later-command', planVersion: 'later-plan' });
-    removePersonalApproval(storage, 'alice', 'run-a', original.id);
+    recordPersonalApproval(storage, 'alice', 'run-a', original, { id: original.id, status: 'rejected' });
     expect(readPersonalApproval(storage, 'alice', 'run-a')?.id).toBe('later-command');
-    removePersonalApproval(storage, 'alice', 'run-a', 'later-command');
+    expect(personalApprovalNeedsReview(storage, 'alice', 'run-a')).toBe(false);
+    recordPersonalApproval(
+      storage,
+      'alice',
+      'run-a',
+      { id: 'later-command', planVersion: 'later-plan' },
+      {
+        id: 'later-command',
+        status: 'approved',
+      },
+    );
     expect(readPersonalApproval(storage, 'alice', 'run-a')).toBeUndefined();
   });
   it('surfaces unavailable or damaged storage instead of treating an unresolved command as absent', () => {
     const { storage, values } = fixture();
-    values.set(personalApprovalKey('alice', 'run-a'), '{broken');
+    const legacyKey = 'theoremos:personal-approval:v1:%5B%22alice%22%2C%22run-a%22%5D';
+    values.set(legacyKey, '{broken');
     expect(() => readPersonalApproval(storage, 'alice', 'run-a')).toThrow();
-    values.set(personalApprovalKey('alice', 'run-a'), JSON.stringify({ id: 'original-command' }));
+    values.set(legacyKey, JSON.stringify({ id: 'original-command' }));
     expect(() => readPersonalApproval(storage, 'alice', 'run-a')).toThrow('Invalid saved approval identity');
     expect(() =>
       savePersonalApproval(
@@ -67,6 +79,8 @@ describe('personal approval recovery and saved discussion identity', () => {
   it('keeps an unknown receipt under its original ID without sending again', async () => {
     const calls: string[] = [],
       attempt = { id: 'original', planVersion: 'v1' };
+    const { storage } = fixture();
+    savePersonalApproval(storage, 'alice', 'run-a', attempt);
     const receipt = await checkPersonalApproval({
       root: '/api/runs/run-a',
       attempt,
@@ -79,8 +93,11 @@ describe('personal approval recovery and saved discussion identity', () => {
       },
     });
     expect(calls).toEqual(['/api/runs/run-a/commands/original']);
-    expect(personalApprovalSettled(attempt, receipt!)).toBe(false);
-    expect(() => personalApprovalSettled(attempt, { id: 'different', status: 'approved' })).toThrow('does not match');
+    expect(recordPersonalApproval(storage, 'alice', 'run-a', attempt, receipt!)).toBe(false);
+    expect(readPersonalApproval(storage, 'alice', 'run-a')).toEqual(attempt);
+    expect(() =>
+      recordPersonalApproval(storage, 'alice', 'run-a', attempt, { id: 'different', status: 'approved' }),
+    ).toThrow('does not match');
   });
   it('only retries a missing receipt explicitly and for the same reviewed version', async () => {
     const attempt = { id: 'original', planVersion: 'v1' },
@@ -144,11 +161,23 @@ describe('personal approval recovery and saved discussion identity', () => {
       status: 'rejected',
       reason: 'math_plan_approval_version_conflict',
     });
-    expect(personalApprovalSettled(attempt, observedPersonalApproval(attempt, observation)!)).toBe(true);
+    expect(
+      recordPersonalApproval(
+        fixture().storage,
+        'alice',
+        'run-a',
+        attempt,
+        observedPersonalApproval(attempt, observation)!,
+      ),
+    ).toBe(true);
   });
   it('retains required review after a rejection across readers without sharing it with another owner or run', () => {
     const { storage } = fixture();
-    requirePersonalApprovalReview(storage, 'alice', 'run-a');
+    const attempt = { id: 'original', planVersion: 'v1' };
+    savePersonalApproval(storage, 'alice', 'run-a', attempt);
+    expect(recordPersonalApproval(storage, 'alice', 'run-a', attempt, { id: attempt.id, status: 'rejected' })).toBe(
+      true,
+    );
     expect(personalApprovalNeedsReview(storage, 'alice', 'run-a')).toBe(true);
     expect(personalApprovalNeedsReview(storage, 'bob', 'run-a')).toBe(false);
     expect(personalApprovalNeedsReview(storage, 'alice', 'run-b')).toBe(false);

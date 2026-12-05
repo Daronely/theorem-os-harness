@@ -107,6 +107,7 @@ export const autoRequestSchema = z
         agentHarness: agentHarnessIdentitySchema.optional(),
         workers: z.number().int().min(1).max(MAX_RESEARCH_WORKERS),
         coordination: z.enum(['cooperative', 'independent']),
+        agentTeam: z.number().int().min(2).max(8).optional(),
         maxRunSeconds: limit,
         maxTurns: limit,
         maxTurnSeconds: limit,
@@ -471,6 +472,7 @@ export async function runAutoLibraryBuild(
     throw new Error('auto_library_directory_must_be_external');
   const { request, basePack } = readAutoLibraryRequest(directory),
     requestDigest = mathDigest(canonicalMathJson(request));
+  if (request.prover.agentTeam !== undefined) throw new Error('Automatic library proof teams require the Rust CLI.');
   readMathBuildManifest(request.buildManifestRef, root, path.join(root, 'out/main'));
   if (mathDigest(readMathText(request.buildManifestRef, 8_000_000)) !== request.buildDigest)
     throw new Error('auto_library_build_changed');

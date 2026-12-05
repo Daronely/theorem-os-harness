@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import { rememberLibraryEntry, takeLibraryEntry } from '../apps/web/client/libraryEntry';
 import { OwnedDrafts, researchSelectionStorageKey } from '../apps/web/client/ownedDrafts';

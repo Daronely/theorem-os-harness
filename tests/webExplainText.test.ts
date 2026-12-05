@@ -1,21 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
-  anchorSpan,
   coversAll,
   explanationEstimate,
-  leanGutter,
   leanLines,
   linkedProse,
-  proseAt,
   proseMathEnvironment,
   proseSegments,
   quotePieces,
   quoteRange,
-  refLines,
-  stepAtLine,
   wholeQuotes,
 } from '../apps/web/client/explainText';
+import { leanGutter } from './helpers/explanationGutterReference';
 import type { WebExplanationDocument, WebExplanationSection } from '../apps/web/shared';
+import type { ExplanationLean as LeanReader, StepRef } from '../apps/web/client/explainLeanRuntime';
+import { ExplanationLean } from './helpers/richProseRuntime';
 
 // The explanation page's pure helpers: Lean lines, step mapping, estimates and source-preserving prose segments.
 const section = (
@@ -115,39 +113,52 @@ describe('Lean lines', () => {
 });
 
 describe('line and step mapping', () => {
+  let lean: LeanReader;
+  beforeEach(() => {
+    // No source rows are needed for navigation. Chromium fixtures cover the rendered gutter and scroll.
+    lean = new ExplanationLean({ children: { length: 0 } } as unknown as Element);
+    lean.set_document(JSON.stringify(DOCUMENT));
+  });
+  afterEach(() => lean.free());
+  const decoded = (value: string | undefined) => (value === undefined ? undefined : JSON.parse(value));
+  const stepAtLine = (line: number) => decoded(lean.step_at_line(line));
+  const refStart = ({ section, step, statement }: StepRef) => lean.ref_start(section, step, statement ?? false);
+  const anchorSpan = ({ section, step }: StepRef) => decoded(lean.anchor_span(section, step));
+  const proseAt = (line: number) => decoded(lean.prose_at(line));
+
   it('picks the tightest quoting step, then a proof line no step quotes, then the statement, then nothing', () => {
-    expect(stepAtLine(DOCUMENT, 9)).toEqual({ section: 1, step: 1 });
-    expect(stepAtLine(DOCUMENT, 8)).toEqual({ section: 1, step: 0 });
-    expect(stepAtLine(DOCUMENT, 6)).toEqual({ section: 1, step: 3 });
-    expect(stepAtLine(DOCUMENT, 14)).toEqual({ section: 1 });
-    expect(stepAtLine(DOCUMENT, 5)).toEqual({ section: 1, statement: true });
-    expect(stepAtLine(DOCUMENT, 2)).toEqual({ section: 0, statement: true });
-    expect(stepAtLine(DOCUMENT, 4)).toBeUndefined();
+    expect(stepAtLine(9)).toEqual({ section: 1, step: 1 });
+    expect(stepAtLine(8)).toEqual({ section: 1, step: 0 });
+    expect(stepAtLine(6)).toEqual({ section: 1, step: 3 });
+    expect(stepAtLine(14)).toEqual({ section: 1, gap: 14 });
+    expect(stepAtLine(5)).toEqual({ section: 1, statement: true });
+    expect(stepAtLine(2)).toEqual({ section: 0, statement: true });
+    expect(stepAtLine(4)).toBeUndefined();
   });
 
-  it('points a statement at the signature and a step quoting nothing at the declaration', () => {
-    expect(refLines(DOCUMENT, { section: 1, step: 1 })).toEqual([{ start: 9, end: 10 }]);
-    expect(refLines(DOCUMENT, { section: 1, step: 2 })).toEqual([{ start: 5, end: 14 }]);
-    expect(refLines(DOCUMENT, { section: 1, statement: true })).toEqual([{ start: 5, end: 5 }]);
-    expect(refLines(DOCUMENT, { section: 0, statement: true })).toEqual([{ start: 1, end: 3 }]);
-    expect(refLines(DOCUMENT, { section: 0 })).toEqual([{ start: 1, end: 3 }]);
-    expect(refLines(DOCUMENT, { section: 7 })).toEqual([]);
+  it('jumps to the first quoted or signature line and falls back to the declaration', () => {
+    expect(refStart({ section: 1, step: 1 })).toBe(9);
+    expect(refStart({ section: 1, step: 2 })).toBe(5);
+    expect(refStart({ section: 1, statement: true })).toBe(5);
+    expect(refStart({ section: 0, statement: true })).toBe(1);
+    expect(refStart({ section: 0 })).toBe(1);
+    expect(refStart({ section: 7 })).toBeUndefined();
   });
 
   it('spans a step from its first quoted line to its last and a heading over the signature, before the first quoted step', () => {
-    expect(anchorSpan(DOCUMENT, { section: 1, step: 3 })).toEqual({ start: 6, end: 13 });
-    expect(anchorSpan(DOCUMENT, { section: 1, step: 2 })).toEqual({ start: 5, end: 14 });
-    expect(anchorSpan(DOCUMENT, { section: 1 })).toEqual({ start: 5, end: 5 });
-    expect(anchorSpan(DOCUMENT, { section: 0 })).toEqual({ start: 1, end: 3 });
+    expect(anchorSpan({ section: 1, step: 3 })).toEqual({ start: 6, end: 13 });
+    expect(anchorSpan({ section: 1, step: 2 })).toEqual({ start: 5, end: 14 });
+    expect(anchorSpan({ section: 1 })).toEqual({ start: 5, end: 5 });
+    expect(anchorSpan({ section: 0 })).toEqual({ start: 1, end: 3 });
   });
 
   it('follows a Lean line with the step quoting it, the step before an unquoted proof line, or the next declaration', () => {
-    expect(proseAt(DOCUMENT, 9.5)).toEqual({ ref: { section: 1, step: 1 }, fraction: 0.25 });
-    expect(proseAt(DOCUMENT, 14.2)).toEqual({ ref: { section: 1, step: 3 }, fraction: 1 });
-    expect(proseAt(DOCUMENT, 5.5)).toEqual({ ref: { section: 1 }, fraction: 0.5 });
-    expect(proseAt(DOCUMENT, 2)).toEqual({ ref: { section: 0 }, fraction: 1 / 3 });
-    expect(proseAt(DOCUMENT, 4.5)).toEqual({ ref: { section: 1 }, fraction: 0 });
-    expect(proseAt(DOCUMENT, 30)).toEqual({ ref: { section: 1 }, fraction: 1 });
+    expect(proseAt(9.5)).toEqual({ ref: { section: 1, step: 1 }, fraction: 0.25 });
+    expect(proseAt(14.2)).toEqual({ ref: { section: 1, step: 3 }, fraction: 1 });
+    expect(proseAt(5.5)).toEqual({ ref: { section: 1 }, fraction: 0.5 });
+    expect(proseAt(2)).toEqual({ ref: { section: 0 }, fraction: 1 / 3 });
+    expect(proseAt(4.5)).toEqual({ ref: { section: 1 }, fraction: 0 });
+    expect(proseAt(30)).toEqual({ ref: { section: 1 }, fraction: 1 });
   });
 
   it('marks each line with its step, numbered where a run begins, the statement or an unquoted proof line', () => {
@@ -770,6 +781,14 @@ describe('quote pieces', () => {
       end: text.indexOf('Then') + 4,
     });
     expect(quoteRange(text, 4, 5)).toBeUndefined();
+  });
+
+  it('preserves browser offsets after supplementary characters and keeps quoted formulas whole', () => {
+    const text = '𠀀。若 $x + 1 = 2$，则继续。';
+    const start = text.indexOf('$');
+    const inside = text.indexOf('1 = 2');
+    expect(quoteRange(text, inside, inside + 1)).toEqual({ start, end: text.lastIndexOf('$') + 1 });
+    expect(shown(text, [at(text, '1 = 2')])).toEqual(['0:$x + 1 = 2$']);
   });
 });
 

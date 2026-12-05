@@ -2,6 +2,7 @@
 mod admission;
 mod artifacts;
 pub(crate) mod demand;
+mod goals;
 pub(crate) use artifacts::{checked as checked_artifact, selected_records};
 mod findings;
 mod routes;
@@ -265,35 +266,85 @@ pub(super) fn import(
                 .push(json!({"source":file,"reason":error("state_invalid")}));
             continue;
         };
-        let declarations = file.with_file_name("declarations.json");
-        if declarations.exists() {
-            artifacts::import(&mut reader, &state, &declarations, builder);
-        }
-        let cooperation = &state["cooperation"];
-        for record in arr(&cooperation["tasks"])
-            .iter()
-            .chain(arr(&cooperation["history"]))
-        {
-            let task = &record["task"];
-            if !matches!(task["kind"].as_str(), Some("lemma" | "goal"))
-                || record.get("proof").is_none() && record.get("integratedCheck").is_none()
-            {
-                continue;
-            }
-            if let Err(reason) =
-                tasks::candidate(&mut reader, &state, record, &file, &digest, builder)
-            {
-                let mut skipped = json!({"source":file});
-                if let Some(name) = task.get("theoremName") {
-                    skipped["name"] = name.clone();
-                }
-                skipped["reason"] = reason.into();
-                builder.skipped.push(skipped);
-            }
-        }
-        if include_findings {
-            findings::import(&reader, &state, &file, &digest, builder);
-        }
+        records(
+            &mut reader,
+            &state,
+            &file,
+            &digest,
+            include_findings,
+            builder,
+        );
     }
     Ok(())
+}
+
+fn records(
+    reader: &mut Reader,
+    state: &Value,
+    file: &Path,
+    digest: &str,
+    include_findings: bool,
+    builder: &mut Builder,
+) {
+    let declarations = file.with_file_name("declarations.json");
+    if declarations.exists() {
+        artifacts::import(reader, state, &declarations, builder);
+    }
+    let cooperation = &state["cooperation"];
+    for record in arr(&cooperation["tasks"])
+        .iter()
+        .chain(arr(&cooperation["history"]))
+    {
+        let task = &record["task"];
+        if !matches!(task["kind"].as_str(), Some("lemma" | "goal"))
+            || record.get("proof").is_none() && record.get("integratedCheck").is_none()
+        {
+            continue;
+        }
+        if let Err(reason) = tasks::candidate(reader, state, record, file, digest, builder) {
+            let mut skipped = json!({"source":file});
+            if let Some(name) = task.get("theoremName") {
+                skipped["name"] = name.clone();
+            }
+            skipped["reason"] = reason.into();
+            builder.skipped.push(skipped);
+        }
+    }
+    if include_findings {
+        findings::import(reader, state, file, digest, builder);
+    }
+}
+
+/// Build on the previously validated catalog for this worker. The saved
+/// run and the result were admitted together by the observation bridge.
+pub fn capture_run(
+    file: &Path,
+    expected_state: &Value,
+    live_team: Option<&Value>,
+    result: &Value,
+    previous: Option<&Value>,
+) -> Result<(Option<Value>, usize)> {
+    let (state, digest) = state_from(file)?;
+    if state != *expected_state {
+        return Err(error("state_changed"));
+    }
+    let mut reader = Reader::new()?;
+    let mut builder = Builder::with_catalog(previous.cloned());
+    records(&mut reader, &state, file, &digest, true, &mut builder);
+    let team_state = live_team.unwrap_or(&state);
+    if team_state["agentTeam"]["transport"] == "native-agent-control" {
+        team::capture(file, team_state, &mut reader, &mut builder)?;
+    }
+    if result["status"] == "evaluated_passed"
+        && let Err(reason) =
+            goals::accepted(&mut reader, &state, result, file, &digest, &mut builder)
+    {
+        builder.skipped.push(json!({"source":file,"reason":reason}));
+    }
+    let skipped = builder.skipped.len();
+    if builder.count == 0 && builder.finding_count == 0 {
+        return Ok((None, skipped));
+    }
+    let catalog = super::archive::Archive::validate_inline(builder.finish())?;
+    Ok((Some(catalog), skipped))
 }

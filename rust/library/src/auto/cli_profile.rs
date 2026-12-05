@@ -1,10 +1,6 @@
 //! Validate the declarative generic CLI configuration used by planner and prover bindings.
 use super::{Result, s};
-use crate::{
-    io,
-    knowledge::{archive::arr, schema::parse_root},
-    terms::re,
-};
+use crate::{io, knowledge::archive::arr, terms::re};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -18,11 +14,8 @@ pub(super) fn config(profile: &Path) -> Result<Value> {
     io::canonical(&file)?;
     let invalid = "math_cli_configuration_invalid";
     let raw = io::text(&file, isize::MAX as usize).map_err(|_| invalid)?;
-    let value = parse_root(
-        "cliConfiguration",
-        &serde_json::from_str(&raw).map_err(|_| invalid)?,
-    )
-    .ok_or(invalid)?;
+    let value =
+        super::normalize_cli_configuration(&serde_json::from_str(&raw).map_err(|_| invalid)?)?;
     let session = &value["session"];
     let fresh = session["mode"] == "fresh";
     let common = arr(&value["args"])

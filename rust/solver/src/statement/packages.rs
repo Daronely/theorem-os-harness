@@ -132,6 +132,19 @@ fn pins(lake: &toml::Table, manifest: &Value) -> Result<BTreeMap<String, String>
     Ok(pins)
 }
 
+pub(super) fn validate_pinned_lake(lakefile: &str, manifest: &str) -> Result<()> {
+    let lake: toml::Table = toml::from_str(lakefile).map_err(error)?;
+    let manifest: Value = serde_json::from_str(manifest).map_err(error)?;
+    if lake.get("name").and_then(toml::Value::as_str).is_none()
+        || lake.get("packagesDir").is_some()
+        || lake.get("lakeDir").is_some()
+        || pins(&lake, &manifest)?.is_empty()
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
 async fn verify_cache(
     root: &Path,
     pins: &BTreeMap<String, String>,
@@ -317,10 +330,19 @@ pub(crate) async fn open(
         temp,
         &temp.join("image-cache"),
         trusted_caches,
-        source_only,
+        if source_only {
+            Image::Sources
+        } else {
+            Image::Compiled { seed: None }
+        },
         remaining,
     )
     .await
+}
+
+pub(crate) enum Image<'a> {
+    Sources,
+    Compiled { seed: Option<&'a str> },
 }
 
 pub(crate) async fn open_in(
@@ -329,7 +351,7 @@ pub(crate) async fn open_in(
     temp: &Path,
     cache: &Path,
     trusted_caches: &str,
-    source_only: bool,
+    image_kind: Image<'_>,
     remaining: &impl Fn() -> Result<Duration>,
 ) -> Result<Option<Packages>> {
     let lake = toml::from_str(&fs::read_to_string(project.join("lakefile.toml")).map_err(error)?)
@@ -350,25 +372,32 @@ pub(crate) async fn open_in(
     let limit = remaining()?;
     let timeout = (!limit.is_zero()).then_some(limit);
     let cancel = Cancellation::new(signal);
-    let mounted = if source_only {
-        image::open_sources_bounded(
-            project.to_owned(),
-            root.clone(),
-            cache.to_owned(),
-            timeout,
-            cancel,
-        )
-        .await?
-    } else {
-        image::open_bounded(
-            project.to_owned(),
-            root.clone(),
-            cache.to_owned(),
-            json!({"PATH":"/usr/bin:/bin"}),
-            timeout,
-            cancel,
-        )
-        .await?
+    let mounted = match image_kind {
+        Image::Sources => {
+            image::open_sources_bounded(
+                project.to_owned(),
+                root.clone(),
+                cache.to_owned(),
+                timeout,
+                cancel,
+            )
+            .await?
+        }
+        Image::Compiled { seed } => {
+            let mut environment = json!({"PATH":"/usr/bin:/bin"});
+            if let Some(path) = seed {
+                environment["DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SEED"] = path.into();
+            }
+            image::open_bounded(
+                project.to_owned(),
+                root.clone(),
+                cache.to_owned(),
+                environment,
+                timeout,
+                cancel,
+            )
+            .await?
+        }
     };
     verify_cache(&root, &pins, remaining).await?;
     let mount = PathBuf::from(mounted.descriptor["rootPath"].as_str().ok_or(UNAVAILABLE)?);

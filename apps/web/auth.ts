@@ -38,6 +38,7 @@ export type WebAccount = WebAccountIdentity & {
   termsAt?: string;
   termsVersion?: string;
   suspendedAt?: string;
+  deletionPending?: boolean;
 };
 export type WebMilestone = 'firstRunAt' | 'firstAcceptedAt';
 export type WebMailer = (message: { to: string; subject: string; text: string }) => Promise<void>;
@@ -178,8 +179,9 @@ export class WebAuth {
   }
   /** True when this address may sign in: an open signup takes any address, otherwise only the allowlist does. */
   allowed(login: string): boolean {
-    if (this.isAdmin(login)) return true;
     const account = this.getAccount(login);
+    if (account?.deletionPending) return false;
+    if (this.isAdmin(login)) return true;
     if (account?.suspendedAt) return false;
     if (!login.includes('@')) return Boolean(account?.username);
     return this.config.signup === 'open' || this.allowlist().has(login);

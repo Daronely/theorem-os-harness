@@ -226,59 +226,95 @@ pub(crate) fn import(input: &str, ids: &[Value], builder: &mut Builder) -> Resul
     let raw =
         serde_json::from_str(&io::text(&source, LIMIT)?).map_err(|_| error("state_invalid"))?;
     let state = theoremos_solver::archive::parse(&raw)?;
+    collect(
+        &source,
+        &state,
+        ids.iter().filter_map(Value::as_str),
+        &mut Reader::new()?,
+        builder,
+        false,
+    )
+}
+
+pub(super) fn capture(
+    source: &Path,
+    state: &Value,
+    reader: &mut Reader,
+    builder: &mut Builder,
+) -> Result<()> {
+    let ids = arr(&state["agentTeam"]["deliveries"])
+        .iter()
+        .filter_map(|reference| reference["id"].as_str());
+    collect(source, state, ids, reader, builder, true)
+}
+
+fn collect<'a>(
+    source: &Path,
+    state: &Value,
+    ids: impl Iterator<Item = &'a str>,
+    reader: &mut Reader,
+    builder: &mut Builder,
+    allow_partial: bool,
+) -> Result<()> {
     if state["agentTeam"]["transport"] != "native-agent-control" {
         return Err(error("native_team_required"));
     }
     let root = source.parent().unwrap().join("agent-team/proofs");
     let archive = root.join("sources.git");
     let mut deliveries = Deliveries {
-        state: &state,
+        state,
         root,
         saved: HashMap::new(),
     };
-    let mut reader = Reader::new()?;
     let mut seen = HashSet::new();
-    for id in ids
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|id| seen.insert(*id))
-    {
-        let delivery = deliveries.get(id)?;
-        let reference = deliveries.reference(id)?.clone();
-        let digest = digest_json(&delivery);
-        let file = Path::new(reference["path"].as_str().unwrap());
-        for artifact in arr(&delivery["artifacts"]) {
-            let declaration = &artifact["declaration"];
-            let name = text(declaration, "name")?;
-            let forwarded = deliveries.origins(
-                &reader,
-                &delivery,
-                text(declaration, "file")?,
-                name.strip_prefix("_root_.").unwrap_or(name),
-            );
-            let inputs=arr(&delivery["provenance"]["exposures"]).iter().filter(|e|e["kind"]=="adopted").map(|e|json!({"deliveryId":e["deliveryId"],"producerId":e["agentId"],"taskId":e["taskId"]})).collect::<Vec<_>>();
-            let mut provenance =
-                json!({"id":id,"producerId":reference["agentId"],"adoptedInputs":inputs});
-            if !forwarded.is_empty() {
-                provenance["forwardedFrom"] = forwarded.into();
+    for id in ids.filter(|id| seen.insert(*id)) {
+        let imported = (|| -> Result<()> {
+            let delivery = deliveries.get(id)?;
+            let reference = deliveries.reference(id)?.clone();
+            let digest = digest_json(&delivery);
+            let file = Path::new(reference["path"].as_str().unwrap());
+            for artifact in arr(&delivery["artifacts"]) {
+                let declaration = &artifact["declaration"];
+                let name = text(declaration, "name")?;
+                let forwarded = deliveries.origins(
+                    reader,
+                    &delivery,
+                    text(declaration, "file")?,
+                    name.strip_prefix("_root_.").unwrap_or(name),
+                );
+                let inputs=arr(&delivery["provenance"]["exposures"]).iter().filter(|e|e["kind"]=="adopted").map(|e|json!({"deliveryId":e["deliveryId"],"producerId":e["agentId"],"taskId":e["taskId"]})).collect::<Vec<_>>();
+                let mut provenance =
+                    json!({"id":id,"producerId":reference["agentId"],"adoptedInputs":inputs});
+                if !forwarded.is_empty() {
+                    provenance["forwardedFrom"] = forwarded.into();
+                }
+                if let Some(revision) = delivery["provenance"].get("objectiveRevision") {
+                    provenance["objectiveRevision"] = revision.clone();
+                }
+                let origin = TeamOrigin {
+                    archive: archive.to_str().unwrap(),
+                    task_id: &reference["taskId"],
+                    provenance,
+                };
+                super::artifacts::candidate(
+                    reader,
+                    state,
+                    artifact,
+                    file,
+                    &digest,
+                    builder,
+                    Some(origin),
+                )?;
             }
-            if let Some(revision) = delivery["provenance"].get("objectiveRevision") {
-                provenance["objectiveRevision"] = revision.clone();
+            Ok(())
+        })();
+        if let Err(reason) = imported {
+            if !allow_partial {
+                return Err(reason);
             }
-            let origin = TeamOrigin {
-                archive: archive.to_str().unwrap(),
-                task_id: &reference["taskId"],
-                provenance,
-            };
-            super::artifacts::candidate(
-                &mut reader,
-                &state,
-                artifact,
-                file,
-                &digest,
-                builder,
-                Some(origin),
-            )?;
+            builder
+                .skipped
+                .push(json!({"source":source,"deliveryId":id,"reason":reason}));
         }
     }
     Ok(())

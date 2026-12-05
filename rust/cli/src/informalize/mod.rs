@@ -1,6 +1,7 @@
 //! Freeze, explain and audit a compiled Lean proof.
 mod extraction;
 mod resume;
+pub(crate) mod web_worker;
 mod workflow;
 use crate::{
     build,
@@ -399,11 +400,16 @@ pub fn run(args: &[String]) -> Result<u8> {
             None => {
                 let frozen = informalization::read(&directory)?;
                 let request = &frozen["request"];
+                let native =
+                    build::is_native_manifest(Path::new(text(&request["buildManifestRef"])));
                 if !std::iter::once(&request["writer"])
                     .chain(arr(&request["auditors"]))
-                    .all(crate::role_host::supports)
+                    .all(|role| {
+                        crate::role_host::supports(role)
+                            || (native && crate::role_host::cli_harness::supports(role))
+                    })
                 {
-                    if build::is_native_manifest(Path::new(text(&request["buildManifestRef"]))) {
+                    if native {
                         return Err("informalization_native_harness_unsupported".into());
                     }
                     return crate::workflow_host::run(&root, "informalize", args);

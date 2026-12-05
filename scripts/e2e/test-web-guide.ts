@@ -16,7 +16,7 @@ import { showExamples } from './web-ui-controls';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const output = path.join(root, 'out/web-guide');
-await fs.access(path.join(root, 'out/web/guide.js')).catch(() => {
+await fs.access(path.join(root, 'out/web/guide.en.html')).catch(() => {
   throw new Error('Run bun run build:web before the guide check.');
 });
 await fs.mkdir(output, { recursive: true });
@@ -164,11 +164,46 @@ try {
   }
   mark('the guide lists its sections, the contents links work, and it passes the accessibility and contrast rules');
 
+  {
+    const { context, page, errors } = await open(browser, { locale: 'en' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    let maintenance = false;
+    await page.route('**/api/product/status', route =>
+      route.fulfill({
+        json: {
+          checkedAt: '2026-12-05T00:00:00.000Z',
+          release: { commit: '1234567890abcdef' },
+          service: { reachable: true, maintenance, writable: true, runtimeReady: true },
+        },
+      }),
+    );
+    const wasm = page.waitForResponse(response => new URL(response.url()).pathname === '/browser/workbench_bg.wasm');
+    await page.goto(`${origin}/guide.html?lang=en#service-status`);
+    assert.equal((await wasm).headers()['content-type'], 'application/wasm');
+    const panel = page.locator('[data-product-status]');
+    await panel.getByText('Available', { exact: true }).waitFor();
+    maintenance = true;
+    await panel.getByRole('button', { name: 'Refresh status' }).click();
+    await panel.getByText('Under maintenance', { exact: true }).waitFor();
+    await panel.getByText('Preview diagnostics to copy').click();
+    await panel.getByRole('button', { name: 'Copy diagnostics' }).click();
+    const copied = panel.getByRole('status').filter({ hasText: 'Copied' });
+    const error = panel.getByRole('alert');
+    await copied.or(error).waitFor({ timeout: 5000 }).catch(cause => {
+      assert.fail(String(cause) + '\n' + errors.join('\n'));
+    });
+    assert.equal(await copied.isVisible(), true, await panel.locator('[data-status-error]').textContent());
+    assert.equal(JSON.parse(await page.evaluate(() => navigator.clipboard.readText())).service.maintenance, true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  mark('the Rust status panel loads in the browser, refreshes the current status and copies diagnostics');
+
   // English, the dark theme and phone widths.
   {
     const { context, page, errors } = await open(browser, { locale: 'en', theme: 'dark' });
     await page.goto(`${origin}/guide.html`);
-    await page.locator('#locale-switch:not([hidden])').waitFor();
+    await page.locator('html[lang="en-US"]').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.lang), 'en-US');
     assert.equal(await page.locator('h1').innerText(), 'Guide');
     assert.deepEqual(await chineseText(page), []);
@@ -182,15 +217,34 @@ try {
       await page.screenshot({ path: path.join(output, `guide-en-dark-${width}.png`), fullPage: true });
     }
     // The switch goes back to Chinese and stays on the guide.
+    await page.locator('.guide-toc a[href="#results"]').click();
     await page.locator('#locale-switch').click();
     await page.locator('h1', { hasText: '使用说明' }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/guide.html');
+    assert.equal(new URL(page.url()).hash, '#results');
     assert.deepEqual(errors, []);
     await context.close();
   }
   mark(
     'the guide is fully English in English, legible in the dark theme, fits 375px and 320px, and switches language in place',
   );
+  {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto(`${origin}/guide.html?lang=en#data`);
+    assert.equal(await page.locator('h1').innerText(), 'Guide');
+    assert.deepEqual(await chineseText(page), []);
+    await page.goto(`${origin}/terms.html?lang=en`);
+    assert.equal(await page.locator('h1').innerText(), 'Terms of Use');
+    assert.deepEqual(await chineseText(page), []);
+    await page.locator('a[href="privacy.html?lang=en"]').click();
+    assert.equal(await page.locator('h1').innerText(), 'Privacy notice');
+    assert.deepEqual(await chineseText(page), []);
+    await page.locator('#locale-switch').click();
+    assert.equal(await page.locator('h1').innerText(), '隐私说明');
+    await context.close();
+  }
+  mark('the guide, terms and privacy text and language links work without JavaScript');
   console.log(
     'Guide checks passed: entry points, contents, accessibility, contrast in both themes, English and phone widths.',
   );

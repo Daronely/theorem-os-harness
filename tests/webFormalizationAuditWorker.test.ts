@@ -10,7 +10,7 @@ import {
   assertWebFormalizationAuditInput,
   formalizationAuditWorkerInputSchema,
   webFormalizationSessionOptions,
-} from '../apps/web/formalizationWorker';
+} from './helpers/formalizationWorkerReference';
 import { resolveMathematicsRuntimeEnvironment } from '../src/math/mathRuntimeEnvironment';
 import { SUB2API_PROVIDER } from '../src/runtime/sub2api';
 import type { MathAgentOptions } from '../src/runtime/codexSession';
@@ -252,7 +252,7 @@ main().catch(() => process.exit(1));
         expect(calls.map(args => args[0])).toEqual(['create', 'start', 'rm']);
         expect(calls[0][calls[0].indexOf('--name') + 1]).toBe(name);
         expect(name).not.toBe(`theoremos-formalize-${request.id}`);
-        expect(calls[0].slice(-2)).toEqual(['standard', 'formalize']);
+        expect(calls[0].slice(-2)).toEqual(['standard', 'formalize-native']);
         for (const argument of ['--log-driver=none', '--read-only', '--cap-drop=ALL', '--interactive'])
           expect(calls[0]).toContain(argument);
         expect(calls[1]).toEqual(['start', '--attach', '--interactive', name]);

@@ -158,8 +158,22 @@ const runner: WebRunner = {
   },
   async run(input, send, signal) {
     await new Promise<void>(resolve => {
+      const initial = observation(input.id);
+      Object.assign(initial.inspection.configuration, {
+        coordination: input.input.coordination,
+        researchMode: input.input.researchMode,
+        ...(input.input.researchMode === 'skill'
+          ? {
+              researchSkill: {
+                name: 'theoremos-research',
+                digest: 'f'.repeat(64),
+                loading: input.input.skillLoading ?? 'native',
+              },
+            }
+          : {}),
+      });
       const control: Control = {
-        observation: observation(input.id),
+        observation: initial,
         round: 0,
         finish: resolve,
         emit() {
@@ -186,6 +200,7 @@ const runner: WebRunner = {
       };
       controls.set(input.id, control);
       signal.addEventListener('abort', () => resolve(), { once: true });
+      send({ type: 'progress', event: 'solve_started', message: 'Local live-sync fixture started' });
       control.emit();
     });
   },
@@ -217,6 +232,7 @@ const input: WebRunInput = {
   maxRunSeconds: 60,
   workers: 1,
   coordination: 'cooperative',
+  researchMode: 'legacy',
 };
 const text = '[data-guidance-text]';
 const probe = (page: Page) =>

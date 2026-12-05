@@ -1,7 +1,56 @@
 //! Create or reopen a frozen role workspace. Each role runs in an independent thread.
 use super::*;
-use crate::role_host::{RoleInput, RoleSession};
+use crate::role_host::{RoleInput, RoleSession, cli_harness};
 use theoremos_library::formal_eval::structured::output;
+use tokio::sync::watch;
+
+enum Session<'a> {
+    Codex(Box<RoleSession>),
+    Cli(Box<cli_harness::Session<'a>>),
+}
+
+impl<'a> Session<'a> {
+    async fn open(input: RoleInput<'a>) -> Result<Self> {
+        if cli_harness::selected(input.role) {
+            return Ok(Self::Cli(Box::new(
+                cli_harness::Session::open(input, None).await?,
+            )));
+        }
+        Ok(Self::Codex(Box::new(RoleSession::open(input).await?)))
+    }
+
+    fn thread_id(&self) -> Option<&str> {
+        match self {
+            Self::Cli(session) => session.thread_id(),
+            Self::Codex(session) => Some(session.thread_id()),
+        }
+    }
+
+    async fn turn(
+        &mut self,
+        message: &str,
+        schema: Option<&Value>,
+        deadline: tokio::time::Instant,
+        mut cancel: watch::Receiver<bool>,
+        observe: impl FnMut(&str, &Value) -> Result<()>,
+    ) -> Result<crate::role_host::RoleResult> {
+        match self {
+            Self::Cli(session) => session.turn(message, deadline, cancel, observe).await,
+            Self::Codex(session) => tokio::select! {
+                biased;
+                _ = cancel.wait_for(|stop| *stop) => Err("This operation was aborted".into()),
+                result = session.turn(message, schema, deadline, observe) => result,
+            },
+        }
+    }
+
+    fn stop(&mut self) -> Result<()> {
+        if let Self::Codex(session) = self {
+            session.stop()?;
+        }
+        Ok(())
+    }
+}
 
 struct RoleWorkspace<'a> {
     directory: &'a Path,
@@ -74,6 +123,7 @@ impl Run<'_> {
                 model::check_sandbox(
                     attempt,
                     env,
+                    &self.request["configuration"],
                     canonical_json(payload) + "\n",
                     instructions,
                     canonical_json(&schema) + "\n",
@@ -132,7 +182,7 @@ impl Run<'_> {
             let output_file = workspace.directory.join("OUTPUT.json");
             let (bytes, value) = if self.active_model {
                 let (bytes, value) = self.model_turns(index, &workspace, message, &validate)?;
-                formal_eval::frozen(&output_file, &bytes)?;
+                model::freeze_output(&output_file, &bytes, self.native_output)?;
                 (bytes, value)
             } else {
                 let thread = format!("preset-{attempt_id}");
@@ -191,56 +241,57 @@ impl Run<'_> {
         message: &str,
         validate: &impl Fn(&Value) -> Result<Value>,
     ) -> Result<(String, Value)> {
-        let config = self.request["configuration"].clone();
+        let config = &self.request["configuration"].clone();
         let name = s(&self.request["environment"]["environment"]).to_owned();
         let environment = current_environment(&name).ok_or("lean_task_environment_unavailable")?;
+        let schema = self.native_output.then_some(workspace.schema);
         let execution = RoleInput {
-            role: &config,
+            role: config,
             workspace: workspace.directory,
             environment: &name,
             instructions: workspace.instructions,
             prompt: message,
-            output_schema: Some(workspace.schema),
+            output_schema: schema,
             deadline: model::deadline(),
         };
         let deadline = execution.deadline;
-        let result = model::runtime()?.block_on(async {
+        let output_file = workspace.directory.join("OUTPUT.json");
+        let run = &mut *self;
+        let result = model::runtime()?.block_on(model::cancellable(|mut cancel| async move {
             let mut session = tokio::select! {
                 biased;
-                _ = model::cancelled() => return Err("This operation was aborted".into()),
-                result = RoleSession::open(execution) => result?,
+                _ = cancel.wait_for(|stop| *stop) => return Err("This operation was aborted".into()),
+                result = Session::open(execution) => result?,
             };
             let turns = async {
-                let attempt = &self.state["attempts"][index];
-                review_state::attach_thread(
-                    &self.state["attempts"],
-                    s(&attempt["id"]),
-                    session.thread_id(),
-                )?;
-                let mut message = model::role_instructions(message, true);
+                if let Some(thread) = session.thread_id() {
+                    review_state::attach_thread(
+                        &run.state["attempts"],
+                        s(&run.state["attempts"][index]["id"]),
+                        thread,
+                    )?;
+                }
+                let mut message = model::role_instructions(message, run.native_output);
                 loop {
-                    self.check_stop()?;
-                    self.current()?;
+                    run.check_stop()?;
+                    run.current()?;
                     workspace.check()?;
-                    let attempt = &mut self.state["attempts"][index];
+                    let attempt = &mut run.state["attempts"][index];
                     let turns = attempt["turns"].as_array_mut().unwrap();
                     let turn_index = turns.len();
                     turns.push(json!({"messageId":uuid()?,"messageSha256":hash(&message),
                         "usage":{},"usageIncomplete":false}));
                     attempt.as_object_mut().unwrap().shift_remove("sessionStatus");
-                    self.save()?;
-                    let turn = tokio::select! {
-                        biased;
-                        _ = model::cancelled() => return Err("This operation was aborted".into()),
-                        result = session.turn(&message, Some(workspace.schema), deadline, |method, data| {
-                            if model::observe_attempt(&mut self.state, index, method, data)? {
-                                self.save()?;
+                    run.save()?;
+                    let turn = session.turn(&message, schema, deadline, cancel.clone(), |method, data| {
+                            if model::observe_attempt(&mut run.state, index, method, data)? {
+                                run.save()?;
                             }
                             Ok(())
-                        }) => result?,
-                    };
-                    let attempt = &mut self.state["attempts"][index];
+                        }).await?;
+                    let attempt = &mut run.state["attempts"][index];
                     if attempt["threadId"] != turn.thread_id
+                        || session.thread_id() != Some(turn.thread_id.as_str())
                         || attempt["turns"][turn_index]["turnId"] != turn.turn_id
                         || !matches!(turn.status.as_str(), "completed" | "submitted")
                     {
@@ -259,18 +310,27 @@ impl Run<'_> {
                     model::check_sandbox(
                         attempt,
                         environment,
+                        config,
                         workspace.input.to_owned(),
                         workspace.instructions.to_owned(),
                         workspace.schema_text.to_owned(),
                     )?;
-                    self.save()?;
-                    self.check_stop()?;
-                    self.current()?;
+                    run.save()?;
+                    run.check_stop()?;
+                    run.current()?;
                     workspace.check()?;
-                    let raw = turn.response.filter(|raw| raw.len() <= 2_000_000);
+                    let raw = if run.native_output {
+                        turn.response.filter(|raw| raw.len() <= 2_000_000)
+                    } else {
+                        read_cli_output(&output_file)?
+                    };
                     let output = raw
                         .as_deref()
-                        .ok_or("The completed final JSON response is missing or too large.".to_owned())
+                        .ok_or_else(|| if run.native_output {
+                            "The completed final JSON response is missing or too large.".to_owned()
+                        } else {
+                            "OUTPUT.json is missing. Submit the complete role output file.".to_owned()
+                        })
                         .and_then(decode)
                         .and_then(|value| validate(&value));
                     let error = match output {
@@ -279,26 +339,39 @@ impl Run<'_> {
                     }.chars().take(16_000).collect::<String>();
                     message = model::role_instructions(
                         &format!("The host rejected the previous role output. Correct this error and submit the complete role output again.\n\n{error}"),
-                        true,
+                        run.native_output,
                     );
-                    let attempt = &mut self.state["attempts"][index];
+                    let attempt = &mut run.state["attempts"][index];
                     let feedback = formal_eval::role_workspace::feedback(
-                        self.dir,
+                        run.dir,
                         attempt,
                         &json!({"turnId":turn.turn_id,"trigger":"completed-turn-validation",
                             "error":error,"message":message,"outputText":raw}),
                     )?;
                     attempt["outputFeedback"].as_array_mut().unwrap().push(feedback);
-                    self.save()?;
+                    if !run.native_output && raw.is_some() {
+                        fs::remove_file(&output_file).map_err(|error| error.to_string())?;
+                    }
+                    run.save()?;
                 }
             }
             .await;
             session.stop()?;
             turns
-        });
+        }));
         self.check_stop()?;
         self.current()?;
         workspace.check()?;
         result
+    }
+}
+
+fn read_cli_output(path: &Path) -> Result<Option<String>> {
+    match path.symlink_metadata() {
+        Ok(_) => io::canonical(path)
+            .and_then(|_| io::text(path, 2_000_000))
+            .map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
     }
 }

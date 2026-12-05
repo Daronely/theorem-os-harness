@@ -261,6 +261,51 @@ describe('real collaboration HTTP and job boundaries without model calls', () =>
     await tick();
   });
 
+  it('keeps the frozen Skill and original plan approval across a declared library restart', async () => {
+    const runner = new FixtureRunner(),
+      jobs = new WebJobs(runner, { concurrency: 1, queueLimit: 2 });
+    closing.push(() => jobs.close());
+    const run = jobs.create('alice', approvalInput(), provider);
+    await tick();
+    const { send } = runner.calls[0];
+    const first = approvalObservation(run.id);
+    const approval = { id: 'approve-before-library', planVersion: 'plan-1' };
+    const approved = {
+      ...first.inspection.planApproval!,
+      status: 'approved' as const,
+      approvedId: approval.id,
+      approvedVersion: approval.planVersion,
+      approvedAt: 5,
+    };
+    first.inspection.planApproval = approved;
+    jobs.storage.saveCommand('alice', run.id, approval.id, { ...approval, status: 'queued' });
+    send({ type: 'observation', observation: first });
+    expect(run.observation).toEqual(first);
+
+    const wrongSkill = approvalObservation(run.id, 2);
+    wrongSkill.inspection.configuration.researchSkill!.digest = mathDigest('unfrozen skill');
+    send({ type: 'observation', observation: wrongSkill });
+    const next = approvalObservation(run.id, 2);
+    next.solverRunId = next.snapshot.runId = next.inspection.runId = 'solver-with-library';
+    next.inspection.planApproval = { required: false, status: 'not-required', rejections: [], leadRevising: false };
+    send({ type: 'observation', observation: next });
+    expect(run.observation).toEqual(first);
+
+    send({ type: 'library_restart', previousSolverRunId: first.solverRunId, solverRunId: next.solverRunId, round: 1 });
+    send({ type: 'observation', observation: approvalObservation(run.id, 2) });
+    expect(run.observation).toBeUndefined();
+    send({ type: 'observation', observation: next });
+    expect(run.observation).toEqual(next);
+    expect(jobs.storage.getRun('alice', run.id)).toMatchObject({
+      solverAttempt: { solverRunId: next.solverRunId, round: 1, sequence: next.sequence },
+      researchSkill: first.inspection.configuration.researchSkill,
+      initialPlanApproval: { solverRunId: first.solverRunId, receipt: approved },
+    });
+    expect(jobs.commandReceipt('alice', run.id, approval.id)).toMatchObject({ ...approval, status: 'approved' });
+    runner.calls[0].finish();
+    await tick();
+  });
+
   it('coalesces identical approvals, rejects reused IDs and queries uncertain writes without resending', async () => {
     const runner = new FixtureRunner(),
       jobs = new WebJobs(runner, { concurrency: 1, queueLimit: 2 });

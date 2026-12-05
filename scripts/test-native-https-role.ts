@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { nativeRoleFixture } from '../tests/helpers/nativeRoleFixture';
+import { nativeTlsFixture } from '../tests/helpers/nativeTlsFixture';
 
 declare const Bun: {
   file(file: string): Blob;
@@ -18,65 +19,13 @@ declare const Bun: {
 const fixtureRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-https-role-')));
 const binary = path.resolve(process.env.THEOREMOS_TEST_CLI ?? 'target/release/theorem-os');
 const secret = 'fixture-role-bearer';
-const cert = path.join(fixtureRoot, 'cert.pem');
-const key = path.join(fixtureRoot, 'key.pem');
-const ca = path.join(fixtureRoot, 'ca.pem');
-const caKey = path.join(fixtureRoot, 'ca-key.pem');
-const request = path.join(fixtureRoot, 'server.csr');
-const extensions = path.join(fixtureRoot, 'server.ext');
 const model = 'fixture/model';
 const lean = path.join(os.homedir(), '.elan/toolchains/leanprover--lean4---v4.36.0/bin');
 let received = 0;
 let server: ReturnType<typeof Bun.serve> | undefined;
 
 try {
-  execFileSync(
-    'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-days',
-      '1',
-      '-subj',
-      '/CN=TheoremOS fixture CA',
-      '-keyout',
-      caKey,
-      '-out',
-      ca,
-    ],
-    { stdio: 'pipe' },
-  );
-  execFileSync(
-    'openssl',
-    ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=localhost', '-keyout', key, '-out', request],
-    { stdio: 'pipe' },
-  );
-  fs.writeFileSync(extensions, 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n');
-  execFileSync(
-    'openssl',
-    [
-      'x509',
-      '-req',
-      '-in',
-      request,
-      '-CA',
-      ca,
-      '-CAkey',
-      caKey,
-      '-set_serial',
-      '1',
-      '-days',
-      '1',
-      '-extfile',
-      extensions,
-      '-out',
-      cert,
-    ],
-    { stdio: 'pipe' },
-  );
+  const { cert, key, ca } = nativeTlsFixture(fixtureRoot);
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,

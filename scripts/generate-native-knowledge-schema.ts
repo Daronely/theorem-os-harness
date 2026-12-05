@@ -46,6 +46,7 @@ import {
 } from '../src/math/informalization';
 import {
   directFormalizationEvidenceSchema,
+  formalizationCompiledCandidateSchema,
   formalizationRequestSchema,
   reviewedFormalizationEvidenceSchema,
 } from '../src/math/formalization';
@@ -187,7 +188,8 @@ function encode(schema: z.ZodTypeAny, path: string): number {
       }
       if (
         path === 'formalEvidence.state.sessions[].workspace' ||
-        path === 'formalEvidence.state.sessions[].requestUsageAccounting'
+        path === 'formalEvidence.state.sessions[].requestUsageAccounting' ||
+        path === 'informalEvidence.state.sessions[].requestUsageAccounting'
       ) {
         node = [
           'formal-refinement',
@@ -386,6 +388,7 @@ const roots = {
   referenceTransformation6: encode(referenceTransformation6, 'referenceTransformation6'),
   formalEvidence: encode(reviewedFormalizationEvidenceSchema, 'formalEvidence'),
   directEvidence: encode(directFormalizationEvidenceSchema, 'formalEvidence'),
+  compiledFormalization: encode(formalizationCompiledCandidateSchema, 'formalEvidence'),
   formalizationCorpus: encode(formalizationExemplarCorpusSchema.innerType(), 'formalEvidence.request.exemplars'),
   formalizationReviewConfig: encode(formalizationReviewConfigurationSchema, 'formalEvidence.request.workflow'),
   formalizationState: encode(authorState, 'formalEvidence.state'),

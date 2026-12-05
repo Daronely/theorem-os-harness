@@ -1,5 +1,5 @@
 import { Component, render } from 'preact';
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import type {
   WebExplanation,
   WebExplanationDocument,
@@ -13,7 +13,8 @@ import type {
 } from '../shared';
 import { effortLabels, formatDuration, formatTokens } from '../presentation';
 import { t } from '../i18n';
-import { explanationEstimate, type StepRef } from './explainText';
+import { explanationEstimate } from './explainText';
+import type { StepRef } from './explainLeanRuntime';
 import {
   explanationModelRequestFailuresText,
   explanationReasonText,
@@ -23,7 +24,7 @@ import { ChosenBar, ProblemCard, type FragmentStep } from './correspondence';
 import { LeanName, Rich, type RichLink } from './richText';
 import { Icon, Spinner } from './ui/Icon';
 import { fill } from './ui/Section';
-import { explanationSolutionRoute } from './explainSolutionRoute';
+import { explanationSolutionRoute, loadExplanationSolutionRoute } from './explainSolutionRoute';
 import { SolutionRouteGraph } from './ui/SolutionRouteGraph';
 
 /** What explain.ts draws from; every button carries a data-action that explain.ts handles. */
@@ -450,12 +451,27 @@ function DocumentView({
 }) {
   const [graphMounted, setGraphMounted] = useState(false);
   const loadGraph = Boolean(routeOpen || graphMounted);
+  const [routeReady, setRouteReady] = useState(false);
+  const [routeFailed, setRouteFailed] = useState(false);
+  const [routeAttempt, setRouteAttempt] = useState(0);
+  useEffect(() => {
+    if (!loadGraph || routeReady) return;
+    let active = true;
+    setRouteFailed(false);
+    void loadExplanationSolutionRoute().then(
+      () => active && setRouteReady(true),
+      () => active && setRouteFailed(true),
+    );
+    return () => {
+      active = false;
+    };
+  }, [loadGraph, routeReady, routeAttempt]);
   const route = useMemo(
     () =>
-      loadGraph
+      loadGraph && routeReady
         ? explanationSolutionRoute(document, proof, `${runId}:explanation:${document.target}:${document.language}`)
         : undefined,
-    [loadGraph, document, proof, runId],
+    [loadGraph, routeReady, document, proof, runId],
   );
   let owned = ownedBy.get(document);
   if (!owned)
@@ -570,6 +586,11 @@ function DocumentView({
             {t('依赖图')}
           </summary>
           {route && <SolutionRouteGraph model={route} onOpen={onRouteOpen} selection={node} onSelect={onRouteSelect} />}
+          {routeFailed && (
+            <button type="button" class="button" onClick={() => setRouteAttempt(value => value + 1)}>
+              {document.language === 'en' ? 'Reload the solution route' : '重新加载解题路线'}
+            </button>
+          )}
         </details>
         <details class="explain-reviews explain-provenance explain-disclosure">
           <summary>

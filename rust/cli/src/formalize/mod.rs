@@ -1,10 +1,15 @@
 //! Prepare, author and authenticate frozen formalization requests.
 pub(crate) mod compiler;
 mod inputs;
+mod library;
 mod online;
 mod prepare;
 mod replay;
 pub(crate) mod resume;
+pub(crate) mod web_worker;
+mod web_worker_audit;
+mod web_worker_input;
+mod web_worker_prepare;
 use crate::{
     build,
     report_flags::{flags, required},
@@ -49,10 +54,18 @@ fn request_summary(r: &Value) -> Value {
             "fidelityPolicy",
             "retrieval",
             "compatibility",
+            "falsification",
             "workflow",
         ],
     );
     s["statementBytes"] = r["statement"].as_str().unwrap().len().into();
+    if let Some(library) = r.get("library") {
+        s["library"] = project(
+            library,
+            &["file", "digest", "id", "revision", "environmentDigest"],
+        );
+        s["library"]["modules"] = library["modules"].as_array().unwrap().len().into();
+    }
     if let Some(x) = r.get("exemplars") {
         s["exemplars"] = project(
             x,

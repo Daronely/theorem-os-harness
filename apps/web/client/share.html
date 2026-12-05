@@ -65,6 +65,46 @@
     </article>
     <div id="share-toast" class="toast" role="status" hidden></div>
   </main>
+  <template id="share-receiver-template">
+    <section class="share-receiver" data-share-receiver aria-labelledby="share-receiver-heading">
+      <h2 id="share-receiver-heading"></h2>
+      <div class="share-receiver-buttons">
+        <button type="button" class="button" data-share-bookmark></button>
+        <button type="button" class="button" data-share-prepare></button>
+      </div>
+      <p id="share-receiver-loading" role="status" hidden></p>
+      <p id="share-receiver-error" class="field-error" role="alert" hidden></p>
+      <p id="share-receiver-login" hidden><span id="share-receiver-login-note"></span> <a class="button" data-share-signin></a></p>
+      <form class="share-receiver-form" id="share-bookmark-form" hidden>
+        <p id="share-bookmark-help"></p>
+        <label id="share-collection-choice"><span id="share-collection-label"></span><select data-share-collection></select></label>
+        <label id="share-collection-name"><span id="share-collection-name-label"></span>
+          <input data-share-collection-title maxlength="120">
+        </label>
+        <p data-share-existing-bookmark role="status" hidden></p>
+        <label><span id="share-bookmark-note-label"></span><textarea data-share-bookmark-note rows="2" maxlength="4000"></textarea></label>
+        <div class="share-receiver-buttons">
+          <button type="submit" class="button button-primary" data-share-save-bookmark></button>
+          <button type="button" class="text-button" id="share-refresh-collections"></button>
+          <a class="text-button" data-share-saved-collection hidden></a>
+        </div>
+      </form>
+      <div class="share-receiver-form" data-share-preparation-preview hidden>
+        <p id="share-original-title"></p>
+        <p id="share-original-environment"></p>
+        <details>
+          <summary id="share-original-summary"></summary>
+          <pre><code id="share-original-source"></code></pre>
+        </details>
+        <p id="share-original-help"></p>
+        <label class="share-receiver-confirm">
+          <input type="checkbox" data-share-confirm-copy>
+          <span id="share-confirm-copy-label"></span>
+        </label>
+        <button type="button" class="button button-primary" data-share-confirm-prepare></button>
+      </div>
+    </section>
+  </template>
   <noscript><div class="no-script">需要启用 JavaScript 才能查看分享内容。</div></noscript>
   <script src="share.js" type="module"></script>
 </body>

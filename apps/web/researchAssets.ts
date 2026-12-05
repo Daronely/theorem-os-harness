@@ -44,6 +44,7 @@ export type ResolvedResearchMathematics = {
   sourceReceiptRefs?: string[];
 };
 export type ResearchAssetOptions = {
+  externalWrites?: boolean;
   identity?: (owner: string) => string;
   resolveMathematics?: (owner: string, source: ResearchMathSource) => Promise<ResolvedResearchMathematics>;
   validateMathematics?: (
@@ -282,6 +283,7 @@ export class WebResearchAssets {
     private readonly storage: WebStorage,
     private readonly options: ResearchAssetOptions = {},
   ) {
+    if (options.externalWrites) return;
     for (const file of storage.listRecords(['research', 'publications'])) {
       const record = storage.getRecord<StoredPublication>(['research', 'publications', file]);
       if (record && ['queued', 'validating'].includes(record.view.status)) {
@@ -297,10 +299,14 @@ export class WebResearchAssets {
   private writer(owner: string) {
     if (!owner || owner === 'public') fail(401, '请先登录后管理研究资产。');
   }
+  private assertWritable() {
+    if (this.options.externalWrites) fail(503, '研究资产写入由 Rust 服务处理。');
+  }
   private stored(id: string): StoredAsset {
     return this.storage.getRecord<StoredAsset>(assetPath(id)) ?? fail(404, '研究资产不存在或不可访问。');
   }
   private owned(owner: string, id: string) {
+    this.assertWritable();
     this.writer(owner);
     const asset = this.stored(id);
     if (asset.owner !== owner) fail(404, '研究资产不存在或不属于当前账号。');
@@ -422,6 +428,7 @@ export class WebResearchAssets {
     return this.view(this.stored(id), viewer);
   }
   create(owner: string, input: unknown): ResearchAsset {
+    this.assertWritable();
     this.writer(owner);
     const value = parsed(createSchema, input),
       id = `asset_${mathDigest(`${owner}\0${value.requestId}`).slice(0, 32)}`;
@@ -836,6 +843,7 @@ export class WebResearchAssets {
     return this.publication(owner, id);
   }
   fork(owner: string, id: string, input: unknown): ResearchAsset {
+    this.assertWritable();
     this.writer(owner);
     const value = parsed(forkSchema, input),
       newId = `asset_${mathDigest(`${owner}\0${value.requestId}`).slice(0, 32)}`;
@@ -1099,6 +1107,7 @@ export class WebResearchAssets {
     await Promise.allSettled([...this.pending.values()].map(item => item.promise));
   }
   async deleteOwner(owner: string) {
+    this.assertWritable();
     this.writer(owner);
     const records = this.storage.listRecords(['research', 'publications']).flatMap(file => {
       const record = this.storage.getRecord<StoredPublication>(['research', 'publications', file]);

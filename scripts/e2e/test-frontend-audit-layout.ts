@@ -18,7 +18,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const siteRoot = path.join(root, 'out/site'),
   webRoot = path.join(root, 'out/web');
 const output = path.join(root, 'out/frontend-audit-layout');
-await Promise.all(['index.html', 'landing.js'].map(file => fs.access(path.join(siteRoot, file))));
+await Promise.all(['index.html', 'public-browser.js'].map(file => fs.access(path.join(siteRoot, file))));
 const catalog = JSON.parse(
   await fs.readFile(path.join(webRoot, 'classics/data/catalog.json'), 'utf8'),
 ) as ArchiveCatalog;

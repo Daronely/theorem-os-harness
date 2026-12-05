@@ -30,7 +30,7 @@ const pending: Formalization[] = [],
   finishRuns: (() => void)[] = [];
 const runner: WebRunner = {
   async readiness() {
-    return { ready: true, message: 'Local statement decision fixture' };
+    return { ready: true, nativeTeam: true, message: 'Local statement decision fixture' };
   },
   formalize(input, send, signal) {
     return new Promise<void>(resolve => {
@@ -88,6 +88,8 @@ async function key(page: Page) {
 async function create(page: Page, original: string, approved: boolean) {
   const before = pending.length;
   await page.locator('#formalize-original').fill(original);
+  await openChatParticipation(page);
+  await page.locator('input[name="chat-participation"][value="guided"]').check();
   await key(page);
   await page.locator('#formalize-start:enabled').click();
   await eventually(() => pending.length === before + 1);

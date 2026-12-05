@@ -1,23 +1,59 @@
-import { h, render } from 'preact';
-import { ResearchPractice } from './ResearchPractice';
-import { locale, otherLocale } from '../i18n';
+import { ArrowRight, ArrowUpRight, createIcons, Download, Play, RotateCcw, Send, ShieldCheck } from 'lucide';
+import { locale } from '../i18nLocale';
+import { loadMath, onMathReady, type MathRuntime } from './mathAssets';
 
-const explicit = new URLSearchParams(location.search).get('lang');
-const language = explicit === 'zh' || explicit === 'en' ? explicit : locale;
-const tx = (zh: string, en: string) => (language === 'en' ? en : zh);
-document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
-document.title = tx('研究演练 · TheoremOS', 'Research exercise · TheoremOS');
+function renderMath(root: HTMLElement) {
+  for (const element of root.querySelectorAll<HTMLElement>('[data-practice-math]')) {
+    const source = element.textContent ?? '';
+    let stopWaiting: (() => void) | undefined;
+    function render(math: MathRuntime) {
+      stopWaiting?.();
+      try {
+        math.render(source, element, {
+          throwOnError: true,
+          trust: false,
+          strict: 'ignore',
+          maxSize: 20,
+          maxExpand: 1000,
+          output: 'htmlAndMathml',
+        });
+        element.classList.remove('math-source');
+        element.dataset.mathState = 'ready';
+      } catch {
+        element.textContent = source;
+        element.dataset.mathState = 'source';
+      }
+    }
+    element.dataset.mathState = 'loading';
+    void loadMath().then(render, () => {
+      element.dataset.mathState = 'source';
+      stopWaiting = onMathReady(render);
+    });
+  }
+}
+
+function renderIcons(root: HTMLElement) {
+  createIcons({
+    root,
+    icons: { ArrowRight, ArrowUpRight, Download, Play, RotateCcw, Send, ShieldCheck },
+    attrs: { 'aria-hidden': 'true' },
+  });
+}
+
 const root = document.getElementById('practice-root');
-if (root) render(h(ResearchPractice, { language }), root);
-const home = document.querySelector<HTMLAnchorElement>('[data-practice-home]');
-if (home) {
-  home.textContent = tx('打开工作台', 'Open the workbench');
-  home.href = `./?lang=${language}`;
+if (root) {
+  const modulePath = '/browser/workbench.js';
+  try {
+    const browser = (await import(modulePath)) as {
+      default(): Promise<unknown>;
+      mount_practice_page(english: boolean, math: typeof renderMath, icons: typeof renderIcons): { free(): void };
+    };
+    await browser.default();
+    const page = browser.mount_practice_page(locale === 'en', renderMath, renderIcons);
+    addEventListener('pagehide', event => {
+      if (!event.persisted) page.free();
+    });
+  } catch {
+    root.textContent = locale === 'en' ? 'Could not open the research exercise.' : '暂时无法打开研究演练。';
+  }
 }
-const languageLink = document.querySelector<HTMLAnchorElement>('[data-practice-language]');
-if (languageLink) {
-  languageLink.textContent = otherLocale.label;
-  languageLink.href = `practice.html?lang=${otherLocale.locale}`;
-}
-const skip = document.querySelector<HTMLAnchorElement>('.skip-link');
-if (skip) skip.textContent = tx('跳到主要内容', 'Skip to main content');

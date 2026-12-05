@@ -20,6 +20,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use theoremos_lean::environment::{self, Env};
+use theoremos_library::{continuation::input, module_plan, team_profiles};
 use tokio::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -48,6 +49,35 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 fn json_file(path: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&read(path)?)?)
+}
+fn research_plan(
+    options: &Value,
+    saved: &Value,
+    resume: bool,
+    allowed: bool,
+) -> Result<Option<Value>> {
+    let requested = options["module-plan"].as_str();
+    let previous = saved.get("researchModulePlan");
+    if !allowed && (requested.is_some() || previous.is_some()) {
+        return Err(RESTRICTED.into());
+    }
+    let current = requested
+        .map(|file| -> Result<Value> {
+            let path = build::resolve(Path::new(file))?;
+            Ok(serde_json::from_slice(&edit::read(&path, 128 * 1024)?)?)
+        })
+        .transpose()?;
+    if resume && current.as_ref().is_some_and(|plan| Some(plan) != previous) {
+        return Err("math_resume_identity_changed".into());
+    }
+    let effective = if resume { previous.cloned() } else { current };
+    if effective
+        .as_ref()
+        .is_some_and(|plan| !module_plan::valid_plan(plan))
+    {
+        return Err("math_module_invalid_plan".into());
+    }
+    Ok(effective)
 }
 pub(crate) fn write(path: &Path, v: &Value, mode: u32, lease: &Lease) -> Result<()> {
     write_bytes(path, canonical(v).as_bytes(), mode, lease)
@@ -92,7 +122,7 @@ fn uuid() -> Result<String> {
         .to_owned())
 }
 
-pub(crate) use direct::isolated_role_profile;
+pub(crate) use direct::{IsolatedRoleProfile, isolated_role_profile};
 
 struct Git {
     env: HashMap<String, String>,
@@ -372,20 +402,53 @@ enum Mode<'a> {
     Replay,
     AutoReplay(Option<&'a str>),
 }
+
+fn team_delegation(options: &Value, saved: &Value, max_agents: u64) -> Result<Value> {
+    let mut delegation = json!({"mode":"team","maxAgents":max_agents});
+    let saved = &saved["researchDelegation"];
+    if let Some(names) = options["skill-preferred-profiles"].as_str() {
+        let profiles = team_profiles::preferences(names)?;
+        if !profiles.is_empty() {
+            delegation["preferredProfiles"] = json!(profiles);
+        }
+    } else if let Some(profiles) = saved.get("preferredProfiles") {
+        delegation["preferredProfiles"] = profiles.clone();
+    }
+    if let Some(path) = options["skill-expert-cards-file"].as_str() {
+        let cards = json_file(&build::resolve(Path::new(path))?)?;
+        if let Some(experts) = team_profiles::expert_set(&cards)? {
+            delegation["personalExperts"] = experts;
+        }
+    } else if let Some(experts) = saved.get("personalExperts") {
+        delegation["personalExperts"] = experts.clone();
+    }
+    Ok(delegation)
+}
+
 async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     let solving = mode == Mode::Solve;
     let auto_replay = matches!(mode, Mode::AutoReplay(_));
     let replaying = mode == Mode::Replay || auto_replay;
     let emit = |event, state: &Value, details| emit_to(auto_replay, event, state, details);
-    let v = theoremos_solver::options(args, "cli")?;
     let native_build = crate::run::native_manifest(args);
+    let v = theoremos_solver::options(args, if native_build { "native-cli" } else { "cli" })?;
     let native_team = native_build
         && v["agent-team"].is_string()
         && (solving || mode == Mode::Startup && crate::run::explicit_team(args));
     for arg in args.iter().filter_map(|s| s.strip_prefix("--")) {
         let key = arg.split('=').next().unwrap();
-        if (native_team && matches!(key, "agent-team" | "skill-loading" | "plan-approval"))
+        if (native_team
+            && matches!(
+                key,
+                "agent-team"
+                    | "plan-approval"
+                    | "skill-preferred-profiles"
+                    | "skill-expert-cards-file"
+            ))
             || (native_build && matches!(key, "proof-environment-cache-dir" | "compiled-mathlib"))
+            || (native_build && !replaying && key == "continuation-manifest")
+            || (native_build && !replaying && !native_team && key == "module-plan")
+            || (native_build && !replaying && matches!(key, "research-mode" | "skill-loading"))
         {
             continue;
         }
@@ -489,6 +552,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         }
         .into());
     }
+    let receipt_digest = digest(canonical(&receipt));
     let host: Env = std::env::vars().map(|(k, v)| (k, v.into())).collect();
     let home = host
         .get("HOME")
@@ -502,6 +566,36 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         .unwrap_or_else(|| Path::new(home).join(".config/deepscientist-math/math.env"));
     let mut env = environment::resolve(host.clone(), text(&envfile)?, &[home.into()])?;
     env.remove("nativeMathlibImage");
+    let knowledge_pin = if native_build
+        && host
+            .get("THEOREMOS_WEB_SOLVER_PROFILE")
+            .and_then(Value::as_str)
+            == Some("1")
+    {
+        crate::web_proof::knowledge::check(&host)?
+    } else {
+        None
+    };
+    if knowledge_pin.is_some()
+        && (env.get("THEOREMOS_LIBRARY_HOST_CONFIG").is_some()
+            || reference["problem"]["libraryBinding"]
+                .get("hostConfiguration")
+                .is_some())
+    {
+        return Err("library_knowledge_history_unauthorized".into());
+    }
+    let hosted_mathlib_seed = if native_build
+        && v["compiled-mathlib"] == true
+        && host
+            .get("THEOREMOS_WEB_SOLVER_PROFILE")
+            .and_then(Value::as_str)
+            == Some("1")
+    {
+        // Only dependency preparation needs the image seed. Do not project it to solver roles.
+        env.remove("DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SEED")
+    } else {
+        None
+    };
     let profile_path = host
         .get("CODEX_HOME")
         .and_then(Value::as_str)
@@ -533,6 +627,25 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         state
     } else {
         Value::Null
+    };
+    let continuation_input = if let Some(path) = v["continuation-manifest"].as_str() {
+        if reference["problem"]["libraryBinding"]
+            .get("hostConfiguration")
+            .is_some()
+        {
+            return Err("library_knowledge_history_unauthorized".into());
+        }
+        let input = input::read(
+            &build::resolve(Path::new(path))?,
+            &task_hash,
+            &receipt_digest,
+        )?;
+        if resume && saved["continuationDigest"] != input.digest {
+            return Err("math_resume_continuation_changed".into());
+        }
+        Some(input)
+    } else {
+        None
     };
     let continuing = solving && resume && saved["turns"].as_u64().is_some_and(|n| n > 0);
     let continuation_commit = if native_build && resume {
@@ -572,8 +685,15 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     }
     validate_seed(&git, &workspace, &reference, &commit, head == commit).await?;
     let strategy = theoremos_solver::strategy(&v, &saved, specified("model"), false)?;
+    let research_plan = research_plan(
+        &v,
+        &saved,
+        resume,
+        native_build && !replaying && !native_team,
+    )?;
+    let native_skill = native_build && !replaying && strategy["researchMode"] == "skill";
     if strategy["harness"] != "codex"
-        || (!native_team && strategy["researchMode"] != "legacy")
+        || (!native_skill && strategy["researchMode"] != "legacy")
         || strategy["coordination"] != "independent"
         || if native_team {
             strategy["delegationMode"] != "team"
@@ -588,11 +708,20 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
     if continuing && (saved["planApproval"] == true) != (limits["planApproval"] == true) {
         return Err("math_resume_plan_approval_changed".into());
     }
+    let team_delegation = if native_team {
+        let issued = team_delegation(&v, &saved, strategy["maxAgents"].as_f64().unwrap() as u64)?;
+        if resume && saved["researchDelegation"] != issued {
+            return Err("math_resume_identity_changed".into());
+        }
+        Some(issued)
+    } else {
+        None
+    };
     let mut problem = reference["problem"].clone();
     problem["workspace"] = json!(workspace);
     problem["activeProblemPath"] = json!(receipt_file);
     problem["baseCommit"] = commit.clone().into();
-    problem["receiptDigest"] = digest(canonical(&receipt)).into();
+    problem["receiptDigest"] = receipt_digest.into();
     // Older native archives omitted this field. Recover it from the authenticated receipt.
     if lean_task
         && let Some(saved_problem) = saved.get_mut("problem").and_then(Value::as_object_mut)
@@ -604,6 +733,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         );
     }
     let mathlib = lean_task && receipt["environment"] == "mathlib";
+    let custom_lake = lean_task && receipt.get("lakeProject").is_some();
     let use_compiled_mathlib = v["compiled-mathlib"] == true;
     if use_compiled_mathlib && !mathlib {
         return Err("--compiled-mathlib requires a prepared Mathlib task.".into());
@@ -620,7 +750,10 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
                 .filter(|left| !left.is_zero())
                 .ok_or("math_preparation_stopped")?
         };
-        let scope = json!(env);
+        let mut scope = json!(env);
+        if let Some(seed) = hosted_mathlib_seed {
+            scope["DEEPSCIENTIST_MATH_PROOF_ENVIRONMENT_SEED"] = seed;
+        }
         let cache = if let Some(path) = v["proof-environment-cache-dir"].as_str() {
             let cache = build::resolve(Path::new(path))?;
             if cache.starts_with(&workspace) || cache.starts_with(&runtime) {
@@ -681,7 +814,18 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             method["configuration"]["versions"]["M1"] = "preset-auto-library-replay-v1".into();
             method
         }
-        _ => serde_json::from_str(include_str!("method.json"))?,
+        _ => {
+            if let Some(plan) = &research_plan {
+                let mut configuration = module_plan::solo_configuration(plan);
+                if std::env::var_os("THEOREMOS_WEB_SOLVER_PROFILE").as_deref() == Some("1".as_ref())
+                {
+                    configuration = module_plan::web_identity(configuration);
+                }
+                json!({"digest":module_plan::method_digest(&configuration, true),"configuration":configuration})
+            } else {
+                serde_json::from_str(include_str!("method.json"))?
+            }
+        }
     };
     let evaluator_command = v["evaluator-command"].as_str().filter(|s| !s.is_empty());
     let mut expected = json!({
@@ -697,12 +841,47 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             "reportedTotalTokens":0, "usageComplete":true, "overrunTokens":0,
         },
     });
-    if native_team {
+    if let Some(plan) = research_plan {
+        expected["researchModulePlan"] = plan;
+        if resume && expected["methodDigest"] != saved["methodDigest"] {
+            return Err("math_resume_identity_changed".into());
+        }
+    }
+    if native_build {
+        if let Some(pin) = knowledge_pin {
+            expected["knowledgeDigest"] = pin.into();
+        }
+        let continuation_digest = if resume {
+            saved["continuationDigest"].as_str()
+        } else {
+            continuation_input
+                .as_ref()
+                .map(|input| input.digest.as_str())
+        };
+        if let Some(digest) = continuation_digest {
+            expected["continuationDigest"] = digest.into();
+        }
+    }
+    // Older native teams have no Skill binding. Resume keeps that identity.
+    if native_skill && (!native_team || !resume || saved.get("researchSkill").is_some()) {
+        expected["agentSessionPlan"]["skillLoading"] = strategy["skillLoading"].clone();
+        expected["researchMode"] = "skill".into();
+        expected["researchSkill"] = json!({
+            "name":"theoremos-research", "digest":team_profiles::skill_digest(),
+            "loading":strategy["skillLoading"],
+        });
+    }
+    if resume
+        && (expected["researchMode"] != saved["researchMode"]
+            || expected["researchSkill"] != saved["researchSkill"])
+    {
+        return Err("math_resume_identity_changed".into());
+    }
+    if let Some(delegation) = team_delegation {
         if limits["planApproval"] == true {
             expected["planApproval"] = true.into();
         }
-        expected["researchDelegation"] =
-            json!({"mode":"team","maxAgents":strategy["maxAgents"].as_f64().unwrap() as u64});
+        expected["researchDelegation"] = delegation;
         expected["agentTeam"] = json!({
             "schema":"theorem-os.agent-team.v1","transport":"native-agent-control",
             "workers":[],"events":[],"deliveries":[],"adoptions":[],"operations":[]
@@ -725,6 +904,7 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             "coordination",
             "workerCount",
             "researchDelegation",
+            "knowledgeDigest",
         ] {
             if expected[key] != saved[key] {
                 return Err("math_resume_identity_changed".into());
@@ -740,7 +920,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         if (saved["requestUsageAccounting"].is_object() && (!uses_relay || !native_codex_dir))
             || (uses_relay && saved["threadId"].is_string() && !native_codex_dir)
             || saved["usageBeforeThread"].is_object()
-            || saved["researchSkill"].is_object()
+            || (!native_team
+                && saved["researchSkill"].is_object()
+                && !theoremos_solver::direct_context::native_solo_skill(&saved))
             || (saved["cooperation"].is_object() && !(native_team && saved["planApproval"] == true))
         {
             return Err(RESTRICTED.into());
@@ -835,9 +1017,6 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         let mut comparable = saved.clone();
         let object = comparable.as_object_mut().unwrap();
         object.remove("runId");
-        if continuation_commit.is_some() {
-            object.remove("continuationDigest");
-        }
         // A successful startup-only retry updates the result but does not
         // rewrite the archived failure from the preceding zero-turn attempt.
         if saved["phase"] == "finished"
@@ -851,7 +1030,11 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
                             | "math_library_pack_failed"
                             | "math_statement_check_failed"
                     )
-                ))
+                )
+                || (custom_lake
+                    && saved["error"].as_str().is_some_and(|error| {
+                        error.starts_with("math_statement_pinned_packages_unavailable")
+                    })))
         {
             object.insert("phase".into(), "prepared".into());
             object.remove("error");
@@ -902,6 +1085,11 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         }
         state["runId"] = uuid()?.into();
         edit::schema::validate(&state)?;
+        if let Some(input) = &continuation_input {
+            crate::seed::publish_input(&run_dir, input, &lease)?;
+        } else if native_build && run_dir.join("continuation.json").try_exists()? {
+            return Err("math_continuation_input_required".into());
+        }
         lease.held()?;
         git.bytes(
             &workspace,
@@ -916,9 +1104,13 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
         let trusted_caches = lean_env["DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS"]
             .as_str()
             .unwrap_or("");
-        let packages = if mathlib && compiled_mathlib.is_none() {
+        let packages = if (mathlib || custom_lake) && compiled_mathlib.is_none() {
             let packages = theoremos_lean::packages::verified_cache(&source_project, &source_project, trusted_caches)
-                .ok_or("Mathlib packages must match the frozen Lake manifest. Install them under .lake/packages or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.")?;
+                .ok_or(if custom_lake {
+                    "math_statement_pinned_packages_unavailable: install the locked packages under .lake/packages or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS."
+                } else {
+                    "Mathlib packages must match the frozen Lake manifest. Install them under .lake/packages or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS."
+                })?;
             Some(packages)
         } else {
             None
@@ -998,9 +1190,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
             Ok(())
         };
         let check_statement = v["check-statement"] == true;
-        if mathlib {
+        if mathlib || custom_lake {
             if let Some(reports) =
-                theoremos_solver::proof::prepare_mathlib(&problem, &lean_env, check_statement)
+                theoremos_solver::proof::prepare_with_packages(&problem, &lean_env, check_statement)
                     .await?
             {
                 if let Some(library) = reports.library {
@@ -1111,8 +1303,9 @@ async fn prepare(args: &[String], mode: Mode<'_>) -> Result<u8> {
                     lease: &lease,
                     task: &task,
                     env: &env,
-                    profile: if native_team {
-                        profile.for_team(&run_dir)
+                    git_env: &git.env,
+                    profile: if native_team || native_skill {
+                        profile.isolated(&run_dir)
                     } else {
                         profile.for_run(&run_dir)
                     },
@@ -1194,10 +1387,12 @@ pub fn run(args: &[String]) -> std::result::Result<u8, String> {
 
 /// Identify supported independent runs before admitting any work.
 pub fn direct(args: &[String]) -> Option<std::result::Result<u8, String>> {
-    let v = theoremos_solver::options(args, "cli").ok()?;
-    let native_team = v["agent-team"].is_string() && crate::run::native_manifest(args);
+    let native_build = crate::run::native_manifest(args);
+    let v =
+        theoremos_solver::options(args, if native_build { "native-cli" } else { "cli" }).ok()?;
+    let native_team = v["agent-team"].is_string() && native_build;
     if v["startup-only"] == true
-        || (!crate::run::native_manifest(args) && v["no-explanations"] != true)
+        || (!native_build && v["no-explanations"] != true)
         || (v["workers"] != "1" && !native_team)
     {
         return None;

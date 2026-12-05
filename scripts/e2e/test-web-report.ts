@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,13 +41,21 @@ const formalization = readFormalizationArtifact(path.join(formalized, 'artifact'
 const formalFile = path.join(work, 'formalization.html');
 const printed: string[] = [],
   log = console.log;
-console.log = (...items: unknown[]) => {
-  printed.push(items.map(String).join(' '));
-};
-try {
-  assert.equal(await formalize(['--phase', 'report', '--directory', formalized, '--output', formalFile]), 0);
-} finally {
-  console.log = log;
+const reportArgs = ['--phase', 'report', '--directory', formalized, '--output', formalFile];
+const native = process.argv.includes('--native');
+if (native) {
+  const cli = process.env.THEOREMOS_TEST_CLI ?? path.join(root, 'target/release/theorem-os');
+  printed.push(execFileSync(cli, ['formalize', ...reportArgs], { cwd: root, encoding: 'utf8' }));
+  assert.match(fs.readFileSync(formalFile, 'utf8'), /<template id="report-lean-rows">/u);
+} else {
+  console.log = (...items: unknown[]) => {
+    printed.push(items.map(String).join(' '));
+  };
+  try {
+    assert.equal(await formalize(reportArgs), 0);
+  } finally {
+    console.log = log;
+  }
 }
 const formalData: WebFormalizationReport = formalizationReport(formalization);
 assert.deepEqual(JSON.parse(printed.at(-1)!), {
@@ -641,7 +650,13 @@ try {
   assert.deepEqual(await tinted(fpage), ['For every'], 'after a Lean line a fragment starts from its own pair');
   assert.deepEqual(await fpage.locator('.formal-lean.is-unplaced').allInnerTexts(), ['forall (n : Nat), n + 0 = n']);
   const scope = formalData.correspondences.findIndex(item => item.aspect === 'quantifierScope');
-  await fpage.locator(`button.formal-lean[data-correspondence="${scope}"]`).click();
+  const scopePair = fpage.locator(`.formal-correspondence[data-item="${scope}"]`);
+  const scopeNotes = scopePair.locator('details.explain-reviews');
+  await scopeNotes.locator('summary').click();
+  const scopeButton = scopePair.locator('button.formal-lean');
+  await scopeButton.press('Enter');
+  assert.equal(await scopeButton.evaluate(button => document.activeElement === button), true);
+  assert.equal(await scopeNotes.evaluate(details => (details as HTMLDetailsElement).open), true);
   assert.deepEqual(await active(), [scope]);
   assert.deepEqual(await highlighted(fpage, 'explain-use'), ['theorem addition (n : Nat)']);
   await fpage.mouse.move(4, 4);

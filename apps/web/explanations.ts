@@ -38,12 +38,110 @@ type ExplanationRequest = {
   model: string;
   effort: 'low' | 'high' | 'max';
 };
+type AutomaticExplanationRequest = Omit<ExplanationRequest, 'target'> & { targets: string[] };
 const active = (explanation: WebExplanation) => explanation.status === 'queued' || explanation.status === 'running';
 /** Storage key of one explanation of a run: its target and language. */
 export const explanationKey = (target: string, language: WebExplanationLanguage) =>
   mathDigest(`${language}\n${target}`);
 const reasonOf = (error: unknown) =>
   error instanceof Error && webExplanationReason.test(error.message) ? error.message : 'explanation_failed';
+
+/** Reverify approved evidence against the run before projecting its document. */
+function readExplanation(
+  storage: WebStorage,
+  owner: string,
+  run: WebRun,
+  target: string,
+  language: WebExplanationLanguage,
+  explanation: WebExplanation | undefined,
+): WebExplanation | undefined {
+  if (explanation?.status !== 'approved' || !run.result) return explanation;
+  const binding = { proof: run.result.proof, target, language, environment: run.environment };
+  try {
+    const { evidence } = verifyExplanationEvidence(
+      storage.getExplanationEvidence(owner, run.id, explanationKey(target, language)),
+      binding,
+    );
+    return { ...explanation, document: savedExplanationDocument(evidence, binding.proof) };
+  } catch (error) {
+    return { ...explanation, reason: reasonOf(error) };
+  }
+}
+
+type RunLocation = { owner: string; runId: string };
+type ExplanationLocation = RunLocation & { target: string; language: WebExplanationLanguage };
+type QueueRequest =
+  | { action: 'counts' }
+  | { action: 'forget'; owner: string }
+  | ({ action: 'list' | 'active' | 'review' } & RunLocation)
+  | { action: 'beginDelete' | 'endDelete'; owner: string; runId?: string }
+  | ({ action: 'get' | 'cancel' | 'remove' } & ExplanationLocation)
+  | ({ action: 'create'; request: ExplanationRequest } & RunLocation)
+  | ({ action: 'automatic'; request: AutomaticExplanationRequest } & RunLocation);
+type QueueRpc = <T>(message: { op: 'explanationQueue'; request: QueueRequest }) => T;
+
+/** The Rust Web process owns the queue, including restart recovery and shutdown. */
+export class NativeWebExplanations {
+  constructor(
+    private readonly storage: WebStorage,
+    private readonly identity: QueueRpc,
+  ) {}
+
+  private dispatch<T>(request: QueueRequest): T {
+    const result = this.identity<{ value: T } | { status: number; error: string }>({ op: 'explanationQueue', request });
+    if ('error' in result) throw new WebStorageError(result.status, result.error);
+    return result.value;
+  }
+
+  counts() {
+    return this.dispatch<ReturnType<typeof queueCounts>>({ action: 'counts' });
+  }
+  list(owner: string, runId: string) {
+    return this.dispatch<WebExplanation[]>({ action: 'list', owner, runId });
+  }
+  get(owner: string, runId: string, target: string, language: WebExplanationLanguage) {
+    return this.dispatch<WebExplanation | null>({ action: 'get', owner, runId, target, language }) ?? undefined;
+  }
+  read(owner: string, run: WebRun, target: string, language: WebExplanationLanguage) {
+    return readExplanation(this.storage, owner, run, target, language, this.get(owner, run.id, target, language));
+  }
+  active(owner: string, runId: string) {
+    return this.dispatch<boolean>({ action: 'active', owner, runId });
+  }
+  duringDeletion<T>(owner: string, runId: string | undefined, remove: () => T): T | undefined {
+    if (!this.dispatch<boolean>({ action: 'beginDelete', owner, runId })) return undefined;
+    try {
+      return remove();
+    } finally {
+      this.dispatch<null>({ action: 'endDelete', owner, runId });
+    }
+  }
+  create(owner: string, run: WebRun, request: ExplanationRequest) {
+    return this.dispatch<WebExplanation>({ action: 'create', owner, runId: run.id, request });
+  }
+  createAutomatic(owner: string, run: WebRun, request: AutomaticExplanationRequest) {
+    // The proof acceptance hook runs before the final run save.
+    this.storage.saveRun(owner, run);
+    return this.dispatch<WebExplanation[]>({ action: 'automatic', owner, runId: run.id, request });
+  }
+  review(owner: string, run: WebRun) {
+    // The review hook runs before the updated confirmation is saved.
+    this.storage.saveRun(owner, run);
+    this.dispatch<null>({ action: 'review', owner, runId: run.id });
+  }
+  cancel(owner: string, runId: string, target: string, language: WebExplanationLanguage) {
+    return this.dispatch<WebExplanation | null>({ action: 'cancel', owner, runId, target, language }) ?? undefined;
+  }
+  remove(owner: string, runId: string, target: string, language: WebExplanationLanguage) {
+    return this.dispatch<'deleted' | 'active' | 'missing'>({ action: 'remove', owner, runId, target, language });
+  }
+  forget(owner: string) {
+    this.dispatch<null>({ action: 'forget', owner });
+  }
+  close() {
+    return Promise.resolve();
+  }
+}
 
 /** Explanation jobs, one container each. Progress is saved every few seconds; a restart marks unfinished jobs interrupted. */
 export class WebExplanations {
@@ -110,18 +208,7 @@ export class WebExplanations {
    * verified again against the run's proof, so a change to the projection reaches old explanations without rewriting them.
    */
   read(owner: string, run: WebRun, target: string, language: WebExplanationLanguage): WebExplanation | undefined {
-    const explanation = this.get(owner, run.id, target, language);
-    if (explanation?.status !== 'approved' || !run.result) return explanation;
-    const binding = { proof: run.result.proof, target, language, environment: run.environment };
-    try {
-      const { evidence } = verifyExplanationEvidence(
-        this.storage.getExplanationEvidence(owner, run.id, explanationKey(target, language)),
-        binding,
-      );
-      return { ...explanation, document: savedExplanationDocument(evidence, binding.proof) };
-    } catch (error) {
-      return { ...explanation, reason: reasonOf(error) };
-    }
+    return readExplanation(this.storage, owner, run, target, language, this.get(owner, run.id, target, language));
   }
   /** True while any explanation of the run is queued or generating; such a run cannot be deleted. */
   active(owner: string, runId: string): boolean {
@@ -132,11 +219,7 @@ export class WebExplanations {
   }
   /** One solve reserves one admission slot; all original targets are saved now and execute in sequence. Credentials
    * stay only in these live inputs, including when the same frozen statement is still being reviewed. */
-  createAutomatic(
-    owner: string,
-    run: WebRun,
-    request: Omit<ExplanationRequest, 'target'> & { targets: string[] },
-  ): WebExplanation[] {
+  createAutomatic(owner: string, run: WebRun, request: AutomaticExplanationRequest): WebExplanation[] {
     const targets = [...new Set(request.targets)].filter(target => !this.get(owner, run.id, target, request.language));
     if (!targets.length) return this.list(owner, run.id);
     let failure: string | undefined;

@@ -891,7 +891,7 @@ svg.lucide {
   position: absolute;
   inset: 0 auto auto 0;
   width: 1px;
-  height: 1px; /* taste-skill-ignore: GSAP scales the active tab surface to its measured target. */
+  height: 1px; /* The active tab surface scales to the measured tab bounds. */
   pointer-events: none;
   background: var(--selection-color, var(--tool-active));
   transform-origin: left top;

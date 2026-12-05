@@ -1,6 +1,7 @@
 import { toChildArray, type VNode } from 'preact';
 import { describe, expect, it } from 'vitest';
 import { proseSegments, type ProseSegment } from '../apps/web/client/explainText';
+import './helpers/richProseRuntime';
 import { RichProse } from '../apps/web/client/richText';
 
 // Inspect the paragraph boundary before the existing Segments/MathFormula renderer runs; no DOM or math mocks.

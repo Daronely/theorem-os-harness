@@ -9,11 +9,11 @@ import { createResearchJourneyHandler, WebResearchJourney } from '../apps/web/re
 import { researchProblemRunState } from '../apps/web/researchProblemStatus';
 import { diagnostics } from '../apps/web/report';
 import { leanMessages } from '../apps/web/client/leanMessages';
-import { compareSources } from '../apps/web/client/sourceDiff';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { readingEnvironment, readingRun } from './helpers/shareReadingFixture';
 import type { WebJobs } from '../apps/web/jobs';
 import type { WebRun } from '../apps/web/shared';
+import './helpers/workbenchDraftRuntime';
 
 const owner = 'account:run-continuity-owner',
   peer = 'account:run-continuity-peer';
@@ -189,11 +189,6 @@ describe('problem status and one-attempt evidence continuity', () => {
       file: 'Submission.lean',
       line: 4,
       severity: 'error',
-    });
-    expect(compareSources(detail.previous!.source.source, detail.source!.source.source)).toMatchObject({
-      status: 'ready',
-      added: 1,
-      removed: 1,
     });
     denied(
       () =>

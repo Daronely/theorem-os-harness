@@ -1,5 +1,7 @@
+import './helpers/workbenchDraftRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatSession } from '../apps/web/client/chatSession';
+import { conversationReads, type ChatRequest } from '../apps/web/client/chatConversations';
 import { setDetailLevel } from '../apps/web/client/detailLevel';
 import { renderChatThread } from '../apps/web/client/ui/ChatWorkspace';
 import type { SolveProcess } from '../apps/web/client/solveProcess';
@@ -8,7 +10,6 @@ import { loadWebSample } from '../apps/web/sample';
 vi.mock('../apps/web/client/ui/ChatWorkspace', () => ({
   renderChatThread: vi.fn(),
   renderChatComposer: vi.fn(),
-  renderChatHistory: vi.fn(),
   renderChatOriginal: vi.fn(),
 }));
 
@@ -34,7 +35,7 @@ function fixture(state: 'formalizing' | 'proving' = 'proving', wide = true) {
     draft: '',
     references: [],
     formalizations: [],
-    summaries: [],
+    history: { items: [] },
     unsavedDrafts: new Set(),
     liveShown: new Set(),
     liveSelected: new Map(),
@@ -60,6 +61,60 @@ function fixture(state: 'formalizing' | 'proving' = 'proving', wide = true) {
 }
 
 const settle = () => new Promise<void>(resolve => queueMicrotask(resolve));
+
+describe('conversation task reads', () => {
+  it('follows a new candidate from the live run list after the previous candidate disappears', async () => {
+    const run = loadWebSample()!.run;
+    const formalization = { id: 'formal', runId: run.id };
+    const missing = Object.assign(new Error('Old candidate was removed'), { status: 404 });
+    const request = vi.fn(async (url: string) => {
+      if (url === '/api/formalizations/formal') return { formalization };
+      throw missing;
+    });
+    const reads = conversationReads(request as ChatRequest);
+    const signal = new AbortController().signal;
+    const links = { formalizationId: 'formal', runId: 'old', followFormalization: true };
+
+    await expect(
+      reads.read_task(
+        links,
+        signal,
+        () => [run],
+        () => true,
+      ),
+    ).resolves.toEqual({ formalization, run });
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/formalizations/formal', '/api/runs/old']);
+    await expect(
+      reads.read_task(
+        { ...links, followFormalization: false },
+        signal,
+        () => [run],
+        () => true,
+      ),
+    ).rejects.toBe(missing);
+  });
+
+  it('does not fetch the new candidate when the active conversation changes during the first read', async () => {
+    let publish!: (reply: unknown) => void;
+    const reply = new Promise(resolve => {
+      publish = resolve;
+    });
+    const request = vi.fn(() => reply);
+    const reads = conversationReads(request as ChatRequest);
+    const controller = new AbortController();
+    const pending = reads.read_task(
+      { formalizationId: 'formal', followFormalization: true },
+      controller.signal,
+      () => undefined,
+      () => true,
+    );
+    controller.abort();
+    publish({ formalization: { runId: 'new-candidate' } });
+
+    await expect(pending).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('conversation workspace opening', () => {
   it('builds the sample process from its embedded run and events without polling activity', () => {

@@ -120,7 +120,22 @@ impl Baseline<'_> {
         Ok(())
     }
 }
-fn environment(receipt: &Value, seed: &Value) -> Result<&'static Value> {
+fn environment(receipt: &Value, seed: &Value) -> Result<Value> {
+    if seed["lakeProject"] != receipt["lakeProject"] {
+        return Err(ENV_CHANGED.into());
+    }
+    if let Some(project) = seed.get("lakeProject") {
+        let env = lake_project_environment(project);
+        if [seed, receipt].iter().any(|record| {
+            record["environment"] != "standard"
+                || record["environmentDigest"] != env["dependencyDigest"]
+                || record.get("libraryBinding").is_some()
+        }) || receipt["toolchain"] != env["toolchain"]
+        {
+            return Err(ENV_CHANGED.into());
+        }
+        return Ok(env);
+    }
     let legacy = [seed, receipt]
         .iter()
         .all(|v| v.get("environment").is_none() && v.get("environmentDigest").is_none());
@@ -138,7 +153,19 @@ fn environment(receipt: &Value, seed: &Value) -> Result<&'static Value> {
     if receipt["toolchain"] != env["toolchain"] {
         return Err(ENV_CHANGED.into());
     }
-    Ok(env)
+    Ok(env.clone())
+}
+
+fn lake_project_environment(project: &Value) -> Value {
+    let mut env = current_environment("standard").unwrap().clone();
+    env["files"]["lakefile.toml"] = project["lakefile"].clone();
+    env["files"]["lake-manifest.json"] = project["manifest"].clone();
+    env["dependencyDigest"] = digest(theoremos_lean::configuration::canonical_json(&json!([
+        env["dependencyDigest"],
+        project
+    ])))
+    .into();
+    env
 }
 
 fn inspect(source: &str, seed: &Value, saved_index: Option<&Value>) -> Result<(Value, Value)> {
@@ -360,7 +387,7 @@ pub async fn read(file: &Path, vars: &Env) -> Result<Value> {
     }
     binding(
         &receipt,
-        env,
+        &env,
         &modules,
         vars.get("THEOREMOS_LIBRARY_HOST_CONFIG"),
         &manifest,

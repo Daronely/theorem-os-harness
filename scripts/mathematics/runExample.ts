@@ -239,7 +239,7 @@ export async function runExample(argsFromCli: string[]): Promise<number> {
     official: false,
   });
   console.log(
-    `\n${config.mode === 'replay' ? 'Preset replay with real Lean checks' : 'Model example'}: ${result?.status ?? 'no result'}\nResult: ${output}\nInspect: bun run math inspect --run ${JSON.stringify(output)}`,
+    `\n${config.mode === 'replay' ? 'Preset replay with real Lean checks' : 'Model example'}: ${result?.status ?? 'no result'}\nResult: ${output}\nInspect: bun bin/math.ts inspect --run ${JSON.stringify(output)}`,
   );
   return code;
 }

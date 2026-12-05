@@ -153,7 +153,8 @@ fn instance_query(line: &str) -> bool {
     depth == 0 && valid_bare(&word)
 }
 
-fn normalize_comments(source: &str) -> String {
+/// Normalize surrounding whitespace and comments for source context comparison.
+pub fn normalize_comments(source: &str) -> String {
     declarations::without_comments(source)
         .split('\n')
         .filter_map(|line| {
@@ -233,7 +234,9 @@ pub fn original_context(source: &str, regions: &[Region<'_>]) -> String {
     source_context(source, regions, &matched, &HashSet::new())
 }
 
-fn source_context(
+/// Project the surrounding context, retaining only the specified declaration
+/// headers and omitting explicitly allowed added imports and read-only queries.
+pub fn source_context(
     source: &str,
     regions: &[Region<'_>],
     matched: &HashSet<usize>,

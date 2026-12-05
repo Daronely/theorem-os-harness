@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import { isValidElement, toChildArray } from 'preact';
 import type { ChatAnswer } from '../apps/web/client/chatAnswer';
@@ -158,6 +159,15 @@ describe('mathematical progress from recorded work', () => {
     };
     expect(chatMathematicsSummary(recorded, ['  For every n, n + 1 = 1 + n.\n'])).toBeUndefined();
     expect(recorded.latest.text).toBe('For every n, n + 1 = 1 + n.');
+  });
+
+  it('matches repeated statements with browser whitespace rules', () => {
+    const work = {
+      ...chatMathematics(),
+      latest: { kind: 'statement' as const, text: 'Fields are isomorphic.' },
+    };
+    expect(chatMathematicsSummary(work, ['\uFEFFFields are isomorphic.\u00A0'])).toBeUndefined();
+    expect(chatMathematicsSummary(work, ['\u0085Fields are isomorphic.'])).toBe(work);
   });
 
   it('retains different statements, research findings and actual mathematical work beside a repeated statement', () => {

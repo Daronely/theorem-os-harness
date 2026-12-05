@@ -100,3 +100,9 @@ export function reportData<T>(): T | undefined {
   const element = document.getElementById('report-data');
   return element?.textContent ? (JSON.parse(element.textContent) as T) : undefined;
 }
+
+/** Native offline exports include highlighted rows in the HTML. Older reports can still render their source. */
+export function reportLeanRows(source: string): HTMLElement[] {
+  const template = document.querySelector<HTMLTemplateElement>('template#report-lean-rows');
+  return template ? (Array.from(template.content.children) as HTMLElement[]) : buildLeanRows(source);
+}

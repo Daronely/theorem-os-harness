@@ -44,6 +44,7 @@ import {
   type WebRun,
   type WebRunInput,
   type WebSession,
+  type WebWorkerProvider,
   workbenchReturn,
 } from './shared';
 import { researchModulePlanSchema, type ResearchModulePlan } from '../../src/solver/modules/policy';
@@ -51,7 +52,7 @@ import { WebStorage, WebStorageError } from './storage';
 import { WebKnowledgeService, type WebKnowledgeDetailOptions } from './knowledgeService';
 import { WebModuleRegistry } from './moduleRegistry';
 import { webPlanApprovalSchema } from './collaborationValidation';
-import { normalizeEmail, WebAuth, WebAuthError, type WebAccount, type WebMailer, type WebMilestone } from './auth';
+import { WebAuth, WebAuthError, type WebAccount, type WebMailer, type WebMilestone } from './auth';
 import { WebSessionAdmission, WebAdmissionError } from './admission';
 import { WebOperations } from './operations';
 import { checkWebProvider, WebProviderCheckError } from './providerCheck';
@@ -79,13 +80,15 @@ import {
   type WebExplainTurn,
 } from './explain';
 import { explanationMarkdownFilename, verifyExplanationEvidence } from './explanation';
-import { explanationKey, WebExplanations } from './explanations';
+import { explanationKey, NativeWebExplanations, WebExplanations } from './explanations';
 import { WebFormalizations } from './formalizations';
 import {
   webFormalizationDefaults,
   webFormalizationLimits,
   type WebFormalizationCapabilities,
   type WebFormalizationRequest,
+  type WebFormalization,
+  type WorkerFormalizationInput,
 } from './formalizationTypes';
 import { SUB2API_PROVIDER } from '../../src/runtime/sub2api';
 import { inspectScopedLeanDeclarations } from '../../src/math/leanSource';
@@ -93,6 +96,7 @@ import {
   formalizationCompiledCandidate,
   formalizationCompiledCandidateDigest,
   formalizationDigest,
+  type FormalizationEvidence,
 } from '../../src/math/formalization';
 import { isStatementReviewed } from './presentation';
 import { WebConversations } from './conversations';
@@ -487,6 +491,17 @@ type Session = {
 };
 const objectBody = (value: unknown) =>
   (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+type NativeProofSubmission = {
+  input: WebRunInput;
+  policy: {
+    error?: { message: string; code?: string };
+    teamCapacity?: number;
+    soloResearchMode?: WebRunInput['researchMode'];
+  };
+  requestId: string | null;
+  saveKey: boolean;
+  legacyEnvironmentOmitted: boolean;
+};
 export function createWebService(
   config: WebConfig,
   runner: WebRunner = new DockerWebRunner(config),
@@ -502,7 +517,6 @@ export function createWebService(
   const admission = new WebSessionAdmission(Boolean(config.auth));
   // null disables the sample; omitted loads the one shipped with the image.
   const sample = options.sample === undefined ? loadWebSample() : (options.sample ?? undefined);
-  const papers = new WebPaperDrafts(storage);
   const paperPdf = new WebPaperPdf(runner);
   const knowledge = new WebKnowledgeService(storage);
   const registry = new WebModuleRegistry(storage);
@@ -514,6 +528,25 @@ export function createWebService(
     const result = JSON.parse(identityWriter!.update(JSON.stringify(message)));
     if (result?.failed === true) throw new Error('Session storage operation failed');
     return result;
+  };
+  const papers = new WebPaperDrafts(storage, !identityWriter);
+  const paperQueue = (action: 'beginDelete' | 'endDelete' | 'stop', owner: string, runId?: string) =>
+    identity<{ value: boolean }>({ op: 'paperQueue', action, owner, runId }).value;
+  const conversationQueue = (action: 'stop' | 'forget', owner: string) =>
+    identity<{ value?: true; error?: string }>({ op: 'conversationQueue', action, owner });
+  const duringPaperDeletion = <T>(owner: string, runId: string | undefined, remove: () => T): T => {
+    if (!identityWriter) {
+      if (runId && papers.isGenerating(owner, runId))
+        throw new HttpError(409, '这次运行的论文初稿正在生成，请等待结束。');
+      return remove();
+    }
+    if (!paperQueue('beginDelete', owner, runId))
+      throw new HttpError(409, runId ? '这次运行的论文初稿正在生成，请等待结束。' : '账号正在删除。');
+    try {
+      return remove();
+    } finally {
+      paperQueue('endDelete', owner);
+    }
   };
   const persistSession = (session: Session) => {
     if (!identityWriter) {
@@ -541,7 +574,8 @@ export function createWebService(
           : undefined,
       )
     : undefined;
-  const quota = auth && config.quota ? new WebQuota(storage, config.quota) : undefined;
+  const quota =
+    auth && config.quota ? new WebQuota(storage, config.quota, identityWriter ? identity : undefined) : undefined;
   const providersFor = (session: Session) => webProvidersForAccount(config, session.account?.id);
   // With login enabled, records belong to the account; otherwise to the anonymous browser session.
   // Provider IDs, never keys, that the server can fill in for this session's admin account.
@@ -645,7 +679,7 @@ export function createWebService(
         console.error(`[${kind} mail] run ${run.id}: delivery failed`);
       });
   };
-  const explanations = new WebExplanations(runner, storage, webExplanationLimits, owner => {
+  const chargeAutomaticExplanation = (owner: string) => {
     if (!auth || !quota || !owner.startsWith('account:')) return;
     const account = auth.listAccounts().find(item => item.id === owner.slice(8));
     if (!account) throw new Error('explanation_account_unavailable');
@@ -655,10 +689,15 @@ export function createWebService(
     } catch (error) {
       throw error instanceof WebQuotaError ? new Error('explanation_quota_exhausted') : error;
     }
-  });
+  };
+  const explanations = identityWriter
+    ? new NativeWebExplanations(storage, identity)
+    : new WebExplanations(runner, storage, webExplanationLimits, chargeAutomaticExplanation);
   const jobs = new WebJobs(runner, config, {
     storage,
     knowledge,
+    nativeRunDeletion: Boolean(identityWriter),
+    hostedQueue: identityWriter ? action => identity({ op: 'runQueue', ...action }) : undefined,
     onAccepted: owner => milestone(owner, 'firstAcceptedAt'),
     onProofAccepted: (owner, run, credentials) => {
       if (
@@ -683,23 +722,87 @@ export function createWebService(
     onPlanWaiting: (owner, run) => mailOwner(owner, run, 'plan approval', planApprovalMail),
   });
   const trajectories = new WebTrajectories(storage);
-  const research = new WebResearchApi(storage, jobs, knowledge, runner);
-  const formalizations = new WebFormalizations(
-    runner,
-    storage,
-    webFormalizationLimits,
-    (owner, formalization, evidence, input) => {
-      const digest = formalizationCompiledCandidateDigest(formalizationCompiledCandidate(evidence));
+  const research = new WebResearchApi(storage, jobs, knowledge, runner, Boolean(identityWriter));
+  const precheckLibraryPack = (owner: string, input: z.infer<typeof precheckSchema>) => {
+    const selection = input.researchSelection as ResearchConfigurationSelection | undefined;
+    if (!selection) return undefined;
+    const frozen = input.nativeTeam
+      ? research.assets.freezeNativeTeam(owner, selection, input.environment)
+      : research.assets.freeze(owner, selection, input.environment);
+    return combineWebLibraryPacks(
+      frozen.libraryPack,
+      selectWebLibraryPack({ source: input.source, task: '', environment: input.environment }),
+    );
+  };
+  const startFormalizationResearch = (
+    owner: string,
+    formalization: WebFormalization,
+    evidence: FormalizationEvidence,
+    input: Pick<WorkerFormalizationInput, 'model' | 'effort' | 'provider' | 'apiKey'>,
+  ) => {
+    const digest = formalizationCompiledCandidateDigest(formalizationCompiledCandidate(evidence));
+    const existing = jobs
+      .list(owner)
+      .find(
+        run =>
+          run.formalizationId === formalization.id &&
+          !run.continueFrom &&
+          run.source === evidence.candidate.source &&
+          run.environment === evidence.request.environment &&
+          !['rejected', 'interrupted', 'superseded'].includes(run.formalization?.confirmation ?? '') &&
+          (!run.formalization?.candidateDigest || run.formalization.candidateDigest === digest),
+      );
+    if (existing) return existing.id;
+    const run = jobs.create(
+      owner,
+      {
+        ...webDefaults,
+        ...webFormalizationDefaults.research,
+        ...formalization.research,
+        ...webAgentTeamPreset(),
+        ...(formalization.humanReview ? { planApproval: true } : {}),
+        providerId: input.provider.id,
+        apiKey: input.apiKey,
+        autoExplain: formalization.autoExplain,
+        explanationLanguage: formalization.explanationLanguage,
+        model: input.model,
+        effort: formalization.researchEffort ?? input.effort,
+        source: evidence.candidate.source,
+        environment: evidence.request.environment,
+        task: '依据自然语言原题及其 Lean 陈述，证明全部目标，保留所有定义、假设与声明。',
+        formalizationId: formalization.id,
+      },
+      input.provider,
+      undefined,
+      undefined,
+      {
+        evidence,
+        provenance: {
+          id: formalization.id,
+          evidenceSha256: formalizationDigest(evidence),
+          original: formalization.original,
+          candidateDigest: digest,
+          confirmedAt: formalization.confirmedAt!,
+          confirmation: formalization.confirmation ?? 'automatic',
+          ...(formalization.reviewMode ? { reviewMode: formalization.reviewMode } : {}),
+        },
+      },
+    );
+    milestone(owner, 'firstRunAt');
+    return run.id;
+  };
+  const formalizations = new WebFormalizations(runner, storage, webFormalizationLimits, startFormalizationResearch, {
+    start: (owner, formalization, compiled, input) => {
+      const digest = formalizationCompiledCandidateDigest(compiled);
       const existing = jobs
         .list(owner)
         .find(
           run =>
             run.formalizationId === formalization.id &&
             !run.continueFrom &&
-            run.source === evidence.candidate.source &&
-            run.environment === evidence.request.environment &&
-            !['rejected', 'interrupted', 'superseded'].includes(run.formalization?.confirmation ?? '') &&
-            (!run.formalization?.candidateDigest || run.formalization.candidateDigest === digest),
+            run.formalization?.candidateDigest === digest &&
+            run.source === compiled.candidate.source &&
+            run.environment === compiled.request.environment,
         );
       if (existing) return existing.id;
       const run = jobs.create(
@@ -709,131 +812,40 @@ export function createWebService(
           ...webFormalizationDefaults.research,
           ...formalization.research,
           ...webAgentTeamPreset(),
-          ...(formalization.humanReview ? { planApproval: true } : {}),
           providerId: input.provider.id,
           apiKey: input.apiKey,
-          autoExplain: formalization.autoExplain,
-          explanationLanguage: formalization.explanationLanguage,
           model: input.model,
           effort: formalization.researchEffort ?? input.effort,
-          source: evidence.candidate.source,
-          environment: evidence.request.environment,
-          task: '依据自然语言原题及其 Lean 陈述，证明全部目标，保留所有定义、假设与声明。',
+          autoExplain: formalization.autoExplain,
+          explanationLanguage: formalization.explanationLanguage,
+          source: compiled.candidate.source,
+          environment: compiled.request.environment,
           formalizationId: formalization.id,
+          task: '证明编译通过的固定候选陈述的全部目标，保留所有定义、假设与声明。原题含义审核正在后台进行。',
         },
         input.provider,
         undefined,
         undefined,
         {
-          evidence,
+          compiled,
           provenance: {
             id: formalization.id,
-            evidenceSha256: formalizationDigest(evidence),
             original: formalization.original,
             candidateDigest: digest,
-            confirmedAt: formalization.confirmedAt!,
-            confirmation: formalization.confirmation ?? 'automatic',
-            ...(formalization.reviewMode ? { reviewMode: formalization.reviewMode } : {}),
+            confirmation: 'pending',
           },
         },
       );
       milestone(owner, 'firstRunAt');
       return run.id;
     },
-    {
-      start: (owner, formalization, compiled, input) => {
-        const digest = formalizationCompiledCandidateDigest(compiled);
-        const existing = jobs
-          .list(owner)
-          .find(
-            run =>
-              run.formalizationId === formalization.id &&
-              !run.continueFrom &&
-              run.formalization?.candidateDigest === digest &&
-              run.source === compiled.candidate.source &&
-              run.environment === compiled.request.environment,
-          );
-        if (existing) return existing.id;
-        const run = jobs.create(
-          owner,
-          {
-            ...webDefaults,
-            ...webFormalizationDefaults.research,
-            ...formalization.research,
-            ...webAgentTeamPreset(),
-            providerId: input.provider.id,
-            apiKey: input.apiKey,
-            model: input.model,
-            effort: formalization.researchEffort ?? input.effort,
-            autoExplain: formalization.autoExplain,
-            explanationLanguage: formalization.explanationLanguage,
-            source: compiled.candidate.source,
-            environment: compiled.request.environment,
-            formalizationId: formalization.id,
-            task: '证明编译通过的固定候选陈述的全部目标，保留所有定义、假设与声明。原题含义审核正在后台进行。',
-          },
-          input.provider,
-          undefined,
-          undefined,
-          {
-            compiled,
-            provenance: {
-              id: formalization.id,
-              original: formalization.original,
-              candidateDigest: digest,
-              confirmation: 'pending',
-            },
-          },
-        );
-        milestone(owner, 'firstRunAt');
-        return run.id;
-      },
-      update: (owner, id, digest, confirmation, approved) =>
-        jobs.reviewFormalization(owner, id, digest, confirmation, approved),
-    },
-  );
+    update: (owner, id, digest, confirmation, approved) =>
+      jobs.reviewFormalization(owner, id, digest, confirmation, approved),
+  });
   const prechecker = runner.check ? new WebPrechecker(runner.check.bind(runner)) : undefined;
-  const checkerSocket = process.env.THEOREMOS_WEB_CHECKER_SOCKET;
-  const community = new WebCommunity(storage, runner.check?.bind(runner), { externalWorker: Boolean(checkerSocket) });
-  // Only the Rust listener can reach this Unix socket. It carries Lean source review and isolated proof checks,
-  // never an account, permission, or public request forwarded for publication.
-  const checkerServer = checkerSocket
-    ? http
-        .createServer(async (req, res) => {
-          try {
-            const raw = await readJson(req);
-            if (req.method === 'POST' && req.url === '/task') {
-              const spec = z
-                .object({
-                  id: z.string().regex(/^T[1-9][0-9]{0,5}$/u),
-                  environment: z.enum(['standard', 'mathlib']),
-                  prelude: z.string(),
-                  statement: z.string(),
-                })
-                .strict()
-                .parse(raw);
-              json(res, 200, await community.reviewTask(spec.id, spec.environment, spec.prelude, spec.statement));
-            } else if (req.method === 'POST' && req.url === '/submission') {
-              const spec = z
-                .object({ module: z.string(), environment: z.enum(['standard', 'mathlib']), source: z.string() })
-                .strict()
-                .parse(raw);
-              community.reviewSubmission({ module: spec.module, environment: spec.environment }, spec.source);
-              json(res, 200, { ok: true });
-            } else if (req.method === 'POST' && req.url === '/check') {
-              const { id } = z
-                .object({ id: z.string().regex(/^s[0-9a-z]{8,40}$/u) })
-                .strict()
-                .parse(raw);
-              json(res, 200, await community.checkPersisted(id));
-            } else json(res, 404, { error: '接口不存在。' });
-          } catch (e) {
-            if (e instanceof WebStorageError || e instanceof HttpError) json(res, e.status, { error: e.message });
-            else json(res, 503, { error: '证明校验服务暂不可用。' });
-          }
-        })
-        .listen(checkerSocket)
-    : undefined;
+  const community = new WebCommunity(storage, runner.check?.bind(runner), {
+    externalWorker: process.env.THEOREMOS_WEB_NATIVE_COMMUNITY === '1',
+  });
   const communityActor = (session?: Session): CommunityActor | undefined => {
     const owner = session && ownerOf(session);
     return owner
@@ -861,12 +873,18 @@ export function createWebService(
       commandReceipt: (owner, runId, id) => jobs.commandReceipt(owner, runId, id),
     },
     (owner, call, signal) => explainer.ask(owner, call, signal),
+    !identityWriter,
   );
   if (identityWriter)
     identity({
       op: 'start',
       settings: {
         ...(sample && { sample }),
+        researchQueue: {
+          concurrency: config.concurrency,
+          queueLimit: config.queueLimit,
+          ownerLimit: webLimits.maxRuns,
+        },
         ttl: config.sessionTtlMs,
         locale: Intl.Collator().resolvedOptions().locale,
         ...(config.auth
@@ -883,7 +901,6 @@ export function createWebService(
           : {}),
         context: {
           base: {
-            providers: config.providers.map(publicWebProvider),
             environments: getWebEnvironments(),
             templates: webTemplates,
             defaults: webDefaults,
@@ -893,12 +910,18 @@ export function createWebService(
             ...(auth?.termsVersion ? { termsVersion: auth.termsVersion } : {}),
             ...(auth?.signup() === 'open' ? { signup: 'open' } : {}),
           },
-          accountUrls: config.accountProviderUrls,
-          adminKeyIds: Object.keys(config.adminKeys || {}),
           quota: config.quota,
           dataRoot: config.dataRoot,
           workerImage: config.workerImage,
-          runVersionId: jobs.sessionVersionId(),
+          formalization: {
+            enabled: Boolean(runner.formalize),
+            limits: webFormalizationLimits,
+            defaults: webFormalizationDefaults,
+          },
+          explanation: {
+            ...webExplanationLimits,
+            runtime: Boolean(runner.explain),
+          },
           vault: Boolean(vault),
         },
       },
@@ -906,18 +929,25 @@ export function createWebService(
     });
   if (identityWriter)
     jobs.publishSessionLists(
-      (owner, runs, version) => identity({ op: 'runs', owner, runs, version }),
+      (owner, version) => identity({ op: 'runs', owner, version }),
       (owner, id, actions) => identity({ op: 'runActions', owner, id, actions }),
     );
   if (identityWriter) {
-    // The schedulers own their live slots. Send only counts and waiting timestamps after each transition.
+    let formalizationPending = false;
+    const publishFormalizations = () => {
+      if (formalizationPending) return;
+      formalizationPending = true;
+      queueMicrotask(() => {
+        formalizationPending = false;
+        identity({ op: 'formalizationLive', live: formalizations.readState() });
+      });
+    };
+    formalizations.onReadChange = publishFormalizations;
+    // Publish the live slots of schedulers that still run in this process.
     const publish = () =>
       identity({
         op: 'operations',
         queues: {
-          research: jobs.queueState(),
-          formalization: formalizations.queueState(),
-          explanation: explanations.queueState(),
           precheck: prechecker?.queueState() ?? { running: 0, waiting: [] },
           conversation: explainer.queueState(),
           paper: papers.queueState(),
@@ -933,8 +963,11 @@ export function createWebService(
         publish();
       });
     };
-    for (const source of [jobs, formalizations, explanations, prechecker, explainer, papers])
-      if (source) source.onQueueChange = changed;
+    for (const source of [prechecker, explainer, papers]) if (source) source.onQueueChange = changed;
+    formalizations.onQueueChange = () => {
+      changed();
+      publishFormalizations();
+    };
     operations.onMailFailure = changed;
     publish();
   }
@@ -989,10 +1022,13 @@ export function createWebService(
     for (const stop of runStreams.get(id) ?? []) stop();
     if (!auth) {
       conversations.forget(id);
+      if (identityWriter) conversationQueue('forget', id);
       formalizations.forget(id);
       explanations.forget(id);
+      if (identityWriter) paperQueue('stop', id);
       research.projects.forgetOwner(id);
-      void research.assets.deleteOwner(id).catch(() => console.error('[web_cleanup_failed] research cleanup failed'));
+      if (!identityWriter)
+        void research.assets.deleteOwner(id).catch(() => console.error('[web_cleanup_failed] research cleanup failed'));
       try {
         jobs.forget(id);
       } catch (error) {
@@ -1083,15 +1119,15 @@ export function createWebService(
     };
     let session = read(sessionCookie);
     if (!auth) return session;
-    if (
-      session?.account &&
-      !(
-        auth.allowed(accountLogin(session.account)) &&
-        auth.getAccount(accountLogin(session.account))?.id === session.account.id
-      )
-    ) {
-      endSession(session.id);
-      session = undefined;
+    if (session?.account) {
+      const login = accountLogin(session.account);
+      const stored = auth.getAccount(login);
+      if (stored?.deletionPending && stored.id === session.account.id) {
+        session = undefined;
+      } else if (stored?.id !== session.account.id || !auth.allowed(login)) {
+        endSession(session.id);
+        session = undefined;
+      }
     }
     if (session?.account) return session;
     const bootstrap = read(bootstrapCookie);
@@ -1109,36 +1145,56 @@ export function createWebService(
   const createRun = async (
     session: Session,
     owner: string,
-    raw: unknown,
-    headerId: string | string[] | undefined,
     admitWork: () => void,
+    request: { raw: unknown; headerId: string | string[] | undefined } | { native: NativeProofSubmission },
   ) => {
-    const parsed = inputSchema.safeParse(raw);
-    if (!parsed.success) throw new HttpError(400, '请检查题目、API Key、模型、模块方案及运行预算。');
-    const provider = providersFor(session).find(item => item.id === parsed.data.providerId);
+    const native = 'native' in request ? request.native : undefined;
+    const prepareLocal = (raw: unknown, headerId: string | string[] | undefined) => {
+      const parsed = inputSchema.safeParse(raw);
+      if (!parsed.success) throw new HttpError(400, '请检查题目、API Key、模型、模块方案及运行预算。');
+      const provider = providersFor(session).find(item => item.id === parsed.data.providerId);
+      if (!provider) throw new HttpError(400, '该模型服务尚未配置。');
+      const { saveKey, requestId: bodyRequestId, ...submitted } = parsed.data;
+      const legacyEnvironmentOmitted = submitted.environment === undefined;
+      submitted.environment ??= webDefaults.environment;
+      if (
+        headerId !== undefined &&
+        (typeof headerId !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,128}$/u.test(headerId) ||
+          (bodyRequestId && bodyRequestId !== headerId))
+      )
+        throw new HttpError(400, '提交请求标识无效或不一致。');
+      if (!submitted.formalizationId) submitted.source = submitted.source.trim();
+      if (webProviderHarness(provider) !== 'codex') {
+        submitted.researchMode ??= 'skill';
+        submitted.skillLoading ??= 'file';
+      }
+      if (submitted.researchMode === 'skill') submitted.skillLoading ??= webDefaultSkillLoading(provider);
+      if (!submitted.planApproval) delete submitted.planApproval;
+      return {
+        input: submitted as WebRunInput,
+        provider,
+        saveKey,
+        legacyEnvironmentOmitted,
+        requestId: bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined),
+      };
+    };
+    const prepared = 'native' in request ? request.native : prepareLocal(request.raw, request.headerId);
+    const { input: submitted, saveKey, legacyEnvironmentOmitted } = prepared;
+    const requestId = prepared.requestId ?? undefined;
+    const resolveProofProvider = (apiKey?: string) => {
+      const value = identity<{ provider?: WebWorkerProvider; apiKey?: string; status?: number; error?: string }>({
+        op: 'proofProvider',
+        session: session.id,
+        provider: submitted.providerId,
+        apiKey,
+      });
+      if (value.status && value.error) throw new HttpError(value.status, value.error);
+      return value;
+    };
+    const provider = 'provider' in prepared ? prepared.provider : resolveProofProvider().provider;
     if (!provider) throw new HttpError(400, '该模型服务尚未配置。');
-    const { saveKey, requestId: bodyRequestId, ...submitted } = parsed.data;
-    const legacyEnvironmentOmitted = submitted.environment === undefined;
-    submitted.environment ??= webDefaults.environment;
-    if (
-      headerId !== undefined &&
-      (typeof headerId !== 'string' ||
-        !/^[A-Za-z0-9_-]{1,128}$/u.test(headerId) ||
-        (bodyRequestId && bodyRequestId !== headerId))
-    )
-      throw new HttpError(400, '提交请求标识无效或不一致。');
-    const requestId = bodyRequestId ?? (typeof headerId === 'string' ? headerId : undefined);
-    // Confirmed statements retain their exact artifact bytes; ordinary Lean drafts keep the existing normalization.
-    if (!submitted.formalizationId) submitted.source = submitted.source.trim();
-    const codex = webProviderHarness(provider) === 'codex';
-    if (!codex) {
-      submitted.researchMode ??= 'skill';
-      submitted.skillLoading ??= 'file';
-    }
-    if (submitted.researchMode === 'skill') submitted.skillLoading ??= webDefaultSkillLoading(provider);
-    if (!submitted.planApproval) delete submitted.planApproval;
-    // Retry the exact submitted identity before considering migration defaults or runtime capabilities.
-    const creationInput = submitted as WebRunInput;
+    const creationInput = submitted;
     const typed = submitted.apiKey;
     const submissionKeys = (failed = false) =>
       vault
@@ -1157,16 +1213,20 @@ export function createWebService(
     if (previous) {
       return { status: 200, body: { run: previous, ...submissionKeys() } };
     }
-    const retiredInput = retiredWebRunInputError(submitted);
-    if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
-    const harnessError = webHarnessResearchError(provider, creationInput);
-    if (harnessError) throw new HttpError(400, harnessError);
-    const researchModeError = webResearchModeError(creationInput, provider);
-    if (researchModeError) throw new HttpError(400, researchModeError);
-    const teamEligible = codex && submitted.researchMode !== 'legacy' && !submitted.modulePlan;
-    if (submitted.planApproval && !teamEligible) throw new HttpError(400, '先审计划需要 Codex 原生团队。');
+    if (native?.policy.error) throw new HttpError(400, native.policy.error.message, native.policy.error.code);
+    const localTeamEligible = () => {
+      const retiredInput = retiredWebRunInputError(submitted);
+      if (retiredInput) throw new HttpError(400, retiredInput, retiredResearchCoordinationCode);
+      const error = webHarnessResearchError(provider, submitted) ?? webResearchModeError(submitted, provider);
+      if (error) throw new HttpError(400, error);
+      const team =
+        webProviderHarness(provider) === 'codex' && submitted.researchMode !== 'legacy' && !submitted.modulePlan;
+      if (submitted.planApproval && !team) throw new HttpError(400, '先审计划需要 Codex 原生团队。');
+      return team;
+    };
+    const teamEligible = native ? native.policy.teamCapacity !== undefined : localTeamEligible();
     // A typed key wins; an empty one uses the account's saved key, then the server's key for admins.
-    const apiKey = typed || heldKey(session, provider);
+    const apiKey = identityWriter ? resolveProofProvider(typed).apiKey : typed || heldKey(session, provider);
     if (!apiKey) throw new HttpError(400, '请填写 API Key。');
     const readiness = await runner.readiness();
     const raced = jobs.replay(owner, creationInput, provider, requestId, legacyEnvironmentOmitted);
@@ -1184,14 +1244,27 @@ export function createWebService(
       apiKey,
       environment: submitted.environment ?? webDefaults.environment,
       coordination: 'independent' as const,
-      researchMode: submitted.researchMode ?? (customSolo ? undefined : ('skill' as const)),
-      ...(teamEligible && readiness.nativeTeam ? webAgentTeamPreset(submitted.nativeTeamCapacity) : {}),
+      researchMode: native
+        ? native.policy.soloResearchMode
+        : (submitted.researchMode ?? (customSolo ? undefined : 'skill')),
+      ...(teamEligible && readiness.nativeTeam
+        ? webAgentTeamPreset(native?.policy.teamCapacity ?? submitted.nativeTeamCapacity)
+        : {}),
     };
     if (input.libraryProposalOrigin) research.validateLibraryProposalOrigin(owner, input.libraryProposalOrigin);
     if (input.budgetOrigin) {
-      const origin = research.projects.resolveBinding(owner, input.budgetOrigin.projectId, input.budgetOrigin.runId);
-      if (origin.run.source !== input.source || origin.run.environment !== input.environment)
-        throw new HttpError(409, '运行的原题或环境与陈述版本不一致。');
+      if (native) {
+        const bound = identity<true | { status: number; error: string }>({
+          op: 'proofBudgetOrigin',
+          session: session.id,
+          selection: { ...input.budgetOrigin, source: input.source, environment: input.environment },
+        });
+        if (bound !== true) throw new HttpError(bound.status, bound.error);
+      } else {
+        const origin = research.projects.resolveBinding(owner, input.budgetOrigin.projectId, input.budgetOrigin.runId);
+        if (origin.run.source !== input.source || origin.run.environment !== input.environment)
+          throw new HttpError(409, '运行的原题或环境与陈述版本不一致。');
+      }
     }
     const frozenResearch = !input.researchSelection
       ? undefined
@@ -1229,34 +1302,80 @@ export function createWebService(
     if (input.nativeTeamPreferredProfiles?.length && !readiness.nativeTeamPreferences)
       throw new HttpError(503, '当前运行镜像不支持角色偏好。清空偏好后仍可使用原生团队。');
     const from = input.continueFrom as WebContinuation | undefined;
-    const previousRun = from ? jobs.get(owner, from.runId) : undefined;
-    const saved =
-      from && previousRun
+    type FrozenContinuation = WebContinuation & { file: string; source: string };
+    let continuation: FrozenContinuation | undefined;
+    let previousFormalizationId: string | undefined;
+    if (from && identityWriter) {
+      const frozen = identity<{
+        continuation: FrozenContinuation;
+        formalizationId?: string;
+        status?: number;
+        error?: string;
+      }>({ op: 'proofContinuation', session: session.id, selection: from });
+      if (frozen.status && frozen.error) throw new HttpError(frozen.status, frozen.error);
+      continuation = frozen.continuation;
+      previousFormalizationId = frozen.formalizationId;
+    } else if (from) {
+      const previousRun = jobs.get(owner, from.runId);
+      const saved = previousRun
         ? from.taskVersion
           ? storage.getTaskSource(owner, from.runId, from.taskId, from.taskVersion, from.commit)
           : trajectories.version(owner, from.runId, from.taskId, from.commit)?.source
         : undefined;
-    if (from && !saved) {
-      if (previousRun && from.taskVersion && trajectories.version(owner, from.runId, from.taskId, from.commit)?.source)
-        throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
-      throw new HttpError(404, '这个版本的代码没有记录或已超出保留范围。');
-    }
-    if (
-      from &&
-      saved &&
-      (['sourceDigest', 'environmentDigest', 'file'] as const).some(
-        field => from[field] !== undefined && from[field] !== saved[field],
+      if (!saved) {
+        if (
+          previousRun &&
+          from.taskVersion &&
+          trajectories.version(owner, from.runId, from.taskId, from.commit)?.source
+        )
+          throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
+        throw new HttpError(404, '这个版本的代码没有记录或已超出保留范围。');
+      }
+      if (
+        (['sourceDigest', 'environmentDigest', 'file'] as const).some(
+          field => from[field] !== undefined && from[field] !== saved[field],
+        )
       )
-    )
-      throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
-    const approved = input.formalizationId ? formalizations.confirmed(owner, input.formalizationId) : undefined;
-    if (
-      approved &&
-      (input.source !== approved.evidence.candidate.source ||
-        input.environment !== approved.evidence.request.environment)
-    )
-      throw new HttpError(409, 'Lean 原题或环境已改变，请重新形式化确认，或作为普通 Lean 题目创建。');
-    if (from && previousRun?.formalizationId !== input.formalizationId)
+        throw new HttpError(409, '续跑来源的固定版本与保存记录不一致，请重新选择。');
+      continuation = {
+        ...from,
+        taskVersion: saved.taskVersion,
+        sourceDigest: saved.sourceDigest,
+        environmentDigest: saved.environmentDigest,
+        file: saved.file,
+        source: saved.source,
+      };
+      previousFormalizationId = previousRun?.formalizationId;
+    }
+    const freezeFormalization = (id: string): Parameters<WebJobs['create']>[5] => {
+      if (native) {
+        const bound = identity<NonNullable<Parameters<WebJobs['create']>[5]> & { status?: number; error?: string }>({
+          op: 'proofFormalization',
+          session: session.id,
+          selection: { id, source: input.source, environment: input.environment },
+        });
+        if (bound.status && bound.error) throw new HttpError(bound.status, bound.error);
+        return bound;
+      }
+      const approved = formalizations.confirmed(owner, id);
+      if (
+        input.source !== approved.evidence.candidate.source ||
+        input.environment !== approved.evidence.request.environment
+      )
+        throw new HttpError(409, 'Lean 原题或环境已改变，请重新形式化确认，或作为普通 Lean 题目创建。');
+      return {
+        evidence: approved.evidence,
+        provenance: {
+          id,
+          evidenceSha256: approved.formalization.report!.evidenceSha256,
+          original: approved.formalization.original,
+          confirmedAt: approved.formalization.confirmedAt!,
+          confirmation: approved.formalization.confirmation ?? 'manual',
+        },
+      };
+    };
+    const formalization = input.formalizationId ? freezeFormalization(input.formalizationId) : undefined;
+    if (from && previousFormalizationId !== input.formalizationId)
       throw new HttpError(409, '继续研究必须保留原运行的形式化来源。');
     // Only a new run costs allowance; a replayed request above already returned the run it created.
     admitWork();
@@ -1267,29 +1386,9 @@ export function createWebService(
         owner,
         input as WebRunInput,
         provider,
-        from && saved
-          ? {
-              ...from,
-              taskVersion: saved.taskVersion,
-              sourceDigest: saved.sourceDigest,
-              environmentDigest: saved.environmentDigest,
-              file: saved.file,
-              source: saved.source,
-            }
-          : undefined,
+        continuation,
         requestId,
-        approved
-          ? {
-              evidence: approved.evidence,
-              provenance: {
-                id: approved.formalization.id,
-                evidenceSha256: approved.formalization.report!.evidenceSha256,
-                original: approved.formalization.original,
-                confirmedAt: approved.formalization.confirmedAt!,
-                confirmation: approved.formalization.confirmation ?? 'manual',
-              },
-            }
-          : undefined,
+        formalization,
         frozenResearch,
         creationInput,
       );
@@ -1313,25 +1412,40 @@ export function createWebService(
   };
   const cancelAccountWork = (accountId: string) => {
     const owner = `account:${accountId}`;
+    if (identityWriter) {
+      paperQueue('stop', owner);
+      conversationQueue('stop', owner);
+    }
     for (const run of jobs.list(owner)) {
       jobs.cancel(owner, run.id);
       for (const item of explanations.list(owner, run.id))
         explanations.cancel(owner, run.id, item.target, item.language);
     }
-    for (const item of formalizations.list(owner)) formalizations.cancel(owner, item.id);
-    for (const item of conversations.list(owner)) conversations.stop(owner, item.id);
+    if (!identityWriter) for (const item of formalizations.list(owner)) formalizations.cancel(owner, item.id);
+    if (!identityWriter) for (const item of conversations.list(owner)) conversations.stop(owner, item.id);
   };
   const jobSocket = process.env.THEOREMOS_WEB_JOBS_SOCKET;
+  const checkPlanApproval = (run: WebRun) => {
+    if (!run.nativeTeamCapacity && run.planApproval) rejectRetiredCoordination();
+    if (!run.nativeTeamCapacity || !run.planApproval) throw new HttpError(409, '此研究安排不支持计划审批。');
+  };
+  const submitPlanApproval = async (owner: string, id: string, body: unknown) => {
+    const parsed = webPlanApprovalSchema.safeParse(body);
+    if (!parsed.success) throw new HttpError(400, '请重新读取当前计划后再批准。');
+    try {
+      return { receipt: await jobs.command(owner, id, { type: 'plan-approval', approval: parsed.data }) };
+    } catch (error) {
+      throw new HttpError(409, error instanceof Error ? error.message : '计划批准未能提交。');
+    }
+  };
   const jobServer = jobSocket
     ? http
         .createServer(async (request, response) => {
           try {
             const input = objectBody(await readJson(request, 192 * 1024));
-            if (request.method === 'POST' && request.url === '/mail/code') {
-              if (!auth || typeof input.code !== 'string' || !/^\d{6}$/u.test(input.code))
-                throw new HttpError(400, '验证码格式无效。');
-              await auth.sendLoginCode(normalizeEmail(input.email), input.code);
-              json(response, 200, { delivered: true });
+            if (request.method === 'POST' && request.url === '/pump') {
+              jobs.dispatchQueued();
+              json(response, 200, {});
               return;
             }
             if (request.method === 'POST' && request.url === '/suspend') {
@@ -1349,7 +1463,27 @@ export function createWebService(
               json(response, 200, { stopped: true });
               return;
             }
-            if (request.method !== 'POST' || !['/create', '/cancel'].includes(request.url || ''))
+            if (request.method === 'POST' && request.url === '/delete-account') {
+              const { login, accountId } = input;
+              const account = typeof login === 'string' ? auth?.getAccount(login) : undefined;
+              if (!auth || !account?.deletionPending || account.id !== accountId)
+                throw new HttpError(409, '账号状态已变更，请重新读取。');
+              const owner = `account:${account.id}`;
+              jobs.forget(owner, false);
+              conversations.forget(owner);
+              formalizations.forget(owner);
+              trajectories.forgetOwner(owner);
+              research.projects.forgetOwner(owner);
+              auth.invalidateLoginCode(accountLogin(account));
+              for (const cached of sessions.values()) {
+                if (cached.account?.id !== account.id) continue;
+                sessions.delete(cached.id);
+                for (const stop of runStreams.get(cached.id) ?? []) stop();
+              }
+              json(response, 200, { cleaned: true });
+              return;
+            }
+            if (request.method !== 'POST' || !['/create', '/cancel', '/capture-archive'].includes(request.url || ''))
               throw new HttpError(404, '页面或运行不存在。');
             const sessionId = input.session;
             if (typeof sessionId !== 'string' || !/^[a-f0-9]{64}$/u.test(sessionId))
@@ -1364,22 +1498,24 @@ export function createWebService(
             };
             if (auth && session.account && auth.needsTerms(accountLogin(session.account)))
               throw new HttpError(428, '使用条款已更新，请先确认后继续。');
-            if (request.url === '/cancel') {
+            if (request.url === '/cancel' || request.url === '/capture-archive') {
               const id = input.id;
               if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/u.test(id))
                 throw new HttpError(404, '页面或运行不存在。');
+              if (request.url === '/capture-archive') {
+                if (!jobs.get(owner, id)) throw new HttpError(404, '运行不存在或不属于当前会话。');
+                await jobs.captureArchive(owner, id);
+                json(response, 200, { captured: true });
+                return;
+              }
               const run = jobs.cancel(owner, id);
               if (!run) throw new HttpError(404, '运行不存在或不属于当前会话。');
               json(response, 200, { run });
             } else {
               admitWork();
-              const result = await createRun(
-                session,
-                owner,
-                input.body,
-                typeof input.requestId === 'string' ? input.requestId : undefined,
-                admitWork,
-              );
+              const result = await createRun(session, owner, admitWork, {
+                native: input.submission as NativeProofSubmission,
+              });
               json(response, result.status, result.body);
             }
           } catch (e) {
@@ -1403,7 +1539,7 @@ export function createWebService(
     response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     response.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
     if (secure) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
     try {
@@ -1695,6 +1831,8 @@ export function createWebService(
             return;
           }
           if (url.pathname === '/api/auth/account' && request.method === 'DELETE') {
+            // The Rust listener owns deletion when this is its private backend.
+            if (identityWriter) throw new HttpError(404, '页面或运行不存在。');
             const account = session.account;
             if (!account) throw new HttpError(401, '请先登录。');
             const body = objectBody(await readBody()),
@@ -1709,14 +1847,25 @@ export function createWebService(
             await research.assets.deleteOwner(owner);
             conversations.forget(owner);
             formalizations.forget(owner);
-            explanations.forget(owner);
-            jobs.forget(owner);
-            storage.deleteOwner(owner);
-            trajectories.forgetOwner(owner);
-            vault?.forgetAccount(account.id);
-            quota?.forget(account.id, accountLogin(account));
-            auth.deleteAccount(accountLogin(account));
-            endSessions(other => other.account?.id === account.id);
+            const removeAccount = () => {
+              jobs.forget(owner);
+              storage.deleteOwner(owner);
+              trajectories.forgetOwner(owner);
+              vault?.forgetAccount(account.id);
+              quota?.forget(account.id, accountLogin(account));
+              auth.deleteAccount(accountLogin(account));
+              endSessions(other => other.account?.id === account.id);
+              return true;
+            };
+            duringPaperDeletion(owner, undefined, () => {
+              if (explanations instanceof NativeWebExplanations) {
+                if (!explanations.duringDeletion(owner, undefined, removeAccount))
+                  throw new HttpError(409, '账号正在删除。');
+              } else {
+                explanations.forget(owner);
+                removeAccount();
+              }
+            });
             clearSessionCookie(response);
             json(response, 200, { deleted: true });
             return;
@@ -1838,6 +1987,12 @@ export function createWebService(
           json(response, 200, { profiles: webTeamProfiles() });
           return;
         }
+        if (
+          identityWriter &&
+          request.method !== 'GET' &&
+          (url.pathname === '/api/formalizations' || url.pathname.startsWith('/api/formalizations/'))
+        )
+          throw new HttpError(503, '服务暂时不可用。');
         const newWork =
           request.method === 'POST' &&
           (['/api/runs', '/api/formalizations', '/api/precheck'].includes(url.pathname) ||
@@ -1864,6 +2019,8 @@ export function createWebService(
           json(response, 200, await checkWebProvider(provider, key, body.data.model));
           return;
         }
+        if (identityWriter && (url.pathname === '/api/conversations' || url.pathname.startsWith('/api/conversations/')))
+          throw new HttpError(503, '服务暂时不可用。');
         if (url.pathname === '/api/conversations') {
           if (request.method === 'GET') {
             json(response, 200, { conversations: conversations.list(owner) });
@@ -2252,25 +2409,7 @@ export function createWebService(
             if (!response.writableFinished) gone.abort(new PrecheckSuperseded());
           });
           admitWork();
-          const frozen = !parsed.data.researchSelection
-            ? undefined
-            : parsed.data.nativeTeam
-              ? research.assets.freezeNativeTeam(
-                  owner,
-                  parsed.data.researchSelection as ResearchConfigurationSelection,
-                  parsed.data.environment,
-                )
-              : research.assets.freeze(
-                  owner,
-                  parsed.data.researchSelection as ResearchConfigurationSelection,
-                  parsed.data.environment,
-                );
-          const libraryPack = frozen
-            ? combineWebLibraryPacks(
-                frozen.libraryPack,
-                selectWebLibraryPack({ source: parsed.data.source!, task: '', environment: parsed.data.environment }),
-              )
-            : undefined;
+          const libraryPack = precheckLibraryPack(owner, parsed.data);
           try {
             json(response, 200, {
               precheck: await prechecker.check(
@@ -2289,13 +2428,10 @@ export function createWebService(
           return;
         }
         if (url.pathname === '/api/runs' && request.method === 'POST') {
-          const result = await createRun(
-            session,
-            owner,
-            await readBody(),
-            request.headers['idempotency-key'],
-            admitWork,
-          );
+          const result = await createRun(session, owner, admitWork, {
+            raw: await readBody(),
+            headerId: request.headers['idempotency-key'],
+          });
           json(response, result.status, result.body);
           return;
         }
@@ -2525,6 +2661,7 @@ export function createWebService(
             return '';
           };
           if (creating) {
+            if (identityWriter) throw new HttpError(503, '服务暂时不可用。');
             admitWork();
             if (!jobs.get(owner, run.id)) throw new HttpError(404, '运行不存在或不属于当前会话。');
             const provider = parsed.data.providerId
@@ -2624,6 +2761,7 @@ export function createWebService(
           return;
         }
         if (operation === 'explain' && request.method === 'POST') {
+          if (identityWriter) throw new HttpError(503, '服务暂时不可用。');
           const parsed = explainSchema.safeParse(await readBody());
           if (!parsed.success) throw new HttpError(400, '请检查问题、版本与 API Key。');
           const provider = providersFor(session).find(item => item.id === run.providerId);
@@ -2708,17 +2846,8 @@ export function createWebService(
         if (request.method === 'POST' && ['guidance', 'edits/preview', 'edits'].includes(operation ?? ''))
           rejectRetiredCoordination();
         if (operation === 'plan-approval' && request.method === 'POST') {
-          if (!run.nativeTeamCapacity && run.planApproval) rejectRetiredCoordination();
-          if (!run.nativeTeamCapacity || !run.planApproval) throw new HttpError(409, '此研究安排不支持计划审批。');
-          const parsed = webPlanApprovalSchema.safeParse(await readBody());
-          if (!parsed.success) throw new HttpError(400, '请重新读取当前计划后再批准。');
-          try {
-            json(response, 200, {
-              receipt: await jobs.command(owner, run.id, { type: 'plan-approval', approval: parsed.data }),
-            });
-          } catch (error) {
-            throw new HttpError(409, error instanceof Error ? error.message : '计划批准未能提交。');
-          }
+          checkPlanApproval(run);
+          json(response, 200, await submitPlanApproval(owner, run.id, await readBody()));
           return;
         }
         if (operation === 'archive' && request.method === 'POST') {
@@ -2734,6 +2863,8 @@ export function createWebService(
           return;
         }
         if (operation === 'share') {
+          if (identityWriter && ['POST', 'DELETE'].includes(request.method ?? ''))
+            throw new HttpError(503, '服务暂时不可用。');
           const link = (token: string, createdAt: string): WebShareLink => ({
             token,
             createdAt,
@@ -2785,10 +2916,16 @@ export function createWebService(
           return;
         }
         if (!match[2] && request.method === 'DELETE') {
-          if (explanations.active(owner, run.id))
-            throw new HttpError(409, '这次运行的证明讲解正在生成，请先取消或等待结束。');
-          if (papers.isGenerating(owner, run.id)) throw new HttpError(409, '这次运行的论文初稿正在生成，请等待结束。');
-          const removed = jobs.remove(owner, run.id);
+          if (identityWriter) throw new HttpError(503, '服务暂时不可用。');
+          const removed = duringPaperDeletion(owner, run.id, () => {
+            const remove = () => jobs.remove(owner, run.id);
+            return explanations instanceof NativeWebExplanations
+              ? explanations.duringDeletion(owner, run.id, remove)
+              : explanations.active(owner, run.id)
+                ? undefined
+                : remove();
+          });
+          if (!removed) throw new HttpError(409, '这次运行的证明讲解正在生成，请先取消或等待结束。');
           if (removed === 'active') throw new HttpError(409, '排队中或运行中的任务不能删除，请先取消或等待结束。');
           if (removed === 'missing') throw new HttpError(404, '运行不存在或不属于当前会话。');
           trajectories.forget(owner, run.id);
@@ -2825,7 +2962,9 @@ export function createWebService(
         response.end();
         return;
       }
-      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+      let relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+      if (url.searchParams.get('lang') === 'en' && /^(guide|terms|privacy)\.html$/u.test(relative))
+        relative = relative.replace(/\.html$/u, '.en.html');
       const missing = serveStatic(request, response, relative);
       if (missing) throw new HttpError(404, missing);
     } catch (error) {
@@ -2874,7 +3013,6 @@ export function createWebService(
       conversations.close(),
       communityClosed,
       jobServer && new Promise<void>(resolve => jobServer.close(() => resolve())),
-      checkerServer && new Promise<void>(resolve => checkerServer.close(() => resolve())),
       new Promise<void>(resolve => server.close(() => resolve())),
     ]);
     for (const result of closed) if (result.status === 'rejected') throw result.reason;

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { leanMarks, leanMessages, sameLeanFile } from '../apps/web/client/leanMessages';
+import { trajectoryCheckMarks, trajectoryFeedback } from '../apps/web/client/trajectory';
+import { translator } from '../apps/web/i18n';
+import type { TrajectoryVersionDetail } from '../apps/web/trajectory';
+import './helpers/workbenchDraftRuntime';
 
 const rfl =
   'Submission.lean:4:44: error: The rfl tactic failed. Possible reasons:\n- The goal is not a reflexive relation.\nn : Nat\n⊢ 0 + n = n';
@@ -31,7 +35,7 @@ describe("Lean messages in a check's output", () => {
 
   it("reads Lake's form, ends a message at Lake's own closing line and leaves other lines alone", () => {
     const output =
-      "✖ [3/4] Building Submission\ntrace: .> LEAN_PATH=…\nerror: ./././Submission.lean:3:2: unknown identifier 'x'\nerror: Lean exited with code 1\n" +
+      "✖ [3/4] Building Submission 🌱\ntrace: .> LEAN_PATH=…\nerror: ./././Submission.lean:3:2: unknown identifier 'x'\nerror: Lean exited with code 1\n" +
       'see Submission.lean:7:1 for the definition';
     const messages = leanMessages(output);
     expect(messages).toHaveLength(1);
@@ -52,6 +56,38 @@ describe("Lean messages in a check's output", () => {
     expect(sameLeanFile('Submission/.deepscientist-declarations-c74f.lean', 'Submission/Helpers.lean')).toBe(false);
     expect(sameLeanFile('OtherSubmission.lean', 'Submission.lean')).toBe(false);
   });
+});
+
+it('renders saved diagnostics in receipt order with safe source links and clipped output', () => {
+  const task = { taskId: 'x', taskVersion: '1', commit: 'c', sourceDigest: 's', environmentDigest: 'e' };
+  const shared = 'Submission.lean:2:0: error: unexpected <button>';
+  const detail: TrajectoryVersionDetail = {
+    ...task,
+    source: { ...task, file: 'Submission.lean', source: 'theorem t : True := by\r\n  sorry\r\n', scope: 'owned-file' },
+    checks: [
+      { ...task, id: 'passed', record: { passed: true, theoremName: 'Namespace.passed', error: shared } },
+      {
+        ...task,
+        id: 'failed',
+        record: {
+          passed: false,
+          theoremName: 'Namespace.failed',
+          stdoutPreview: 'DEEPSCIENTIST_DECL_BEGIN_0000000000000000\n' + shared,
+          stderrPreview: 'x'.repeat(3999) + '🌱',
+        },
+      },
+    ],
+  };
+  const html = trajectoryFeedback(detail, [], translator('zh'));
+  expect(html).toContain('标准输出 · failed');
+  expect(html).not.toContain('· passed');
+  expect(html).not.toContain('DEEPSCIENTIST');
+  expect(html).toContain('data-location-line="2"');
+  expect(html).toContain('unexpected &lt;button&gt;');
+  expect(html).toContain('仅显示前 4000 字符');
+  expect(html).not.toContain('🌱');
+  expect(trajectoryFeedback(detail, ['passed'], translator('zh'))).toContain('错误 · passed');
+  expect(trajectoryCheckMarks(detail, ['failed'])?.lines.get(2)?.[0]?.lines).toEqual(['unexpected <button>']);
 });
 
 describe("Lean messages on a file's lines", () => {

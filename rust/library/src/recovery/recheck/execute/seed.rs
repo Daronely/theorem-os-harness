@@ -283,11 +283,9 @@ fn package_cache(project: &Path, trusted_roots: &str) -> Result<Option<PathBuf>>
     let manifest = project.join("lake-manifest.json");
     io::canonical(&manifest)?;
     if !manifest.try_exists()? {
-        return if project.join(".lake/packages").try_exists()? {
-            Err(NO_PACKAGES.into())
-        } else {
-            Ok(None)
-        };
+        // Generated package directories do not declare dependencies. Bare Lean
+        // projects can be checked without mounting them.
+        return Ok(None);
     }
     let value: Value = serde_json::from_str(&io::text(&manifest, 16 << 20)?)?;
     let Some(pins) = value["packages"].as_array() else {
@@ -368,13 +366,10 @@ pub fn recheck(
     let cache = package_cache(&project, roots)?;
     let _packages = if let Some(cache) = cache.as_ref() {
         held()?;
-        let cache_root = format!("/var/tmp/theoremos-proof-environments-{}", unsafe {
-            libc::getuid()
-        });
         let image = runtime.block_on(theoremos_lean::image::open_bounded(
             project.clone(),
             cache.clone(),
-            cache_root.into(),
+            theoremos_lean::image::cache_root(),
             json!(env),
             timeout,
             cancel.clone(),

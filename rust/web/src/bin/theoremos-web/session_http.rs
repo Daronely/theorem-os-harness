@@ -4,7 +4,7 @@ use super::identity::{digest, record};
 pub use crate::record_file::write_record;
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -38,20 +38,7 @@ pub fn millis(t: i64) -> String {
         .unwrap_or_default()
         .to_rfc3339_opts(SecondsFormat::Millis, true)
 }
-pub fn quota(data: &Path, account: &str, limits: &Value, now: i64) -> Result<Value, ReadError> {
-    let window = limits["windowHours"].as_i64().unwrap_or(24);
-    let rec = record(&data.join("usage").join(format!("{}.json", digest(account))))?
-        .unwrap_or(Value::Null);
-    let end = rec["windowEnd"]
-        .as_i64()
-        .or_else(|| rec["windowStart"].as_i64().map(|t| t + window * 3_600_000));
-    let current = rec["schema"] == "theorem-os.web-usage.v1" && end.is_some_and(|t| now < t);
-    let mut out = json!({"windowHours":window,"windowEndsAt":millis(if current {end.unwrap()}else{now+window*3_600_000})});
-    for k in ["runs", "formalizations", "explanations"] {
-        out[k] = json!({"limit":limits[k],"used":if current{rec["counts"][k].as_i64().unwrap_or(0)}else{0}});
-    }
-    Ok(out)
-}
+pub use crate::quota::view as quota;
 pub fn has_password(data: &Path, login: &str) -> Result<bool, ReadError> {
     let r = record(
         &data
@@ -69,6 +56,10 @@ pub fn has_password(data: &Path, login: &str) -> Result<bool, ReadError> {
     Ok(r["algorithm"] == "scrypt" && hex(&r["salt"], 32) && hex(&r["digest"], 128))
 }
 pub use crate::vault::list as saved_keys;
+pub(super) async fn probe_worker(image: &str) -> Value {
+    worker_image::probe(image).await.result
+}
+
 pub struct Readiness {
     cached: tokio::sync::Mutex<Option<(Instant, Value)>>,
 }
@@ -85,7 +76,7 @@ impl Readiness {
         {
             return body.clone();
         }
-        let body = worker_image::probe(image).await.result;
+        let body = probe_worker(image).await;
         *cached = Some((Instant::now(), body.clone()));
         body
     }

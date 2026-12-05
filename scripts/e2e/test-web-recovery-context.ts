@@ -181,9 +181,8 @@ try {
     assert.deepEqual(shareBackup.recovery.task.draft.sharedProofOrigin, shareBefore.draft.draft.sharedProofOrigin);
     await page.screenshot({ path: path.join(output, `${language}-share-after-undo.png`), fullPage: true });
     await page.reload();
-    await page.locator('#source').waitFor({ state: 'attached' });
-    assert.equal(await page.locator('#source').inputValue(), originalSource);
     await page.locator('[data-shared-proof-origin][data-shared-proof-status=available]').waitFor();
+    assert.equal(await page.locator('#source').inputValue(), originalSource);
     checks.push({
       id: 'REC1-restores-share-provenance',
       language,
@@ -313,9 +312,8 @@ try {
     assert.deepEqual(budgetBackup.recovery.task.draft.problemBudget, budgetBefore.draft.draft.problemBudget);
     await page.screenshot({ path: path.join(output, `${language}-budget-after-undo.png`), fullPage: true });
     await page.reload();
-    await page.locator('#source').waitFor({ state: 'attached' });
-    assert.equal(await page.locator('#source').inputValue(), budgetSource);
     await page.locator('#research-budget-draft [data-budget-forecast]').waitFor();
+    assert.equal(await page.locator('#source').inputValue(), budgetSource);
     const missingOriginRun = await submit(page);
     assert.deepEqual(missingOriginRun.budgetOrigin, { runId: first.id, projectId: project.id });
     phase = `${language}-budget-normal-submit-control`;

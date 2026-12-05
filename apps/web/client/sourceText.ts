@@ -1,44 +1,17 @@
-export type SourceMatch = { start: number; end: number; line: number; column: number };
-export type SourceSelection = Pick<SourceMatch, 'start' | 'end'>;
+import { setSourceSearchRuntime, type SourceSearchRuntime } from './sourceSearch';
+import { setSourceDiffRuntime, type SourceDiffRuntime } from './sourceDiff';
+import type { EvidenceRuntime } from './evidenceRuntime';
+import { setRichProseRuntime } from './explainText';
+import { setTrajectoryRuntime, type TrajectoryRuntime } from './trajectory';
+import type { DraftRuntime } from './workbenchDraftRuntime';
+
+export type SourceSelection = { start: number; end: number };
+type DiagnosticLocation = Pick<import('../shared').WebPrecheckDiagnostic, 'line' | 'column' | 'endLine' | 'endColumn'>;
 export type LeanToken = {
   start: number;
   end: number;
   kind: 'comment' | 'keyword' | 'tactic' | 'placeholder' | 'string' | 'number';
 };
-
-export function sourceSearchPattern(query: string, caseSensitive = false): RegExp | undefined {
-  if (!query || query.length > 256) return undefined;
-  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? 'gu' : 'giu');
-}
-
-export function findSourceMatches(
-  source: string,
-  query: string,
-  caseSensitive = false,
-  maxMatches = 1000,
-): { matches: SourceMatch[]; truncated: boolean } {
-  const matches: SourceMatch[] = [];
-  const pattern = sourceSearchPattern(query, caseSensitive);
-  if (!pattern) return { matches, truncated: false };
-  const limit = Math.max(1, Math.min(1000, Number.isFinite(maxMatches) ? Math.floor(maxMatches) : 1000));
-  let line = 1,
-    column = 1,
-    scanned = 0;
-  for (const found of source.matchAll(pattern)) {
-    if (matches.length >= limit) return { matches, truncated: true };
-    const start = found.index;
-    while (scanned < start) {
-      const codePoint = source.codePointAt(scanned)!;
-      if (codePoint === 10) {
-        line++;
-        column = 1;
-      } else column++;
-      scanned += codePoint > 0xffff ? 2 : 1;
-    }
-    matches.push({ start, end: start + found[0].length, line, column });
-  }
-  return { matches, truncated: false };
-}
 
 const keywords = new Set(
   (
@@ -58,8 +31,88 @@ const tactics = new Set(
   ).split(' '),
 );
 
+const tokenKinds = ['comment', 'keyword', 'tactic', 'placeholder', 'string', 'number'] as const;
+type RustTokens = (source: string) => Uint32Array;
+type RustDiagnostic = (
+  editor: HTMLTextAreaElement,
+  line: number,
+  column: number,
+  endLine: number | undefined,
+  endColumn: number | undefined,
+) => void;
+export type WorkbenchEditor = {
+  open(environment: string, start?: number, end?: number): void;
+};
+type WorkbenchEditorConstructor = new (
+  dialog: HTMLDialogElement,
+  translate: typeof import('../i18n').t,
+  locale: string,
+  revision: () => number,
+  sourceLimit: () => number,
+  applySource: (source: string) => void,
+  showDialog: (dialog: HTMLDialogElement) => void,
+) => WorkbenchEditor;
+export let NativeWorkbenchEditor: WorkbenchEditorConstructor | undefined;
+export type RunUpdates = {
+  readonly connected: boolean;
+  start(): void;
+  stop(): void;
+};
+let nativeTokens: RustTokens | undefined;
+let nativeDiagnostic: RustDiagnostic | undefined;
+type WorkbenchBrowser = SourceDiffRuntime &
+  SourceSearchRuntime &
+  EvidenceRuntime &
+  TrajectoryRuntime &
+  DraftRuntime & {
+    default(): Promise<unknown>;
+    lean_token_offsets: RustTokens;
+    select_source_diagnostic: RustDiagnostic;
+    WorkbenchEditor: WorkbenchEditorConstructor;
+    RunUpdates: new (changed: (version: string) => void, connectionChanged: () => void) => RunUpdates;
+  };
+let sourceModule: Promise<WorkbenchBrowser | undefined> | undefined;
+
+/** Hosted pages share the workbench module. The offline report uses the bundled reader below. */
+export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
+  const path = '/browser/workbench.js';
+  return (sourceModule ??= import(path)
+    .then(async (module: WorkbenchBrowser) => {
+      await module.default();
+      nativeTokens = module.lean_token_offsets;
+      nativeDiagnostic = module.select_source_diagnostic;
+      NativeWorkbenchEditor = module.WorkbenchEditor;
+      setSourceDiffRuntime(module);
+      setSourceSearchRuntime(module);
+      setRichProseRuntime(module);
+      setTrajectoryRuntime(module);
+      return module;
+    })
+    .catch(() => {
+      sourceModule = undefined;
+      return undefined;
+    }));
+}
+
+export function selectSourceDiagnostic(
+  editor: HTMLTextAreaElement,
+  { line, column, endLine, endColumn }: DiagnosticLocation,
+) {
+  nativeDiagnostic?.(editor, line, column, endLine, endColumn);
+}
+
 // A bounded lexical pass for reading, without interpreting Lean or its proof status.
 export function leanTokens(source: string): LeanToken[] {
+  if (!nativeTokens) return bundledLeanTokens(source);
+  const ranges = nativeTokens(source);
+  const tokens: LeanToken[] = [];
+  for (let index = 0; index < ranges.length; index += 3) {
+    tokens.push({ start: ranges[index]!, end: ranges[index + 1]!, kind: tokenKinds[ranges[index + 2]!]! });
+  }
+  return tokens;
+}
+
+function bundledLeanTokens(source: string): LeanToken[] {
   const tokens: LeanToken[] = [];
   const identifier = /[\p{L}_][\p{L}\p{M}\p{N}_'.!?]*/uy;
   const number = /(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d+)?)/y;

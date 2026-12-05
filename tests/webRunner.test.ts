@@ -10,7 +10,7 @@ import { webProofMessageSink } from '../apps/web/proofJournal';
 import { standaloneObservationFrame } from '../apps/web/observationSources';
 import { loadWebSample } from '../apps/web/sample';
 import { createWebHostDisconnectWatchdog, webWorkerHeartbeatMs } from '../apps/web/workerDisconnect';
-import { writeMathJsonDurable } from '../src/math/mathRuntimeIo';
+import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import {
   retiredResearchCoordinationCode,
   type WorkerExplanationInput,
@@ -86,6 +86,148 @@ main().catch(error => { if (error?.fixtureExit) process.exitCode = error.code; e
 }
 
 describe('Docker web runner', () => {
+  it.skipIf(!process.env.THEOREMOS_WEB_DOCKER_HOST)(
+    'selects Rust for supported proof inputs on the image it inspected',
+    async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-docker-formalized-proof-'));
+      const imageId = 'sha256:' + 'a'.repeat(64);
+      const received = path.join(root, 'request.json');
+      const created = () => JSON.parse(fs.readFileSync(path.join(root, 'create.json'), 'utf8')) as string[];
+      fs.writeFileSync(
+        path.join(root, 'docker'),
+        `#!${process.execPath}
+const fs = require('node:fs');
+const readline = require('node:readline');
+const path = require('node:path');
+const args = process.argv.slice(2);
+if (args[0] === 'image') {
+  const workflow = fs.existsSync(path.join(__dirname, 'no-team')) ? '' : 'v1';
+  const proof = fs.existsSync(path.join(__dirname, 'old-image')) ? ''
+    : fs.existsSync(path.join(__dirname, 'v3-image')) ? 'v3' : 'v4';
+  console.log(['v1','v1','v1','v1',workflow,'${imageId}',proof].join('|'));
+} else if (args[0] === 'create') {
+  fs.writeFileSync(path.join(__dirname, 'create.json'), JSON.stringify(args));
+} else if (args[0] === 'start') {
+  readline.createInterface({ input: process.stdin }).once('line', line => {
+    fs.writeFileSync(path.join(__dirname, 'request.json'), line);
+    console.log(JSON.stringify({ type: 'result', result: { status: 'incomplete', proof: '', report: {} } }));
+    process.stdin.destroy();
+  });
+} else if (args[0] !== 'rm') process.exitCode = 1;
+`,
+        { mode: 0o700 },
+      );
+      vi.stubEnv('PATH', root);
+      vi.stubEnv('THEOREMOS_WEB_RUST_PROOF', undefined);
+      try {
+        const config = readWebConfig({});
+        const runner = new DockerWebRunner(config);
+        const request: WorkerInput = {
+          id: '9f674cdf-886c-4c2e-9969-6c643166d3bd',
+          provider: config.providers[0],
+          input: {
+            ...webDefaults,
+            environment: 'standard',
+            providerId: config.providers[0].id,
+            apiKey: 'sk-offline-fixture',
+            source: 'theorem goal : True := by sorry\n',
+            task: 'Prove the frozen statement.',
+            formalizationId: 'd34d8661-27a9-4be5-aaa3-8c55cb3db41c',
+            coordination: 'independent',
+            researchMode: 'skill',
+            nativeTeamCapacity: 2,
+            nativeTeamPreferredProfiles: ['D064'],
+          },
+        };
+        const signal = new AbortController().signal;
+        for (const field of ['compiledFormalization', 'formalization'] as const) {
+          const bound = { ...request, [field]: { request: { problemId: request.input.formalizationId } } };
+          await runner.run(bound, () => {}, signal);
+          expect(created()).toContain('THEOREMOS_WORKER_CONTROL=1');
+          expect(created().slice(-3)).toEqual([imageId, 'standard', 'run-native']);
+          expect(JSON.parse(fs.readFileSync(received, 'utf8'))).toEqual({ ...bound, observationSourceRefs: true });
+        }
+        const mathlib = { ...request, input: { ...request.input, environment: 'mathlib' as const } };
+        await runner.run(mathlib, () => {}, signal);
+        expect(created().slice(-3)).toEqual([imageId, 'mathlib', 'run-native']);
+        expect(JSON.parse(fs.readFileSync(received, 'utf8')).input.nativeTeamPreferredProfiles).toEqual(['D064']);
+        const previous = { runId: request.id, taskId: 'goal', commit: 'old', label: 'Previous attempt' };
+        const continued = {
+          ...mathlib,
+          input: {
+            ...mathlib.input,
+            nativeTeamCapacity: undefined,
+            nativeTeamPreferredProfiles: undefined,
+            researchMode: 'legacy' as const,
+            continueFrom: previous,
+          },
+          continuation: { ...previous, file: 'Submission.lean', source: 'theorem goal : True := by sorry' },
+        };
+        await new DockerWebRunner(config).run(continued, () => {}, signal);
+        expect(created().slice(-3)).toEqual([imageId, 'mathlib', 'run-native']);
+        expect(JSON.parse(fs.readFileSync(received, 'utf8')).continuationSourceSha256).toBe(
+          mathDigest(continued.continuation.source),
+        );
+        const openai = config.providers[1];
+        const solo = {
+          ...request,
+          provider: openai,
+          input: {
+            ...request.input,
+            nativeTeamCapacity: undefined,
+            nativeTeamPreferredProfiles: undefined,
+            providerId: openai.id,
+            model: 'gpt-fixture',
+            effort: 'medium' as const,
+            researchMode: 'skill' as const,
+            skillLoading: 'file' as const,
+          },
+        };
+        await runner.run(solo, () => {}, signal);
+        expect(created().slice(-3)).toEqual([imageId, 'standard', 'run-native']);
+        await runner.run({ ...solo, input: { ...solo.input, knowledgeDigest: 'b'.repeat(64) } }, () => {}, signal);
+        expect(created().slice(-2)).toEqual([config.workerImage, 'standard']);
+        const knowledgeCatalog = {
+          schema: 'theorem-os.theorem-knowledge.v1',
+          evidence: 'recorded-not-replayed',
+          requiresFreshCheck: true,
+          entries: [],
+          contexts: {},
+          sources: {},
+        };
+        const withKnowledge = {
+          ...solo,
+          input: { ...solo.input, knowledgeDigest: mathDigest(canonicalMathJson(knowledgeCatalog) + '\n') },
+          knowledgeCatalog,
+        };
+        await runner.run(withKnowledge, () => {}, signal);
+        expect(created().slice(-3)).toEqual([imageId, 'standard', 'run-native']);
+        fs.writeFileSync(path.join(root, 'v3-image'), '');
+        await runner.run(withKnowledge, () => {}, signal);
+        expect(created().slice(-2)).toEqual([config.workerImage, 'standard']);
+        await runner.run(solo, () => {}, signal);
+        expect(created().slice(-3)).toEqual([imageId, 'standard', 'run-native']);
+        fs.writeFileSync(path.join(root, 'old-image'), '');
+        await new DockerWebRunner(config).run(solo, () => {}, signal);
+        expect(created().slice(-2)).toEqual([config.workerImage, 'standard']);
+        await new DockerWebRunner(config).run(continued, () => {}, signal);
+        expect(created().slice(-2)).toEqual([config.workerImage, 'mathlib']);
+        expect(JSON.parse(fs.readFileSync(received, 'utf8')).continuationSourceSha256).toBeUndefined();
+        fs.unlinkSync(path.join(root, 'old-image'));
+        vi.stubEnv('THEOREMOS_WEB_RUST_PROOF', '0');
+        await runner.run({ ...request, formalization: {} }, () => {}, signal);
+        expect(created().slice(-2)).toEqual([imageId, 'standard']);
+        fs.writeFileSync(path.join(root, 'no-team'), '');
+        fs.unlinkSync(path.join(root, 'create.json'));
+        await expect(runner.run(request, () => {}, signal)).rejects.toThrow('支持原生团队与路线审批');
+        expect(fs.existsSync(path.join(root, 'create.json'))).toBe(false);
+      } finally {
+        vi.unstubAllEnvs();
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('requires the current native workflow capability and launches the image it checked', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-docker-native-workflow-'));
     const metadata = path.join(root, 'metadata'),
@@ -147,6 +289,11 @@ else if (args[0] === 'create') {
         nativeTeamExpertCards: true,
       });
       fs.writeFileSync(metadata, `v1|v1|v1|v1|<no value>|sha256:${'b'.repeat(64)}\n`);
+      if (process.env.THEOREMOS_WEB_DOCKER_HOST) {
+        await expect(current.run(request, () => {}, signal)).rejects.toThrow('路线审批');
+        expect(fs.existsSync(created)).toBe(false);
+        fs.writeFileSync(metadata, `v1|v1|v1|v1|v1|${imageId}\n`);
+      }
       await expect(current.run(request, () => {}, signal)).rejects.toThrow('无法创建隔离运行环境');
       expect(fs.readFileSync(created, 'utf8')).toBe(imageId);
     } finally {
@@ -174,6 +321,8 @@ async function main() {
   } else if (args[0] === 'wait') {
     while (!fs.existsSync(path.join(root, 'journal', 'terminal.json'))) await new Promise(resolve => setTimeout(resolve, 10));
     process.stdout.write('0\\n');
+  } else if (args[0] === 'inspect') {
+    process.stdout.write('typescript\\n');
   } else if (args[0] === 'exec') {
     let input = ''; for await (const chunk of process.stdin) input += chunk;
     if (JSON.parse(input).type !== 'capture' || !args.includes('--observation-source-refs')) process.exit(1);
@@ -226,6 +375,19 @@ main().catch(() => process.exit(1));
         report: { evaluator: { status: 'passed' } },
       },
     } as const;
+    const retainedCatalog = process.env.THEOREMOS_WEB_DOCKER_HOST
+      ? {
+          type: 'catalog',
+          catalog: {
+            schema: 'theorem-os.theorem-knowledge.v1',
+            evidence: 'recorded-not-replayed',
+            requiresFreshCheck: true,
+            entries: [],
+            contexts: {},
+            sources: {},
+          },
+        }
+      : undefined;
     const observation = { ...loadWebSample()!.observations.find(item => item.sources.length)!, webRunId: request.id };
     const receipt = { id: 'capture', status: 'captured', observation };
     const frame = standaloneObservationFrame(observation);
@@ -243,6 +405,14 @@ main().catch(() => process.exit(1));
       expect(await runner.command(request.id, { type: 'capture' })).toEqual(receipt);
       fs.writeFileSync(path.join(root, 'capture.json'), JSON.stringify(receipt));
       expect(await runner.command(request.id, { type: 'capture' })).toEqual(receipt);
+      const corrupted = { ...frame.sourceBlobs };
+      const digest = Object.keys(corrupted)[0]!;
+      corrupted[digest] += '\n-- changed after the source was captured';
+      fs.writeFileSync(
+        path.join(root, 'capture.json'),
+        JSON.stringify({ ...receipt, observation: frame.observation, sourceBlobs: corrupted }),
+      );
+      await expect(runner.command(request.id, { type: 'capture' })).rejects.toThrow();
       const privateSource = `\n-- ${request.input.apiKey}`;
       sink({
         type: 'observation',
@@ -252,6 +422,12 @@ main().catch(() => process.exit(1));
         },
       });
       expect(fs.readFileSync(path.join(journal, 'observation.json'), 'utf8')).not.toContain(request.input.apiKey);
+      if (retainedCatalog) {
+        fs.writeFileSync(
+          path.join(journal, 'catalog.json'),
+          JSON.stringify({ webRunId: request.id, messages: [retainedCatalog] }),
+        );
+      }
       sink(terminal);
       await run;
       expect(messages).toEqual([
@@ -263,6 +439,7 @@ main().catch(() => process.exit(1));
           },
         },
         artifact,
+        ...(retainedCatalog ? [retainedCatalog] : []),
         terminal,
       ]);
       const calls = fs
@@ -270,9 +447,22 @@ main().catch(() => process.exit(1));
         .trim()
         .split('\n')
         .map(line => JSON.parse(line) as string[]);
-      expect(calls.map(args => args[0])).toEqual(['create', 'start', 'wait', 'exec', 'exec', 'cp', 'rm']);
-      expect(calls[0]).toContain('type=volume,destination=/var/theoremos-proof');
-      expect(calls[0]).toContain('THEOREMOS_WORKER_JOURNAL=/var/theoremos-proof');
+      const host = !!process.env.THEOREMOS_WEB_DOCKER_HOST;
+      const command = host ? ['inspect', 'exec'] : ['exec'];
+      expect(calls.map(args => args[0])).toEqual([
+        ...(host ? ['image'] : []),
+        'create',
+        'start',
+        'wait',
+        ...command,
+        ...command,
+        ...command,
+        'cp',
+        'rm',
+      ]);
+      const create = calls[host ? 1 : 0];
+      expect(create).toContain('type=volume,destination=/var/theoremos-proof');
+      expect(create).toContain('THEOREMOS_WORKER_JOURNAL=/var/theoremos-proof');
     } finally {
       controller.abort();
       await run.catch(() => {});
@@ -392,7 +582,8 @@ else if (args[0] === 'create') {
       { mode: 0o700 },
     );
     vi.stubEnv('PATH', root);
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const hostControlsHeartbeat = !!process.env.THEOREMOS_WEB_DOCKER_HOST;
+    if (!hostControlsHeartbeat) vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const controller = new AbortController(),
       config = readWebConfig({});
     let run: Promise<void> | undefined;
@@ -430,10 +621,10 @@ else if (args[0] === 'create') {
         }),
       ]);
       expect(messages.map(message => message.type)).toEqual(['progress']);
-      await vi.advanceTimersByTimeAsync(webWorkerHeartbeatMs);
+      if (!hostControlsHeartbeat) await vi.advanceTimersByTimeAsync(webWorkerHeartbeatMs);
       await run;
       expect(messages.map(message => message.type)).toEqual(['progress', 'result']);
-      expect(vi.getTimerCount()).toBe(0);
+      if (!hostControlsHeartbeat) expect(vi.getTimerCount()).toBe(0);
     } finally {
       controller.abort();
       await run?.catch(() => {});
@@ -441,7 +632,7 @@ else if (args[0] === 'create') {
       vi.unstubAllEnvs();
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 12_000);
 
   it('delivers Lean acceptance over stdout when its journal cannot be written', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-proof-output-'));
@@ -609,6 +800,8 @@ async function main() {
     while (!fs.existsSync(path.join(root, 'approve'))) await new Promise(resolve => setTimeout(resolve, 10));
     process.stdout.write(JSON.stringify({ type: 'progress', event: 'plan_approval_wait_ended', message: 'Approved' }) + '\\n');
     process.stdout.write(JSON.stringify({ type: 'result', result: { status: 'incomplete', proof: '', report: {} } }) + '\\n');
+  } else if (args[0] === 'inspect') {
+    process.stdout.write('typescript\\n');
   } else if (args[0] === 'exec') {
     let input = ''; for await (const chunk of process.stdin) input += chunk;
     const command = JSON.parse(input);
@@ -710,7 +903,8 @@ main().catch(() => process.exit(1));
             { type: 'library_restart', ...libraryRestart },
             { type: 'observation', observation },
           ]);
-          expect(calls.map(args => args[0])).toEqual(['image', 'create', 'start', 'exec', 'rm']);
+          const command = process.env.THEOREMOS_WEB_DOCKER_HOST ? ['inspect', 'exec'] : ['exec'];
+          expect(calls.map(args => args[0])).toEqual(['image', 'create', 'start', ...command, 'rm']);
         }
         expect(vi.getTimerCount()).toBe(0);
       } finally {
@@ -781,11 +975,13 @@ main().catch(() => process.exit(1));
         .trim()
         .split('\n')
         .map(line => JSON.parse(line) as string[]);
-      expect(calls.map(args => args[0])).toEqual(['create', 'start', 'rm']);
-      expect(calls[0]).toContain('--add-host=host.docker.internal:host-gateway');
+      const host = !!process.env.THEOREMOS_WEB_DOCKER_HOST;
+      expect(calls.map(args => args[0])).toEqual([...(host ? ['image'] : []), 'create', 'start', 'rm']);
+      const [create, start, remove] = calls.slice(-3);
+      expect(create).toContain('--add-host=host.docker.internal:host-gateway');
       const name = `theoremos-web-${request.id}`;
-      expect(calls[1]).toEqual(['start', '--attach', '--interactive', name]);
-      expect(calls[2]).toEqual(['rm', '--force', '--volumes', name]);
+      expect(start).toEqual(['start', '--attach', '--interactive', name]);
+      expect(remove).toEqual(['rm', '--force', '--volumes', name]);
       expect(fs.existsSync(path.join(root, 'container'))).toBe(false);
 
       const received = JSON.parse(fs.readFileSync(path.join(root, 'private-input.json'), 'utf8'));

@@ -17,7 +17,7 @@ const templates = { explain: 'out/web', formalization: 'out/web-report' } as con
 const fonts = ['Geist-latin.woff2', 'TheoremOSSerif-latin.woff2', 'JetBrainsMono.woff2'] as const;
 /** Nothing loads from outside the file; the Markdown download of the explanation page is a blob: link. */
 const policy =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'";
+  "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'";
 
 const bytes = (file: string) => {
   if (!fs.existsSync(file)) throw new Error(`static_report_build_missing: ${file} (run bun run build:web)`);
@@ -80,12 +80,16 @@ export function staticReportHtml(root: string, report: StaticReportPage): string
     pages = path.join(root, templates[report.page]);
   const mark = dataUri('image/svg+xml', bytes(path.join(web, 'assets/mark.svg')));
   const favicon = dataUri('image/svg+xml', bytes(path.join(web, 'assets/favicon.svg')));
+  const runtime =
+    report.page === 'explain'
+      ? `<script>${scriptText(read(path.join(root, 'out/web-report/explanation-runtime.js')))}</script>`
+      : '';
   // The template's tags are swapped for placeholders and checked first, so nothing inlined is read as markup.
   const inlined: Record<string, string> = {
     theme: `<script>${scriptText(read(path.join(web, 'theme.js')))}</script>`,
     style: `<style>${stylesheet(web)}</style><style data-theoremos-math-style>${mathStylesheet(web)}</style>`,
     data: `<script type="application/json" id="report-data">${embeddedJson(report.data)}</script>`,
-    bundle: `<script>${scriptText(read(path.join(web, 'math.js')))}</script><script>${scriptText(read(path.join(pages, `${report.page}.js`)))}</script>`,
+    bundle: `<script>${scriptText(read(path.join(web, 'math.js')))}</script>${runtime}<script>${scriptText(read(path.join(pages, `${report.page}.js`)))}</script>`,
   };
   const reportTemplate = path.join(root, 'out/web-report', `${report.page}.html`);
   let html = read(fs.existsSync(reportTemplate) ? reportTemplate : path.join(pages, `${report.page}.html`));

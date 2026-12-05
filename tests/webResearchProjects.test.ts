@@ -2010,6 +2010,86 @@ describe('contribution discovery, notifications and cleanup', () => {
     expect(restored.feed('public').items.some(item => item.assetId === 'other-lemma')).toBe(true);
   });
 
+  it('merges Rust asset contributions with legacy history and follows the release index', () => {
+    const { projects, storage } = fixture();
+    const assetId = 'shared-lemma',
+      authorId = projects.identity(alice),
+      root = ['research', 'assets', assetId],
+      index = { id: assetId, owner: alice, versions: ['v1', 'v2', 'v3', 'v4', 'v6'], withdrawn: ['v1'] };
+    storage.saveRecord([...root, 'asset.json'], index);
+    projects.recordAssetContribution(alice, {
+      requestId: 'legacy-v2',
+      assetId,
+      version: 'v2',
+      digest,
+      title: 'Useful lemma',
+      kind: 'mathematics',
+      visibility: 'public',
+    });
+    const contributions = (viewer: string) =>
+      projects.profile(viewer, authorId).contributions.filter(row => row.assetId === assetId);
+    const activity = (viewer: string) => projects.feed(viewer).items.filter(row => row.assetId === assetId);
+    expect(contributions('public')).toEqual([]);
+    const writeRelease = (version: string, visibility: 'public' | 'private', sourceDigest = digest) => {
+      storage.saveRecord([...root, 'releases', `${version}.json`], {
+        assetId,
+        version,
+        digest,
+        authorId,
+        visibility,
+      });
+      const common = { assetId, assetVersion: version, createdAt: at },
+        author = { id: authorId, displayName: 'Alice' };
+      storage.saveRecord([...root, 'contributions', `${version}.json`], {
+        assetId,
+        version,
+        visibility: 'public',
+        contribution: {
+          ...common,
+          id: `rust-contribution-${version}`,
+          author,
+          kind: 'published-mathematics',
+          summary: 'Useful lemma',
+          evidenceRefs: [`release:${assetId}:${version}:${sourceDigest}`],
+        },
+        activity: {
+          ...common,
+          id: `rust-activity-${version}`,
+          actor: author,
+          sequence: 1,
+          type: 'asset-published',
+          summary: 'Useful lemma',
+        },
+      });
+    };
+    writeRelease('v1', 'public');
+    writeRelease('v2', 'public');
+    writeRelease('v3', 'private');
+    writeRelease('v4', 'public', 'b'.repeat(64));
+    writeRelease('v5', 'public');
+    writeRelease('v6', 'public');
+    const legacyRow = storage.getRecord<{
+      assetContributions: { contribution: { id: string }; activity: { id: string } }[];
+    }>(['research', 'people', `${authorId}.json`])!.assetContributions[0]!;
+    expect(contributions('public').map(row => row.id)).toEqual([legacyRow.contribution.id, 'rust-contribution-v6']);
+    expect(
+      activity('public')
+        .map(row => row.id)
+        .sort(),
+    ).toEqual([legacyRow.activity.id, 'rust-activity-v6'].sort());
+    expect(contributions(alice).map(row => row.assetVersion)).toEqual(['v2', 'v3', 'v6']);
+    expect(
+      activity(alice)
+        .map(row => row.assetVersion)
+        .sort(),
+    ).toEqual(['v2', 'v3', 'v6']);
+    expect(projects.directory('public').items.find(row => row.id === authorId)?.research.contributionCount).toBe(2);
+    storage.saveRecord([...root, 'asset.json'], { ...index, withdrawn: ['v1', 'v2'] });
+    expect(contributions('public').map(row => row.assetVersion)).toEqual(['v6']);
+    expect(activity('public').map(row => row.assetVersion)).toEqual(['v6']);
+    expect(contributions(alice).map(row => row.assetVersion)).toEqual(['v3', 'v6']);
+  });
+
   it('cleans deleted owners without deleting another owner project or exposing deleted shared runs', () => {
     const { projects, storage, project } = fixture();
     const unrelated = projects.create(carol, { requestId: 'unrelated-project', title: 'Unrelated private project' });

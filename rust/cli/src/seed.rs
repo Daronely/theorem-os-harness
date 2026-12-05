@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, os::unix::fs::MetadataExt, path::Path, time::Duration};
 use theoremos_lean::configuration::canonical_json;
 use theoremos_library::{
-    continuation::{capture, seed, seed_checkout, seed_documents},
+    continuation::{self, capture, input, seed, seed_checkout, seed_documents},
     io,
 };
 
@@ -18,6 +18,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "Usage: theorem-os continuation-seed --source-run OLD_RESULT_OR_STATE --run NEW_RESULT_OR_STATE --build-manifest NEW_MANIFEST [--timeout-seconds N]\nInitializes an idle, zero-turn run prepared by the new build, using the same workspace, task and frozen problem receipt. Captures canonical sources, task identities and all worker drafts as advisory continuation material, then creates fresh helper receipts without a model. The source run stays unchanged. Interrupted initialization can be retried with the same arguments. Use 0 to disable the verification timeout.";
 const FROZEN: &str = "continuation-single-source.json";
 const REPORT: &str = "continuation-seed.json";
+const INPUT_BINDING: &str = "continuation-input-binding.json";
 
 fn sha(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data))
@@ -46,17 +47,71 @@ fn verify_owner(state: &Value, native: bool) -> Result<()> {
     }
 }
 
+fn input_binding(digest: &str) -> Value {
+    json!({"schema":"theorem-os.continuation-input-binding.v1","snapshotDigest":digest})
+}
+
+pub(crate) fn publish_input(directory: &Path, input: &input::Input, lease: &Lease) -> Result<()> {
+    let binding_file = directory.join(INPUT_BINDING);
+    let binding = input_binding(&input.digest);
+    io::canonical(&binding_file)?;
+    let exists = binding_file.try_exists()?;
+    if directory.join(FROZEN).try_exists()?
+        || directory.join(REPORT).try_exists()?
+        || (exists && frozen_json(&binding_file)? != binding)
+    {
+        return Err("math_continuation_identity_changed".into());
+    }
+    lease.held()?;
+    input.publish(directory)?;
+    if !exists {
+        write(&binding_file, &binding, 0o400, lease)?;
+    }
+    Ok(())
+}
+
+fn verify_snapshot(state: &Value, directory: &Path, digest: &str, changed: &str) -> Result<()> {
+    let path = directory.join("continuation.json");
+    let snapshot = continuation::load(path.to_str().ok_or("math_path_invalid")?, digest)?;
+    if state["taskDigest"] != snapshot.task_digest
+        || state["problem"]["receiptDigest"] != snapshot.problem_receipt_digest
+    {
+        return Err(changed.into());
+    }
+    Ok(())
+}
+
 /// On resume, bind the captured source and immutable attachments to this run.
 /// A zero-turn run must also have the exact committed capture installed.
 pub(crate) fn resume_commit(state: &Value, file: &Path, zero_turn: bool) -> Result<Option<String>> {
     let directory = file.parent().ok_or("math_path_invalid")?;
     let source_file = directory.join(FROZEN);
     let report_file = directory.join(REPORT);
+    let input_file = directory.join(INPUT_BINDING);
     io::canonical(&source_file)?;
-    if state["continuationDigest"].is_null() && !source_file.try_exists()? {
+    io::canonical(&input_file)?;
+    let has_source = source_file.try_exists()?;
+    let has_report = report_file.try_exists()?;
+    let has_input = input_file.try_exists()?;
+    if state["continuationDigest"].is_null() && !has_source && !has_report && !has_input {
         return Ok(None);
     }
-    if !report_file.try_exists()? {
+    if state["problem"]["libraryBinding"]
+        .get("hostConfiguration")
+        .is_some()
+    {
+        return Err("library_knowledge_history_unauthorized".into());
+    }
+    if has_input {
+        let changed = "math_continuation_identity_changed";
+        let digest = state["continuationDigest"].as_str().ok_or(changed)?;
+        if has_source || has_report || frozen_json(&input_file)? != input_binding(digest) {
+            return Err(changed.into());
+        }
+        verify_snapshot(state, directory, digest, changed)?;
+        return Ok(None);
+    }
+    if !has_report {
         return Err("math_continuation_seed_incomplete".into());
     }
     let report = json_file(&report_file)?;
@@ -85,16 +140,12 @@ pub(crate) fn resume_commit(state: &Value, file: &Path, zero_turn: bool) -> Resu
     {
         return Err("math_continuation_seed_identity_changed".into());
     }
-    let snapshot_path = directory.join("continuation.json");
-    let snapshot = theoremos_library::continuation::load(
-        snapshot_path.to_str().ok_or("math_path_invalid")?,
+    verify_snapshot(
+        state,
+        directory,
         digest,
+        "math_continuation_seed_identity_changed",
     )?;
-    if state["taskDigest"] != snapshot.task_digest
-        || state["problem"]["receiptDigest"] != snapshot.problem_receipt_digest
-    {
-        return Err("math_continuation_seed_identity_changed".into());
-    }
     let commit = report["canonicalCommit"]
         .as_str()
         .ok_or("math_continuation_seed_identity_changed")?;
@@ -346,6 +397,13 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
     run.read_state()?;
     let lease = Lease::acquire(directory, "run.lock")?;
     let state = run.read_state()?;
+    if std::env::var_os("THEOREMOS_LIBRARY_HOST_CONFIG").is_some()
+        || state["problem"]["libraryBinding"]
+            .get("hostConfiguration")
+            .is_some()
+    {
+        return Err("library_knowledge_history_unauthorized".into());
+    }
     let frozen_file = directory.join(FROZEN);
     io::canonical(&frozen_file)?;
     let seeded = frozen_file.try_exists()?;
@@ -353,7 +411,7 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
     let manifest = fs::canonicalize(required(&flags, "build-manifest")?)?;
     let native_manifest = build::is_native_manifest(&manifest);
     // A pinned Skill run can use the standalone CLI for maintenance.
-    let native = state["researchMode"] != "skill";
+    let native = seed::native_owner(&state) || state["researchMode"] != "skill";
     if native && !native_manifest {
         return Err("math_continuation_seed_requires_native_prepared_run".into());
     }
@@ -385,6 +443,9 @@ fn execute(args: &[String]) -> Result<Option<u8>> {
             &project,
             &directory.join("environment-solver.json"),
         )? {
+            if native_manifest {
+                return Err("math_lake_packages_unavailable: install the locked packages under .lake/packages or prepare the run with DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.".into());
+            }
             return Ok(None);
         }
     }

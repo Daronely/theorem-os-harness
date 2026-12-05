@@ -36,9 +36,11 @@ pub(super) async fn reference(
     let names = declarations::qualified_names(source, &regions);
     let mut local = HashSet::new();
     let mathlib = native_build && receipt["environment"] == "mathlib";
+    let custom_lake = receipt.get("lakeProject").is_some();
     if (!mathlib && receipt["environment"] != "standard")
         || receipt["toolchain"] != "leanprover/lean4:v4.36.0"
-        || receipt.get("libraryBinding").is_some()
+        || (receipt.get("libraryBinding").is_some() && !mathlib)
+        || (custom_lake && !native_build)
         || source.len() > 65536
         || regions.len() != receipt["declarations"].as_array().ok_or(RESTRICTED)?.len()
         || names.iter().any(|name| {
@@ -71,7 +73,10 @@ pub(super) async fn reference(
             modules.insert(file.clone(), String::from_utf8(bytes)?);
         }
     }
-    if !mathlib && !theoremos_solver::proof::supports_frozen_imports(source, &modules)? {
+    if !(mathlib
+        || custom_lake
+        || theoremos_solver::proof::supports_frozen_imports(source, &modules)?)
+    {
         return Err(RESTRICTED.into());
     }
     constraints::check(project, &problem).map_err(|e| e.to_string())?;
@@ -81,4 +86,27 @@ pub(super) async fn reference(
         expected.as_object_mut().unwrap().shift_remove(key);
     }
     Ok(json!({"receipt":expected,"problem":problem,"seed":seed}))
+}
+
+pub(super) async fn assert_host_current(
+    problem: &Value,
+    git_env: &HashMap<String, String>,
+) -> Result<()> {
+    if problem["libraryBinding"].get("hostConfiguration").is_none() {
+        return Ok(());
+    }
+    let path = Path::new(problem["activeProblemPath"].as_str().ok_or(RESTRICTED)?);
+    let receipt = lean_task::read(path, git_env).await?;
+    if digest(super::canonical(&receipt)) != problem["receiptDigest"] {
+        return Err("library_host_binding_changed".into());
+    }
+    let project = Path::new(receipt["projectRoot"].as_str().ok_or(RESTRICTED)?);
+    if let Some(frozen) = problem["frozenFiles"].as_object() {
+        for (file, hash) in frozen {
+            if digest(read(&project.join(file))?) != *hash {
+                return Err("math_library_pack_changed".into());
+            }
+        }
+    }
+    Ok(())
 }

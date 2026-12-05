@@ -101,7 +101,7 @@ dependency closure. The frozen task receipt pins the selected pack and source
 hashes; the solver verifies it in the destination environment. Standard Lean
 tasks do not install Mathlib-dependent modules.
 
-`bun scripts/prepare-web-library.ts` compiles the complete compatible snapshot
+The Rust tool `theoremos-prepare-web-library` compiles the compatible snapshot
 into the worker image for statement prechecks. Proof workers still install and
 check their selected frozen pack independently.
 

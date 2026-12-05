@@ -6,7 +6,7 @@ import {
   createFormalizationActivity,
   formalizationLeanFailure,
   formalizationSlot,
-} from '../apps/web/formalizationActivity';
+} from './helpers/formalizationActivityReference';
 import { isWebFormalizationActivityBody } from '../apps/web/formalizationActivityValidation';
 import { webFormalizationActivityLimits, type WebFormalizationActivityBody } from '../apps/web/formalizationTypes';
 import { webAgentActionLimits } from '../apps/web/shared';

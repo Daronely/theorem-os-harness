@@ -65,6 +65,7 @@ try {
   await page.waitForURL(loginPage);
   await page.locator('#send-code:enabled').waitFor();
   page.off('request', recordFirstVisit);
+  assert.ok(firstVisit.includes('/browser/workbench_bg.wasm'), 'The login page must load the Rust browser module');
   // The server sends a signed-out visitor to the login page; the workbench bundle is never fetched on the way.
   assert.deepEqual(
     firstVisit.filter(pathname =>
@@ -426,6 +427,7 @@ try {
   await page.click('#logout');
   await page.waitForURL(loginPage);
   // Until the page has its session, the password form cannot be sent: it would carry no session cookie or CSRF token.
+  await page.locator('#send-code:enabled').waitFor();
   let releaseSession!: () => void;
   const sessionHeld = new Promise<void>(resolve => {
     releaseSession = resolve;
@@ -439,13 +441,17 @@ try {
     { times: 1 },
   );
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.click('#use-password');
-  assert.equal(
-    await page.locator('#password-submit').isDisabled(),
-    true,
-    'The password form can be sent before the page has its session',
-  );
-  releaseSession();
+  try {
+    await page.click('#use-password');
+    await page.locator('#password-step:visible').waitFor();
+    assert.equal(
+      await page.locator('#password-submit').isDisabled(),
+      true,
+      'The password form can be sent before the page has its session',
+    );
+  } finally {
+    releaseSession();
+  }
   await page.locator('#password-submit:enabled').waitFor();
   await page.fill('#password-email', 'alice@example.org');
   await page.fill('#login-password', 'wrong-password');
@@ -477,6 +483,55 @@ try {
     await page.screenshot({ path: path.join(output, `login-${width}.png`) });
   }
   mark('the login page fits 375 and 320 pixel screens');
+
+  const tabKeys = [
+    'theorem-os.login-progress.v1',
+    'theorem-os.web-api-key.v1',
+    'theorem-os.web-draft-owner.v1',
+    'theorem-os.chat-draft.fixture',
+    'theorem-os.natural-research-draft.v1:fixture',
+  ];
+  for (const action of ['logout', 'delete'] as const) {
+    await page.locator('#use-password').click();
+    await page.locator('#password-submit:enabled').waitFor();
+    await page.fill('#password-email', 'alice@example.org');
+    await page.fill('#login-password', password);
+    if (await page.locator('#terms-option').isVisible()) await page.check('#accept-terms');
+    await page.click('#password-submit');
+    await page.waitForURL(workbench);
+    config.auth!.termsVersion = `login-page-${action}`;
+    await page.goto(`${origin}/login.html`);
+    await page.locator('#terms-step:visible').waitFor();
+    await page.evaluate(keys => {
+      for (const key of keys) sessionStorage.setItem(key, 'disposable');
+      localStorage.removeItem('theorem-os.web-account-left.v1');
+    }, tabKeys);
+    if (action === 'delete') {
+      await page.locator('#terms-step summary').click();
+      await page.fill('#terms-delete-email', 'another@example.org');
+      await page.click('#terms-delete-account');
+      await page.locator('#login-error:visible').waitFor();
+      assert.ok(service.auth!.getAccount('alice@example.org'));
+      await page.fill('#terms-delete-email', 'ALICE@example.org');
+      await page.click('#terms-delete-account');
+    } else {
+      await page.click('#terms-logout');
+    }
+    await page.locator('#email-step:visible #send-code:enabled').waitFor();
+    const tab = await page.evaluate(
+      keys => ({
+        progressOwner: JSON.parse(sessionStorage.getItem(keys[0]) ?? '{}').owner,
+        remaining: keys.slice(1).filter(key => sessionStorage.getItem(key) !== null),
+        accountLeft: JSON.parse(localStorage.getItem('theorem-os.web-account-left.v1') ?? '{}'),
+      }),
+      tabKeys,
+    );
+    assert.deepEqual(tab.remaining, []);
+    assert.match(tab.accountLeft.nonce, /^[0-9a-f-]{36}$/u);
+    assert.notEqual(tab.progressOwner, tab.accountLeft.owner);
+    assert.equal(Boolean(service.auth!.getAccount('alice@example.org')), action === 'logout');
+  }
+  mark('the updated terms page signs out or deletes a confirmed account and clears that account’s tab drafts');
   assert.deepEqual(errors, []);
   console.log(
     'Login checks passed: email and password login, account password setup, run links, account menu, logout and narrow layouts.',

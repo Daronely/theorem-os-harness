@@ -1,0 +1,137 @@
+{
+  "aliases": {
+    "TheoremOS.Algebra.FiniteSums": [
+      "数列求和",
+      "递推数列求和",
+      "递推求和",
+      "一阶线性递推",
+      "如何求递推数列的和",
+      "sequence sums",
+      "recurrence sums",
+      "first order linear recurrence"
+    ],
+    "TheoremOS.Probability.Concentration": [
+      "尾概率",
+      "尾概率估计",
+      "尾概率上界",
+      "尾部概率",
+      "如何估计随机变量的尾概率",
+      "切尔诺夫界",
+      "霍夫丁不等式",
+      "tail probability",
+      "tail probabilities",
+      "tail bound",
+      "tail bounds",
+      "chernoff bound"
+    ],
+    "TheoremOS.Algebra.PolynomialRoots": ["拉格朗日插值", "lagrange interpolation"],
+    "TheoremOS.Analysis.FiniteConvexity": ["詹森不等式", "琴生不等式", "jensen inequality"],
+    "TheoremOS.Analysis.FiniteInequalities": [
+      "柯西不等式",
+      "柯西施瓦茨不等式",
+      "柯西-施瓦茨不等式",
+      "算术几何均值不等式",
+      "cauchy schwarz inequality",
+      "cauchy-schwarz inequality",
+      "am-gm inequality"
+    ],
+    "TheoremOS.Combinatorics.FiniteCounting": ["鸽巢原理", "抽屉原理", "pigeonhole principle"],
+    "TheoremOS.Combinatorics.EditDistance": ["莱文斯坦距离", "勒文斯坦距离", "levenshtein distance", "lcs"],
+    "TheoremOS.InformationTheory.Divergence": [
+      "kl散度",
+      "kl 散度",
+      "kl divergence",
+      "kullback leibler divergence",
+      "kullback-leibler divergence"
+    ],
+    "TheoremOS.NumberTheory.Congruences": ["crt", "chinese remainder", "中国剩余"],
+    "TheoremOS.Probability.FiniteProbability": [
+      "马尔可夫不等式",
+      "切比雪夫不等式",
+      "markov inequality",
+      "chebyshev inequality"
+    ]
+  },
+  "concepts": {
+    "recurrence": ["递推", "递归数列", "recurrence", "recurrences", "recursive sequence"],
+    "sequence": ["数列", "sequence", "sequences"],
+    "sum": ["求和", "总和", "和", "summation", "sums", "sum"],
+    "tail": [
+      "尾部概率",
+      "尾概率",
+      "尾部界",
+      "尾界",
+      "tail probabilities",
+      "tail probability",
+      "tail bounds",
+      "tail bound"
+    ],
+    "independent": ["相互独立", "独立", "independence", "independent"],
+    "chernoff": ["切尔诺夫界", "切诺夫界", "chernoff bound", "chernoff"],
+    "hoeffding": ["霍夫丁不等式", "霍夫丁界", "hoeffding inequality", "hoeffding bound", "hoeffding"],
+    "interpolation": ["拉格朗日插值", "插值", "lagrange interpolation", "interpolation"],
+    "jensen": ["詹森不等式", "琴生不等式", "詹森", "琴生", "jensen inequality", "jensen"],
+    "cauchy": [
+      "柯西施瓦茨不等式",
+      "柯西-施瓦茨不等式",
+      "柯西不等式",
+      "cauchy schwarz inequality",
+      "cauchy-schwarz inequality",
+      "cauchy schwarz",
+      "cauchy-schwarz"
+    ],
+    "amgm": ["算术几何均值不等式", "均值不等式", "am-gm inequality", "am gm inequality", "am-gm"],
+    "pigeonhole": ["鸽巢原理", "抽屉原理", "pigeonhole principle", "pigeonhole"],
+    "editDistance": ["莱文斯坦距离", "勒文斯坦距离", "编辑距离", "levenshtein distance", "edit distance"],
+    "subsequence": ["最长公共子序列", "longest common subsequence", "lcs"],
+    "divergence": [
+      "相对熵",
+      "kl散度",
+      "kl 散度",
+      "kl divergence",
+      "relative entropy",
+      "kullback leibler divergence",
+      "kullback-leibler divergence"
+    ],
+    "congruence": ["中国剩余定理", "中国剩余", "chinese remainder theorem", "chinese remainder", "crt"],
+    "markov": ["马尔可夫不等式", "markov inequality"],
+    "chebyshev": ["切比雪夫不等式", "chebyshev inequality"]
+  },
+  "moduleConcepts": {
+    "TheoremOS.Algebra.FiniteSums": ["recurrence", "sequence", "sum"],
+    "TheoremOS.Probability.Concentration": ["tail", "independent", "chernoff", "hoeffding"],
+    "TheoremOS.BooleanCube.Product": ["independent"],
+    "TheoremOS.Algebra.PolynomialRoots": ["interpolation"],
+    "TheoremOS.Analysis.FiniteConvexity": ["jensen"],
+    "TheoremOS.Analysis.FiniteInequalities": ["cauchy", "amgm"],
+    "TheoremOS.Combinatorics.FiniteCounting": ["pigeonhole"],
+    "TheoremOS.Combinatorics.EditDistance": ["editDistance", "subsequence"],
+    "TheoremOS.InformationTheory.Divergence": ["divergence"],
+    "TheoremOS.NumberTheory.Congruences": ["congruence"],
+    "TheoremOS.Probability.FiniteProbability": ["markov", "chebyshev"]
+  },
+  "filler": [
+    "如何",
+    "怎么",
+    "怎样",
+    "请",
+    "求",
+    "的",
+    "估计",
+    "计算",
+    "随机变量",
+    "上界",
+    "界",
+    "how to",
+    "find",
+    "compute",
+    "estimate",
+    "for",
+    "of",
+    "the",
+    "a",
+    "an",
+    "random variables",
+    "random variable"
+  ]
+}

@@ -19,42 +19,45 @@ export const webDraftOwner = (session: WebSession) =>
   session.draftOwner ?? (session.account ? `account:${accountLogin(session.account)}` : session.csrfToken);
 type StorageAccess = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-/** One owner per tab; unbound legacy drafts are discarded instead of assigned to the next login. */
+type NativeOwnedDrafts = {
+  bind(owner: string): void;
+  clear(): void;
+  getItem(key: string): string | undefined;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+type OwnedDraftsRuntime = {
+  OwnedDrafts: new (storage: () => StorageAccess, ownerKey: string, keys: string[]) => NativeOwnedDrafts;
+};
+let runtime: OwnedDraftsRuntime | undefined;
+
+export function setOwnedDraftsRuntime(module: OwnedDraftsRuntime) {
+  runtime = module;
+}
+
+/** Provides synchronous storage methods after the workbench browser module loads. */
 export class OwnedDrafts {
-  private owner?: string;
+  private instance?: NativeOwnedDrafts;
   constructor(private readonly storage: () => StorageAccess) {}
+  private native() {
+    if (!this.instance && runtime) this.instance = new runtime.OwnedDrafts(this.storage, draftOwnerStorageKey, keys);
+    return this.instance;
+  }
   bind(owner: string) {
-    this.owner = owner;
-    try {
-      if (this.storage().getItem(draftOwnerStorageKey) !== owner) {
-        for (const key of keys) this.storage().removeItem(key);
-        this.storage().setItem(draftOwnerStorageKey, owner);
-      }
-    } catch {
-      /* Editing still works without browser storage. */
-    }
+    this.native()?.bind(owner);
   }
   clear() {
-    this.owner = undefined;
-    for (const key of [...keys, draftOwnerStorageKey]) {
-      try {
-        this.storage().removeItem(key);
-      } catch {
-        /* Revocation also disables in-memory writes. */
-      }
-    }
+    this.native()?.clear();
   }
   getItem(key: string) {
-    return this.owner && this.storage().getItem(draftOwnerStorageKey) === this.owner
-      ? this.storage().getItem(key)
-      : null;
+    return this.native()?.getItem(key) ?? null;
   }
   setItem(key: string, value: string) {
-    if (!this.owner || this.storage().getItem(draftOwnerStorageKey) !== this.owner)
-      throw new Error('Draft owner unavailable');
-    this.storage().setItem(key, value);
+    const native = this.native();
+    if (!native) throw new Error('Draft owner unavailable');
+    native.setItem(key, value);
   }
   removeItem(key: string) {
-    this.storage().removeItem(key);
+    this.native()?.removeItem(key);
   }
 }

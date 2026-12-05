@@ -1,5 +1,6 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
-import { ResearchDraftStore, type ResearchDraftScope } from '../apps/web/client/researchDraftStore';
+import { ResearchDraftStore, researchDraftKey, type ResearchDraftScope } from '../apps/web/client/researchDraftStore';
 import { discussionDraftMatches, type DiscussionDraft } from '../apps/web/client/researchDiscussionDraft';
 
 function fixture() {
@@ -32,6 +33,54 @@ const scope: ResearchDraftScope = {
   commit: 'commit-a',
 };
 describe('owner-isolated human drafts', () => {
+  it('reads older browser keys and excludes a misplaced or malformed record', () => {
+    const { store, values } = fixture();
+    const savedScope: ResearchDraftScope = {
+      owner: 'alice',
+      kind: 'issue-reply',
+      runId: 'run 我 🙂',
+      issueId: 'issue-one',
+      issueRevision: 0,
+      threadId: 'thread/one',
+      purpose: 'comment',
+      localRevision: 'backup+one',
+      draftKey: 'draft one',
+    };
+    const oldKey =
+      'theoremos:human-draft:v1:' +
+      encodeURIComponent(
+        JSON.stringify([
+          'alice',
+          '',
+          'issue-reply',
+          '',
+          'run 我 🙂',
+          '',
+          '',
+          '',
+          'issue-one',
+          0,
+          '',
+          'thread/one',
+          'comment',
+          'backup+one',
+          'draft one',
+        ]),
+      );
+    const saved = {
+      schema: 'theorem-os.human-draft.v1',
+      scope: savedScope,
+      value: { text: 'Previously saved draft' },
+      summary: 'Previous',
+      updatedAt: '2026-11-09T00:00:00.000Z',
+    };
+    values.set(oldKey, JSON.stringify(saved));
+    values.set(researchDraftKey({ ...savedScope, owner: 'bob' }), JSON.stringify(saved));
+    values.set(researchDraftKey({ ...savedScope, owner: 'charlie' }), '{');
+    expect(researchDraftKey(savedScope)).toBe(oldKey);
+    expect(store.list('alice', '', 'issue-reply')).toEqual([saved]);
+    expect(store.list('bob', '', 'issue-reply')).toEqual([]);
+  });
   it('restores the exact frozen baseline and separates owners, projects, commits and task versions', () => {
     const { store, values } = fixture(),
       value = {

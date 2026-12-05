@@ -1,5 +1,7 @@
+import './helpers/workbenchDraftRuntime';
 import { expect, it } from 'vitest';
 import {
+  draftOwnerStorageKey,
   OwnedDrafts,
   researchEntryStorageKey,
   researchEnvironmentStorageKey,
@@ -45,10 +47,39 @@ it('preserves same-owner drafts, rejects unbound and other-owner drafts, and dis
   for (const key of privateKeys) expect(refreshed.getItem(key)).toBe('alice private source');
   refreshed.bind('bob');
   expect([...raw.values.values()]).toEqual(['bob']);
+  expect(owned.getItem(taskDraftStorageKey)).toBeNull();
   expect(() => owned.setItem(taskDraftStorageKey, 'late Alice pagehide')).toThrow();
   refreshed.clear();
   expect(() => refreshed.setItem(taskDraftStorageKey, 'late Bob pagehide')).toThrow();
   expect(raw.values.size).toBe(0);
+});
+it('does not claim another account’s draft when tab storage rejects cleanup or is unavailable', () => {
+  const raw = storage();
+  const alice = new OwnedDrafts(() => raw);
+  alice.bind('alice');
+  alice.setItem(taskDraftStorageKey, 'Alice’s private source');
+  let available = true;
+  const bob = new OwnedDrafts(() => {
+    if (!available) throw new DOMException('Storage is blocked', 'SecurityError');
+    return {
+      ...raw,
+      removeItem(key: string) {
+        if (key === taskDraftStorageKey) throw new DOMException('Cannot remove draft', 'SecurityError');
+        raw.removeItem(key);
+      },
+    };
+  });
+  bob.bind('bob');
+  expect(raw.getItem(draftOwnerStorageKey)).toBe('alice');
+  expect(bob.getItem(taskDraftStorageKey)).toBeNull();
+  expect(() => bob.setItem(taskDraftStorageKey, 'Bob’s private source')).toThrow('Draft owner unavailable');
+  expect(alice.getItem(taskDraftStorageKey)).toBe('Alice’s private source');
+
+  available = false;
+  expect(() => bob.bind('bob')).not.toThrow();
+  expect(() => bob.clear()).not.toThrow();
+  expect(bob.getItem(taskDraftStorageKey)).toBeNull();
+  expect(() => bob.setItem(taskDraftStorageKey, 'late pagehide')).toThrow('Draft owner unavailable');
 });
 it('retains uncertain submission identity through refresh and credential changes, but new work gets a new identity', async () => {
   const raw = storage(),

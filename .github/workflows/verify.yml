@@ -46,13 +46,28 @@ jobs:
       - run: cargo +1.95.0 build --locked --release --bins
       - run: cargo +1.95.0 build --locked --release -p theoremos-process
       - run: cargo +1.95.0 build --locked --release -p theoremos-web
-      - run: THEOREMOS_WEB_STATIC_ADDON="$PWD/target/release/libtheoremos_web.so" bunx vitest run tests/webStaticFiles.test.ts tests/webServer.test.ts tests/webCommunity.test.ts
+      - run: rustup target add --toolchain 1.95.0 wasm32-unknown-unknown
+      - run: sh scripts/install-wasm-bindgen.sh "$HOME/.cargo/bin"
+      - run: RUSTUP_TOOLCHAIN=1.95.0 target/release/theoremos-web-assets .
+      - run: THEOREMOS_WEB_STATIC_ADDON="$PWD/target/release/libtheoremos_web.so" bunx vitest run tests/webStaticFiles.test.ts tests/webServer.test.ts tests/webCommunity.test.ts tests/webFormalizationBackgroundReview.test.ts tests/webCollaboration.test.ts tests/webPersistence.test.ts tests/webJobs.test.ts tests/webLifecyclePersistence.test.ts tests/webCompletionMail.test.ts
       - run: THEOREMOS_WEB_DOCKER_HOST="$PWD/target/release/theoremos-web-docker" bunx vitest run tests/webRunner.test.ts tests/webFormalizationWorker.test.ts tests/webFormalizationAuditWorker.test.ts tests/webPaperRunner.test.ts
       - run: bun scripts/test-native-web.ts
+      - run: bun scripts/test-native-workbench.ts
+      - run: bun scripts/test-native-web-workspace-history.ts
+      - run: bun scripts/test-native-web-budget.ts
+      - run: bun scripts/test-native-web-candidate-review.ts
+      - run: bun scripts/test-native-web-candidate-submit.ts
+      - run: bun scripts/test-native-web-library-proposal.ts
+      - run: bun scripts/test-native-web-plan-approval.ts
+      - run: bun scripts/test-native-web-project-approval.ts
+      - run: bun scripts/test-native-web-shares.ts
+      - run: bun scripts/test-native-web-formalization-reads.ts
+      - run: bun scripts/test-native-web-papers.ts
+      - run: bun scripts/test-native-web-conversations.ts
+      - run: bun scripts/test-native-web-failed-explain.ts
       - run: bun scripts/test-native-informalize.ts
       - run: bun scripts/test-native-doctor.ts
       - run: bun scripts/test-native-build.ts
-      - run: THEOREMOS_WEB_ASSETS_BIN="$PWD/target/release/theoremos-web-assets" bun run build:web
       - run: THEOREMOS_TEST_INFORMALIZE_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalization.test.ts tests/informalizeCli.test.ts tests/webExplanation.test.ts
       - run: THEOREMOS_TEST_BINARY="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/formalizationEvaluation.test.ts tests/formalizationAdjudication.test.ts tests/formalizeCli.test.ts tests/formalizationElaboration.test.ts tests/nativeFormalizationCompiler.test.ts tests/directFormalizationWorkflow.test.ts tests/directFormalizationEvidence.test.ts
       - run: THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" bunx vitest run tests/mathBatch.test.ts
@@ -116,6 +131,10 @@ jobs:
       - run: bun run check:docs
       - run: bun run format:check
       - run: bun run typecheck && bun run typecheck:web && bun run typecheck:site
+      - run: rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
+      - run: cargo +1.95.0 test --locked -p theoremos-browser
+      - run: sh scripts/install-wasm-bindgen.sh "$HOME/.cargo/bin"
+      - run: bun run build && RUSTUP_TOOLCHAIN=1.95.0 bun run build:web
       - name: Verify account, job, persistence and operations boundaries without models
         run: bunx vitest run --maxWorkers=4 tests/webAuth.test.ts tests/webSignup.test.ts tests/webAuthPolicy.test.ts tests/webQuota.test.ts tests/webAdmission.test.ts tests/webAdmissionRace.test.ts tests/webProviderCheck.test.ts tests/webI18n.test.ts tests/webFonts.test.ts tests/webKeyVault.test.ts tests/webJobs.test.ts tests/webLifecyclePersistence.test.ts tests/webCollaboration.test.ts tests/webConversations.test.ts tests/webExplain.test.ts tests/webPersistence.test.ts tests/webFormalizations.test.ts tests/webExplanation.test.ts tests/webExplanationServer.test.ts tests/webServer.test.ts tests/webRunStream.test.ts tests/webRunner.test.ts tests/webPrecheck.test.ts tests/webOperations.test.ts tests/webOperationsApi.test.ts tests/webOperationsScheduled.test.ts tests/webOperationsMonitor.test.ts
       - name: Verify isolated provider routing and usage accounting without models
@@ -125,20 +144,32 @@ jobs:
       - name: Verify direct formalization and independent background review without models
         run: bunx vitest run --maxWorkers=4 tests/directFormalizationEvidence.test.ts tests/directFormalizationWorkflow.test.ts tests/formalizationCoverage.test.ts tests/formalizationAudit.test.ts tests/formalizationContext.test.ts tests/formalizationPackagesWarmup.test.ts tests/mathProofEnvironmentSeed.test.ts tests/webFormalizationAuditWorker.test.ts tests/webFormalizationBackgroundReview.test.ts tests/webBackgroundReview.test.ts tests/webFormalizationProgress.test.ts tests/webThinkingProcess.test.ts tests/codexSessionInstructions.test.ts
       - name: Verify session, draft, budget and archive recovery without models
-        run: bunx vitest run --maxWorkers=4 tests/webSessionCookies.test.ts tests/webResearchSession.test.ts tests/webDraft.test.ts tests/webLongRun.test.ts tests/researchPlanApproval.test.ts tests/archiveRecordNavigation.test.ts tests/globalTrajectory.test.ts tests/webChatDraft.test.ts tests/archiveSourceLocation.test.ts tests/taskPlanEditorAccess.test.ts
-      - run: bun run build && bun run build:web
+        run: bunx vitest run --maxWorkers=4 tests/webSessionCookies.test.ts tests/webResearchSession.test.ts tests/webDraft.test.ts tests/webDraftRecovery.test.ts tests/webOwnedDrafts.test.ts tests/webLongRun.test.ts tests/researchPlanApproval.test.ts tests/webChatDraft.test.ts tests/taskPlanEditorAccess.test.ts
+      - name: Verify the live Rust solution and research routes
+        run: bun test scripts/test-workbench-solution-route.test.mts scripts/test-workbench-research-roadmap.test.mts
+      - name: Verify Rust source search, replacement, and indentation
+        run: bun test scripts/test-workbench-source-search.test.mts scripts/test-workbench-source-indent.test.mts
+      - name: Verify restored submission identity parity
+        run: bun test scripts/test-workbench-submission-identity.test.mts
       - run: bunx playwright install --with-deps chromium
+      - run: bun run test:web-guide
       - name: Verify proof progress in the default simple reading
         timeout-minutes: 5
         run: bun scripts/e2e/test-web-proof-thinking.ts --simple-reading
       - name: Verify login and the first research flow with local fixtures
         run: bun run test:web-login && bun run test:web-natural-first
+      - name: Verify public sharing and private reading with local fixtures
+        run: |
+          bun run test:web-share
+          bun scripts/e2e/test-web-share-continuity.ts
+          bun scripts/e2e/test-web-share-bookmark-notes.ts
+          bun scripts/e2e/test-web-first-research-sharing.ts
       - name: Verify native team creation, approval and library continuation with local fixtures
         run: bun scripts/e2e/test-web-native-team.ts && bun run test:web-plan-approval && bunx vitest run tests/webLibraryResearch.test.ts
       - name: Verify paper drafting and download with local fixtures
         run: bun scripts/e2e/test-web-paper.ts
       - name: Verify formalization progress and background review in the browser
-        run: bun scripts/e2e/test-web-formalization-progress.ts && bunx vitest run tests/webBackgroundReviewWorkflow.test.ts
+        run: bun scripts/e2e/test-web-formalization-progress.ts && bunx vitest run tests/webBackgroundReviewWorkflow.test.ts tests/webExplainText.test.ts
       - name: Verify chat, saved keys, proof runs and explanations in the browser
         if: github.event_name == 'workflow_dispatch' || inputs.full
         run: bun run test:web-chat-session && bun run test:web-chat-cancel-recovery && bun run test:web-key-memory && bun run test:web-saved-key && bun run test:web-solve-process && bun run test:web-review-regressions && bun run test:web-explain && bun run test:web-explain-recovery
@@ -178,12 +209,21 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: bun install --frozen-lockfile
-      - name: Verify product continuity, fixed proof reading and research navigation without models
+      - run: rustup toolchain install 1.95.0 --profile minimal --target wasm32-unknown-unknown
+      - run: sh scripts/install-wasm-bindgen.sh "$HOME/.cargo/bin"
+      - run: |
+          RUSTUP_TOOLCHAIN=1.95.0 cargo build --locked --release -p theoremos-web --bin theoremos-web-assets
+          RUSTUP_TOOLCHAIN=1.95.0 target/release/theoremos-web-assets .
+          RUSTUP_TOOLCHAIN=1.95.0 target/release/theoremos-web-assets site build .
+      - name: Verify product continuity and research navigation without models
         run: bun run test:frontend-research-unit
-      - run: bun run build:web && bun run build:site
       - run: bunx playwright install --with-deps chromium
+      - name: Verify archived workflows against the Rust browser bundle
+        run: bun run test:archive-wasm
       - name: Verify single-step proof reading in the website and workbench archives
         run: bun run test:proof-reading-navigation
+      - name: Verify the public site, replay, and feedback in Chromium
+        run: bun run test:site
       - name: Verify the problem workspace, collaboration, library trials and public reading with disposable fixtures
         if: github.event_name == 'workflow_dispatch' || inputs.full
         run: bun run test:frontend-product-continuity
@@ -242,10 +282,12 @@ jobs:
       - name: Run the README replay with native Lean and no model
         if: matrix.lean == '4.36.0'
         run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 build --release --locked --bin theorem-os --bin theorem-os-agent
           replay="$RUNNER_TEMP/readme-replay"
-          bun run math doctor --lean-only
-          bun run math example replay --dir "$replay"
-          bun run math inspect --run "$replay/result.json"
+          ./bin/theorem-os doctor --lean-only
+          ./bin/theorem-os example replay --dir "$replay"
+          ./bin/theorem-os inspect --run "$replay/result.json"
           jq -e '.status == "evaluated_passed" and .source == "preset-replay" and .modelInvoked == false and .official == false' "$replay/summary.json"
       - name: Verify solver timeout, recovery, projection and acceptance without models
         run: bun run test:solver-reliability
@@ -253,20 +295,18 @@ jobs:
         if: matrix.lean == '4.36.0'
         run: |
           elan toolchain install leanprover/lean4:v4.33.0
-          rustup toolchain install 1.95.0 --profile minimal
           cargo +1.95.0 build --release --locked -p theoremos-process
           ELAN_TOOLCHAIN=leanprover/lean4:v4.33.0 THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/skillProcessRecovery.test.ts
       - name: Replay the native solver with Lean and external evaluator outcomes
         if: matrix.lean == '4.36.0'
         run: |
-          cargo +1.95.0 build --release --locked --bin theorem-os --bin theorem-os-agent
           THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" THEOREMOS_TEST_REFERENCE_LEAN=1 bunx vitest run tests/formalizationAudit.test.ts -t "fixed local relay"
           THEOREMOS_TEST_REFERENCE_LEAN=1 THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/informalizationLean.test.ts
           bun scripts/test-native-check-lean.ts
           bun scripts/generate-native-tutorial-contract.ts --check
           bun scripts/test-native-auto-library.ts --online
           bun scripts/test-native-https-role.ts
-          bun scripts/test-native-informalize.ts --online
+          bun scripts/test-native-informalize.ts --online --generic
           bun scripts/test-native-formalize.ts
           bun scripts/test-native-formalization-review.ts
           THEOREMOS_TEST_RECOVERY_LEAN=1 THEOREMOS_TEST_CLI="$PWD/target/release/theorem-os" THEOREMOS_TEST_PROCESS_ADDON="$PWD/target/release/libtheoremos_process.so" bunx vitest run tests/recovery.test.ts

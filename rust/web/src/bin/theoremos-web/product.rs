@@ -70,7 +70,7 @@ pub fn set_maintenance(data: &Path, body: &Value) -> Result<Value, super::ReadEr
 
 impl App {
     pub(super) async fn product_status(&self, readyz: bool) -> Result<Resp, ErrBox> {
-        let active = self.upstream.is_some();
+        let active = !self.public_only;
         let (maintenance, writable, runtime_ready) = if active {
             let maintenance = identity::record(&self.data.join("operations/maintenance.json"))
                 .map_err(|e| std::io::Error::other(format!("{e:?}")))?

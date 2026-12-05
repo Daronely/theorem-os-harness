@@ -14,8 +14,11 @@ export class WebPaperDrafts {
     { id: string; runId: string; controller: AbortController; done: Promise<void> }
   >();
 
-  constructor(private readonly storage: WebStorage) {
-    this.storage.interruptPaperDrafts();
+  constructor(
+    private readonly storage: WebStorage,
+    recover = true,
+  ) {
+    if (recover) this.storage.interruptPaperDrafts();
   }
 
   onQueueChange?: () => void;

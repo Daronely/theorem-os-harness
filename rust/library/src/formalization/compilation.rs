@@ -121,11 +121,7 @@ fn expected_sources(e: &Value, targets: &[Value], diag: &Value) -> Result<HashMa
     }
     Ok(expected)
 }
-fn checked_configuration(
-    request: &Value,
-    environment: &Value,
-    latest: &Value,
-) -> Result<Vec<String>> {
+fn checked_configuration(environment: &Value, latest: &Value) -> Result<Vec<String>> {
     let config = latest["configuration"]
         .as_array()
         .filter(|c| c.len() == FILES.len())
@@ -134,7 +130,9 @@ fn checked_configuration(
     for (item, &file) in config.iter().zip(FILES) {
         if item["file"] != file
             || item.get("digest").is_none()
-            || !(if file == ".lake/package-overrides.json" && request["environment"] == "mathlib" {
+            || !(if file == ".lake/package-overrides.json"
+                && environment["mathlibRevision"].is_string()
+            {
                 is_digest(&item["digest"])
             } else {
                 item["digest"] == environment["files"][file]
@@ -167,7 +165,7 @@ pub(super) fn check(e: &Value) -> Result<Value> {
     {
         return Err(INVALID.into());
     }
-    let config = checked_configuration(&e["request"], env, latest)?;
+    let config = checked_configuration(env, latest)?;
     let mut expected = expected_sources(e, targets, diag)?;
     let sources = latest["sourceFiles"].as_array().ok_or(INVALID)?;
     let mut pairs = Vec::new();

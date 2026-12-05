@@ -5,7 +5,6 @@ import { TheoremsPage } from './researchTheorems';
 import { LibraryPage } from './researchLibrary';
 import { WorkspacePage } from './researchWorkspace';
 import { ProblemPage } from './researchProblem';
-import { ResearchInvitePage } from './researchInvite';
 import {
   bindResearchSession,
   clearResearchSession,
@@ -35,12 +34,7 @@ function Header() {
     [open, setOpen] = useState(false);
   const navigation = researchNavigation(location.search);
   const label = pageNames[page as keyof typeof pageNames] ?? pageNames.people;
-  const currentLabel =
-    page === 'problem'
-      ? t('题目工作区')
-      : page === 'invite'
-        ? tx('研究邀请', 'Research invitation')
-        : tx(label[0], label[1]);
+  const currentLabel = page === 'problem' ? t('题目工作区') : tx(label[0], label[1]);
   const close = (focus = false) => {
     setOpen(false);
     if (menu.current) menu.current.open = false;
@@ -233,7 +227,7 @@ export function ResearchApp() {
     page === 'theorems' && loginParameters.has('accountDraft') && Boolean(context && !context.session.authenticated);
   const unavailable = Boolean(error) || !context || verifyingOwner || draftNeedsLogin;
   const label = pageNames[page as keyof typeof pageNames] ?? pageNames.people;
-  const title = `${page === 'problem' ? t('题目工作区') : page === 'invite' ? tx('研究邀请', 'Research invitation') : tx(label[0], label[1])} · TheoremOS`;
+  const title = `${page === 'problem' ? t('题目工作区') : tx(label[0], label[1])} · TheoremOS`;
   return (
     <>
       <Header />
@@ -246,9 +240,7 @@ export function ResearchApp() {
             key={webDraftOwner(context.web)}
           >
             {!unavailable && <ResearchRunNotifications context={context} title={title} />}
-            {page === 'invite' ? (
-              <ResearchInvitePage context={context} />
-            ) : page === 'problem' ? (
+            {page === 'problem' ? (
               <ProblemPage context={context} />
             ) : page === 'workspace' ? (
               <WorkspacePage context={context} />

@@ -8,13 +8,14 @@ import {
   type WebExplanationOverview,
   type WebExplanationReport,
   type WebExplanationSpan,
-  type WebSession,
 } from '../shared';
 import { locale, mountLocaleSwitch, t } from '../i18n';
-import { anchorSpan, leanGutter, proseAt, refLines, stepAtLine, type StepRef } from './explainText';
 import { renderContentsRail, renderExplain, type ExplainView } from './explainView';
+import { embeddedExplanationLean, type ExplanationLean, type StepRef } from './explainLeanRuntime';
 import { correspondenceSpans, fragmentLadder } from './correspondence';
-import { buildLeanRows, highlightSpans, reportData, spanScrollLeft } from './leanPane';
+import { buildLeanRows, reportData, reportLeanRows } from './leanPane';
+import { loadLeanSource } from './sourceText';
+import { setEvidenceRuntime } from './evidenceRuntime';
 
 /**
  * The explanation page (explain.html?run=…&target=…): read the natural-language proof or compare it with the accepted
@@ -25,7 +26,6 @@ createIcons({ icons: { ArrowLeft }, attrs: { 'aria-hidden': 'true' } });
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 mountLocaleSwitch($<HTMLButtonElement>('#locale-switch'));
 $('#explain-prose-heading').textContent = t('自然语言证明');
-const params = new URLSearchParams(location.search);
 const report = reportData<WebExplanationReport>();
 const hosts = {
   toolbar: $('#explain-toolbar'),
@@ -41,14 +41,12 @@ const leanScroll = $('#explain-lean'),
   dialog = $<HTMLDialogElement>('#explain-dialog');
 const contentsRail = $('#explain-contents-rail');
 const state = {
-  runId: params.get('run') ?? '',
-  target: params.get('target') ?? '',
-  language: (params.get('language') === 'en' || params.get('language') === 'zh' ? params.get('language') : locale) as
-    'zh' | 'en',
-  csrf: '',
+  runId: '',
+  target: '',
+  language: locale,
   overview: undefined as WebExplanationOverview | undefined,
-  documents: new Map<string, WebExplanationDocument>(),
-  loading: new Set<string>(),
+  explanation: undefined as WebExplanation | undefined,
+  document: undefined as WebExplanationDocument | undefined,
   documentError: undefined as string | undefined,
   active: undefined as StepRef | undefined,
   gap: undefined as number | undefined,
@@ -68,35 +66,43 @@ const state = {
 let linked = location.hash;
 let toastTimer: ReturnType<typeof setTimeout> | undefined, reportLink: { href: string; filename: string } | undefined;
 
-class RequestError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
-    super(message);
-  }
-}
-async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      method,
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: {
-        Accept: 'application/json',
-        ...(method === 'GET' ? {} : { 'X-CSRF-Token': state.csrf }),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-  } catch {
-    throw new RequestError(t('暂时无法连接服务，请稍后重试。'), 0);
-  }
-  const payload = (await response.json().catch(() => undefined)) as { error?: string } | undefined;
-  if (!response.ok) throw new RequestError(payload?.error ?? t('请求失败 ({0})', response.status), response.status);
-  return payload as T;
-}
+type MutationResult =
+  | { operation: 'generate' | 'cancel' | 'delete'; notice: string; visible: boolean }
+  | { error: string; visible: boolean };
+type HostedSnapshot = {
+  explanation?: WebExplanation;
+  document?: WebExplanationDocument;
+  documentError?: string;
+  busy: boolean;
+  result?: MutationResult;
+};
+type HostedExplanation = {
+  start(): Promise<
+    | {
+        overview: WebExplanationOverview;
+        runId: string;
+        target: string;
+        language: typeof locale;
+        back: string;
+      }
+    | undefined
+  >;
+  select(target: string, language: typeof locale): void;
+  generate(key: string): void;
+  cancel(): void;
+  remove(): void;
+  free(): void;
+};
+type ExplanationRuntime = NonNullable<Awaited<ReturnType<typeof loadLeanSource>>> & {
+  HostedExplanation: new (
+    language: typeof locale,
+    translate: typeof t,
+    update: (snapshot: HostedSnapshot) => void,
+  ) => HostedExplanation;
+  ExplanationLean: NonNullable<ReturnType<typeof embeddedExplanationLean>>;
+};
+let hosted: HostedExplanation | undefined;
+
 const message = (error: unknown) => (error instanceof Error ? error.message : t('请求失败，请稍后重试。'));
 function toast(text: string) {
   const target = $('#explain-toast');
@@ -107,73 +113,33 @@ function toast(text: string) {
     target.hidden = true;
   }, 3000);
 }
-const base = () => `/api/runs/${encodeURIComponent(state.runId)}/explanations`;
-const query = () => new URLSearchParams({ target: state.target, language: state.language }).toString();
-const current = () =>
-  state.overview?.explanations.find(item => item.target === state.target && item.language === state.language);
-const activeStatus = (item?: WebExplanation) => item?.status === 'queued' || item?.status === 'running';
-const currentDocument = () => {
-  const item = current();
-  return item?.status === 'approved' ? state.documents.get(item.id) : undefined;
-};
-function store(explanation: WebExplanation | undefined, target = state.target, language = state.language) {
-  if (!state.overview) return;
-  const rest = state.overview.explanations.filter(item => item.target !== target || item.language !== language);
-  state.overview.explanations = explanation ? [...rest, explanation] : rest;
-  if (explanation?.document) state.documents.set(explanation.id, explanation.document);
-}
+const currentDocument = () => state.document;
 // The Lean pane is drawn once per proof and only its row classes change, so a long proof is never re-rendered.
 let leanRows: HTMLElement[] = [],
   drawnProof: string | undefined;
+let NativeLean: ReturnType<typeof embeddedExplanationLean> | undefined;
+let nativeLean: ExplanationLean | undefined;
+const refStart = (ref: StepRef) => nativeLean?.ref_start(ref.section, ref.step, ref.statement ?? false);
 function drawLean(proof: string) {
   if (drawnProof === proof) return;
   drawnProof = proof;
   const fragment = document.createDocumentFragment();
-  leanRows = buildLeanRows(proof);
+  leanRows = report ? reportLeanRows(proof) : buildLeanRows(proof);
   fragment.append(...leanRows);
-  $('#explain-lean-code').replaceChildren(fragment);
+  const code = $('#explain-lean-code');
+  code.replaceChildren(fragment);
+  nativeLean?.free();
+  nativeLean = NativeLean ? new NativeLean(code) : undefined;
   $('#explain-lean-count').textContent = t('{0} 行', leanRows.length);
-  marked.clear();
   painted = undefined;
 }
-/** The margin beside each line number: its step's number on the first line of a run, a bar for the rest. */
 let painted: WebExplanationDocument | undefined;
-function paintGutter(explained?: WebExplanationDocument) {
-  if (painted === explained) return;
-  painted = explained;
-  const marks = explained ? leanGutter(explained) : new Map();
-  leanRows.forEach((row, index) => {
-    const gutter = row.children[1] as HTMLElement,
-      mark = marks.get(index + 1);
-    gutter.className = mark ? `lean-mark is-${mark.kind}${mark.first ? ' is-first' : ''}` : 'lean-mark';
-    gutter.textContent = mark?.kind === 'step' && mark.first ? String(mark.step + 1) : '';
-  });
-}
-const marked = new Map<string, { key: string; rows: HTMLElement[] }>();
-function mark(kind: 'section' | 'active' | 'hover' | 'quoted' | 'use', lines: readonly WebExplanationLines[]) {
-  const key = lines.map(item => `${item.start}-${item.end}`).join(','),
-    previous = marked.get(kind);
-  if (previous?.key === key) return;
-  for (const row of previous?.rows ?? []) row.classList.remove(`is-${kind}`);
-  const rows: HTMLElement[] = [];
-  for (const item of lines)
-    for (let line = Math.max(1, item.start); line <= Math.min(leanRows.length, item.end); line++)
-      rows.push(leanRows[line - 1]!);
-  for (const row of rows) row.classList.add(`is-${kind}`);
-  marked.set(kind, { key, rows });
-}
 function markLean(explained?: WebExplanationDocument) {
-  paintGutter(explained);
-  mark('quoted', explained ? explained.sections.flatMap(section => section.steps.flatMap(step => step.lines)) : []);
-  mark('section', explained && state.active ? [explained.sections[state.active.section]!.lines] : []);
-  mark(
-    'active',
-    explained && state.active
-      ? state.gap !== undefined
-        ? [{ start: state.gap, end: state.gap }]
-        : refLines(explained, state.active)
-      : [],
-  );
+  if (nativeLean && painted !== explained) {
+    nativeLean.set_document(explained ? JSON.stringify(explained) : '');
+    painted = explained;
+  }
+  nativeLean?.select(state.active?.section, state.active?.step, state.active?.statement ?? false, state.gap);
   if (!explained) {
     pinned = [];
     markUse(undefined);
@@ -186,33 +152,16 @@ let pinned: WebExplanationSpan[] = [];
 const ladder = fragmentLadder();
 /** Marks the spans being pointed at; with none, the spans last clicked. */
 function markUse(spans: readonly WebExplanationSpan[] | undefined) {
-  const shown = spans ?? pinned;
-  mark(
-    'use',
-    shown.map(span => ({ start: span.line, end: span.line })),
-  );
-  highlightSpans('explain-use', leanRows, shown);
+  nativeLean?.highlight(JSON.stringify(spans ?? pinned));
 }
-const useSpans = (element: HTMLElement): WebExplanationSpan[] => {
-  const explained = currentDocument();
-  return (
-    explained?.sections[Number(element.dataset.section)]?.steps[Number(element.dataset.step)]?.uses[
-      Number(element.dataset.use)
-    ]?.spans ?? []
-  );
-};
+const useSpans = (element: HTMLElement): WebExplanationSpan[] =>
+  nativeLean ? JSON.parse(nativeLean.linked_spans(element, true)) : [];
+
 /** Where a linked phrase's Lean is written, or the Lean statement fragments of an original-problem fragment's pairs. */
 const linkSpans = (element: HTMLElement): WebExplanationSpan[] => {
-  const explained = currentDocument();
   if (element.dataset.correspondence !== undefined)
-    return correspondenceSpans(explained?.problem?.correspondences ?? [], ladder.shown(element));
-  const section = explained?.sections[Number(element.dataset.section)],
-    index = Number(element.dataset.link);
-  const links =
-    element.dataset.statement !== undefined
-      ? section?.statementLinks
-      : section?.steps[Number(element.dataset.step)]?.links;
-  return links?.[index]?.lean ?? [];
+    return correspondenceSpans(currentDocument()?.problem?.correspondences ?? [], ladder.shown(element));
+  return nativeLean ? JSON.parse(nativeLean.linked_spans(element, false)) : [];
 };
 const pointed = (target: HTMLElement) => {
   const use = target.closest<HTMLElement>('.explain-use[data-use]');
@@ -224,7 +173,7 @@ const pointed = (target: HTMLElement) => {
 function draw() {
   const overview = state.overview;
   if (!overview) return;
-  const explanation = current(),
+  const explanation = state.explanation,
     explained = currentDocument(),
     step = ladder.step();
   if (explained && linked) {
@@ -279,9 +228,9 @@ function draw() {
       const ref = { section, ...(step === undefined ? {} : { step }) };
       state.opened.add(section);
       select(ref, 'prose');
+      const line = refStart(ref);
       requestAnimationFrame(() => {
         document.getElementById(`explain-section-${section}`)?.focus({ preventScroll: true });
-        const line = refLines(explained, ref)[0]?.start;
         if (line && !narrow()) revealLine(line);
       });
     },
@@ -311,66 +260,6 @@ function draw() {
     }
   }
   if (!state.dialog && dialog.open) dialog.close();
-}
-// While the shown explanation is queued or running: poll it, and tick the elapsed time each second.
-let pollTimer: ReturnType<typeof setTimeout> | undefined, tickTimer: ReturnType<typeof setInterval> | undefined;
-function schedule() {
-  clearTimeout(pollTimer);
-  const active = activeStatus(current());
-  if (active && !tickTimer)
-    tickTimer = setInterval(() => {
-      if (!document.hidden) draw();
-    }, 1000);
-  if (!active) {
-    clearInterval(tickTimer);
-    tickTimer = undefined;
-    return;
-  }
-  pollTimer = setTimeout(() => void poll(), document.hidden ? 30_000 : 5_000);
-}
-async function poll() {
-  const target = state.target,
-    language = state.language;
-  try {
-    const { explanation } = await call<{ explanation: WebExplanation }>(`${base()}/item?${query()}`);
-    if (target !== state.target || language !== state.language) return;
-    store(explanation);
-  } catch (error) {
-    if (error instanceof RequestError && error.status === 404 && target === state.target && language === state.language)
-      store(undefined);
-  }
-  if (target === state.target && language === state.language) {
-    draw();
-    void loadDocument();
-    schedule();
-  }
-}
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && activeStatus(current())) void poll();
-});
-
-/** The list carries no documents; an approved one is fetched once and kept. */
-async function loadDocument() {
-  const item = current();
-  if (item?.status !== 'approved' || state.documents.has(item.id) || state.loading.has(item.id)) return;
-  state.loading.add(item.id);
-  state.documentError = undefined;
-  try {
-    const { explanation } = await call<{ explanation: WebExplanation }>(
-      `${base()}/item?${new URLSearchParams({ target: item.target, language: item.language })}`,
-    );
-    if (explanation.document) state.documents.set(explanation.id, explanation.document);
-    // The server checks the saved evidence against the proof on every read; a reason means it no longer matches.
-    else if (current()?.id === item.id)
-      state.documentError = explanation.reason
-        ? t('已保存的讲解没有通过完整性检查，无法显示。可以删除后重新生成。')
-        : t('这份讲解没有可显示的内容。');
-  } catch (error) {
-    if (current()?.id === item.id) state.documentError = message(error);
-  } finally {
-    state.loading.delete(item.id);
-  }
-  draw();
 }
 const narrow = () => matchMedia('(max-width: 900px)').matches;
 const comparing = () => state.compare && !narrow();
@@ -469,7 +358,7 @@ function revealLine(line: number, span?: WebExplanationSpan) {
   holdUntil = performance.now() + 700;
   leanScroll.scrollTo({
     top: Math.max(0, offsetIn(leanScroll, row) - leanScroll.clientHeight / 3),
-    left: spanScrollLeft(leanScroll, leanRows, span),
+    left: span ? (nativeLean?.span_scroll_left(leanScroll, span.line, span.start, span.end) ?? 0) : 0,
     behavior: smooth(),
   });
 }
@@ -484,8 +373,7 @@ function revealStep(ref: StepRef) {
  * `gap` is a proof line no step quotes, `spans` where a clicked name is written; either replaces the lines shown.
  */
 function select(ref: StepRef, show: 'lean' | 'prose', options: { gap?: number; spans?: WebExplanationSpan[] } = {}) {
-  const explained = currentDocument();
-  if (!explained) return;
+  if (!currentDocument()) return;
   const singlePane = narrow();
   const moveFocus =
     singlePane && state.pane !== show && (show === 'lean' ? proseScroll : leanScroll).contains(document.activeElement);
@@ -505,9 +393,10 @@ function select(ref: StepRef, show: 'lean' | 'prose', options: { gap?: number; s
     if (statement) statement.open = true;
   }
   // The pane may have just become visible; positions are only meaningful after layout.
+  const span = options.spans?.[0];
+  const line = show === 'lean' ? (span?.line ?? options.gap ?? refStart(ref) ?? 1) : undefined;
   requestAnimationFrame(() => {
-    const span = options.spans?.[0];
-    if (show === 'lean') revealLine(span?.line ?? options.gap ?? refLines(explained, ref)[0]?.start ?? 1, span);
+    if (line !== undefined) revealLine(line, span);
     else revealStep(ref);
     if (moveFocus) (show === 'lean' ? leanScroll : proseScroll).focus({ preventScroll: true });
   });
@@ -553,8 +442,8 @@ function openLinked(explained: WebExplanationDocument) {
   const ref: StepRef = { section, ...(Number.isInteger(step) && declaration.steps[step] ? { step } : {}) };
   state.opened.add(section);
   select(ref, 'prose');
+  const line = refStart(ref);
   requestAnimationFrame(() => {
-    const line = refLines(explained, ref)[0]?.start;
     if (line && !narrow()) revealLine(line);
   });
 }
@@ -726,10 +615,9 @@ function follow(from: 'lean' | 'prose') {
     frame = 0;
     // The reader may have switched layout or started a reveal after this sync frame was queued.
     if (from !== driver || !state.sync || !comparing() || performance.now() < holdUntil) return;
-    const explained = currentDocument();
-    if (!explained || !leanRows.length) return;
-    if (from === 'prose') alignLean(explained);
-    else alignProse(explained);
+    if (!currentDocument() || !leanRows.length) return;
+    if (from === 'prose') alignLean();
+    else alignProse();
   });
 }
 leanScroll.addEventListener('scroll', () => follow('lean'), { passive: true });
@@ -745,7 +633,7 @@ proseScroll.addEventListener(
 const rowHeight = () => leanRows[0]?.offsetHeight || 20,
   firstRow = () => (leanRows[0] ? offsetIn(leanScroll, leanRows[0]) : 0),
   margin = 24;
-function alignLean(explained: WebExplanationDocument) {
+function alignLean() {
   if (proseScroll.scrollTop <= 0) {
     leanScroll.scrollTop = 0;
     return;
@@ -766,21 +654,25 @@ function alignLean(explained: WebExplanationDocument) {
     section: Number(anchor.dataset.anchor),
     ...(anchor.dataset.step ? { step: Number(anchor.dataset.step) } : {}),
   };
-  const span = anchorSpan(explained, ref),
+  const raw = nativeLean?.anchor_span(ref.section, ref.step);
+  if (!raw) return;
+  const span = JSON.parse(raw) as WebExplanationLines,
     box = anchor.getBoundingClientRect();
   const fraction = Math.min(1, Math.max(0, (top - box.top) / Math.max(1, box.height)));
   const line = span.start + fraction * (span.end - span.start + 1);
   leanScroll.scrollTop = Math.max(0, firstRow() + (line - 1) * rowHeight() - margin);
 }
-function alignProse(explained: WebExplanationDocument) {
+function alignProse() {
   if (leanScroll.scrollTop <= 0) {
     proseScroll.scrollTop = 0;
     return;
   }
-  const place = proseAt(explained, (leanScroll.scrollTop + margin - firstRow()) / rowHeight() + 1);
-  const anchor = place && (anchorOf(place.ref) ?? anchorOf({ section: place.ref.section }));
+  const raw = nativeLean?.prose_at((leanScroll.scrollTop + margin - firstRow()) / rowHeight() + 1);
+  if (!raw) return;
+  const place = JSON.parse(raw) as { ref: StepRef; fraction: number };
+  const anchor = anchorOf(place.ref) ?? anchorOf({ section: place.ref.section });
   if (!anchor) return;
-  proseScroll.scrollTop = Math.max(0, offsetIn(proseScroll, anchor) + place!.fraction * anchor.offsetHeight - 8);
+  proseScroll.scrollTop = Math.max(0, offsetIn(proseScroll, anchor) + place.fraction * anchor.offsetHeight - 8);
 }
 const refOf = (element: HTMLElement): StepRef => ({
   section: Number(element.dataset.section ?? element.dataset.anchor),
@@ -809,15 +701,11 @@ document.addEventListener('click', event => {
   const target = event.target as HTMLElement;
   const row = target.closest<HTMLElement>('.lean-row');
   if (row && !selecting()) {
-    const explained = currentDocument(),
-      line = Number(row.dataset.line),
-      ref = explained && stepAtLine(explained, line);
-    // A proof line no step quotes opens its declaration with a note saying so.
-    const gap =
-      ref && ref.step === undefined && !ref.statement && explained!.sections[ref.section]!.unexplained.includes(line)
-        ? line
-        : undefined;
-    if (ref) select(ref, 'prose', gap === undefined ? {} : { gap });
+    const raw = nativeLean?.step_at_line(Number(row.dataset.line));
+    if (raw) {
+      const { gap, ...ref } = JSON.parse(raw) as StepRef & { gap?: number };
+      select(ref, 'prose', gap === undefined ? {} : { gap });
+    }
     return;
   }
   const action = target.closest<HTMLElement>('[data-action]');
@@ -870,8 +758,8 @@ document.addEventListener('click', event => {
   } else if (name === 'close-dialog') {
     state.dialog = undefined;
     draw();
-  } else if (name === 'confirm-cancel') void stop();
-  else if (name === 'confirm-delete') void remove();
+  } else if (name === 'confirm-cancel') hosted?.cancel();
+  else if (name === 'confirm-delete') hosted?.remove();
   else if (name === 'detail') {
     state.detail = action.dataset.detail === 'outline' ? 'outline' : 'steps';
     state.opened = new Set(state.active?.step === undefined ? [] : [state.active.section]);
@@ -886,7 +774,7 @@ document.addEventListener('click', event => {
     if (!explained || compare === state.compare) return;
     state.compare = compare;
     draw();
-    if (compare) alignLean(explained);
+    if (compare) alignLean();
   } else if (name === 'pane') {
     state.pane = action.dataset.pane === 'lean' ? 'lean' : 'prose';
     draw();
@@ -904,8 +792,7 @@ document.addEventListener('change', event => {
 });
 // Pointing at a step or statement previews its Lean lines; at a cited name or a linked phrase, where its Lean is written.
 proseScroll.addEventListener('mouseover', event => {
-  const target = event.target as HTMLElement,
-    explained = currentDocument();
+  const target = event.target as HTMLElement;
   const step = target.closest<HTMLElement>('.explain-steps > li[data-step]'),
     statement = !step && target.closest<HTMLElement>('.explain-statement-block');
   const ref = step
@@ -913,11 +800,11 @@ proseScroll.addEventListener('mouseover', event => {
     : statement
       ? { section: Number(statement.dataset.anchor), statement: true as const }
       : undefined;
-  mark('hover', ref && explained ? refLines(explained, ref) : []);
+  nativeLean?.hover(ref?.section, ref?.step, ref?.statement ?? false);
   markUse(pointed(target));
 });
 proseScroll.addEventListener('mouseleave', () => {
-  mark('hover', []);
+  nativeLean?.hover(undefined, undefined, false);
   markUse(undefined);
 });
 proseScroll.addEventListener('focusin', event => {
@@ -936,7 +823,7 @@ proseScroll.addEventListener('keydown', event => {
 dialog.addEventListener('submit', event => {
   event.preventDefault();
   const key = (event.target as HTMLFormElement).querySelector<HTMLInputElement>('[name="apiKey"]');
-  void generate(key?.value.trim() ?? '');
+  hosted?.generate(key?.value.trim() ?? '');
 });
 // Escape is ignored while a request runs, so its answer is never lost behind a closed dialog.
 dialog.addEventListener('cancel', event => {
@@ -950,48 +837,16 @@ dialog.addEventListener('close', () => {
   }
 });
 
-async function act(work: (target: string, language: 'zh' | 'en') => Promise<void>) {
-  const target = state.target,
-    language = state.language;
-  state.busy = true;
-  state.error = undefined;
-  draw();
-  try {
-    await work(target, language);
+function showHosted(snapshot: HostedSnapshot) {
+  state.explanation = snapshot.explanation;
+  state.document = snapshot.document;
+  state.documentError = snapshot.documentError;
+  state.busy = snapshot.busy;
+  const result = snapshot.result;
+  if (result && 'notice' in result) {
     state.dialog = undefined;
-  } catch (error) {
-    if (target === state.target && language === state.language) state.error = message(error);
-    else state.dialog = undefined;
-  } finally {
-    state.busy = false;
-    draw();
-    schedule();
-  }
-}
-const generate = (apiKey: string) =>
-  act(async (target, language) => {
-    const { explanation } = await call<{ explanation: WebExplanation }>(base(), 'POST', {
-      target,
-      language,
-      ...(apiKey ? { apiKey } : {}),
-    });
-    store(explanation, target, language);
-    toast(t('已开始生成讲解'));
-  });
-const stop = () =>
-  act(async (target, language) => {
-    const { explanation } = await call<{ explanation: WebExplanation }>(
-      `${base()}/cancel?${new URLSearchParams({ target, language })}`,
-      'POST',
-    );
-    store(explanation, target, language);
-    toast(t('已停止生成'));
-  });
-const remove = () =>
-  act(async (target, language) => {
-    await call(`${base()}/item?${new URLSearchParams({ target, language })}`, 'DELETE');
-    store(undefined, target, language);
-    if (target === state.target && language === state.language) {
+    state.error = undefined;
+    if (result.operation === 'delete' && result.visible) {
       state.active = undefined;
       state.gap = undefined;
       state.compare = false;
@@ -999,8 +854,13 @@ const remove = () =>
       pinned = [];
       ladder.reset();
     }
-    toast(t('讲解已删除'));
-  });
+    toast(result.notice);
+  } else if (result && 'error' in result) {
+    if (result.visible) state.error = result.error;
+    else state.dialog = undefined;
+  } else if (state.busy) state.error = undefined;
+  draw();
+}
 
 /** Shows a target's explanation in a language from the top; `choose` also writes it into the address. */
 function openExplanation(target: string, language: 'zh' | 'en') {
@@ -1017,9 +877,8 @@ function openExplanation(target: string, language: 'zh' | 'en') {
   pinned = [];
   ladder.reset();
   proseScroll.scrollTop = 0;
-  draw();
-  void loadDocument();
-  schedule();
+  if (hosted) hosted.select(target, language);
+  else draw();
 }
 function choose(target: string, language: 'zh' | 'en') {
   // The entry now holds the new explanation; jumps before it stay behind Back, with their own target and language.
@@ -1064,7 +923,8 @@ function openReport(data: WebExplanationReport) {
     explanations: [explanation],
     generation: { available: false, reason: 'runtime' },
   };
-  state.documents.set(id, explained);
+  state.explanation = explanation;
+  state.document = explained;
   state.target = explained.target;
   state.language = explained.language;
   reportLink = {
@@ -1085,48 +945,38 @@ function openReport(data: WebExplanationReport) {
 }
 async function start() {
   if (report) {
+    NativeLean = embeddedExplanationLean();
     openReport(report);
     return;
   }
-  if (!/^[a-f0-9-]{36}$/u.test(state.runId)) {
-    missing(t('链接不完整，请从工作台的验收报告重新打开证明讲解。'));
-    return;
-  }
-  $<HTMLAnchorElement>('#explain-back').href = `./?run=${encodeURIComponent(state.runId)}`;
   try {
-    const session = await call<WebSession>('/api/session');
-    if (session.auth === 'email' && !session.account) {
-      location.replace('login.html');
-      return;
-    }
-    if (state.runId === session.sample?.id) $<HTMLAnchorElement>('#explain-back').href = './?sample';
-    state.csrf = session.csrfToken;
-    const overview = await call<WebExplanationOverview>(base());
-    if (!overview.targets.length) {
-      missing(t('证明中没有找到原题的目标定理，无法生成讲解。'));
-      return;
-    }
+    const runtime = (await loadLeanSource()) as ExplanationRuntime | undefined;
+    if (!runtime) throw new Error(t('请求失败，请稍后重试。'));
+    setEvidenceRuntime(runtime);
+    const controller = new runtime.HostedExplanation(locale, t, showHosted);
+    const saved = await controller.start();
+    if (!saved) return;
+    hosted = controller;
+    const dispose = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      window.removeEventListener('pagehide', dispose);
+      hosted = undefined;
+      controller.free();
+    };
+    window.addEventListener('pagehide', dispose);
+    const { overview, runId, target, language, back } = saved;
+    state.runId = runId;
+    $<HTMLAnchorElement>('#explain-back').href = back;
     state.overview = overview;
-    if (!overview.targets.some(item => item.name === state.target)) state.target = overview.targets[0]!.name;
-    // A link without a language opens the explanation that exists (approved first), else the interface language.
-    if (!params.has('language')) {
-      const rank = (item: WebExplanation) =>
-        (item.status === 'approved' ? 0 : activeStatus(item) ? 2 : 4) + (item.language === locale ? 0 : 1);
-      const existing = overview.explanations
-        .filter(item => item.target === state.target)
-        .sort((a, b) => rank(a) - rank(b))[0];
-      if (existing) state.language = existing.language;
-    }
     document.title = `${overview.run.title} · ${t('证明讲解')} · TheoremOS`;
     $('#explain-run-title').textContent = overview.run.title;
+    NativeLean = runtime.ExplanationLean;
     drawLean(overview.run.proof);
     $('#explain-loading').hidden = true;
     $('#explain-content').hidden = false;
-    choose(state.target, state.language);
+    choose(target, language);
   } catch (error) {
-    missing(
-      error instanceof RequestError && error.status === 404 ? t('运行不存在，或不属于当前账号。') : message(error),
-    );
+    missing(message(error));
   }
 }
 void start();

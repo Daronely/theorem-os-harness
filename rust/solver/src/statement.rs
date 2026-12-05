@@ -27,6 +27,11 @@ fn error(e: impl std::fmt::Display) -> String {
 
 pub use theoremos_lean::sandbox::lake_module;
 
+/// Admit the committed TOML configuration and Git lockfile of a custom proof task.
+pub fn validate_pinned_lake(lakefile: &str, manifest: &str) -> Result<()> {
+    packages::validate_pinned_lake(lakefile, manifest)
+}
+
 fn relative(file: &str) -> bool {
     !file.is_empty()
         && !file.contains('\\')

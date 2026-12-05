@@ -1,19 +1,8 @@
 import type { ResearchDiscussionContext } from '../researchProjectTypes';
+import { discussionContextHref } from './researchDiscussionDraft';
 import { tx } from './researchShared';
 import { Rich } from './richText';
 
-export function discussionContextHref(projectId: string, context: ResearchDiscussionContext) {
-  return `problem.html?${new URLSearchParams({
-    project: projectId,
-    run: context.runId,
-    tab: 'route',
-    task: context.taskRef.id,
-    taskVersion: context.taskRef.version,
-    at: String(context.observationRef.sequence),
-    atState: context.observationRef.stateDigest,
-    ...(context.commit ? { commit: context.commit } : {}),
-  })}`;
-}
 export function DiscussionContext({ projectId, value }: { projectId: string; value: ResearchDiscussionContext }) {
   return (
     <div class="research-inline-context" data-discussion-context>

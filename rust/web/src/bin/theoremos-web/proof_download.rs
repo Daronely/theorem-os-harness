@@ -230,6 +230,26 @@ fn pretty(value: &Value, depth: usize) -> String {
         children.join(&format!(",\n{spaces}  "))
     )
 }
+pub(super) fn target_outline(run: &Value, proof: &str) -> Result<Vec<(String, String)>, ErrBox> {
+    let source = run["source"].as_str().unwrap_or_default();
+    let decls = declarations::scan(proof, Mode::Named);
+    let qualified = declarations::qualified_names(proof, &decls);
+    let outline = outline(source, &run["result"]["report"], &decls, &qualified)?;
+    Ok(outline
+        .declarations
+        .into_iter()
+        .filter(|row| row.role == "target")
+        .map(|row| {
+            let text = serde_json::from_str(row.ty.get()).unwrap_or_else(|_| {
+                // A browser preview can end in the first half of a UTF-16 surrogate pair.
+                let raw = row.ty.get();
+                serde_json::from_str(&format!("{}�\"", &raw[..raw.len() - 7])).unwrap_or_default()
+            });
+            (row.name.to_owned(), text)
+        })
+        .collect())
+}
+
 pub fn response(run: &Value, op: &str, accept: &str) -> Result<Resp, ErrBox> {
     let Some(proof) = run["result"]["proof"].as_str().filter(|s| !s.is_empty()) else {
         return Ok(error(409, "这次运行没有可检查的候选证明。"));

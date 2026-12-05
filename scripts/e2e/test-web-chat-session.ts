@@ -1028,6 +1028,39 @@ try {
       await expectMessage(page, '已停止');
       mark('failed send retains draft; stop interrupts the answer without starting or cancelling proof tasks');
 
+      const uncertain = '测试刷新能否确认已接收的讨论。';
+      const newerDraft = '刷新前输入的新草稿。';
+      const messagePath = `/api/conversations/${id}/messages`;
+      const writesBefore = writes.filter(path => path === messagePath).length;
+      let requestId = '';
+      await page.route(
+        `**${messagePath}`,
+        async route => {
+          requestId = route.request().postDataJSON().requestId;
+          const accepted = await route.fetch({ timeout: 15_000 });
+          assert.equal(accepted.status(), 202);
+          await route.abort();
+        },
+        { times: 1 },
+      );
+      const composerInput = page.locator('#formalize-original');
+      await composerInput.fill(uncertain);
+      await credentials(page);
+      await page.locator('#formalize-start').click();
+      await page.locator('#formalize-error').waitFor();
+      assert.ok(requestId);
+      await composerInput.fill(newerDraft);
+      await page.reload();
+      await expectMessage(page, uncertain);
+      await page.waitForFunction(expected => {
+        const composer = document.querySelector<HTMLTextAreaElement>('#formalize-original');
+        return composer?.value === expected;
+      }, newerDraft);
+      const restored = await conversation(page);
+      assert.equal(restored.messages.filter(message => message.requestId === requestId).length, 1);
+      assert.equal(writes.filter(path => path === messagePath).length, writesBefore + 1);
+      mark('refresh confirms a discussion whose POST response was lost and preserves the newer draft');
+
       const formalizationId = (await conversation(page)).formalizationId;
       assert.ok(formalizationId);
       const taskPath = `**/api/formalizations/${formalizationId}`,
@@ -1703,19 +1736,34 @@ try {
       await page.locator('#chat-problem-records > summary').click();
       await eventually(() => recordsHeld, 'The record list snapshot predates deletion');
       await record.locator('[data-chat-delete-record]').click();
-      const removed = page.waitForResponse(
-        response =>
-          response.request().method() === 'DELETE' &&
-          new URL(response.url()).pathname === `/api/formalizations/${unlinked.formalizationId}`,
-      );
-      await record.locator('[data-chat-history-confirm]').click();
-      assert.equal((await removed).status(), 200);
+      const recordUrl = `/api/formalizations/${unlinked.formalizationId}`;
+      if (width <= 850) {
+        await page.route(`**${recordUrl}`, async route => {
+          if (route.request().method() !== 'DELETE') return route.fallback();
+          const response = await route.fetch({ timeout: 15_000 });
+          assert.equal(response.status(), 200);
+          await route.abort();
+        });
+        const failed = page.waitForEvent('requestfailed', {
+          predicate: request => request.method() === 'DELETE' && new URL(request.url()).pathname === recordUrl,
+        });
+        await record.locator('[data-chat-history-confirm]').click();
+        await failed;
+        await page.unroute(`**${recordUrl}`);
+      } else {
+        const removed = page.waitForResponse(
+          response => response.request().method() === 'DELETE' && new URL(response.url()).pathname === recordUrl,
+        );
+        await record.locator('[data-chat-history-confirm]').click();
+        assert.equal((await removed).status(), 200);
+      }
       await record.waitFor({ state: 'detached' });
       releaseRecords();
       await eventually(() => recordsDelivered, 'The old record list returns after deletion');
       await page.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 150)));
       assert.equal(await record.count(), 0, 'An old capabilities response cannot restore a deleted statement record');
       mark(`${width}px: a deleted statement stays removed when an older record list arrives`);
+      if (width <= 850) mark(`${width}px: statement deletion recovers when its response is lost`);
       assert.equal(
         await page.evaluate(async id => (await fetch(`/api/formalizations/${id}`)).status, unlinked.formalizationId),
         404,

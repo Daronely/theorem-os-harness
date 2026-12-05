@@ -58,6 +58,8 @@ Lake 4.8 does not support modern package overrides. Its isolated compiler receiv
 
 Prepare the corresponding toolchain and trusted cache before a model run. Pass task-local `ELAN_HOME`, `PATH` and `DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS` through the existing runtime environment configuration. These select local dependencies without editing global Codex or ELAN configuration. Dependencies are sealed and mounted read-only by the existing sandbox; a missing toolchain/cache yields an unavailable observation.
 
+The standalone Rust CLI supports both `--environment auto` and `--environment mathlib-4.8`. Set `THEOREMOS_PROOF_ENVIRONMENT_ROOT` to an existing, short absolute path on a disk with free space to place its dependency image cache and mount sockets there. The default is `/var/tmp`. Run `bun scripts/test-native-formalization-review.ts --lean-4.8` with the pinned dependencies and Lean 4.8 installed to exercise both modes with local reviewer fixtures.
+
 The optional provenance field `sourceMathlibRevision` is an exact commit. Without it, the request records `revisionBasis: runtime-pin-for-source-toolchain`. Source version metadata contains no labels, reference declarations, original source IDs, split names or input filenames.
 
 ## Evidence and resume

@@ -116,7 +116,6 @@ export const server: Record<string, string> = {
   '模型用量回执不完整，后续调用已停止': 'Model usage receipt incomplete; further calls stopped',
   'API Key 认证失败，请检查密钥和服务商': 'API key authentication failed; check the key and provider',
   '服务商限制了当前请求，请检查配额或并发': 'The provider throttled this request; check your quota or concurrency',
-  模型服务连接失败: 'Could not reach the model service',
   模型服务请求超时: 'Model service request timed out',
   模型会话连接已中断: 'Model session connection dropped',
   宿主已收到计划修改: 'Host received the plan change',

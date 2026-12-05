@@ -1,5 +1,5 @@
 //! Publish immutable continuation blobs, then publish and re-read the manifest.
-use super::{IDENTITY_CHANGED, load, parse_manifest, read_frozen};
+use super::{IDENTITY_CHANGED, MAX_MANIFEST_BYTES, load, parse_manifest, read_frozen};
 use crate::io;
 use sha2::{Digest, Sha256};
 use std::{
@@ -69,4 +69,17 @@ pub fn publish(
     let file = file.to_str().ok_or("math_path_invalid")?;
     load(file, digest)?;
     Ok(file.into())
+}
+
+/// Copy a verified snapshot into the receiving solver's read-only tools directory.
+pub fn project(directory: &Path, source: &Path, digest: &str) -> Result<String, String> {
+    let source = io::resolve(source)?;
+    let source_path = source.to_str().ok_or("math_path_invalid")?;
+    let manifest = read_frozen(&source, MAX_MANIFEST_BYTES)?;
+    let contents = load(source_path, digest)?
+        .attachments
+        .into_iter()
+        .map(|attachment| (attachment.sha256, attachment.text))
+        .collect();
+    publish(directory, &manifest, digest, &contents)
 }

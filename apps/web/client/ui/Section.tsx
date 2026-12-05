@@ -124,11 +124,6 @@ export function renderOptions(
 const marker = (kind: string) => (kind === 'added' ? '+' : kind === 'removed' ? '-' : ' ');
 const eofSide = (kind: string) => (kind === 'removed' ? 'old' : kind === 'added' ? 'new' : 'both');
 
-/** Fills a table body owned by an imperative view, such as the editor's review step, with comparison rows. */
-export function renderDiffRows(body: HTMLElement, rows: readonly SourceDiffRow[]) {
-  render(<DiffRows rows={rows} />, body);
-}
-
 /** Table rows for both source comparisons; original text and line identities stay intact, including blank lines. */
 export function DiffRows(props: { rows: readonly SourceDiffRow[] }) {
   const seen = new Set<number>();

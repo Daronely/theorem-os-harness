@@ -1,4 +1,13 @@
 //! Publish the compiled workbench assets under their content hashes.
+#[path = "theoremos-web-assets/classics.rs"]
+mod classics;
+#[path = "theoremos-web-assets/dependencies.rs"]
+mod dependencies;
+#[path = "theoremos-web-assets/public_site.rs"]
+mod public_site;
+#[path = "theoremos-web-assets/reference_pages.rs"]
+mod reference_pages;
+
 use chrono::{SecondsFormat, Utc};
 use regex::Regex;
 use serde_json::json;
@@ -49,9 +58,11 @@ fn tree(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 fn clean(root: &Path) -> io::Result<()> {
     fs::create_dir_all(root.join("assets"))?;
-    let chunks = root.join("chunks");
-    if chunks.exists() {
-        fs::remove_dir_all(chunks)?
+    for directory in ["chunks", "browser"] {
+        let generated = root.join(directory);
+        if generated.exists() {
+            fs::remove_dir_all(generated)?;
+        }
     }
     for (folder, pattern) in [
         (root.to_path_buf(), &*ENTRY),
@@ -154,7 +165,7 @@ fn stage(output: &Path, repo: &Path, reports: &Path) -> io::Result<()> {
     )?;
     let licenses = assets.join("licenses");
     fs::create_dir_all(&licenses)?;
-    for name in ["diff", "marked", "katex"] {
+    for name in ["diff", "marked", "katex", "lucide"] {
         fs::copy(
             modules.join(name).join("LICENSE"),
             licenses.join(format!("{name}-LICENSE.txt")),
@@ -281,8 +292,14 @@ fn finish(output: &Path, repo: &Path) -> io::Result<()> {
             "--untracked-files=normal",
             "--",
             "apps/web",
-            "scripts/build-web.ts",
+            "docs/web",
+            "docs/assets",
+            "research/openai-math",
+            "package.json",
+            "bun.lock",
             "rust/web",
+            "rust/browser",
+            "Cargo.lock",
         ],
     )
     .is_some_and(|s| !s.is_empty());
@@ -335,16 +352,358 @@ fn finish(output: &Path, repo: &Path) -> io::Result<()> {
         Ok(())
     })
 }
+fn check_status(status: std::process::ExitStatus, operation: &str) -> io::Result<()> {
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("{operation} failed: {status}")))
+    }
+}
+
+fn esbuild(repo: &Path) -> Command {
+    let mut command = Command::new(repo.join("node_modules/.bin/esbuild"));
+    command.current_dir(repo).args([
+        "--bundle",
+        "--minify",
+        "--target=es2023",
+        "--platform=browser",
+        "--legal-comments=eof",
+        "--log-level=warning",
+        "--jsx=automatic",
+        "--jsx-import-source=preact",
+    ]);
+    command
+}
+
+fn bundle(
+    repo: &Path,
+    directory: &str,
+    entries: &[&str],
+    english: Option<&Path>,
+) -> io::Result<()> {
+    let mut command = esbuild(repo);
+    command.arg(format!("--outdir={directory}"));
+    if let Some(english) = english {
+        command.args([
+            "--splitting",
+            "--format=esm",
+            "--chunk-names=chunks/[name]-[hash]",
+        ]);
+        command.arg(format!("--alias:#workbench-english={}", english.display()));
+    } else {
+        command.arg("--format=iife");
+    }
+    for entry in entries {
+        command.arg(format!("apps/web/client/{entry}"));
+    }
+    check_status(command.status()?, &format!("Bundle {}", entries.join(", ")))
+}
+
+fn browser_assets(repo: &Path, temporary: &Path, public_site: bool) -> io::Result<PathBuf> {
+    let (variable, flavor) = if public_site {
+        ("THEOREMOS_PUBLIC_BROWSER_ASSETS", Some("public-site"))
+    } else {
+        ("THEOREMOS_BROWSER_ASSETS", None)
+    };
+    compile_browser_assets(repo, temporary, variable, flavor, "workbench")
+}
+
+fn compile_browser_assets(
+    repo: &Path,
+    temporary: &Path,
+    variable: &str,
+    flavor: Option<&str>,
+    name: &str,
+) -> io::Result<PathBuf> {
+    match env::var_os(variable) {
+        Some(dir) => Ok(PathBuf::from(dir)),
+        None => {
+            let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+            let mut target = repo.join("target");
+            let mut command = Command::new(cargo);
+            if let Some(feature) = flavor {
+                target = target.join(feature);
+            }
+            command
+                .current_dir(repo)
+                .args([
+                    "build",
+                    "--locked",
+                    "--release",
+                    "-p",
+                    "theoremos-browser",
+                    "--target",
+                    "wasm32-unknown-unknown",
+                    "--target-dir",
+                ])
+                .arg(&target);
+            if let Some(feature) = flavor {
+                command.args(["--no-default-features", "--features", feature]);
+            }
+            check_status(command.status()?, "Build Rust browser assets")?;
+            check_status(
+                Command::new("wasm-bindgen")
+                    .args([
+                        "--target",
+                        "web",
+                        "--no-typescript",
+                        "--out-name",
+                        name,
+                        "--out-dir",
+                    ])
+                    .arg(temporary)
+                    .arg(target.join("wasm32-unknown-unknown/release/theoremos_browser.wasm"))
+                    .status()
+                    .map_err(|error| {
+                        io::Error::other(format!("Run wasm-bindgen 0.2.130: {error}"))
+                    })?,
+                "Generate browser bindings",
+            )?;
+            Ok(temporary.to_owned())
+        }
+    }
+}
+
+fn browser(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()> {
+    let assets = browser_assets(repo, temporary, false)?;
+    let directory = output.join("browser");
+    fs::create_dir_all(&directory)?;
+    for file in ["workbench.js", "workbench_bg.wasm"] {
+        fs::copy(assets.join(file), directory.join(file))?;
+    }
+    Ok(())
+}
+
+fn bundle_page_runtime(repo: &Path, assets: &Path, output: &Path) -> io::Result<()> {
+    let wasm = assets.join("workbench_bg.wasm");
+    let glue = assets.join("workbench.js");
+    let archive = concat!(
+        "mount_archive_page, ",
+        "verify_source_location, ",
+        "focused_problem_href, read_proof_reading_position, theorem_directory_return, archive_reading_return, ",
+        "render_global_trajectory, retained_task_sources, ",
+        "source_mathematics, archive_roadmap_mode, ",
+        "build_archive_roadmap, render_archive_roadmap, render_proof_solution, render_proof_route, ",
+        "layout_task_graph, ",
+        "render_archive_process, ",
+        "build_archive_solution_routes, build_solution_route, ",
+        "SolutionRouteView, solution_route_layout, solution_route_visible_selection, ",
+        "compare_source_files, source_change_locations, build_workbench_research_roadmap, ",
+        "rich_prose_segments, rich_prose_linked, rich_prose_environment",
+    );
+    // A classic script with embedded bytes also works when these pages are opened from disk.
+    bundle_embedded_browser(
+        repo,
+        output,
+        format!(
+            "import {{ initSync, {archive} }} from {};\n\
+             import bytes from {};\n\
+             initSync({{ module: bytes }});\n\
+             globalThis.theoremosPage = {{ {archive} }};",
+            json!(glue),
+            json!(wasm)
+        ),
+    )
+}
+
+fn bundle_proof_figures(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()> {
+    let assets = compile_browser_assets(
+        repo,
+        temporary,
+        "THEOREMOS_FIGURE_BROWSER_ASSETS",
+        Some("proof-figures"),
+        "proof-figures",
+    )?;
+    bundle_embedded_browser(
+        repo,
+        output,
+        format!(
+            "import {{ initSync, bind_proof_figures }} from {};\n\
+             import bytes from {};\n\
+             initSync({{ module: bytes }});\n\
+             globalThis.theoremosBindProofFigures = bind_proof_figures;",
+            json!(assets.join("proof-figures.js")),
+            json!(assets.join("proof-figures_bg.wasm")),
+        ),
+    )
+}
+
+fn bundle_embedded_browser(repo: &Path, output: &Path, source: String) -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let entry = temp.path().join("browser-entry.js");
+    fs::write(&entry, source)?;
+    let status = Command::new(repo.join("node_modules/.bin/esbuild"))
+        .current_dir(repo)
+        .arg(entry)
+        .args([
+            "--bundle",
+            "--minify",
+            "--format=iife",
+            "--platform=browser",
+            "--target=es2022",
+            "--loader:.wasm=binary",
+            // Only initSync is called. The unused async entry has an import.meta URL.
+            "--log-override:empty-import-meta=silent",
+        ])
+        .arg(format!("--outfile={}", output.display()))
+        .status()?;
+    check_status(
+        status,
+        &format!("Bundle Rust browser asset {}", output.display()),
+    )
+}
+
+fn bundle_reports(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()> {
+    let assets = compile_browser_assets(
+        repo,
+        temporary,
+        "THEOREMOS_REPORT_BROWSER_ASSETS",
+        Some("formalization-report"),
+        "formalization-report",
+    )?;
+    let glue = json!(assets.join("formalization-report.js"));
+    let wasm = json!(assets.join("formalization-report_bg.wasm"));
+    let source = json!(repo.join("apps/web/client/formalization.ts"));
+    let evidence = json!(repo.join("apps/web/client/evidenceRuntime.ts"));
+    for (name, entry) in [
+        (
+            "formalization",
+            format!(
+                "import * as runtime from {glue};
+\
+             import bytes from {wasm};
+\
+             import {{ startFormalization }} from {source};
+\
+             import {{ setEvidenceRuntime }} from {evidence};
+\
+             runtime.initSync({{ module: bytes }});
+\
+             setEvidenceRuntime(runtime);
+\
+             startFormalization(runtime.mount_formalization_report, runtime.render_formalization_evidence);",
+            ),
+        ),
+        (
+            "explanation-runtime",
+            format!(
+                "import * as runtime from {glue};
+\
+             import bytes from {wasm};
+\
+             runtime.initSync({{ module: bytes }});
+\
+             globalThis.theoremosExplanationRuntime = runtime;",
+            ),
+        ),
+    ] {
+        let entry_path = temporary.join(format!("{name}-entry.ts"));
+        fs::write(&entry_path, entry)?;
+        let status = esbuild(repo)
+            .arg(entry_path)
+            .args([
+                "--format=iife",
+                "--loader:.wasm=binary",
+                "--log-override:empty-import-meta=silent",
+            ])
+            .arg(format!(
+                "--outfile={}",
+                output.join(format!("{name}.js")).display()
+            ))
+            .status()?;
+        check_status(status, &format!("Bundle offline {name}"))?;
+    }
+    Ok(())
+}
+
+fn build(repo: &Path) -> io::Result<()> {
+    let repo = repo.canonicalize()?;
+    let output = repo.join("out/web");
+    let reports = repo.join("out/web-report");
+    let temporary = tempfile::tempdir()?;
+    let english = temporary.path().join("workbench-english.ts");
+    fs::write(
+        &english,
+        format!(
+            "import {{ locale }} from {};\nimport content from {};\nexport const en = locale === 'en' ? (await import({})).en : content;\n",
+            json!(repo.join("apps/web/i18nLocale.ts")),
+            json!(repo.join("apps/web/i18n/content.json")),
+            json!(repo.join("apps/web/i18n/en.ts")),
+        ),
+    )?;
+
+    clean(&output)?;
+    browser(&repo, &output, temporary.path())?;
+    fs::write(
+        output.join("login.js"),
+        r#"import init, { mount_login } from "./browser/workbench.js";
+try {
+    await init();
+    const page = mount_login();
+    addEventListener("pagehide", event => {
+        if (!event.persisted) page.free();
+    });
+} catch {
+    const error = document.getElementById("login-error");
+    error.textContent = error.dataset.loadError;
+    error.hidden = false;
+}
+"#,
+    )?;
+    fs::write(
+        output.join("reference-page.js"),
+        r#"import init, { mount_reference_page } from "./browser/workbench.js";
+try {
+    await init();
+    const page = mount_reference_page();
+    if (page) addEventListener("pagehide", event => {
+        if (!event.persisted) page.free();
+    });
+} catch {
+    document.getElementById("status-load-error")?.removeAttribute("hidden");
+}
+"#,
+    )?;
+    // Each page has its own entry so the English dictionary stays an on-demand import.
+    for entry in [
+        "app.ts",
+        "share.ts",
+        "formalize.ts",
+        "research.ts",
+        "invite.ts",
+        "practice.ts",
+        "community.ts",
+    ] {
+        bundle(&repo, "out/web", &[entry], Some(&english))?;
+    }
+    bundle(
+        &repo,
+        "out/web",
+        &["theme.ts", "explain.ts", "math.ts", "paper.tsx"],
+        None,
+    )?;
+    bundle_reports(&repo, &reports, temporary.path())?;
+    stage(&output, &repo, &reports)?;
+    reference_pages::build(&repo, &output)?;
+    let classics = classics::build(&repo, &output)?;
+    finish(&output, &repo)?;
+    println!("Built the workbench, {classics} classic solutions and offline reports.");
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
-        [mode, output] if mode == "clean" => clean(Path::new(output)),
-        [mode, output, repo, reports] if mode == "stage" => {
-            stage(Path::new(output), Path::new(repo), Path::new(reports))
+        [repo] => build(Path::new(repo)),
+        [command, repo] if command == "dependencies" => dependencies::install(Path::new(repo)),
+        [site, command, repo] if site == "site" && command == "build" => {
+            public_site::build(Path::new(repo))
         }
-        [mode, output, repo] if mode == "finish" => finish(Path::new(output), Path::new(repo)),
+        [site, command, repo, target] if site == "site" && command == "export" => {
+            public_site::export::run(Path::new(repo), Path::new(target))
+        }
         _ => Err(io::Error::other(
-            "Usage: theoremos-web-assets clean OUTPUT | stage OUTPUT REPO REPORTS | finish OUTPUT REPO",
+            "Usage: theoremos-web-assets REPO | dependencies REPO | site build REPO | site export REPO TARGET",
         )),
     }
 }

@@ -10,13 +10,13 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TUTORIAL: &str = include_str!("startup/tutorial.json");
 const TASK: &str = "Prove both original natural-number addition targets in generated/addition/Submission.lean. Preserve their declarations and all protected files. Use Lean feedback to repair your proofs.\n";
-const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new tutorial. Add --agent-team N to prepare a native Codex team (2 to 8 agents, including the Lead). The saved --max-turns, --max-total-tokens and --no-explanations settings apply to later runs. Installed packages use a native build automatically. In a source checkout, use --native-only for the default Sub2API or a simple Responses profile, with explanations disabled.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
+const HELP: &str = "theorem-os example prepare|check|solve|resume|replay --dir DIR [--model MODEL] [--effort LEVEL] [--codex FILE]\nprepare freezes a new Rust tutorial for the default Sub2API or a simple Responses profile, with explanations disabled. Add --agent-team N for a Codex team (2 to 8 agents, including the Lead). Set --max-turns and --max-total-tokens here to apply them to later runs. --native-only is an alias for the default.\ncheck preflights the prepared case. solve starts it. resume continues an existing run, including a preceding check.\nreplay checks a published failing candidate and its repair with the Lean kernel in a new directory, without a provider.";
 fn durable(path: &Path, v: &Value) -> Result<()> {
     build::canonical(path)?;
     let parent = path.parent().ok_or("math_path_invalid")?;
@@ -173,7 +173,7 @@ fn limit(value: &str, key: &str) -> Result<u64> {
     }
     Ok(n as u64)
 }
-fn prepare(dir: &Path, req: &Request, root: &Path, native: bool) -> Result<()> {
+fn prepare(dir: &Path, req: &Request, root: &Path) -> Result<()> {
     let replay = req.action == "replay";
     let opt = &req.options;
     let mut config = json!({"schema":"theorem-os.example-case.v1","mode":if replay {"replay"} else {"model"},"workers":1,
@@ -213,7 +213,7 @@ fn prepare(dir: &Path, req: &Request, root: &Path, native: bool) -> Result<()> {
     if let Some(exe) = opt.get("codex") {
         config["codex"] = exe.clone().into()
     }
-    if opt.contains_key("no-explanations") || (native && !replay) {
+    if !replay {
         config["noExplanations"] = true.into()
     }
     if dir.try_exists()? {
@@ -226,15 +226,12 @@ fn prepare(dir: &Path, req: &Request, root: &Path, native: bool) -> Result<()> {
             .create(parent)?
     }
     DirBuilder::new().mode(0o700).create(dir)?;
-    let mut args = vec![
+    let args = [
         "--root".into(),
         root.to_string_lossy().into_owned(),
         "--state-root".into(),
         dir.join("builds").to_string_lossy().into_owned(),
     ];
-    if native {
-        args.push("--native-only".into());
-    }
     let response = build::build(&args)?;
     config["buildManifestRef"] = response["buildManifestRef"].clone();
     bootstrap(dir)?;
@@ -270,11 +267,7 @@ fn execute(args: &[String]) -> Result<u8> {
         return Err("Keep example cases outside the source checkout.".into());
     }
     if create {
-        let native = !checkout
-            || req.action == "replay"
-            || req.options.contains_key("native-only")
-            || req.options.contains_key("agent-team");
-        prepare(&dir, &req, &root, native)?
+        prepare(&dir, &req, &root)?
     }
     if req.action == "prepare" {
         return Ok(0);
@@ -434,21 +427,29 @@ pub fn run(args: &[String]) -> std::result::Result<u8, String> {
     execute(args).map_err(|e| e.to_string())
 }
 pub fn supports_host_request(args: &[String]) -> bool {
-    if args.iter().any(|s| s == "--help" || s == "-h") {
+    // Only a saved historical case requires the package's compatibility entry.
+    let Ok(req) = Request::parse(args) else {
+        return true;
+    };
+    if matches!(req.action.as_str(), "prepare" | "replay") {
         return true;
     }
-    let Ok(req) = Request::parse(args) else {
-        return false;
+    let dir = Path::new(&req.options["dir"]);
+    let Ok(case) = json_file(&dir.join("case.json")) else {
+        return true;
     };
-    if req.options.contains_key("component") {
+    if case["schema"] != "theorem-os.example-case.v1" {
+        return true;
+    }
+    if case["workers"].as_u64().is_some_and(|count| count > 1) || case.get("component").is_some() {
         return false;
     }
-    if matches!(req.action.as_str(), "prepare" | "replay") {
-        return req
-            .options
-            .get("workers")
-            .is_none_or(|v| limit(v, "workers").ok() == Some(1));
+    if dir.join("result.json.runtime/worker-tools.json").is_file() {
+        // Some earlier compatibility builds were already running under the Rust owner.
+        return true;
     }
-    let file = PathBuf::from(&req.options["dir"]).join("case.json");
-    json_file(&file).is_ok_and(|cfg| cfg["workers"] == 1 && cfg.get("component").is_none())
+    !case["buildManifestRef"]
+        .as_str()
+        .and_then(|file| json_file(Path::new(file)).ok())
+        .is_some_and(|manifest| manifest["schema"] == "deepscientist.math.build-manifest.v1")
 }

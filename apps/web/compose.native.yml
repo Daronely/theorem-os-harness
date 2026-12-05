@@ -1,0 +1,13 @@
+name: theorem-os-native
+
+services:
+  web:
+    image: theorem-os-web-native:local
+    build:
+      target: web-native
+    environment:
+      THEOREMOS_WEB_WORKER_IMAGE: theorem-os-worker-native:local
+  worker:
+    image: theorem-os-worker-native:local
+    build:
+      target: worker-native

@@ -96,6 +96,32 @@ pub fn append(identity: &mut Value, slot: &str, suffix: &str) {
     identity["versions"][slot] = format!("{}{suffix}", s(&identity["versions"][slot])).into();
 }
 pub fn configuration(p: &Value) -> Value {
+    configured(p, false)
+}
+
+pub fn solo_configuration(p: &Value) -> Value {
+    configured(p, true)
+}
+
+pub fn web_identity(mut identity: Value) -> Value {
+    identity["id"] = format!("{}/web-byok-v1", s(&identity["id"])).into();
+    append(&mut identity, "M1", "/web-byok-v1");
+    identity
+}
+
+pub fn method_digest(identity: &Value, independent: bool) -> String {
+    let versions: Vec<_> = SLOTS
+        .iter()
+        .map(|slot| json!([slot, identity["versions"][slot]]))
+        .collect();
+    let mut method = json!({"id":identity["id"],"versions":versions});
+    if independent {
+        method["coordination"] = "independent".into();
+    }
+    digest(&method)
+}
+
+fn configured(p: &Value, solo: bool) -> Value {
     let mut base = direct();
     let scheduler = s(&p["scheduler"]);
     if scheduler != "plan" {
@@ -112,7 +138,7 @@ pub fn configuration(p: &Value) -> Value {
     }
     let rules: Vec<_> = rows(&p["custom"])
         .iter()
-        .filter(|r| r["enabled"] == true)
+        .filter(|r| r["enabled"] == true && (!solo || r["slot"] != "M5"))
         .collect();
     if !rules.is_empty() || p["context"] != "full" {
         let hash = digest(&json!({

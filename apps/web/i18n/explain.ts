@@ -9,11 +9,9 @@ export const explain: Record<string, string> = {
     'The problem statement review has not passed, so the explanation has not been generated.',
   '当前账户不可用，暂未生成讲解。': 'The current account is unavailable, so the explanation has not been generated.',
   讲解来源与审阅: 'Explanation source and review',
-  要证明什么: 'Goal',
   '第 {0} 行没有单独的讲解步骤。可对照本声明的前后推导和 Lean 源码；现有记录无法确认这一行是否已被充分解释。':
     'Line {0} has no explanation step of its own. Compare the surrounding reasoning and Lean source; the saved record does not establish whether this line is sufficiently explained.',
   证明讲解: 'Proof explanation',
-  'Lean → 自然语言': 'Lean → natural language',
   '证明讲解 · TheoremOS': 'Proof explanation · TheoremOS',
   '{0}证明讲解：Lean 与自然语言对照': '{0}Proof explanation: Lean side by side with prose',
   'TheoremOS 工作台': 'TheoremOS workbench',
@@ -105,7 +103,6 @@ export const explain: Record<string, string> = {
   生成失败: 'Generation failed',
   '已用的 Token 不会退回。': 'Tokens already used are not refunded.',
   暂未生成讲解: 'No explanation was generated',
-  证明思路: 'Proof outline',
   主定理: 'Main theorem',
   读主定理证明: 'Read the main proof',
   'Lean 已检查证明。讲解由模型撰写，{0} 个审核模型逐步对照 Lean 核对，未经人工审阅。':
@@ -176,7 +173,6 @@ export const explain: Record<string, string> = {
   无法打开形式化对照: 'Cannot open the formalization comparison',
   '这个页面由 theorem-os formalize --phase report 生成，单独打开没有内容。':
     'This page is produced by theorem-os formalize --phase report; opened on its own it has no content.',
-  'Lean 陈述': 'Lean statement',
   '需要启用 JavaScript 才能查看形式化对照。': 'Enable JavaScript to view the formalization comparison.',
   对象与取值范围: 'Objects and domains',
   假设: 'Assumptions',
@@ -242,47 +238,7 @@ export const explain: Record<string, string> = {
   证据摘要: 'Evidence digest',
 
   // Solution route details
-  引用的结论: 'Cited results',
-  陈述审阅: 'Statement review',
-  定位到证明: 'Locate in proof',
-  怎样推出来: 'Derivation',
-  这一步之前: 'Goals before',
-  这一步之后: 'Goals after',
-  '这个目标已经证完。': 'This goal is closed.',
-  这一步使用的结论: 'Results used in this step',
-  对应源码: 'Source for this step',
-  逐步审阅: 'Step review',
-  定位到这一步: 'Locate this step',
-  '第 {0} 步': 'Step {0}',
-  '另有 {0} 个目标': '{0} more goals',
-  引用的库结论: 'Library results cited',
-  一句话概要: 'In one sentence',
-  由计算判定: 'Decided by computation',
-  'Lean 用编译后的程序求值判定（native_decide），内核信任编译器的结果。':
-    "Lean decided this by running compiled code (native_decide); the kernel trusts the compiler's result.",
-  'Lean 内核直接求值判定（decide）。': 'The Lean kernel decided this by evaluation (decide).',
-  '证明里写了判定策略（按源码文字识别）。': 'The proof writes a decision tactic (recognised from the source text).',
-  '{0} 个声明的讲解引用了它': 'Cited in the explanations of {0} declarations',
-  引用它的声明: 'Declarations citing it',
-  'Lean 的证明项里还用到它的声明': 'Other declarations whose Lean terms use it',
-  '原题与 Lean 陈述的对应': 'Original problem and Lean statement',
-  '形式化的审核模型逐项对照了原题和 Lean 陈述：{0}。':
-    "The formalization's reviewers compared the original problem with the Lean statement piece by piece: {0}.",
-  '{0} 处直接对应': '{0} direct',
-  '{0} 处是等价的改写': '{0} equivalent in meaning',
-  '{0} 处未能确认': '{0} unresolved',
-  '{0} 处不一致': '{0} mismatched',
-  '，': ', ',
-  '由计算判定的声明（依据 Lean 的证明项）': "Declarations decided by computation (from Lean's terms)",
   '{0}展开完整陈述': '{0}Show the full statement',
-  由计算判定的声明: 'Declarations decided by computation',
-  验证状态: 'Verification',
-  '目标定理已通过 Lean 检查，不依赖 sorry，也不依赖任何公理。':
-    'Lean checked the target theorem. It depends on no sorry and on no axiom.',
-  '目标定理已通过 Lean 检查，不依赖 sorry。依赖的公理：{0}（均为 Lean 标准公理）。':
-    'Lean checked the target theorem. It depends on no sorry. Axioms used: {0} (all standard Lean axioms).',
-  '目标定理已通过 Lean 检查，不依赖 sorry。依赖的公理：{0}。':
-    'Lean checked the target theorem. It depends on no sorry. Axioms used: {0}.',
 
   // Outline and step-by-step reading
   讲解详略: 'Level of detail',

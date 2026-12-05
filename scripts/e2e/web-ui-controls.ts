@@ -194,14 +194,20 @@ export async function showArtifacts(page: Page) {
     const tab = await page.evaluate(
       () => document.querySelector<HTMLElement>('[data-detail-tab][aria-selected="true"]')?.dataset.detailTab,
     );
-    await openChatResultDetails(page);
-    // While a task runs in 简洁, the conversation leaves the roadmap to the live workspace's 完整记录.
-    const roadmap = page.locator('[data-research-artifact="roadmap"]');
-    if (!(await roadmap.isVisible())) {
-      if (!(await page.locator('#chat-live-panel').isVisible()))
+    const liveRoadmap = page.locator('#chat-live-panel [data-live-roadmap]');
+    if (await liveRoadmap.isVisible()) {
+      await liveRoadmap.click();
+    } else {
+      await openChatResultDetails(page);
+      // While a task runs in 简洁, the conversation leaves the roadmap to the live workspace's 完整记录.
+      const roadmap = page.locator('[data-research-artifact="roadmap"]');
+      if (await roadmap.isVisible()) {
+        await roadmap.click();
+      } else {
         await page.locator('[data-research-artifact="live"]').click();
-      await page.locator('[data-live-roadmap]').click();
-    } else await roadmap.click();
+        await liveRoadmap.click();
+      }
+    }
     await page.locator('#run-detail').waitFor();
     if (tab && tab !== 'trajectory') {
       await page.locator(`#detail-tab-${tab}`).click();

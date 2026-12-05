@@ -39,6 +39,9 @@ pub(super) const OPTIONS: &[&str] = &[
     "reference-pairs",
     "reference-provenance",
     "max-reference-seconds",
+    "falsification",
+    "max-refutation-seconds",
+    "max-refuter-turn-seconds",
     "retrieval-workspace",
     "retrieval-corpus",
     "retrieval-symbols",
@@ -49,6 +52,8 @@ pub(super) const OPTIONS: &[&str] = &[
     "context-protocol",
     "compatibility-names",
     "compatibility-provenance",
+    "library-catalog",
+    "library-catalog-sha256",
     "statement-only",
 ];
 pub(super) fn integer(f: &Flags, key: &str, default: u64) -> Result<u64> {
@@ -121,6 +126,11 @@ fn author(f: &Flags) -> Result<Value> {
 fn check_options(f: &Flags) -> Result<()> {
     for (left, right, message) in [
         (
+            "library-catalog",
+            "library-catalog-sha256",
+            "--library-catalog and --library-catalog-sha256 are required together",
+        ),
+        (
             "retrieval-workspace",
             "retrieval-corpus",
             "--retrieval-workspace and --retrieval-corpus are required together",
@@ -166,6 +176,19 @@ fn check_options(f: &Flags) -> Result<()> {
             return Err(format!("--{key} requires --reference-file"));
         }
     }
+    if f.contains_key("falsification") {
+        if required(f, "falsification")? != "lean-refutation-v1" {
+            return Err("--falsification must be lean-refutation-v1".into());
+        }
+    } else {
+        for key in ["max-refutation-seconds", "max-refuter-turn-seconds"] {
+            if f.contains_key(key) {
+                return Err(format!(
+                    "--{key} requires --falsification lean-refutation-v1"
+                ));
+            }
+        }
+    }
     Ok(())
 }
 fn configure_workflow(f: &Flags, request: &mut Value, author: &Value) -> Result<()> {
@@ -173,6 +196,7 @@ fn configure_workflow(f: &Flags, request: &mut Value, author: &Value) -> Result<
         "review-config",
         "max-planning-rounds",
         "reference-file",
+        "falsification",
         "retrieval-workspace",
         "exemplar-corpus",
         "first-proof-problem",
@@ -238,6 +262,22 @@ fn configure_workflow(f: &Flags, request: &mut Value, author: &Value) -> Result<
     }
     request["workflow"] = roles;
     request["fidelityPolicy"] = "task-preserving-v2".into();
+    if f.contains_key("falsification") {
+        let max_seconds = integer(f, "max-refutation-seconds", 120)?;
+        let max_turn_seconds = integer(f, "max-refuter-turn-seconds", 0)?;
+        if !(1..=3600).contains(&max_seconds) {
+            return Err("--max-refutation-seconds must be between 1 and 3600".into());
+        }
+        if max_turn_seconds > 86_400 {
+            return Err("--max-refuter-turn-seconds must be between 0 and 86400".into());
+        }
+        request["falsification"] = json!({
+            "schema":"theorem-os.formalization-falsification.v1",
+            "protocol":"lean-refutation-v1",
+            "maxSeconds":max_seconds,
+            "maxTurnSeconds":max_turn_seconds
+        });
+    }
     Ok(())
 }
 pub(super) fn run(f: &Flags, directory: &Path, root: &Path) -> Result<Value> {
@@ -276,6 +316,13 @@ pub(super) fn run(f: &Flags, directory: &Path, root: &Path) -> Result<Value> {
         request[key] = integer(f, flag, 0)?.into();
     }
     let mut files = Vec::new();
+    if f.contains_key("library-catalog") {
+        request["library"] = super::library::prepare(
+            Path::new(required(f, "library-catalog")?),
+            required(f, "library-catalog-sha256")?,
+            &request,
+        )?;
+    }
     if f.contains_key("retrieval-workspace") {
         let (config, raw) = inputs::retrieval(f, env)?;
         request["retrieval"] = config;

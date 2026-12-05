@@ -78,10 +78,24 @@ jobs:
         run: |
           bun scripts/test-native-team.ts --installed --handoff
           bun scripts/test-native-team.ts --installed --handoff-wrong-type
+      - name: Verify an installed solver can use a Git-pinned Lake package
+        run: bun scripts/test-native-custom-lake.ts
+      - name: Run the Rust Web explanation worker through Lean and a local model gateway
+        run: bun scripts/test-native-web-explanation-worker.ts
+      - name: Run Rust Web formalization and audit with Lean and a local model gateway
+        run: bun scripts/test-native-web-formalization-worker.ts
+      - name: Run single-agent and team Web proofs through Rust and Lean
+        run: bun scripts/test-native-web-proof-worker.ts
+      - name: Verify Web team approval, pinned libraries, continuation, and Lean acceptance
+        run: |
+          cargo +1.95.0 build --locked --release -p theoremos-web --lib --bin theoremos-web --bin theoremos-web-docker --bin theoremos-web-check
+          bun scripts/test-native-web-acceptance.ts
+      - name: Verify Rust research asset publication in both workbench modes
+        run: bun scripts/test-native-workbench.ts --lean-publication
       - name: Install and verify the pinned Mathlib package tree
         run: |
           workspace="$RUNNER_TEMP/lean436-mathlib"
-          bun scripts/prepare-web-mathlib.ts "$workspace"
+          cargo +1.95.0 run --locked --release -p theoremos-lean --bin theoremos-prepare-mathlib -- "$workspace"
           packages="$workspace/.lake/packages"
           # The verifier requires Git source outside .lake. Lake may create widget build files.
           for package in "$packages"/*; do
@@ -90,11 +104,19 @@ jobs:
           done
           echo "THEOREMOS_TEST_LEAN436_PACKAGES=$packages" >> "$GITHUB_ENV"
           echo "THEOREMOS_TEST_MATHLIB_IMAGE_CACHE=$RUNNER_TEMP/mathlib-image-cache" >> "$GITHUB_ENV"
+      - name: Verify an installed solver can use a host-selected Mathlib release
+        run: bun scripts/test-native-host-library.ts
+      - name: Verify project libraries and Lean refutation in installed formalization
+        run: |
+          bun scripts/test-native-formalize-library.ts
+          THEOREMOS_TEST_FORMALIZE_MATHLIB="$THEOREMOS_TEST_LEAN436_PACKAGES" bun scripts/test-native-formalize.ts
       - name: Verify standalone team resume with explicit and sealed Mathlib imports
         run: |
           bun scripts/test-native-team.ts --installed --mathlib --check-statement
           bun scripts/test-native-team.ts --installed --full-mathlib
           bun scripts/test-native-team.ts --installed --compiled-mathlib
+      - name: Verify Web Mathlib library installation and continuation
+        run: bun scripts/test-native-web-proof-worker.ts --library
       - uses: actions/upload-artifact@v4
         with:
           name: linux-cli-x86_64

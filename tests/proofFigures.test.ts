@@ -5,14 +5,24 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { renderToString } from 'katex';
 import { proseSegments } from '../apps/web/client/explainText';
-import { triangleMatching } from '../docs/web/proofTriangleFigure';
-import { coveringCase, coveringPlotPoint, coveringRegions, type CoverCorner } from '../docs/web/proofCoverFigure';
-import { convexMassModel } from '../docs/web/proofConvexFigure';
-import { separationModel } from '../docs/web/proofSeparationFigure';
-import { fiberModel } from '../docs/web/proofHadamardFigure';
-import { truffetModel, truffetPoint } from '../docs/web/proofTruffetFigure';
-import { snakyFigureModel, snakyForkModel, type SnakyCell } from '../docs/web/proofSnakyFigure';
+import './helpers/richProseRuntime';
+import {
+  triangleMatching,
+  coveringCase,
+  coveringPlotPoint,
+  coveringRegions,
+  type CoverCorner,
+  convexMassModel,
+  separationModel,
+  fiberModel,
+  snakyFigureModel,
+  snakyForkModel,
+  truffetModel,
+  truffetPoint,
+  type SnakyCell,
+} from './helpers/proofFigureModelsReference';
 import { proofWalkthroughs } from '../docs/web/proofWalkthroughCatalog';
+import figureMarkup from '../docs/web/proof-figure-markup.json';
 import { campaignRecords } from '../docs/web/campaignCatalog';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -666,7 +676,7 @@ describe('the pointwise cubic-fiber selector', () => {
 
 it('attaches the eight figures only to their corresponding accepted mathematical steps', () => {
   const attached = proofWalkthroughs.flatMap(walkthrough =>
-    walkthrough.steps.filter(step => step.figure).map(step => [walkthrough.recordId, step.id, step.figure]),
+    walkthrough.steps.flatMap(step => (step.figure ? [[walkthrough.recordId, step.id, step.figure] as const] : [])),
   );
   expect(attached).toEqual([
     ['openai_triangle_face', 'count-the-three-tips', 'triangle-matchings'],
@@ -679,11 +689,12 @@ it('attaches the eight figures only to their corresponding accepted mathematical
     ['openai_hadamard_cube_fiber', 'build-the-fiber-indicator', 'hadamard-fiber'],
   ]);
   const records = campaignRecords(root).records;
-  for (const [recordId] of attached) {
+  for (const [recordId, stepId, figure] of attached) {
     const record = records.find(item => item.id === recordId)!;
     const walkthrough = record.process!.walkthrough!;
     expect(walkthrough.runId).toBe(record.campaign!.runId);
     expect(walkthrough.proofSha256).toBe(record.campaign!.proofSha256);
+    expect(walkthrough.steps.find(step => step.id === stepId)!.figureHtml).toEqual(figureMarkup[figure]);
     const accepted = record.process!.runs.find(run => run.runId === walkthrough.runId)!;
     expect(
       accepted.checks!.some(

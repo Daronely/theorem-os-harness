@@ -1,27 +1,41 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-native_sha=$(cat "$root/out/main/theoremos-process.sha256")
-case "${2:-run}" in
-  run) script=apps/web/worker.ts ;;
-  explain|formalize)
+profile=${1:-standard}
+mode=${2:-run}
+case "$mode" in
+  run|run-native) ;;
+  explain|formalize-native)
     # Language roles compile in their own sandboxes; their scratch and the shared package image need the disk volume.
-    if [ "$2" = formalize ]; then script=apps/web/formalizationWorker.ts; else script=apps/web/explanationWorker.ts; fi
     mkdir -p -m 0700 /var/tmp/explain-home /var/tmp/explain-tmp
     export HOME=/var/tmp/explain-home TMPDIR=/var/tmp/explain-tmp
     ;;
   *) exit 2 ;;
 esac
-profile=${1:-standard}
-case "${2:-run}" in
-  explain|formalize)
-    role_sum=$(sha256sum /usr/local/bin/theorem-os)
-    role_pin="__THEOREMOS_ROLE_LAUNCHER__:{\"file\":\"/usr/local/bin/theorem-os\",\"sha256\":\"${role_sum%% *}\"}"
-    set -- --define "$role_pin" "$root/$script"
+case "$mode" in
+  explain)
+    cd "$root"
+    set -- /usr/local/bin/theorem-os __web-explanation-worker
     ;;
-  *) set -- "$root/$script" ;;
+  formalize-native)
+    cd "$root"
+    set -- /usr/local/bin/theorem-os __web-formalization-worker
+    ;;
+  run)
+    if [ "${THEOREMOS_WORKER_NATIVE_ONLY:-}" = 1 ]; then
+      printf '%s\n' 'This worker image requires the Rust proof launcher (run-native).' >&2
+      exit 2
+    fi
+    native_sha=$(cat "$root/out/main/theoremos-process.sha256")
+    set -- bun --define "__THEOREMOS_WORKER_PROCESS_SHA256__:\"$native_sha\"" "$root/apps/web/worker.ts"
+    ;;
+  run-native)
+    cd "$root"
+    mkdir -p -m 0700 "$HOME"
+    export DEEPSCIENTIST_MATH_CODEX_EXECUTABLE="$THEOREMOS_CODEX_BACKEND_EXECUTABLE"
+    set -- /usr/local/bin/theorem-os __web-proof-worker
+    ;;
 esac
-set -- bun --define "__THEOREMOS_WORKER_PROCESS_SHA256__:\"$native_sha\"" "$@"
 case "$profile" in
   mathlib)
     # FUSE mounts need a capability scoped to this new user namespace only.

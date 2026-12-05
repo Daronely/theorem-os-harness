@@ -150,7 +150,8 @@ pub fn options(argv: &[String], entry: &str) -> Result<Value, String> {
         if different(&values, "workers", "1")
             || values["skill-delegation"] == "read-only"
             || different(&values, "coordination", "independent")
-            || nonempty(&values, "module-plan")
+            || (nonempty(&values, "module-plan")
+                && !(entry == "native-cli" && values["workers"] == "1"))
             || values["scheduler"] != "plan"
             || (nonempty(&values, "common-research-skill") && values["workers"] != "1")
         {
@@ -351,7 +352,7 @@ pub fn strategy(
         && (coordination != "independent"
             || v["method"] != "direct"
             || v["scheduler"] != "plan"
-            || nonempty(v, "module-plan")
+            || (nonempty(v, "module-plan") && !s["researchModulePlan"].is_object())
             || (v["plan-approval"] == true && !delegated))
     {
         return Err("math_skill_research_requires_single_independent_direct".into());
