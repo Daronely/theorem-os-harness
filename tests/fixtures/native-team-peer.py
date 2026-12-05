@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import traceback
 import urllib.request
 if os.environ.get("FIXTURE_LIBRARY_REQUEST"):
     import runpy
@@ -24,6 +25,15 @@ worktree = None
 planning = False
 handoff = os.environ.get("FIXTURE_TEAM_HANDOFF")
 sub2api = os.environ.get("FIXTURE_TEAM_SUB2API")
+if os.environ.get("FIXTURE_WEB_ACTIVITY_SECRET"):
+    def write_fixture_error(kind, error, frames):
+        # The solver discards backend stderr. Preserve failures in this disposable peer's profile.
+        with (Path(os.environ["CODEX_HOME"]) / "fixture-error.txt").open("w") as log:
+            traceback.print_exception(kind, error, frames, file=log)
+            if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+                print(error.stderr, file=log)
+
+    sys.excepthook = write_fixture_error
 if sub2api:
     assert "SUB2API_WESTLAKE_API_KEY" not in os.environ
     profile_dir = Path(os.environ["CODEX_HOME"])
