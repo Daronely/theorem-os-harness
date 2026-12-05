@@ -50,8 +50,8 @@ export const errors: Record<string, string> = {
   '原生团队由一名 Lead 自主派工，不能与宿主协作或自定义模块方案一起使用。':
     'The Lead coordinates the native team. Host collaboration and custom module plans are unavailable with native teams.',
   '此研究安排不支持计划审批。': 'This research mode does not support plan approval.',
-  '当前运行镜像未安装支持原生团队与路线审批的 worker，请更新运行镜像。':
-    'Update the worker image to support native teams and route approval.',
+  '当前运行镜像不支持共享工作区团队与路线审批，请更新运行镜像。':
+    'Update the worker image to support teams sharing one workspace and route approval.',
   '这次运行的 Codex 模型服务已不在配置中。': 'This run’s Codex model provider is no longer configured.',
   '旧协作任务请使用对应的历史版本继续。新建多人研究使用 Codex 原生团队。':
     'Continue old collaboration runs from the matching historical release. New multi-agent runs use Codex native teams.',
