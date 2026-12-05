@@ -21,7 +21,7 @@ import type { ResearchOverviewCard } from './researchOverviewModel';
 import { problemEntryHref } from './researchProblemNavigation';
 import type { ResearchPersonalProblem } from '../researchPersonalTypes';
 import { PersonalNextNote, PersonalProblemControl, personalProblemUrl } from './researchPersonal';
-import { CollaborationMessageSummary } from './collaborationMessageSummary';
+import { errorText } from './researchShared';
 
 export type ResearchOverviewProps = {
   owner: string;
@@ -86,7 +86,6 @@ type Panel = {
     },
     snapshot: Snapshot,
   ): void;
-  message_slot(): Element;
   dispose(): void;
   free(): void;
 };
@@ -120,6 +119,7 @@ type Runtime = {
         card?: ResearchOverviewCard,
       ): void;
     },
+    messages: (url: string, signal: AbortSignal) => Promise<unknown>,
   ) => Panel;
 };
 
@@ -159,57 +159,65 @@ export function ResearchOverview(props: ResearchOverviewProps) {
         setSnapshot({ research, personal, loading, error, personalError }),
     );
     reader.current = mounted;
-    const view = new runtime.ResearchOverviewPanel(host.current, locale === 'en', {
-      runLabel,
-      progress,
-      meaning: run => acceptedVerdict(run).meaning,
-      problemEntryHref,
-      openRun: id => current.current.onOpenRun(id),
-      openChat: id => current.current.onOpenConversation(id),
-      retry: () => mounted.retry(),
-      mount: (slot, kind, value, card) => {
-        if (kind === 'inline' || kind === 'prose') {
-          const text = typeof value === 'string' ? value : '';
-          render(kind === 'inline' ? <Rich text={text} /> : <RichProse text={text} />, slot);
-          return;
-        }
-        const item = typeof value === 'object' && value !== null ? value : undefined;
-        if (kind === 'personalNote') {
-          render(<PersonalNextNote item={item} />, slot);
-          return;
-        }
-        if (kind === 'personalControl' && card) {
-          const target = card.project
-            ? card.project.permissions.member
-              ? { projectId: card.project.id }
-              : undefined
-            : card.runs[0]
-              ? { runId: card.runs[0].id }
-              : undefined;
-          if (target) {
-            render(
-              <PersonalProblemControl
-                key={personalProblemUrl(target)}
-                owner={props.owner}
-                target={target}
-                item={item}
-                onSaved={saved => mounted.saved(saved)}
-                compact
-                request={props.request}
-              />,
-              slot,
-            );
+    const view = new runtime.ResearchOverviewPanel(
+      host.current,
+      locale === 'en',
+      {
+        runLabel,
+        progress,
+        meaning: run => acceptedVerdict(run).meaning,
+        problemEntryHref,
+        openRun: id => current.current.onOpenRun(id),
+        openChat: id => current.current.onOpenConversation(id),
+        retry: () => mounted.retry(),
+        mount: (slot, kind, value, card) => {
+          if (kind === 'inline' || kind === 'prose') {
+            const text = typeof value === 'string' ? value : '';
+            render(kind === 'inline' ? <Rich text={text} /> : <RichProse text={text} />, slot);
             return;
           }
-        }
-        render(null, slot);
+          const item = typeof value === 'object' && value !== null ? value : undefined;
+          if (kind === 'personalNote') {
+            render(<PersonalNextNote item={item} />, slot);
+            return;
+          }
+          if (kind === 'personalControl' && card) {
+            const target = card.project
+              ? card.project.permissions.member
+                ? { projectId: card.project.id }
+                : undefined
+              : card.runs[0]
+                ? { runId: card.runs[0].id }
+                : undefined;
+            if (target) {
+              render(
+                <PersonalProblemControl
+                  key={personalProblemUrl(target)}
+                  owner={props.owner}
+                  target={target}
+                  item={item}
+                  onSaved={saved => mounted.saved(saved)}
+                  compact
+                  request={props.request}
+                />,
+                slot,
+              );
+              return;
+            }
+          }
+          render(null, slot);
+        },
       },
-    });
+      async (url, signal) => {
+        try {
+          return await props.request(url, { signal });
+        } catch (cause) {
+          throw errorText(cause);
+        }
+      },
+    );
     panel.current = view;
-    const messages = view.message_slot();
-    render(<CollaborationMessageSummary request={props.request} />, messages);
     return () => {
-      render(null, messages);
       view.dispose();
       view.free();
       mounted.free();

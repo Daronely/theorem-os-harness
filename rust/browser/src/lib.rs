@@ -153,6 +153,10 @@ mod chat_statement_decision;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_thread;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod collaboration_inbox;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod collaboration_message_summary;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod community;
 #[cfg(all(
     target_arch = "wasm32",

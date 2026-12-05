@@ -333,8 +333,19 @@ try {
     assert.equal(new URL(back, origin).hash.includes(destination.searchParams.get('fromClassic')!), true);
     assert.deepEqual(forbiddenWrites, []);
     await noOverflow(page);
+    const summaryPath = '**/api/research/collaboration/inbox';
+    await page.route(
+      summaryPath,
+      route => route.fulfill({ status: 500, json: { error: 'Messages temporarily unavailable' } }),
+      { times: 1 },
+    );
     await page.locator('[data-chat-research-overview] > summary').click();
-    await page.locator('[data-inbox-summary] > div > a').first().waitFor();
+    const summary = page.locator('[data-inbox-summary]');
+    const summaryError = summary.getByRole('alert');
+    await summaryError.filter({ hasText: 'Messages temporarily unavailable' }).waitFor();
+    await summary.getByRole('button', { name: language === 'en' ? 'Reload messages' : '重新读取消息' }).click();
+    await summary.locator(':scope > div > a').first().waitFor();
+    assert.equal(await summaryError.isVisible(), false);
     assert.ok(
       await page.locator('[data-inbox-summary] > div > a').evaluateAll(
         links =>
@@ -360,6 +371,7 @@ try {
       refreshPreservesEdit: true,
       revokedBookmarkKeepsNote: true,
       classicEntryReachesWorkbench: true,
+      messageSummaryRetriesAfterFailure: true,
     });
     await context.close();
   }

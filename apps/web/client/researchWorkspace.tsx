@@ -12,7 +12,7 @@ import { workbenchReturn } from '../shared';
 import { locale } from '../i18n';
 import { formatTokens, readableDuration } from '../presentation';
 import { Rich, RichProse } from './richText';
-import { CollaborationInbox } from './collaborationFlow';
+import { CollaborationInbox } from './collaborationInbox';
 import { BookmarkControl, CollectionsPanel } from './researchCollections';
 import { AssetUpdatesPanel } from './researchReleaseComparison';
 import { downloadResearchFile, researchBriefMarkdown } from './researchBriefExport';

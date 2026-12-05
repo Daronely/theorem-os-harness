@@ -10,7 +10,7 @@ import type {
 import { t } from '../i18n';
 import { loginHref, researchContextHref } from '../shared';
 import { RichProse } from './richText';
-import { CollaborationInbox } from './collaborationFlow';
+import { CollaborationInbox } from './collaborationInbox';
 import { withPeopleReturn } from './researchPeopleReturn';
 import {
   api,

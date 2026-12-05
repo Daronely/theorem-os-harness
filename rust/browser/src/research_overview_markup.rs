@@ -1,5 +1,6 @@
 use crate::{
-    browser::Listener, markup_text::escape_html as escape, research_overview_card::card_markup,
+    browser::Listener, collaboration_message_summary::CollaborationMessageSummary,
+    markup_text::escape_html as escape, research_overview_card::card_markup,
     research_overview_model::build_research_overview,
     research_overview_view::filter_research_overview,
 };
@@ -84,17 +85,28 @@ struct Panel {
 #[wasm_bindgen]
 pub struct ResearchOverviewPanel {
     panel: Rc<RefCell<Panel>>,
+    messages: Option<CollaborationMessageSummary>,
     _listeners: Vec<Listener>,
 }
 
 #[wasm_bindgen]
 impl ResearchOverviewPanel {
     #[wasm_bindgen(constructor)]
-    pub fn new(root: Element, english: bool, helpers: JsValue) -> Result<Self, JsValue> {
+    pub fn new(
+        root: Element,
+        english: bool,
+        helpers: JsValue,
+        messages: Function,
+    ) -> Result<Self, JsValue> {
         root.set_class_name("research-overview");
         root.set_attribute("data-research-overview", "")?;
         root.set_attribute("aria-label", label(english, "我的研究", "My research"))?;
         root.set_inner_html(&shell(english));
+        let messages = CollaborationMessageSummary::mount(
+            select(&root, "[data-overview-message-slot]")?,
+            english,
+            messages,
+        )?;
         let panel = Rc::new(RefCell::new(Panel {
             root: root.clone(),
             english,
@@ -158,6 +170,7 @@ impl ResearchOverviewPanel {
         ];
         Ok(Self {
             panel,
+            messages: Some(messages),
             _listeners: listeners,
         })
     }
@@ -169,11 +182,8 @@ impl ResearchOverviewPanel {
         panel.render()
     }
 
-    pub fn message_slot(&self) -> Result<Element, JsValue> {
-        select(&self.panel.borrow().root, "[data-overview-message-slot]")
-    }
-
-    pub fn dispose(&self) -> Result<(), JsValue> {
+    pub fn dispose(&mut self) -> Result<(), JsValue> {
+        self.messages.take();
         let panel = self.panel.borrow();
         panel.unmount(&panel.root)?;
         panel.root.set_text_content(None);

@@ -571,9 +571,26 @@ try {
   await open(peer, 'workspace.html?tab=inbox');
   const pendingReply = inbox.locator('[data-inbox-item="' + replyKey + '"]');
   await pendingReply.waitFor();
-  await save(peer, 'POST', '/api/research/collaboration/inbox/' + encodeURIComponent(replyKey), () =>
-    pendingReply.getByRole('button', { name: '标为已读', exact: true }).click(),
-  );
+  const replyPath = '/api/research/collaboration/inbox/' + encodeURIComponent(replyKey);
+  const attempts: string[] = [];
+  const replyMatcher = (url: URL) => url.pathname === replyPath;
+  await peer.route(replyMatcher, async route => {
+    attempts.push(route.request().postDataJSON().requestId);
+    const saved = await route.fetch();
+    if (attempts.length === 1 && saved.ok()) {
+      await route.fulfill({ status: 503, json: { error: 'Fixture lost the response' } });
+    } else {
+      await route.fulfill({ response: saved });
+    }
+  });
+  const markRead = pendingReply.getByRole('button', { name: '标为已读', exact: true });
+  await save(peer, 'POST', replyPath, () => markRead.click(), 503);
+  await inbox.getByRole('alert').waitFor();
+  await save(peer, 'POST', replyPath, () => markRead.click());
+  await peer.unroute(replyMatcher);
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[0]);
+  assert.equal(attempts[1], attempts[0]);
   let replyState = (
     await http<ResearchCollaborationInbox>(peer, 'GET', '/api/research/collaboration/inbox')
   ).items.find(item => item.id === replyKey)!;
