@@ -1,4 +1,5 @@
-use js_sys::{Array, Object, Reflect};
+use crate::browser_translate::translated;
+use js_sys::{Array, Function, Number, Object, Reflect};
 use wasm_bindgen::prelude::*;
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -65,4 +66,43 @@ pub fn first_research_budget_issues(value: &JsValue, limits: &JsValue) -> Result
         }
     }
     Ok(issues)
+}
+
+#[wasm_bindgen]
+pub fn first_research_budget_label(field: &str, translate: &Function) -> String {
+    let key = match field {
+        "formalize-minutes" => "形式化时间",
+        "formalize-tokens" => "形式化 Token 上限",
+        "research-minutes" => "证明时间",
+        "research-tokens" => "证明 Token 上限",
+        "research-turns" => "研究轮次",
+        _ => return String::new(),
+    };
+    translated(translate, key, &[])
+}
+
+#[wasm_bindgen]
+pub fn first_research_budget_message(
+    kind: &str,
+    maximum: f64,
+    locale: &str,
+    translate: &Function,
+) -> String {
+    let has_maximum = maximum > 0.0;
+    let key = match (kind, has_maximum) {
+        ("tokens", true) => "请填写 10,000 至 {0} 的整数，或留空表示不限。",
+        ("tokens", false) => "请填写至少 10,000 的整数，或留空表示不限。",
+        (_, true) => "请填写 1 至 {0} 的整数，或留空表示不限。",
+        (_, false) => "请填写正整数，或留空表示不限。",
+    };
+    if !has_maximum {
+        return translated(translate, key, &[]);
+    }
+    let upper = if kind == "minutes" {
+        (maximum / 60.0).floor()
+    } else {
+        maximum
+    };
+    let formatted = String::from(Number::from(upper).to_locale_string(locale));
+    translated(translate, key, &[&formatted])
 }

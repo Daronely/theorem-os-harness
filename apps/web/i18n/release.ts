@@ -170,6 +170,16 @@ export const release: Record<string, string> = {
   '正在检查连接…': 'Checking connection…',
   '检查 Key 与模型': 'Check key and model',
   形式化预算: 'Formalization budget',
+  形式化时间: 'Statement time',
+  '形式化 Token 上限': 'Statement token limit',
+  证明时间: 'Proof time',
+  '证明 Token 上限': 'Proof token limit',
+  '请填写 10,000 至 {0} 的整数，或留空表示不限。':
+    'Enter a whole number from 10,000 to {0}, or leave blank for unlimited.',
+  '请填写至少 10,000 的整数，或留空表示不限。':
+    'Enter a whole number of at least 10,000, or leave blank for unlimited.',
+  '请填写 1 至 {0} 的整数，或留空表示不限。': 'Enter a whole number from 1 to {0}, or leave blank for unlimited.',
+  '请填写正整数，或留空表示不限。': 'Enter a positive whole number, or leave blank for unlimited.',
   最多分钟: 'Maximum minutes',
   '最多 Token': 'Maximum tokens',
   随后证明的预算: 'Proof budget',

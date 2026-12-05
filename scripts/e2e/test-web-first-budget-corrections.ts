@@ -92,6 +92,10 @@ try {
         fixed: '10000',
         range: '10,000',
         label: language === 'zh' ? '证明 Token 上限' : 'Proof token limit',
+        message:
+          language === 'zh'
+            ? '请填写 10,000 至 100,000,000 的整数，或留空表示不限。'
+            : 'Enter a whole number from 10,000 to 100,000,000, or leave blank for unlimited.',
       },
       {
         field: 'formalize-tokens',
@@ -113,6 +117,10 @@ try {
         fixed: '30',
         range: '30',
         label: language === 'zh' ? '形式化时间' : 'Statement time',
+        message:
+          language === 'zh'
+            ? '请填写 1 至 30 的整数，或留空表示不限。'
+            : 'Enter a whole number from 1 to 30, or leave blank for unlimited.',
       },
       {
         field: 'research-minutes',
@@ -129,7 +137,9 @@ try {
       assert.equal(await page.locator('#formalize-start').isEnabled(), false);
       assert.equal(await input.getAttribute('aria-invalid'), 'true');
       assert.equal(await input.getAttribute('aria-describedby'), `${sample.field}-error`);
-      assert.ok((await page.locator(`#${sample.field}-error`).innerText()).includes(sample.range));
+      const fieldMessage = await page.locator(`#${sample.field}-error`).innerText();
+      assert.ok(fieldMessage.includes(sample.range));
+      if (sample.message) assert.equal(fieldMessage, sample.message);
       assert.equal(await input.evaluate(node => (node as HTMLInputElement).validity.valid), false);
       await page.locator('[data-chat-advanced-settings] > summary').click();
       await page.locator('#formalize-settings > summary').click();

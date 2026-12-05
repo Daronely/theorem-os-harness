@@ -519,6 +519,7 @@ function nativeBrowserKeys() {
     'chat_thread',
     'correspondence_view',
     'draft_autosave',
+    'first_research_budget',
     'formalization_evidence_view',
     'share/reading/route',
     'task_draft',

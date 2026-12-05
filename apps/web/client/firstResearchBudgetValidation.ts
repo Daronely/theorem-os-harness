@@ -1,3 +1,4 @@
+import { localeTag, t } from '../i18n';
 import type { FirstResearchBudget } from './firstResearchModel';
 
 export type FirstResearchBudgetField =
@@ -10,6 +11,13 @@ export type FirstResearchBudgetIssue = {
 
 type FirstResearchBudgetRuntime = {
   first_research_budget_issues(value: FirstResearchBudget, limits: FirstResearchBudget): FirstResearchBudgetIssue[];
+  first_research_budget_label(field: FirstResearchBudgetField, translate: typeof t): string;
+  first_research_budget_message(
+    kind: FirstResearchBudgetIssue['kind'],
+    maximum: number,
+    locale: string,
+    translate: typeof t,
+  ): string;
 };
 
 let runtime: FirstResearchBudgetRuntime | undefined;
@@ -23,4 +31,12 @@ export function firstResearchBudgetIssues(
   limits: FirstResearchBudget,
 ): FirstResearchBudgetIssue[] | undefined {
   return runtime?.first_research_budget_issues(value, limits);
+}
+
+export function firstResearchBudgetLabel(field: FirstResearchBudgetField): string {
+  return runtime?.first_research_budget_label(field, t) ?? '';
+}
+
+export function firstResearchBudgetMessage({ kind, maximum }: FirstResearchBudgetIssue): string {
+  return runtime?.first_research_budget_message(kind, maximum, localeTag, t) ?? '';
 }

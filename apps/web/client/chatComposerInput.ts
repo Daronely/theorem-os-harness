@@ -1,7 +1,8 @@
 type ChatComposerInput = {
   update(newProblem: boolean, canSend: boolean, promptForKey: boolean): void;
+  update_preview(available: boolean): void;
   resize(compact: boolean): void;
-  configure_key(): void;
+  focus_budget(field: string): void;
   free(): void;
 };
 
@@ -20,6 +21,8 @@ type Runtime = {
     change: (text: string) => void,
     send: () => void,
     stop: () => void,
+    renderPreview: (visible: boolean) => void,
+    openLean: () => void,
   ) => ChatComposerInput;
 };
 
@@ -37,11 +40,6 @@ export function canSendComposer(...options: Parameters<Runtime['chat_composer_ca
   return runtime?.chat_composer_can_send(...options) ?? false;
 }
 
-export function mountChatComposerInput(
-  input: HTMLTextAreaElement,
-  change: (text: string) => void,
-  send: () => void,
-  stop: () => void,
-) {
-  return runtime && new runtime.ChatComposerInput(input, change, send, stop);
+export function mountChatComposerInput(...args: ConstructorParameters<Runtime['ChatComposerInput']>) {
+  return runtime && new runtime.ChatComposerInput(...args);
 }

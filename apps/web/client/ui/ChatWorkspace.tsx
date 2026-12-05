@@ -42,8 +42,9 @@ import { libraryReferenceId, type ChatLibraryReference } from '../chatReference'
 import { ProblemDraftPanel, type ProblemDraftPanelProps } from '../problemDrafts';
 import {
   firstResearchBudgetIssues,
+  firstResearchBudgetLabel,
+  firstResearchBudgetMessage,
   type FirstResearchBudgetField,
-  type FirstResearchBudgetIssue,
 } from '../firstResearchBudgetValidation';
 
 export type ChatThreadProps = {
@@ -604,20 +605,17 @@ export type ChatComposerProps = {
 
 function ChatComposer(props: ChatComposerProps) {
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const settings = useRef<HTMLDetailsElement>(null);
   const controller = useRef<ReturnType<typeof mountChatComposerInput>>();
   const current = useRef(props);
   current.current = props;
-  const [preview, setPreview] = useState(false);
+  const [previewing, renderPreview] = useState(false);
   const [showResearch, setShowResearch] = useState(false);
   const hasInput = hasComposerText(props.input);
   const previewable = props.newProblem && hasInput;
-  const previewing = previewable && preview;
   const compactInput = props.hasConversation && !props.newProblem;
   const modelLocked = !props.newProblem || props.submitting;
   const missingKey = props.keyRequired && !props.apiKey.trim();
   const needsKey = hasInput && missingKey;
-  const configureKey = () => controller.current?.configure_key();
   const provider = props.providers.find(item => item.id === props.providerId);
   const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
   const modelLabel = props.model.trim() || t('配置模型');
@@ -630,49 +628,9 @@ function ChatComposer(props: ChatComposerProps) {
           ? t('推理 高')
           : `${t('推理强度')} · ${effortLabels[props.effort]}`;
   const researchSettingsLabel = tx('研究配置', 'Research settings');
-  const revealSettings = (event: Event) => {
-    const details = event.currentTarget as HTMLDetailsElement;
-    if (!details.open) return;
-    if (
-      details === settings.current &&
-      document.body.dataset.chatEmpty === 'false' &&
-      matchMedia('(max-width:600px)').matches
-    )
-      return;
-    details.querySelector('.chat-settings-fields')?.scrollIntoView({ block: 'nearest' });
-  };
   const issues = firstResearchBudgetIssues(props.budgets, props.budgetLimits),
     budgetIssues = issues ?? [],
     validBudget = issues?.length === 0;
-  const budgetLabel = (field: FirstResearchBudgetField) =>
-    ({
-      'formalize-minutes': tx('形式化时间', 'Statement time'),
-      'formalize-tokens': tx('形式化 Token 上限', 'Statement token limit'),
-      'research-minutes': tx('证明时间', 'Proof time'),
-      'research-tokens': tx('证明 Token 上限', 'Proof token limit'),
-      'research-turns': tx('研究轮次', 'Research turns'),
-    })[field];
-  const budgetIssueText = ({ kind, maximum }: FirstResearchBudgetIssue) => {
-    const upper = (kind === 'minutes' ? Math.floor(maximum / 60) : maximum).toLocaleString(
-      locale === 'en' ? 'en-US' : 'zh-CN',
-    );
-    if (kind === 'tokens')
-      return maximum > 0
-        ? tx(
-            `请填写 10,000 至 ${upper} 的整数，或留空表示不限。`,
-            `Enter a whole number from 10,000 to ${upper}, or leave blank for unlimited.`,
-          )
-        : tx(
-            '请填写至少 10,000 的整数，或留空表示不限。',
-            'Enter a whole number of at least 10,000, or leave blank for unlimited.',
-          );
-    return maximum > 0
-      ? tx(
-          `请填写 1 至 ${upper} 的整数，或留空表示不限。`,
-          `Enter a whole number from 1 to ${upper}, or leave blank for unlimited.`,
-        )
-      : tx('请填写正整数，或留空表示不限。', 'Enter a positive whole number, or leave blank for unlimited.');
-  };
   const budgetFieldProps = (field: FirstResearchBudgetField) => ({
     'aria-invalid': budgetIssues.some(issue => issue.field === field) || undefined,
     'aria-describedby': budgetIssues.some(issue => issue.field === field) ? `${field}-error` : undefined,
@@ -682,19 +640,12 @@ function ChatComposer(props: ChatComposerProps) {
     return (
       issue && (
         <span class="field-validation" id={`${field}-error`} data-chat-budget-field-error={field}>
-          {budgetIssueText(issue)}
+          {firstResearchBudgetMessage(issue)}
         </span>
       )
     );
   };
-  const focusBudget = (field: FirstResearchBudgetField) => {
-    if (settings.current) {
-      settings.current.open = true;
-      const advanced = settings.current.querySelector<HTMLDetailsElement>('[data-chat-advanced-settings]');
-      if (advanced) advanced.open = true;
-      settings.current.querySelector<HTMLInputElement>(`#${field}`)?.focus();
-    }
-  };
+  const focusBudget = (field: FirstResearchBudgetField) => controller.current?.focus_budget(field);
   const canSend = canSendComposer(
     hasInput,
     props.model,
@@ -705,13 +656,6 @@ function ChatComposer(props: ChatComposerProps) {
   );
   const promptForKey = needsKey && !props.disabled && !props.submitting;
   const previewLabel = previewing ? tx('继续编辑', 'Continue editing') : tx('预览公式', 'Preview formulas');
-  const switchPreview = () => {
-    setPreview(!previewing);
-    requestAnimationFrame(() => {
-      if (previewing) textarea.current?.focus();
-      else textarea.current?.closest('form')?.querySelector<HTMLElement>('[data-input-preview]')?.focus();
-    });
-  };
   const sendLabel = props.guidance
     ? t('发送研究指导')
     : !props.newProblem
@@ -720,9 +664,6 @@ function ChatComposer(props: ChatComposerProps) {
         ? tx('开始核对题目', 'Start statement review')
         : tx('开始解题', 'Start solving');
   const shortcut = props.newProblem ? 'Control+Enter Meta+Enter' : 'Enter';
-  useEffect(() => {
-    if (!previewable) setPreview(false);
-  }, [previewable]);
   useLayoutEffect(() => {
     if (!textarea.current) return;
     const input = mountChatComposerInput(
@@ -730,6 +671,8 @@ function ChatComposer(props: ChatComposerProps) {
       text => current.current.onInput(text),
       () => current.current.onSubmit(),
       () => current.current.onStop(),
+      renderPreview,
+      () => current.current.onLean(),
     );
     controller.current = input;
     return () => {
@@ -741,7 +684,10 @@ function ChatComposer(props: ChatComposerProps) {
     controller.current?.update(props.newProblem, canSend, promptForKey);
   }, [props.newProblem, canSend, promptForKey]);
   useLayoutEffect(() => {
-    if (!previewing) controller.current?.resize(compactInput);
+    controller.current?.update_preview(previewable);
+  }, [previewable]);
+  useLayoutEffect(() => {
+    controller.current?.resize(compactInput);
   }, [props.input, compactInput, previewing]);
   return (
     <div class="chat-composer" data-chat-followup={compactInput || undefined}>
@@ -905,7 +851,6 @@ function ChatComposer(props: ChatComposerProps) {
           rows={compactInput ? 1 : 3}
           value={props.input}
           spellcheck={false}
-          hidden={previewing}
           placeholder={
             props.guidance
               ? t('建议证明方法，或指出需要调整的引理…')
@@ -916,22 +861,15 @@ function ChatComposer(props: ChatComposerProps) {
                   : tx('自然语言或 TeX…', 'Natural language or TeX…')
           }
         />
-        {previewing && (
-          <section
-            class="chat-input-preview"
-            data-input-preview
-            tabIndex={0}
-            aria-label={tx('原题公式预览', 'Problem formula preview')}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                switchPreview();
-              }
-            }}
-          >
-            <RichProse text={props.input} />
-          </section>
-        )}
+        <section
+          class="chat-input-preview"
+          data-input-preview
+          hidden
+          tabIndex={0}
+          aria-label={tx('原题公式预览', 'Problem formula preview')}
+        >
+          {previewing && <RichProse text={props.input} />}
+        </section>
         {props.draftPersistence && (
           <div class="chat-error" role="alert" data-chat-draft-save-error>
             <p>
@@ -968,12 +906,7 @@ function ChatComposer(props: ChatComposerProps) {
           </div>
         )}
         <div class="chat-composer-toolbar">
-          <details
-            id="chat-model-settings"
-            name="chat-composer-settings"
-            class="chat-composer-settings"
-            onToggle={revealSettings}
-          >
+          <details id="chat-model-settings" name="chat-composer-settings" class="chat-composer-settings">
             <summary title={`${t('模型设置')} · ${modelLabel} · ${effortLabel}`}>
               <span class="chat-model-label" translate={props.model.trim() ? false : undefined}>
                 {modelLabel}
@@ -1042,22 +975,10 @@ function ChatComposer(props: ChatComposerProps) {
               </label>
             </div>
           </details>
-          <details
-            ref={settings}
-            id="formalize-settings"
-            name="chat-composer-settings"
-            class="chat-composer-settings"
-            onToggle={revealSettings}
-          >
+          <details id="formalize-settings" name="chat-composer-settings" class="chat-composer-settings">
             <summary
               class="chat-toolbar-control"
               data-chat-configure-key={needsKey || undefined}
-              onClick={event => {
-                if (needsKey && !settings.current?.open) {
-                  event.preventDefault();
-                  configureKey();
-                }
-              }}
               title={
                 needsKey ? `${researchSettingsLabel} · ${tx('填写 API Key', 'Enter API key')}` : researchSettingsLabel
               }
@@ -1069,16 +990,7 @@ function ChatComposer(props: ChatComposerProps) {
             <div class="chat-settings-fields">
               <header class="chat-research-settings-heading">
                 <strong>{researchSettingsLabel}</strong>
-                <button
-                  type="button"
-                  class="text-button"
-                  data-chat-close-settings
-                  onClick={() => {
-                    if (settings.current) settings.current.open = false;
-                    if (textarea.current && !textarea.current.hidden) textarea.current.focus();
-                    else settings.current?.querySelector('summary')?.focus();
-                  }}
-                >
+                <button type="button" class="text-button" data-chat-close-settings>
                   {tx('返回输入', 'Back to input')}
                 </button>
               </header>
@@ -1375,33 +1287,24 @@ function ChatComposer(props: ChatComposerProps) {
                 />
               )}
               {!props.hasConversation && (
-                <button
-                  class="text-button chat-lean-entry"
-                  type="button"
-                  onClick={() => {
-                    if (settings.current) settings.current.open = false;
-                    props.onLean();
-                  }}
-                >
+                <button class="text-button chat-lean-entry" type="button" data-chat-lean-entry>
                   {tx('已有 Lean 代码？打开编辑器', 'Have Lean code? Open the editor')}
                   <Icon name="chevron-right" />
                 </button>
               )}
             </div>
           </details>
-          {previewable && (
-            <button
-              type="button"
-              class="chat-toolbar-control"
-              data-input-view={previewing ? 'edit' : 'preview'}
-              aria-label={previewLabel}
-              title={previewLabel}
-              onClick={switchPreview}
-            >
-              <Icon name={previewing ? 'square-pen' : 'eye'} />
-              <span class="chat-control-label">{previewLabel}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            class="chat-toolbar-control"
+            data-chat-preview-toggle
+            hidden
+            aria-label={previewLabel}
+            title={previewLabel}
+          >
+            <Icon name={previewing ? 'square-pen' : 'eye'} />
+            <span class="chat-control-label">{previewLabel}</span>
+          </button>
           <div class="chat-composer-submit">
             {props.pending ? (
               <button id="chat-stop" type="button" class="chat-send" aria-label={t('停止回答')} title={t('停止回答')}>
@@ -1472,10 +1375,10 @@ function ChatComposer(props: ChatComposerProps) {
                 data-chat-fix-budget={issue.field}
                 onClick={() => focusBudget(issue.field)}
               >
-                {budgetLabel(issue.field)}
+                {firstResearchBudgetLabel(issue.field)}
               </button>
               {' · '}
-              {budgetIssueText(issue)}
+              {firstResearchBudgetMessage(issue)}
             </p>
           ))}
         </div>

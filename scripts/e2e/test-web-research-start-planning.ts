@@ -159,6 +159,16 @@ try {
     await page.locator('[data-input-view=edit]').click();
     assert.equal(await page.locator('#formalize-original').inputValue(), formula);
     await page.waitForFunction(() => document.activeElement?.id === 'formalize-original');
+    await page.locator('[data-input-view=preview]').press('Enter');
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-input-preview'));
+    assert.equal(await page.locator('#formalize-original').isVisible(), false);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.id === 'formalize-original');
+    assert.equal(await page.locator('#formalize-original').inputValue(), formula);
+    await page.locator('#formalize-settings:not([open]) > [data-chat-configure-key]').press('Enter');
+    await page.waitForFunction(() => document.activeElement?.id === 'formalize-key');
+    await page.locator('[data-chat-close-settings]').click();
+    await page.waitForFunction(() => document.activeElement?.id === 'formalize-original');
     assert.equal(writes.length, writeCount, 'Preview has no write or model request');
     await page.reload();
     await openChatBudget(page);
