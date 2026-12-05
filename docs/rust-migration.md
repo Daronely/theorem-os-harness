@@ -470,3 +470,5 @@ Rust WebAssembly filters the collaboration task graph and list by route, state a
 Rust WebAssembly draws the task graph and list cards in the workbench and component preview. The graph follows prerequisite and consumer edges when a card is hovered or focused. Card buttons stay mounted through observation updates, preserving keyboard focus and selection.
 
 Rust also handles task graph zoom, pointer panning and the expanded canvas. The workbench and component preview share these controls. Escape closes the expanded canvas and returns focus to the expand button.
+
+Rust prepares the workbench task cards from the recorded observation. It resolves worker display names, dependency labels and feedback counts for the exact task version. Token bars use the highest task usage in the run as their scale, even when the card is filtered out. The legend reports task and run totals separately. The task inspector, cards and trajectory questions share the Rust token formatter.

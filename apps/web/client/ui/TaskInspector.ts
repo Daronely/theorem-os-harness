@@ -1,5 +1,5 @@
 import type { WebObservation } from '../../collaboration';
-import { localizeText, t } from '../../i18n';
+import { locale, localizeText, t } from '../../i18n';
 
 export type TaskInspectorProps =
   | { mode: 'empty' }
@@ -27,12 +27,7 @@ export type TaskInspectorProps =
 export type TaskInspector = {
   update(props: string): void;
   set_observation(observation: string): void;
-  select_task(
-    id: string,
-    version: string | undefined,
-    localize: typeof localizeText,
-    tokenText: (count: number) => string,
-  ): void;
+  select_task(id: string, version: string | undefined, localize: typeof localizeText, english: boolean): void;
   free(): void;
 };
 
@@ -51,12 +46,7 @@ export function createTaskInspector(root: HTMLElement) {
   let lastObservation: WebObservation | undefined;
   return {
     update: (props: TaskInspectorProps) => inspector.update(JSON.stringify(props)),
-    observe(
-      observation: WebObservation | undefined,
-      id: string,
-      version: string | undefined,
-      tokenText: (count: number) => string,
-    ) {
+    observe(observation: WebObservation | undefined, id: string, version: string | undefined) {
       if (observation !== lastObservation) {
         inspector.set_observation(
           observation
@@ -71,7 +61,7 @@ export function createTaskInspector(root: HTMLElement) {
         );
         lastObservation = observation;
       }
-      inspector.select_task(id, version, localizeText, tokenText);
+      inspector.select_task(id, version, localizeText, locale === 'en');
     },
     free: () => inspector.free(),
   };

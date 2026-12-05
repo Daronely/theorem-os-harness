@@ -23,7 +23,7 @@ import { createTaskSourceComparison, taskSourceKey, type TaskSourceComparison } 
 import { GuidanceComposer } from './guidanceComposer';
 import { recordedTask, ResearchProgressView } from './researchProgressView';
 import { taskCheckKey, taskCheckMarkup } from './taskEvidence';
-import { createTaskBrowser } from './taskBrowser';
+import { createTaskBrowser, type TaskFeedback } from './taskBrowser';
 import { MathematicalChangesView } from './mathematicalChangesView';
 import { ReviewView } from './reviewView';
 import { CollaborationNavigation, type CollaborationSection } from './collaborationNavigation';
@@ -36,7 +36,7 @@ import {
   type GraphEdge,
   type GraphLayout,
 } from './taskGraphLayout';
-import { createTaskBoard, createTaskGraphViewport, type TaskCard } from './ui/TaskBoard';
+import { createTaskBoard, createTaskGraphViewport } from './ui/TaskBoard';
 import { revealGraph } from './motion';
 import { renderAgentCards } from './ui/AgentCards';
 import { renderCollaborationNow } from './ui/CollaborationNow';
@@ -90,12 +90,6 @@ type ViewState = {
   graphViewport: ReturnType<typeof createTaskGraphViewport>;
   graphLayout?: { key: string; layout: GraphLayout };
 };
-export const kindLabel: Record<string, string> = {
-  research: t('研究'),
-  sketch: t('草图'),
-  lemma: t('引理'),
-  goal: t('原始目标'),
-};
 /** One status line for a run without a collaboration observation; the sections below need one to show anything. */
 function unobservedText(run: WebRun) {
   if (run.status === 'queued') return t('任务排队中。开始运行后，这里显示 Agent 的任务计划和进展。');
@@ -143,17 +137,6 @@ export const tokenText = (value: number) =>
       : value >= 1e3
         ? `${Math.round(value / 1e3)}K`
         : String(value);
-const usageDetail = (usage: Record<string, number>) => {
-  const input = usageCount(usage.inputTokens),
-    cached = usageCount(usage.cachedInputTokens),
-    output = usageCount(usage.outputTokens);
-  return [
-    input !== undefined && t('输入 {0}{1}', tokenText(input), cached ? t('（缓存命中 {0}）', tokenText(cached)) : ''),
-    output !== undefined && t('输出 {0}', tokenText(output)),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-};
 const taskStates = [
   'pending',
   'running',
@@ -171,7 +154,7 @@ export class CollaborationView {
   private current?: ViewState;
   private taskSelection?: CollaborationTaskSelection;
   private taskSelectionListeners = new Set<(selection: CollaborationTaskSelection | undefined) => void>();
-  private taskFeedback = new Map<string, Map<string, { total: number; attention: number }>>();
+  private taskFeedback = new Map<string, Map<string, TaskFeedback>>();
   private connected = false;
   private readOnly = false;
   private permissions: { guidance?: boolean; edit?: boolean; approve?: boolean; archive?: boolean } = {};
@@ -669,16 +652,8 @@ export class CollaborationView {
     for (const listener of this.taskSelectionListeners) listener(next);
   }
   /** Refresh card counts only when feedback changes; each count belongs to one exact task version. */
-  setTaskFeedback(
-    runId: string,
-    feedback: readonly { taskId: string; taskVersion: string; total: number; attention: number }[],
-  ): void {
-    const next = new Map(
-      feedback.map(item => [
-        JSON.stringify([item.taskId, item.taskVersion]),
-        { total: item.total, attention: item.attention },
-      ]),
-    );
+  setTaskFeedback(runId: string, feedback: readonly TaskFeedback[]): void {
+    const next = new Map(feedback.map(item => [JSON.stringify([item.taskId, item.taskVersion]), item]));
     const previous = this.taskFeedback.get(runId);
     if (
       (!previous && !next.size) ||
@@ -1129,20 +1104,18 @@ export class CollaborationView {
   }
   private renderTaskCards(view: ViewState, tasks: readonly Task[], mode: TaskView) {
     const observation = view.observation!;
+    const { cards, legend } = view.taskBrowser!.cards(
+      tasks,
+      view.selectedTask,
+      view.selectedVersion,
+      this.taskFeedback.get(observation.webRunId),
+    );
     if (mode === 'list') {
-      const theorems = taskNames(observation.inspection.tasks);
       const list = (view.taskList ??= createTaskBoard(
         view.element.querySelector<HTMLElement>('[data-collab-task-list]')!,
         false,
       ));
-      list.updateList(
-        tasks.map(task => ({
-          ...this.taskCard(view, task, this.peakTokens(observation)),
-          dependencies: task.plannedDependencies.length
-            ? t('需先完成：{0}', task.plannedDependencies.map(id => theorems.get(id) ?? id).join(t('、')))
-            : '',
-        })),
-      );
+      list.updateList(cards);
       return;
     }
     const allTasks = observation.inspection.tasks;
@@ -1186,10 +1159,19 @@ export class CollaborationView {
     const frame = graph.closest<HTMLElement>('.collab-graph-frame');
     if (frame && frame.dataset.edgeless !== String(!edges.length)) frame.dataset.edgeless = String(!edges.length);
     view.graphViewport.set_layout(width, height);
-    const peak = this.peakTokens(observation);
-    this.renderUsageLegend(view, observation);
+    const usage = view.element.querySelector<HTMLElement>('[data-collab-usage-legend]')!;
+    usage.hidden = !legend;
+    renderSection(
+      usage,
+      legend ? (
+        <>
+          <span>{legend[0]}</span>
+          <span>{legend[1]}</span>
+        </>
+      ) : null,
+    );
     (view.taskGraph ??= createTaskBoard(graph, true)).updateGraph({
-      cards: tasks.map(task => this.taskCard(view, task, peak)),
+      cards,
       edges,
       positions,
       width,
@@ -1203,60 +1185,6 @@ export class CollaborationView {
       graph.dataset.revealed = 'true';
       revealGraph(graph);
     }
-  }
-  // A card's footer shares its width with the token count, so a checked proof uses the meter legend's shorter word.
-  private taskCard(view: ViewState, task: Task, peak: number): TaskCard {
-    const state = taskState(task),
-      tokens = totalTokens(task.usage);
-    const owner = task.owner && workerNames(view.observation?.inspection.workers).get(task.owner);
-    const feedback = this.taskFeedback.get(view.observation!.webRunId)?.get(JSON.stringify([task.id, task.version]));
-    return {
-      id: task.id,
-      version: task.version,
-      kind: task.kind,
-      kindLabel: kindLabel[task.kind] ?? task.kind,
-      state,
-      stateLabel: label(state),
-      objective: localizeText(task.objective),
-      name: task.theorem?.split('.').at(-1) || task.id,
-      owner: owner || task.owner || t('待分配'),
-      proof: task.proof.status,
-      proofLabel: task.proof.status === 'checked' ? t('已检查') : label(task.proof.status),
-      ...(tokens !== undefined
-        ? { tokens: { label: tokenText(tokens), share: peak ? tokens / peak : 0, detail: usageDetail(task.usage!) } }
-        : {}),
-      ...(feedback ? { feedback } : {}),
-      selected:
-        view.selectedTask === task.id && (view.selectedVersion === undefined || view.selectedVersion === task.version),
-    };
-  }
-  private peakTokens(observation: WebObservation) {
-    return Math.max(0, ...observation.inspection.tasks.map(task => totalTokens(task.usage) ?? 0));
-  }
-  /** Task totals leave out lead, assembly and review turns, so the legend states both sums. */
-  private renderUsageLegend(view: ViewState, observation: WebObservation) {
-    const legend = view.element.querySelector<HTMLElement>('[data-collab-usage-legend]')!;
-    const tasks = observation.inspection.tasks
-      .map(task => totalTokens(task.usage))
-      .filter((value): value is number => value !== undefined);
-    const run = totalTokens(observation.inspection.usage as Record<string, number> | undefined);
-    legend.hidden = !tasks.length;
-    const totals = tasks.length
-      ? t(
-          '任务 {0}{1}',
-          tokenText(tasks.reduce((sum, value) => sum + value, 0)),
-          run !== undefined ? t(' / 运行 {0}', tokenText(run)) : '',
-        )
-      : '';
-    renderSection(
-      legend,
-      totals ? (
-        <>
-          <span>{t('Token 色条：相对用量最多的任务')}</span>
-          <span>{totals}</span>
-        </>
-      ) : null,
-    );
   }
   private updateTaskSelection(view: ViewState) {
     // Graph and list cards are component-rendered; other task links (agents, frontier, deliveries) are toggled here.
@@ -1283,7 +1211,7 @@ export class CollaborationView {
     guide.disabled = !this.canGuideTask(view);
     const root = view.element.querySelector<HTMLElement>('[data-collab-inspector]')!;
     const inspector = (view.inspector ??= createTaskInspector(root));
-    inspector.observe(view.observation, view.selectedTask, view.selectedVersion, tokenText);
+    inspector.observe(view.observation, view.selectedTask, view.selectedVersion);
   }
   /** Re-rendered on new events, actions and observations; the key skips polls that changed none. The map reads new actions itself. */
   private renderRoute(view: ViewState, run: WebRun) {

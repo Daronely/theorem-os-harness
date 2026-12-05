@@ -8,7 +8,7 @@ use web_sys::{Element, FocusOptions, HtmlElement, ResizeObserver};
 
 mod observation;
 use observation::Observation;
-pub(super) use observation::state_label;
+pub(super) use observation::{kind_label, state_label};
 
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
@@ -398,14 +398,14 @@ impl WorkbenchTaskInspector {
         task_id: &str,
         version: Option<String>,
         localize: &Function,
-        token_text: &Function,
+        english: bool,
     ) -> Result<(), JsValue> {
         self.draw(self.observation.select(
             task_id,
             version.as_deref(),
             &self.translator,
             localize,
-            token_text,
+            english,
         ))
     }
 }

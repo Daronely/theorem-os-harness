@@ -1,9 +1,12 @@
 use crate::{
-    browser_translate::translated, markup_text::escape_html as escape,
-    workbench_task_inspector::state_label,
+    browser_translate::translated,
+    markup_text::escape_html as escape,
+    workbench_task_inspector::{kind_label, state_label},
+    workbench_task_usage::{Usage, token_label},
 };
 use js_sys::{Function, JsString};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fmt::Write,
@@ -16,12 +19,16 @@ struct Observation {
     tasks: Vec<Task>,
     routes: Vec<Route>,
     progress: Vec<Progress>,
+    workers: Vec<Worker>,
+    usage: Option<Usage>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Task {
     id: String,
+    version: String,
+    kind: String,
     theorem: Option<String>,
     objective: String,
     #[serde(rename = "type")]
@@ -30,7 +37,42 @@ struct Task {
     group: String,
     status: String,
     control: String,
+    proof: Proof,
+    usage: Option<Usage>,
     planned_dependencies: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Proof {
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct Worker {
+    id: String,
+    role: String,
+}
+
+impl Worker {
+    fn role(&self) -> &str {
+        match self.role.as_str() {
+            "lead" => "Lead",
+            "researcher" => "Researcher",
+            "prover" => "Prover",
+            "engineer" => "Engineer",
+            "reviewer" => "Reviewer",
+            role => role,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Feedback {
+    task_id: String,
+    task_version: String,
+    total: u32,
+    attention: u32,
 }
 
 impl Task {
@@ -89,6 +131,7 @@ pub struct WorkbenchTaskBrowser {
     options_markup: Option<String>,
     route_markup: Option<String>,
     empty_markup: Option<String>,
+    feedback: HashMap<(String, String), (u32, u32)>,
 }
 
 #[wasm_bindgen]
@@ -101,7 +144,129 @@ impl WorkbenchTaskBrowser {
             options_markup: None,
             route_markup: None,
             empty_markup: None,
+            feedback: HashMap::new(),
         }
+    }
+
+    pub fn set_feedback(&mut self, values: &str) -> Result<(), JsValue> {
+        let values: Vec<Feedback> =
+            serde_json::from_str(values).map_err(|error| js_sys::Error::new(&error.to_string()))?;
+        self.feedback = values
+            .into_iter()
+            .map(|item| {
+                (
+                    (item.task_id, item.task_version),
+                    (item.total, item.attention),
+                )
+            })
+            .collect();
+        Ok(())
+    }
+
+    pub fn project_cards(
+        &self,
+        visible: &str,
+        selected: &str,
+        version: Option<String>,
+        translate: &Function,
+        localize: &Function,
+        english: bool,
+    ) -> Result<String, JsValue> {
+        let visible: Vec<String> = serde_json::from_str(visible)
+            .map_err(|error| js_sys::Error::new(&error.to_string()))?;
+        let visible: HashSet<_> = visible.iter().map(String::as_str).collect();
+        let tasks = &self.observation.tasks;
+        let names: HashMap<_, _> = tasks
+            .iter()
+            .map(|task| (task.id.as_str(), task.name()))
+            .collect();
+        let mut role_counts = HashMap::new();
+        for worker in &self.observation.workers {
+            *role_counts.entry(worker.role()).or_insert(0u32) += 1;
+        }
+        let mut seen = HashMap::new();
+        let mut owners = HashMap::new();
+        for worker in &self.observation.workers {
+            let role = worker.role();
+            if role.is_empty() {
+                continue;
+            }
+            let index = seen.entry(role).or_insert(0u32);
+            *index += 1;
+            let name = if role_counts[role] > 1 {
+                format!("{role} {index}")
+            } else {
+                role.to_owned()
+            };
+            owners.insert(worker.id.as_str(), name);
+        }
+        let mut peak = 0.0_f64;
+        let mut sum = None;
+        for total in tasks.iter().filter_map(|task| task.usage.as_ref()?.total()) {
+            peak = peak.max(total);
+            sum = Some(sum.unwrap_or(0.0) + total);
+        }
+        let t = |key| translated(translate, key, &[]);
+        let label = |value| token_label(value, english);
+        let separator = t("、");
+        let cards: Vec<Value> = tasks.iter().filter(|task| visible.contains(task.id.as_str())).map(|task| {
+            let proof = &task.proof.status;
+            let name = task.name();
+            let owner = task.owner.as_deref().filter(|owner| !owner.is_empty());
+            let owner = owner.and_then(|owner| owners.get(owner).map(String::as_str).or(Some(owner)));
+            let objective = localize.call1(&JsValue::UNDEFINED, &task.objective.as_str().into())
+                .ok().and_then(|value| value.as_string()).unwrap_or_else(|| task.objective.clone());
+            let dependencies = if task.planned_dependencies.is_empty() {
+                String::new()
+            } else {
+                let prerequisites = task.planned_dependencies.iter()
+                    .map(|id| names.get(id.as_str()).copied().unwrap_or(id))
+                    .collect::<Vec<_>>()
+                    .join(&separator);
+                translated(translate, "需先完成：{0}", &[&prerequisites])
+            };
+            let tokens = task.usage.as_ref().and_then(|usage| {
+                let total = usage.total()?;
+                Some(json!({
+                    "label": label(total),
+                    "share": if peak > 0.0 { total / peak } else { 0.0 },
+                    "detail": usage.detail(translate, english),
+                }))
+            });
+            let feedback = self.feedback.get(&(task.id.clone(), task.version.clone()))
+                .map(|(total, attention)| json!({ "total": total, "attention": attention }));
+            json!({
+                "id": task.id,
+                "version": task.version,
+                "kind": task.kind,
+                "kindLabel": kind_label(translate, &task.kind),
+                "state": task.state(),
+                "stateLabel": state_label(translate, task.state()),
+                "name": if name.is_empty() { &task.id } else { name },
+                "objective": objective,
+                "owner": owner.map(str::to_owned).unwrap_or_else(|| t("待分配")),
+                "proof": proof,
+                "proofLabel": if proof == "checked" { t("已检查") } else { state_label(translate, proof) },
+                "selected": task.id == selected && version.as_ref().is_none_or(|version| version == &task.version),
+                "feedback": feedback,
+                "tokens": tokens,
+                "dependencies": dependencies,
+            })
+        }).collect();
+        let legend = sum.map(|sum| {
+            let run = self
+                .observation
+                .usage
+                .as_ref()
+                .and_then(Usage::total)
+                .map(|total| translated(translate, " / 运行 {0}", &[&label(total)]))
+                .unwrap_or_default();
+            [
+                t("Token 色条：相对用量最多的任务"),
+                translated(translate, "任务 {0}{1}", &[&label(sum), &run]),
+            ]
+        });
+        Ok(json!({ "cards": cards, "legend": legend }).to_string())
     }
 
     pub fn set_observation(&mut self, json: &str) -> Result<(), JsValue> {

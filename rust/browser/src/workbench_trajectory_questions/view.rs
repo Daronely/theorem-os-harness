@@ -1,9 +1,10 @@
 use super::{Questions, ThreadRef, field, string};
+use crate::workbench_task_usage::token_label;
 use crate::{
     archive_chrome::lucide_icon, browser::Listener, browser_prose::Prose,
     workbench_messages::translate, workbench_trajectory_markup::workbench_trajectory_answer_markup,
 };
-use js_sys::{Function, Number};
+use js_sys::Function;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -184,40 +185,6 @@ impl Panel {
             self.key.focus_with_options(&options)?;
         }
         Ok(())
-    }
-}
-
-fn token_label(tokens: f64, english: bool) -> String {
-    let fixed = |value, precision| {
-        Number::from(value)
-            .to_fixed(precision)
-            .map(String::from)
-            .unwrap_or_default()
-    };
-    if english && tokens >= 1e6 {
-        format!(
-            "{}M",
-            fixed(
-                tokens / 1e6,
-                if tokens >= 1e8 {
-                    0
-                } else if tokens >= 1e7 {
-                    1
-                } else {
-                    2
-                }
-            )
-        )
-    } else if english && tokens >= 1e3 {
-        format!("{}K", (tokens / 1e3).round())
-    } else if tokens >= 1e8 {
-        format!("{} 亿", fixed(tokens / 1e8, 1))
-    } else if tokens >= 1e6 {
-        format!("{} 万", (tokens / 1e4).round())
-    } else if tokens >= 1e4 {
-        format!("{} 万", fixed(tokens / 1e4, 1).trim_end_matches(".0"))
-    } else {
-        tokens.to_string()
     }
 }
 

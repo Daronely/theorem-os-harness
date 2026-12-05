@@ -2,6 +2,7 @@ use super::{Artifact, ArtifactKind, Detail, Fact, Inspector, Task};
 use crate::{
     browser_translate::translated,
     workbench_task_evidence::{Check, Source},
+    workbench_task_usage::{Usage, token_label},
 };
 use js_sys::Function;
 use serde::Deserialize;
@@ -55,53 +56,6 @@ struct Proof {
     actual_references: Option<Value>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Usage {
-    input_tokens: Option<Value>,
-    cached_input_tokens: Option<Value>,
-    output_tokens: Option<Value>,
-    total_tokens: Option<Value>,
-}
-
-fn format_usage(usage: &Usage, translate: &Function, format_count: &Function) -> Option<String> {
-    let count = |value: &Option<Value>| {
-        value
-            .as_ref()?
-            .as_f64()
-            .filter(|n| *n >= 0.0 && *n <= 9_007_199_254_740_991.0 && n.fract() == 0.0)
-    };
-    let (input, cached, output) = (
-        count(&usage.input_tokens),
-        count(&usage.cached_input_tokens),
-        count(&usage.output_tokens),
-    );
-    let total = count(&usage.total_tokens).or_else(|| Some(input? + output?))?;
-    let format = |value: f64| {
-        format_count
-            .call1(&JsValue::UNDEFINED, &value.into())
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| value.to_string())
-    };
-    let mut parts = vec![format(total)];
-    if let Some(input) = input {
-        let cache = cached
-            .filter(|count| *count > 0.0)
-            .map(|count| translated(translate, "（缓存命中 {0}）", &[&format(count)]))
-            .unwrap_or_default();
-        parts.push(translated(
-            translate,
-            "输入 {0}{1}",
-            &[&format(input), &cache],
-        ));
-    }
-    if let Some(output) = output {
-        parts.push(translated(translate, "输出 {0}", &[&format(output)]));
-    }
-    Some(parts.join(" · "))
-}
-
 pub(crate) fn state_label(translate: &Function, state: &str) -> String {
     translated(
         translate,
@@ -130,6 +84,17 @@ pub(crate) fn state_label(translate: &Function, state: &str) -> String {
     )
 }
 
+pub(crate) fn kind_label(translate: &Function, kind: &str) -> String {
+    let key = match kind {
+        "research" => "研究",
+        "sketch" => "草图",
+        "lemma" => "引理",
+        "goal" => "原始目标",
+        kind => return kind.to_owned(),
+    };
+    translated(translate, key, &[])
+}
+
 impl Observation {
     pub(super) fn select(
         &self,
@@ -137,7 +102,7 @@ impl Observation {
         version: Option<&str>,
         translate: &Function,
         localize: &Function,
-        token_text: &Function,
+        english: bool,
     ) -> Inspector {
         let current = self.tasks.iter().find(|task| task.id == task_id);
         let (task, historical) = if let Some(task) =
@@ -189,11 +154,15 @@ impl Observation {
                 task.attempts
                     .map_or_else(|| t("未记录"), |count| count.to_string()),
             );
-            if let Some(usage) = task
-                .usage
-                .as_ref()
-                .and_then(|usage| format_usage(usage, translate, token_text))
-            {
+            if let Some(usage) = task.usage.as_ref().and_then(|usage| {
+                let total = token_label(usage.total()?, english);
+                let detail = usage.detail(translate, english);
+                Some(if detail.is_empty() {
+                    total
+                } else {
+                    format!("{total} · {detail}")
+                })
+            }) {
                 fact("Token 用量", usage);
             }
         }
@@ -353,13 +322,7 @@ impl Observation {
             task: Box::new(Task {
                 id: task.id.clone(),
                 version: task.version.clone(),
-                kind_label: match task.kind.as_str() {
-                    "research" => t("研究"),
-                    "sketch" => t("草图"),
-                    "lemma" => t("引理"),
-                    "goal" => t("原始目标"),
-                    kind => kind.to_owned(),
-                },
+                kind_label: kind_label(translate, &task.kind),
                 state: state.clone(),
                 state_label: state_label(translate, state),
                 proof: task.proof.status.clone(),
