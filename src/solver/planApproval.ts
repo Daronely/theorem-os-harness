@@ -1,6 +1,8 @@
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
+import type { MathAgentToolDefinition } from '../runtime/agentSession';
 import type { SolverRunState } from './archive';
 import { pendingDeliveryLines } from './deliveries';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
@@ -65,14 +67,13 @@ export function planApprovalInspection(state: SolverRunState) {
   };
 }
 
-/** Both kinds of Lead consume the same approval log and persist the result before advancing its cursor. */
-export function drainPlanApprovals(
+/** Persist each approval before advancing the log cursor. */
+function drainPlanApprovals(
   state: SolverRunState,
   stateFile: string,
   signal: AbortSignal,
   save: () => void,
   emit: (event: string, details: Record<string, unknown>) => void,
-  changed = save,
 ) {
   const archive = state.cooperation;
   if (!archive) return;
@@ -116,13 +117,53 @@ export function drainPlanApprovals(
         ...(approval ? { planVersion: approval.planVersion } : {}),
       };
       record.rejections = [...(record.rejections ?? []), rejection].slice(-MAX_PLAN_APPROVAL_REJECTIONS);
-      changed();
+      save();
       emit('plan_approval_rejected', rejection);
     } else {
       Object.assign(record, { approvedId: approval.id, approvedVersion: approval.planVersion, approvedAt: Date.now() });
-      changed();
+      save();
       emit('plan_approved', { id: approval.id, planVersion: approval.planVersion });
     }
+  }
+}
+
+/** Wait outside the writer session and pause the execution clock only while awaiting input. */
+export async function waitForPlanApproval(input: {
+  state: SolverRunState;
+  signal: AbortSignal;
+  save: () => void;
+  emit: (event: string, details: Record<string, unknown>) => void;
+  unanswered: () => void;
+  canContinue: () => boolean;
+  setWaiting?: (waiting: boolean) => void;
+}): Promise<boolean> {
+  const { state, signal, save, emit } = input;
+  if (planApprovalStatus(state) !== 'pending') return true;
+  if (!input.canContinue()) {
+    input.unanswered();
+    return false;
+  }
+  // On resume the approval may already be logged, before reserving another turn.
+  if (state.phase !== 'running') {
+    state.phase = 'running';
+    save();
+  }
+  const stateFile = path.join(path.dirname(state.worktree), 'state.json');
+  const read = () => drainPlanApprovals(state, stateFile, signal, save, emit);
+  read();
+  if (planApprovalStatus(state) !== 'pending') return true;
+
+  input.setWaiting?.(true);
+  save();
+  try {
+    do {
+      await delay(200, undefined, { signal });
+      read();
+    } while (planApprovalStatus(state) === 'pending');
+    return true;
+  } finally {
+    input.setWaiting?.(false);
+    save();
   }
 }
 
@@ -139,6 +180,33 @@ export const nativePlanApprovalSchema = z
     investigations: z.array(z.string().trim().min(1).max(2000)).max(32).optional(),
   })
   .strict();
+
+export const sharedTeamPlanTool: MathAgentToolDefinition = {
+  name: 'theoremos_team',
+  description: 'Publish the initial route with one objective for each original theorem, then return for approval.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      operation: { const: 'publish_plan', type: 'string' },
+      goals: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: {
+            theoremName: { type: 'string', minLength: 1, maxLength: 512 },
+            objective: { type: 'string', minLength: 1, maxLength: 2000 },
+          },
+          required: ['theoremName', 'objective'],
+          additionalProperties: false,
+        },
+      },
+      investigations: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 2000 }, maxItems: 32 },
+    },
+    required: ['operation', 'goals'],
+    additionalProperties: false,
+  },
+};
 
 export function nativeApprovalPlanBrief(tasks: readonly TaskRecord[]) {
   return canonicalMathJson(

@@ -119,7 +119,7 @@ describe('Agent actions as the run owner sees them', () => {
     expect([started, interrupted, member].every(isWebAgentActionBody)).toBe(true);
   });
 
-  test('retains the matching Lean source and native recipient identity, but keeps stale diagnostics detached', async () => {
+  test('retains the matching Lean source and shared team Lead, and detaches stale diagnostics', async () => {
     const root = temporaryDirectory('web-check-probe-');
     try {
       const project = path.join(root, 'proof'),
@@ -190,7 +190,6 @@ describe('Agent actions as the run owner sees them', () => {
         sourceDigest,
         environmentDigest,
       });
-      // The root and a native child called "solver" have the same process ID; only the child has attributed initial input.
       const sent: WebAgentActionBody[] = [];
       const request = {
         id: 'fixture',
@@ -202,12 +201,12 @@ describe('Agent actions as the run owner sees them', () => {
         hidden: [],
         solverRunId: () => 'solver-a',
       });
-      for (const nativeAgentControl of [{}, { initialInput: { author: '/root' } }]) {
+      for (const sharedProofTeam of [undefined, { capacity: 3, requireMetering: false }]) {
         const session = await modules.M1.open({
           workspace: root,
-          nativeAgentControl,
+          sharedProofTeam,
           environment: { DEEPSCIENTIST_MATH_WORKER_ID: 'solver' },
-        } as unknown as MathAgentOptions);
+        } as MathAgentOptions);
         try {
           opened.at(-1)!.onItem!('completed', item());
         } finally {
@@ -216,8 +215,8 @@ describe('Agent actions as the run owner sees them', () => {
       }
       expect(sent.every(isWebAgentActionBody)).toBe(true);
       expect(sent.map(action => [action.workerId, action.lean?.candidate?.nativeRole])).toEqual([
+        ['solver', undefined],
         ['solver', 'lead'],
-        ['solver', 'member'],
       ]);
       result.candidate.file = 'DifferentProbe.lean';
       expect(action()?.lean?.candidate).toBeUndefined();

@@ -21,15 +21,10 @@ const argv = (line: string) =>
     .split('\0')
     .slice(0, -1);
 
-it('points a copied single-file check at the editable original target within a nested member project', () => {
+it('points a copied single-file check at the editable original target within a nested project', () => {
   const file = base.ownedFiles[3]!;
   const targets = [base.ownedFiles[1]!, file].map(proofPath => ({ proofPath, theoremName: 'T', declarationHash: 'h' }));
-  const { help, leanCheckCommand } = buildResearchToolGuide(
-    { ...base, targets },
-    access,
-    'environment',
-    'native-agent-control',
-  );
+  const { help, leanCheckCommand } = buildResearchToolGuide({ ...base, targets }, access, 'environment');
   const example = help
     .build()!
     .text.split('\n')

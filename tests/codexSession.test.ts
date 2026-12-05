@@ -35,6 +35,9 @@ fs.writeFileSync(process.env.CODEX_HOME + '/provider-environment.json', JSON.str
 fs.writeFileSync(process.env.CODEX_HOME + '/library-host-environment.json', JSON.stringify({
   hostConfigPresent: process.env.THEOREMOS_LIBRARY_HOST_CONFIG !== undefined,
 }));
+fs.writeFileSync(process.env.CODEX_HOME + '/backend-environment.json', JSON.stringify({
+  hostAgentControlPresent: process.env.THEOREMOS_HOST_AGENT_CONTROL !== undefined,
+}));
 if (process.env.WESTLAKEHPC_API_KEY) fs.writeFileSync(process.env.CODEX_HOME + '/westlake-environment.json', JSON.stringify({
   receivedLocalCredential: process.env.WESTLAKEHPC_API_KEY !== 'upstream-westlake-fixture-secret',
   receivedSecondaryCredential: Boolean(process.env.WESTLAKEHPC_API_KEY_2),
@@ -54,6 +57,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     settings = call.params;
     const fixtureInstruction = settings.developerInstructions.split(String.fromCharCode(10))[0];
     if (fixtureInstruction === 'startup-crash') return process.exit(27);
+    if (call.method === 'thread/resume' && fixtureInstruction === 'long-resume-history' && !settings.excludeTurns)
+      return process.stdout.write('x'.repeat(9 * 1024 * 1024));
     if (fixtureInstruction === 'mutate-profile') {
       const config = process.env.CODEX_HOME + '/config.toml';
       const update = config + '.' + process.pid + '.updated';
@@ -233,7 +238,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  it('protects the pinned Web provider config across concurrent sessions without native agent control', async () => {
+  it('protects the pinned Web provider config across concurrent sessions', async () => {
     const profile = path.join(root, 'web-profile'),
       workspaces = ['scout-one', 'scout-two'].map(name => path.join(root, name));
     for (const directory of [profile, ...workspaces]) fs.mkdirSync(directory);
@@ -520,7 +525,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   });
 
   it('disables inherited MCP tools and handles completion before the start response', async () => {
-    session = await createCodexMathSession(options);
+    session = await createCodexMathSession({
+      ...options,
+      environment: { ...process.env, THEOREMOS_HOST_AGENT_CONTROL: '1' },
+    });
     const started = vi.fn();
     expect(await session.run('proof', 'message-1', root, started)).toBe('completed');
     expect(started).toHaveBeenCalledWith('message-1');
@@ -541,6 +549,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(start.config).not.toHaveProperty('include_environment_context');
     expect(start).not.toHaveProperty('dynamicTools');
     expect(calls.some(call => call.method.startsWith('theoremos/agentControl/'))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'runtime', 'backend-environment.json'), 'utf8'))).toEqual({
+      hostAgentControlPresent: false,
+    });
     expect(start.developerInstructions).toContain(options.instructions);
     expect(start.developerInstructions).toContain('"login": false');
     expect(start.config.mcp_servers.unrelated).toEqual({ enabled: false });
@@ -657,6 +668,26 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       );
     },
   );
+
+  it('resumes from thread metadata if the saved history exceeds the stdio frame limit', async () => {
+    session = await createCodexMathSession({
+      ...options,
+      threadId: 'retained-thread',
+      instructions: 'long-resume-history',
+      requestGate: () => ({ allowed: true, settle: () => {} }),
+    });
+    const calls = fs
+      .readFileSync(path.join(root, 'runtime', 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    expect(calls.filter(call => call.method === 'thread/resume').map(call => call.params.excludeTurns)).toEqual([
+      undefined,
+      true,
+    ]);
+    expect(session.threadId).toBe('retained-thread');
+    expect(await session.run('Resume proof work.', 'resumed-turn', root, () => {})).toBe('completed');
+  });
 
   it('reports bounded activity and split lock markers without exposing content or unrelated threads', async () => {
     const activities: unknown[] = [];

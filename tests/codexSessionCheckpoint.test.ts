@@ -15,6 +15,12 @@ const record = value => fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.s
 let turn, startReply, interruptError, lastControl;
 const complete = status => send({ method: 'turn/completed', params: { threadId: 'checkpoint-thread', turn: { ...turn, status,
   ...(status === 'completed' ? { items: [{ id: 'final-' + turn.id, type: 'agentMessage', text: 'Proof draft saved.' }] } : {}) } } });
+const publishPlan = id => send({ id, method: 'item/tool/call', params: { threadId: 'checkpoint-thread', turnId: turn.id,
+  tool: 'theoremos_team', callId: id, arguments: { operation: 'publish_plan' } } });
+const planAcknowledged = (call, turnId = turn.id) => send({ method: 'item/completed', params: {
+  threadId: 'checkpoint-thread', turnId, item: { id: call.id, type: 'dynamicToolCall', tool: 'theoremos_team',
+    arguments: { operation: 'publish_plan' }, success: call.result.success, contentItems: call.result.contentItems },
+} });
 setInterval(() => {
   if (!fs.existsSync(path.join(root, 'control'))) return;
   const control = fs.readFileSync(path.join(root, 'control'), 'utf8');
@@ -41,12 +47,24 @@ setInterval(() => {
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const call = JSON.parse(line); record(call);
   const reply = result => send({ id: call.id, result });
+  if (call.id === 'invalid-plan') {
+    planAcknowledged(call);
+    return publishPlan('pending-plan');
+  }
+  if (call.id === 'pending-plan') {
+    planAcknowledged({ ...call, id: 'stale-plan' }, 'previous-turn');
+    return planAcknowledged(call);
+  }
   if (call.method === 'initialize') return reply({});
   if (call.method === 'thread/start') return reply({ thread: { id: 'checkpoint-thread' }, model: call.params.model,
     reasoningEffort: call.params.config.model_reasoning_effort, approvalPolicy: 'never', activePermissionProfile: { id: 'math-worker' } });
   if (call.method === 'turn/start') {
     turn = { id: 'remote-' + call.params.clientUserMessageId, status: 'inProgress' };
     if (process.env.HOLD_START === '1') { startReply = () => reply({ turn }); return; }
+    if (call.params.clientUserMessageId === 'publish-plan') {
+      reply({ turn });
+      return publishPlan('invalid-plan');
+    }
     return reply({ turn });
   }
   if (call.method === 'turn/steer') {
@@ -105,6 +123,45 @@ describe('Codex checkpoint turn settlement', () => {
     session = undefined;
     vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('stops a direct planning turn after Codex acknowledges the current plan pending approval', async () => {
+    const workspace = path.join(root, 'workspace');
+    const profile = path.join(root, 'profile');
+    const home = path.join(root, 'home');
+    for (const directory of [workspace, profile, home]) fs.mkdirSync(directory);
+    const account = os.userInfo();
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    vi.spyOn(os, 'userInfo').mockReturnValue({ ...account, homedir: home });
+    let lastCompletedItem: unknown;
+    const checkpointedAfter: unknown[] = [];
+    const requestGate: NonNullable<MathAgentOptions['requestGate']> = () => ({ allowed: true, settle: () => {} });
+    requestGate.checkpoint = () => {
+      checkpointedAfter.push(lastCompletedItem);
+      return true;
+    };
+    session = await createCodexMathSession({
+      ...options,
+      workspace,
+      profile,
+      environment: { HOME: home, PATH: '/usr/bin:/bin' },
+      isolateProcess: true,
+      readOnlyWorkspace: true,
+      requestGate,
+      onItem: (event, item) => {
+        if (event === 'completed') lastCompletedItem = item.id;
+      },
+      tools: {
+        definitions: [
+          { name: 'theoremos_team', description: 'Publish a plan for approval', inputSchema: { type: 'object' } },
+        ],
+        call: async (_tool, _args, { callId }) =>
+          callId === 'invalid-plan' ? { ok: false, error: 'Invalid plan.' } : { ok: true, status: 'pending' },
+      },
+    });
+    expect(await session.run('Publish the plan.', 'publish-plan', workspace, () => {})).toBe('checkpoint');
+    expect(checkpointedAfter).toEqual(['stale-plan']);
+    expect(await session.stopForFreeze!()).toMatchObject({ status: 'stopped' });
   });
 
   it('delivers an explicit stop requested before turn/start acknowledgement to the confirmed remote turn', async () => {

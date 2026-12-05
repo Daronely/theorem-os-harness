@@ -54,7 +54,8 @@ Third-party components:
   The modified Codex backend is based on OpenAI Codex. The pinned
   revision, TheoremOS modifications and upstream notices, including
   Ratatui credits, are in scripts/codex-backend/README.md,
-  LICENSE.codex and NOTICE.codex in that directory.
+  LICENSE.codex and NOTICE.codex in that directory on the
+  archive/isolated-codex-teams branch (c9439d06).
 
   The First Proof batch 3 problem texts have their own attribution and
   CC BY-SA 4.0 terms in examples/first-proof/batch3/DATA-LICENSE.md.

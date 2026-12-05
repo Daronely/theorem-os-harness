@@ -49,7 +49,7 @@ describe('soft research milestones', () => {
               researchDelegation: { mode: 'team', maxAgents: 3 },
               agentTeam: {
                 schema: 'theorem-os.agent-team.v1',
-                transport: 'native-agent-control',
+                transport: 'codex-shared',
                 workers: [],
                 events: [],
                 deliveries: [],
@@ -153,15 +153,13 @@ describe('soft research milestones', () => {
         });
         const notice =
           trigger === 'team'
-            ? /route_summary.*delegate focused independent obligations.*fewer than 20 lines.*RESEARCH\.md/u
+            ? /Ask teammates to save their files.*fewer than 20 lines.*RESEARCH\.md/u
             : /standalone helper.*fewer than 20 lines.*RESEARCH\.md/u;
         expect(notify.mock.calls).toEqual([[expect.stringMatching(notice), { mode: 'advisory' }]]);
         if (trigger === 'team') {
-          expect(options.instructions).toContain('You may delegate using the native collaboration tools');
+          expect(options.sharedProofTeam).toMatchObject({ capacity: 3 });
           expect(notify.mock.calls.flat()).not.toContainEqual(expect.stringContaining('declaration-submission.json'));
-          // This file is handled after the turn, outside the whole-proof diagnostics watcher.
-          expect(options.completedOutput?.file).toMatch(/lean-diagnostics-latest\.json$/u);
-          fs.writeFileSync(path.join(workspace, '.scratch/declaration-submission.json'), '{"declarations":[]}');
+          expect(options.completedOutput).toBeUndefined();
         } else if (skill) {
           expect(notify.mock.calls.flat()).toContainEqual(
             expect.stringContaining('Never write an empty declarations array'),
@@ -194,12 +192,6 @@ describe('soft research milestones', () => {
         expect(fs.readFileSync(path.join(workspace, 'RESEARCH.md'), 'utf8')).toContain(
           'The induction step remains open.',
         );
-        if (trigger === 'team') {
-          expect(fs.existsSync(path.join(workspace, '.scratch/declaration-submission.json'))).toBe(false);
-          expect(fs.existsSync(path.join(workspace, '.scratch/declaration-feedback.json'))).toBe(false);
-          expect(events.some(entry => entry.event === 'declarations_checked')).toBe(false);
-          expect(state.declarationArtifacts ?? []).toEqual([]);
-        }
       } finally {
         controller.abort();
         done.resolve('interrupted');

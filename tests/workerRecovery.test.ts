@@ -29,7 +29,10 @@ const host = vi.hoisted(() => ({
   delay: vi.fn(),
   official: vi.fn(),
 }));
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: vi.fn() }));
+vi.mock('../src/math/mathBuildManifest', async () => ({
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
+}));
 vi.mock('../src/math/leanDiagnostics', async original => ({
   ...(await original<typeof import('../src/math/leanDiagnostics')>()),
   runLeanDiagnostics: host.prepare,

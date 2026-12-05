@@ -41,8 +41,7 @@ zstd-capable `squashfuse`/`snapfuse` and complete the actual startup preflight.
 Install dependencies with `bun install --frozen-lockfile` from the project root.
 Authenticate your existing Codex profile separately. The default profile is
 `~/.config/deepscientist/math-sol-codex`; `CODEX_HOME` can select another existing
-profile with access to the configured model. Use the
-[native team backend](../../scripts/codex-backend/README.md) for this example.
+profile with access to the configured model. Team runs use the [standard Codex CLI](../../docs/codex-skill-runtime.md#agent-organized-proof-writing-team).
 
 The [environment template](math.env.example) describes tool and cache settings.
 Copy it to a local file, replace the paths, and set

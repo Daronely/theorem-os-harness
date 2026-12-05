@@ -87,7 +87,6 @@ const host = vi.hoisted(() => ({
   verify: vi.fn(),
   createSession: vi.fn(),
   officialGate: vi.fn(),
-  build: vi.fn(),
   delay: vi.fn(),
   prepare: vi.fn(),
   freeze: vi.fn(),
@@ -110,7 +109,10 @@ vi.mock('node:timers/promises', async importOriginal => ({
   ...(await importOriginal<typeof import('node:timers/promises')>()),
   setTimeout: host.delay,
 }));
-vi.mock('../src/math/mathBuildManifest', () => ({ readMathBuildManifest: host.build }));
+vi.mock('../src/math/mathBuildManifest', async () => ({
+  readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
+}));
 vi.mock('../src/math/leanToolchainReadiness', () => ({ checkResolvedLeanToolchainReadiness: host.readiness }));
 vi.mock('../src/runtime/codexConnectivity', () => ({ checkCodexProviderConnectivity: host.connectivity }));
 vi.mock('../src/math/verifier', async importOriginal => ({

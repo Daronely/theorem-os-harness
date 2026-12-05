@@ -209,7 +209,7 @@ export const agentTeamStateSchema = z
       )
       .optional(),
     /** Absent retains the historical dynamic-tool team on resume. */
-    transport: z.enum(['host-tools', 'native-agent-control']).optional(),
+    transport: z.enum(['host-tools', 'native-agent-control', 'codex-shared']).optional(),
     nativeControl: z
       .object({
         sessionId: z.string(),

@@ -101,7 +101,7 @@ bun run math run \
   --output "$MATH_RUN_ROOT/result.json"
 ```
 
-新建 Codex 运行默认使用原生团队，最多四人（含 Lead）。设置 `--plan-approval` 可在开工前审批 Lead 提交的路线。CLI 默认不限制解题时间、模型调度次数和 token 用量。需要限制时，可设置 `--max-run-seconds`、`--max-turns` 或 `--max-total-tokens`。Web worker 会传入该次运行的预算。运行向标准输出发送 JSON 进度事件，并将结果写入 `result.json`。
+新建 Codex 运行默认使用标准 Codex 的原生团队，最多四人（含 Lead）。每题只有一个工作目录。Lead 按文件分配写入责任，成员就地编辑和运行 Lean。整队停止后，宿主冻结源码并独立验收全部原始目标。设置 `--plan-approval` 可在开工前审批 Lead 提交的路线。CLI 默认不限制解题时间、模型调度次数和 token 用量。需要限制时，可设置 `--max-run-seconds`、`--max-turns` 或 `--max-total-tokens`。Web worker 会传入该次运行的预算。运行向标准输出发送 JSON 进度事件，并将结果写入 `result.json`。
 
 首次配置环境时，可在上述命令末尾加 `--startup-only`，只检查准备条件，不调用模型。预检会创建运行状态；之后使用相同参数加 `--resume` 开始求解。
 
@@ -231,7 +231,7 @@ bun run math batch \
 
 ## 协作方式
 
-新建协作由 Codex Lead 通过原生工具派工、通信和恢复任务。TheoremOS 提供隔离工作区、证明交付检查、成果采纳、共享预算和独立 Lean 验收。Lead 按题目选择角色和分工，团队人数参数设置名额上限。
+Codex Lead 通过原生工具派工和通信，并给每个文件指定一名写者。成员在共享工作区保存和检查源码，完成后向 Lead 汇报。宿主负责整个运行的隔离、预算和最终 Lean 验收。旧版逐成员交付与采纳的记录仍可读取。
 
 ### 历史宿主调度器
 
@@ -306,8 +306,8 @@ Lead 的普通规划和初始规划执行 90 秒后收到保存提醒，120 秒�
 | 输出 | 内容 |
 | --- | --- |
 | `<output>` | 最终结果、评测状态、证明提交、轮次与用量 |
-| `<output>.runtime/state.json` | 可恢复状态，包括任务图、负责人、固定版本、检查反馈和审阅 |
-| `<output>.runtime/worktree*` | 各 Agent 的独立求解工作区 |
+| `<output>.runtime/state.json` | 可恢复状态，包括固定版本、检查反馈和审阅 |
+| `<output>.runtime/worktree` | 本次求解的共享工作区 |
 | `<output>.runtime/explanations/<language>/*/artifact/` | 每个原始目标的自动讲解 `proof.md` 与审核证据 `informalization.json` |
 | 标准输出 | JSON 进度事件 |
 
@@ -332,7 +332,7 @@ Lead 的普通规划和初始规划执行 90 秒后收到保存提醒，120 秒�
 | `--continuation-manifest` | 无 | 新建时绑定显式历史附件；恢复时沿用同一只读快照 |
 | `--prepare-timeout-seconds` | `0` | 环境准备与依赖预编译预算 |
 | `--max-run-seconds` | `0` | 准备完成后的共享解题时间预算 |
-| `--max-turns` | `0` | 所有 Agent 合计模型调度次数 |
+| `--max-turns` | `0` | 宿主派发给 Lead 的轮数，新团队的子代理由 Codex 调度 |
 | `--max-total-tokens` | `0` | 全部角色累计的 provider 报告 token 阈值；`0` 不限。达到后停止新模型请求，在途请求仍可完成并产生超额 |
 | `--max-turn-seconds` | `0` | 单轮时间限制；停止写入后检查已保存源码 |
 | `--proof-timeout-seconds` | `0` | 单次宿主证明检查预算；超时保存可恢复检查点 |
@@ -341,6 +341,8 @@ Lead 的普通规划和初始规划执行 90 秒后收到保存提醒，120 秒�
 CLI 先用 `inspect --run RESULT --format plan` 查看待审路线和版本，再用 `edit --run RESULT --approve-plan VERSION` 提交批准。等待批准时暂停解题计时。旧调度器的对照实验使用生成原计划时固定的版本。新版可以读取已有实验报告。
 
 `--prepare-timeout-seconds`、`--max-run-seconds`、`--max-turns`、`--max-turn-seconds`、`--proof-timeout-seconds` 与 `--evaluator-timeout-seconds` 在 CLI 中均默认为 `0`，表示不限。可以分别设置解题、证明检查和最终评测的时限。显式设置证明检查时限后，同一源码、任务和环境的检查超时会保留候选，恢复时逐次延长检查时间，最多 24 小时。
+
+共享团队的有限 token 预算需要可计量的 Responses profile，例如默认 Sub2API 网关或 Web 中继。直接连接的 Responses profile 可用于不限 token 的团队运行，并标记用量不完整。直连 Westlake Chat 可用于单人运行。
 
 `--max-total-tokens` 包含规划、研究、证明和审阅角色，按跨线程累计消费计算；恢复时继续使用历史用量，省略参数时保留已存额度。它依据 provider 的事后通知阻止新请求，不能保证并发在途消费不超过阈值。报告保留超额与用量完整性；有限额度下缺失已执行请求的用量会停止继续派发。旧运行未记录逐轮用量完整性，不能直接当作严格 token 对照。默认不限 token，不为已有长跑增加停止条件。原生 provider 的用量按完整 turn 记账：turn 被 `--max-turn-seconds` 截断时该轮用量记为不完整，有限额度会以 usage-unavailable 停止；需要有限 token 额度时应同时放宽 `--max-turn-seconds`（或设为 0）。
 
@@ -413,7 +415,7 @@ bun run math check-lean \
 
 `check-lean` 默认超时为 `0`（等待完成），保留失败退出码和最早错误；其诊断仅用于局部修复。
 
-旧任务图的 `proof-search` 与 `research-observe` 依赖固定的 worker assignment。复现实验时使用对应历史运行时。原生团队可在独立工作树运行 Lean 探针，通过 Codex 消息分享诊断，并保存可复查的源码与研究笔记。
+旧任务图的 `proof-search` 与 `research-observe` 依赖固定的 worker assignment。复现实验时使用对应历史运行时。原生团队在同一个工作区运行 Lean 探针，通过 Codex 消息分享诊断，并保存可复查的源码与研究笔记。
 
 数学 worker 的临时目录为工作树根的 `.scratch/tmp`，由 shell 的 `TMPDIR` 指向；`/tmp` 在沙箱内只读。创建探针前运行 `mkdir -p "$TMPDIR"`，并把临时 Lean 文件、备份和诊断输出保存在该目录。宿主检查前会清理 `.scratch`，可复用代码和结论需先保存在根目录 `RESEARCH.md` 或已有的 owned Lean 文件中。
 
@@ -438,7 +440,7 @@ bun run math check-lean \
 
 ## 架构与开发
 
-运行入口在 [run.ts](../src/solver/run.ts)，会话执行和恢复在 [research.ts](../src/solver/research.ts)，原生团队的隔离与交付在 [agentTeam.ts](../src/solver/agentTeam.ts)。旧任务图实验的契约与验收边界见[解题模块与交接协议](solver-modules.md)。
+运行入口在 [run.ts](../src/solver/run.ts)，会话执行和恢复在 [research.ts](../src/solver/research.ts)，原生团队接入在 [codexSession.ts](../src/runtime/codexSession.ts)。旧团队档案仍可查看。逐成员隔离的 AgentControl 团队请用 `archive/isolated-codex-teams` 分支和原先固定的运行环境续跑。旧任务图实验的契约与验收边界见[解题模块与交接协议](solver-modules.md)。
 
 | 模块 | 职责 | 实现 |
 | --- | --- | --- |

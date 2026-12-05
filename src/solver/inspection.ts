@@ -18,7 +18,6 @@ import { safeFailureDiagnostic } from '../runtime/failureDiagnostic';
 import { planApprovalInspection } from './planApproval';
 import { agentTeamOverview } from './agentTeamViews';
 import { buildAgentTeamContributions, teamContributionsSchema } from './agentTeamContributions';
-import { projectAgentTeamBudget } from './agentTeamBudget';
 import { portfolioUsageRecords } from './portfolioExploration';
 
 /** Binds a report to the stored observation; this does not replay or accept its proof evidence. */
@@ -128,23 +127,13 @@ function teamDetails(
   tokenBudget: ReturnType<typeof buildTokenBudget>,
   workerLimit?: number,
 ) {
-  const teamMode = state.researchDelegation?.mode === 'team';
+  const delegation = state.researchDelegation;
+  if (delegation?.mode !== 'team') return {};
   const resultMatches = matchesObservation(state, result);
   const evaluator =
     resultMatches && result?.evaluator && typeof result.evaluator === 'object'
       ? (result.evaluator as Record<string, unknown>)
       : undefined;
-  const teamBudget = teamMode
-    ? {
-        ...projectAgentTeamBudget({
-          tokenBudget,
-          maxTurns: state.agentTeam?.hostLimits?.maxTurns ?? Infinity,
-          turns: state.turns,
-          leadReserve: state.agentTeam?.leadReserve,
-        }),
-        turnLimitKnown: Boolean(state.agentTeam?.hostLimits),
-      }
-    : undefined;
   const savedContributions = teamContributionsSchema.safeParse(resultMatches ? result?.teamContributions : undefined);
   const contributions =
     state.agentTeam?.transport !== 'native-agent-control'
@@ -155,50 +144,48 @@ function teamDetails(
         ? savedContributions.data
         : buildAgentTeamContributions(state, evaluator ?? {});
 
+  const overview = agentTeamOverview(state, tokenBudget, workerLimit);
   return {
-    ...(teamMode
-      ? {
-          agentTeam: {
-            evidence: 'recorded-not-replayed',
-            control: 'agent-organized',
-            contributions,
-            maxAgents: state.researchDelegation!.maxAgents,
-            native: state.agentTeam?.nativeControl && {
-              status: state.agentTeam.nativeControl.rootAgent?.status,
-              writerStop: state.agentTeam.nativeControl.rootWriterStop,
-              runtimeConfiguration: state.agentTeam.nativeControl.rootRuntimeConfiguration,
-            },
-            budget: teamBudget,
-            overview: agentTeamOverview({ ...state, tokenBudget }, { budget: teamBudget, workerLimit }),
-            workers: (state.agentTeam?.workers ?? []).map(worker => ({
-              id: worker.id,
-              status: worker.status,
-              turns: worker.turns,
-              threadId: worker.threadId,
-              writerStopUnconfirmed: worker.writerStopUnconfirmed,
-              native: worker.native && {
-                status: worker.native.status,
-                lastOutcome: worker.native.lastOutcome,
-                spawnHistory: worker.native.spawnHistory ?? 'unknown',
-                writerStop: worker.native.writerStop,
-                runtimeConfiguration: worker.native.runtimeConfiguration,
-              },
-              tasks: worker.tasks.map(task => ({
-                id: task.id,
-                message: task.message,
-                status: task.status,
-                summary: task.summary,
-                error: task.error,
-                deliveryId: task.deliveryId,
-              })),
-            })),
-            events: state.agentTeam?.events ?? [],
-            deliveries: (state.agentTeam?.deliveries ?? []).map(({ id, agentId, taskId }) => ({ id, agentId, taskId })),
-            adoptions: state.agentTeam?.adoptions ?? [],
-            originalProblemAcceptance: 'see-final-evaluation',
-          },
-        }
-      : {}),
+    agentTeam: {
+      evidence: 'recorded-not-replayed',
+      control: 'agent-organized',
+      ...(state.agentTeam?.transport === 'codex-shared' && { transport: 'codex-shared' as const }),
+      contributions,
+      maxAgents: delegation.maxAgents,
+      native: state.agentTeam?.nativeControl && {
+        status: state.agentTeam.nativeControl.rootAgent?.status,
+        writerStop: state.agentTeam.nativeControl.rootWriterStop,
+        runtimeConfiguration: state.agentTeam.nativeControl.rootRuntimeConfiguration,
+      },
+      budget: overview.budget,
+      overview,
+      workers: (state.agentTeam?.workers ?? []).map(worker => ({
+        id: worker.id,
+        status: worker.status,
+        turns: worker.turns,
+        threadId: worker.threadId,
+        writerStopUnconfirmed: worker.writerStopUnconfirmed,
+        native: worker.native && {
+          status: worker.native.status,
+          lastOutcome: worker.native.lastOutcome,
+          spawnHistory: worker.native.spawnHistory ?? 'unknown',
+          writerStop: worker.native.writerStop,
+          runtimeConfiguration: worker.native.runtimeConfiguration,
+        },
+        tasks: worker.tasks.map(task => ({
+          id: task.id,
+          message: task.message,
+          status: task.status,
+          summary: task.summary,
+          error: task.error,
+          deliveryId: task.deliveryId,
+        })),
+      })),
+      events: state.agentTeam?.events ?? [],
+      deliveries: (state.agentTeam?.deliveries ?? []).map(({ id, agentId, taskId }) => ({ id, agentId, taskId })),
+      adoptions: state.agentTeam?.adoptions ?? [],
+      originalProblemAcceptance: 'see-final-evaluation',
+    },
   };
 }
 

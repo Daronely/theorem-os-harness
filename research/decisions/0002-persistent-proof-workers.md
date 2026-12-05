@@ -1,7 +1,7 @@
 ---
 id: "0002"
 title: 子 Agent 在隔离工作区持续产出证明，先验收协作功能
-status: accepted
+status: superseded by 0016
 date: "2026-11-16"
 decided_by: 用户（本次对话 Q2、Q3）
 related:

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { VerificationCheckpointError } from './verificationCheckpoint';
-import type { MathAgentActivity, MathAgentFailureDiagnostic, MathAgentSession } from '../runtime/agentSession';
+import type { MathAgentFailureDiagnostic, MathAgentSession } from '../runtime/agentSession';
 import { safeFailureDiagnostic } from '../runtime/failureDiagnostic';
 import { confirmHarnessProcessStopped } from '../runtime/harnessProcess';
 import { VerifierFailureError, verifierFailureDiagnostic } from './verifierFailure';
@@ -11,11 +11,17 @@ import { readMathBuildManifest } from '../math/mathBuildManifest';
 import { MathGitError } from '../math/mathGit';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
 import type { SolverRunState } from './archive';
-import { commitSolverSources, git, pinSolverResearchSkill } from './problem';
+import { commitSolverSources, committedSource, git, pinSolverResearchSkill } from './problem';
 import { tryOriginalProofByTactics } from './originalProofTactics';
-import { createSavedEditCheck } from './savedEditCheck';
-import { AgentResearchTeam, assertAgentTeamProcessesStopped } from './agentTeam';
-import { drainPlanApprovals, nativeApprovalPlanBrief, planApprovalStatus } from './planApproval';
+import { createResearchTurnCheckpoint, type ResearchTurnCheckpointReason } from './researchTurnCheckpoint';
+import {
+  waitForPlanApproval,
+  sharedTeamPlanTool,
+  nativeApprovalPlanBrief,
+  nativePlanApprovalSchema,
+  planApprovalStatus,
+  publishNativeApprovalPlan,
+} from './planApproval';
 import { LeanEnvironmentHealthCheckError } from '../runtime/leanHealthCheck';
 import { rememberSolverFailure, solverSourceFeedback } from './feedback';
 import type { RuntimeSolverModules } from './modules/runtime';
@@ -34,11 +40,10 @@ import {
 import { buildTokenBudget, initializeUsageAccounting, modelDispatchAllowed } from './usageBudget';
 import { driveResearch, type ResearchDriver, type DispatchOutcome, type SettlementOutcome } from './researchLoop';
 import { ResearchUsage } from './researchUsage';
-import { inspectKnowledgeUses } from './knowledgeUsage';
+import { inspectKnowledgeUses, type KnowledgeUse } from './knowledgeUsage';
 import { checkKnowledgeApplications } from './knowledgeApplications';
 import { parseMathResponse } from './deliveries';
 import { readCheckpointNotesDigest, savedContextCheckpoint } from './contextCheckpoint';
-import { committedSource } from './problem';
 import type { ContinuationSnapshot } from './continuationInput';
 import type { MathTools } from '../math/mathTools';
 import { checkTaskProof } from './cooperativeProof';
@@ -51,19 +56,16 @@ import {
   type LibraryAccess,
 } from './libraryAccess';
 import { prepareTacticBatteryFailureCacheRoot } from './tacticBatteryFailureCache';
-import { SingleSolverProofHandoff } from './singleSolverProofHandoff';
+import { SingleSolverProofHandoff, type SingleSolverProofSubmission } from './singleSolverProofHandoff';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
 import { buildSkillResearchContext, teamTurnTiming } from './skillResearchContext';
-import { recordUnconfirmedWriterStartup, stopProofWriter } from './proofWriter';
+import { assertProofWriterStopped, recordUnconfirmedWriterStartup, stopProofWriter } from './proofWriter';
 import { createSkillProofLifecycle, originalProofHasHoles, savedProofCanResume } from './skillProofLifecycle';
 import { DECLARATION_SUBMISSION_FILE } from './declarationArtifacts';
-import { createSoftSlice, softSliceSettings, type SoftSliceSettings } from './softSlice';
+import { softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { materializeResearchToolHelp } from './researchToolHelp';
 import { assertActiveResearchState } from './researchRetirement';
 import { researchLeanHealthCheck, researchToolRoots } from './researchToolGuide';
-
-const interruptGraceMs = 10_000;
-const nonToolItems = new Set(['reasoning', 'agentMessage', 'userMessage', 'contextCompaction']);
 
 export type WorkerAccess = {
   environment: NodeJS.ProcessEnv;
@@ -100,7 +102,6 @@ export async function runResearchLead(input: {
   maxTotalTokens: number;
   proofTimeoutMs?: number;
   executionBudget?: { remainingMs(): number; setWaiting(waiting: boolean): void };
-  prepareTeamWorker?: (id: string, worktree: string) => Promise<WorkerAccess>;
   softSlice?: SoftSliceSettings;
   drive?: ResearchDriver;
   save: () => void;
@@ -108,22 +109,25 @@ export async function runResearchLead(input: {
 }): Promise<{ worktree: string; check: ProofCheck } | undefined> {
   const { state, access, modules, save } = input;
   const milestoneSettings = softSliceSettings(input.softSlice ?? {});
-  const research = state;
-  const worker = {
-    id: 'solver',
-    role: 'lead' as const,
-    worktree: state.worktree,
-    ownedFiles: state.problem.ownedFiles,
-  };
+  const { worktree, problem } = state;
+  const workerId = 'solver';
+  const worker = { id: workerId, role: 'lead' as const, worktree, ownedFiles: problem.ownedFiles };
   assertActiveResearchState(state);
-  assertAgentTeamProcessesStopped(state);
+  assertProofWriterStopped(state);
   const skillMode = state.researchMode === 'skill';
   const fullSkillWorkflow = skillMode && state.researchSkillWorkflow === 'full';
   const sessionSkill = state.compactSoloResearch ? undefined : access.researchSkill;
-  const nativePlanReview =
-    state.planApproval &&
-    state.researchDelegation?.mode === 'team' &&
-    state.agentTeam?.transport === 'native-agent-control';
+  const sharedTeam = state.agentTeam?.transport === 'codex-shared';
+  const nativePlanReview = state.planApproval && state.researchDelegation?.mode === 'team';
+  const mayStartProofWork = () => !nativePlanReview || planApprovalStatus(state) === 'approved';
+  const sharedPlanningTools =
+    sharedTeam && nativePlanReview
+      ? {
+          definitions: [sharedTeamPlanTool],
+          call: async (_name: string, args: unknown) =>
+            publishNativeApprovalPlan(state, nativePlanApprovalSchema.parse(args), save, input.emit),
+        }
+      : undefined;
   if (
     nativePlanReview &&
     planApprovalStatus(state) === 'approved' &&
@@ -135,14 +139,14 @@ export async function runResearchLead(input: {
     state.pendingProofCheck &&
     (!skillMode ||
       state.pendingProofCheck.environmentDigest !== state.environmentDigest ||
-      state.pendingProofCheck.problemReceiptDigest !== state.problem.receiptDigest)
+      state.pendingProofCheck.problemReceiptDigest !== problem.receiptDigest)
   )
     throw new Error('math_proof_checkpoint_identity_changed');
   if (
     state.pendingResearchFreeze &&
     (!skillMode ||
       state.pendingResearchFreeze.environmentDigest !== state.environmentDigest ||
-      state.pendingResearchFreeze.problemReceiptDigest !== state.problem.receiptDigest)
+      state.pendingResearchFreeze.problemReceiptDigest !== problem.receiptDigest)
   )
     throw new Error('math_research_freeze_identity_changed');
   if (state.researchDelegation && !skillMode) throw new Error('math_native_delegation_requires_skill');
@@ -151,27 +155,17 @@ export async function runResearchLead(input: {
     const identity = state.researchSkill;
     if (!skill || !identity || skill.digest !== identity.digest || skill.loading !== identity.loading)
       throw new Error('math_research_skill_changed');
-    pinSolverResearchSkill(state.problem, worker.worktree, skill);
+    pinSolverResearchSkill(problem, worktree, skill);
   }
-  if (research.writerStopUnconfirmed)
-    throw new Error(
-      'math_writer_stop_unconfirmed:' +
-        worker.id +
-        ': recover into a new isolated workspace before starting another writer.',
-    );
-  initializeUsageAccounting(research);
+  initializeUsageAccounting(state);
   const enforcement = state.tokenBudget?.enforcement;
-  state.tokenBudget = buildTokenBudget(
-    input.maxTotalTokens,
-    [research, ...(state.agentTeam?.workers ?? [])],
-    enforcement,
-  );
+  state.tokenBudget = buildTokenBudget(input.maxTotalTokens, [state], enforcement);
   const dispatchAllowed = () => modelDispatchAllowed(state.tokenBudget!);
   if (
     savedProofCanResume(state, !nativePlanReview || planApprovalStatus(state) === 'approved') &&
     state.check &&
-    !solverSourceFeedback(state.problem, worker.worktree) &&
-    solverProofIsCurrent(state.problem, worker.worktree, state.check)
+    !solverSourceFeedback(problem, worktree) &&
+    solverProofIsCurrent(problem, worktree, state.check)
   ) {
     if (state.pendingProofCheck) {
       if (
@@ -182,7 +176,7 @@ export async function runResearchLead(input: {
       state.pendingProofCheck = undefined;
       save();
     }
-    return { worktree: worker.worktree, check: state.check };
+    return { worktree, check: state.check };
   }
   if (state.check?.passed) {
     state.check = undefined;
@@ -200,30 +194,29 @@ export async function runResearchLead(input: {
     const started = Date.now();
     const remaining = input.executionBudget?.remainingMs() ?? input.deadline - started;
     const timeoutMs = Math.min(5_000, input.proofTimeoutMs ?? Infinity, Math.floor(remaining / 10));
-    const sourcePaths = state.problem.ownedFiles.map(file => path.join(state.problem.projectRelative, file));
-    const sourcesClean = () => !git(worker.worktree, ['status', '--porcelain', '--', ...sourcePaths]);
+    const sourcePaths = problem.ownedFiles.map(file => path.join(problem.projectRelative, file));
+    const sourcesClean = () => !git(worktree, ['status', '--porcelain', '--', ...sourcePaths]);
     if (timeoutMs > 0 && sourcesClean()) {
-      const head = git(worker.worktree, ['rev-parse', 'HEAD']);
+      const head = git(worktree, ['rev-parse', 'HEAD']);
       input.emit('original_tactics_started', { timeoutMs });
       const check = await tryOriginalProofByTactics({
-        problem: state.problem,
-        worktree: worker.worktree,
+        problem,
+        worktree,
         env: access.environment,
         signal: input.signal,
         timeoutMs,
       });
       input.signal.throwIfAborted();
-      if (check?.passed && sourcesClean() && git(worker.worktree, ['rev-parse', 'HEAD']) === head) {
-        git(worker.worktree, ['merge', '--ff-only', '--no-edit', check.commit]);
-        if (!solverProofIsCurrent(state.problem, worker.worktree, check))
-          throw new Error('math_original_tactics_source_changed');
+      if (check?.passed && sourcesClean() && git(worktree, ['rev-parse', 'HEAD']) === head) {
+        git(worktree, ['merge', '--ff-only', '--no-edit', check.commit]);
+        if (!solverProofIsCurrent(problem, worktree, check)) throw new Error('math_original_tactics_source_changed');
         state.phase = 'checking';
         state.check = check;
         state.originalTacticAttempt = { durationMs: Date.now() - started, commit: check.commit };
         save();
         input.emit('original_tactics_finished', { ...state.originalTacticAttempt, passed: true });
-        input.emit('candidate_selected', { workerId: worker.id, commit: check.commit, method: 'original_tactics' });
-        return { worktree: worker.worktree, check };
+        input.emit('candidate_selected', { workerId, commit: check.commit, method: 'original_tactics' });
+        return { worktree, check };
       }
       state.originalTacticAttempt = { durationMs: Date.now() - started };
       save();
@@ -241,80 +234,35 @@ export async function runResearchLead(input: {
     aborted: signal.aborted,
   });
   let winner: { worktree: string; check: ProofCheck } | undefined;
-  let verificationQueue = Promise.resolve();
-  const exclusiveCheck = async <T>(check: () => Promise<T>): Promise<T> => {
-    const previous = verificationQueue;
-    let release!: () => void;
-    verificationQueue = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      signal.throwIfAborted();
-      return await check();
-    } finally {
-      release();
-    }
-  };
-  const team =
-    state.researchDelegation?.mode === 'team'
-      ? new AgentResearchTeam({
-          state,
-          root: input.root,
-          taskText: input.taskText,
-          leadAccess: access,
-          modules,
-          executable: input.executable,
-          profile: input.profile,
-          signal,
-          maxAgents: state.researchDelegation.maxAgents,
-          maxTurns: input.maxTurns,
-          maxTurnMs: input.maxTurnMs,
-          maxTotalTokens: input.maxTotalTokens,
-          proofTimeoutMs: input.proofTimeoutMs,
-          remainingMs: () => budget().remainingMs,
-          prepareWorker: input.prepareTeamWorker,
-          softSlice: input.softSlice,
-          save,
-          emit: input.emit,
-          exclusiveCheck,
-        })
-      : undefined;
-  const turnTiming = team
+  const turnTiming = sharedTeam
     ? teamTurnTiming(input.maxTurnMs)
     : { turnTimeoutMs: Number.isFinite(input.maxTurnMs) ? input.maxTurnMs : undefined };
   const updateUsage = () => {
     const previous = state.tokenBudget!.status;
-    const next = team
-      ? team.refreshUsage()
-      : (state.tokenBudget = buildTokenBudget(input.maxTotalTokens, [research], enforcement));
+    const next = (state.tokenBudget = buildTokenBudget(input.maxTotalTokens, [state], enforcement));
     if (next.status !== previous && !modelDispatchAllowed(next)) input.emit('model_budget_stopped', { ...next });
   };
-  const errors: unknown[] = [];
-  const cleanupErrors: unknown[] = [];
+  let failure: { error: unknown } | undefined;
+  let cleanupFailure: { error: unknown } | undefined;
   state.error = undefined;
-  let deferredLeadAdoptions = team?.leadSourceRecoveryPending;
   try {
-    await team?.restore();
     let session: MathAgentSession | undefined;
     let sessionInstructions: string | undefined;
     let closing: Promise<void> | undefined;
     let retries = 0;
-    let nativeContextRecovery: 'pending' | 'attempted' | undefined;
     let lastCheck: ProofCheck | undefined;
-    research.error = undefined;
-    const emit = (event: string, details = {}) => input.emit(event, { workerId: worker.id, ...details });
-    // The host has one Lead writer in team mode too. This watches the full-proof Lean diagnostic,
-    // while the stopped-writer Skill lifecycle handles optional declaration nominations.
-    const singleHandoff = new SingleSolverProofHandoff(
-      state.problem,
-      worker.worktree,
-      submission => emit('proof_ready_checkpoint_requested', { ...submission, reason: 'current-lean-diagnostics' }),
-      !team && skillMode ? details => emit('lean_stall_detected', details) : undefined,
-    );
-    const sourceFeedback = () => solverSourceFeedback(state.problem, worker.worktree);
+    const emit = (event: string, details = {}) => input.emit(event, { workerId, ...details });
+    const singleHandoff = sharedTeam
+      ? undefined
+      : new SingleSolverProofHandoff(
+          problem,
+          worktree,
+          submission => emit('proof_ready_checkpoint_requested', { ...submission, reason: 'current-lean-diagnostics' }),
+          skillMode ? details => emit('lean_stall_detected', details) : undefined,
+        );
+    const sourceFeedback = () => solverSourceFeedback(problem, worktree);
     const recovered = () => {
-      const recovery = research.recovery;
+      const recovery = state.recovery;
       if (!recovery || recovery.phase === 'recovered') return;
       recovery.phase = 'recovered';
       recovery.recoveredAt = Date.now();
@@ -322,7 +270,7 @@ export async function runResearchLead(input: {
       save();
     };
     const waitForRecovery = async (resumed = false) => {
-      const recovery = research.recovery;
+      const recovery = state.recovery;
       if (recovery?.phase !== 'cooling-down') return;
       const started = Date.now();
       const delayMs = researchCooldownWait(
@@ -351,51 +299,41 @@ export async function runResearchLead(input: {
         save();
       }
     };
-    const context = (feedback?: string, previousCheck?: ProofCheck, previousFailures = research.failures) => {
+    const context = (feedback?: string, previousCheck?: ProofCheck, previousFailures = state.failures) => {
       access.assertKnowledgeCurrent?.();
-      if (access.libraryCatalog) writeLibraryAccess(state.problem, worker.worktree, access.libraryCatalog);
+      if (access.libraryCatalog) writeLibraryAccess(problem, worktree, access.libraryCatalog);
       const contextAccess = {
         root: input.root,
-        worktree: worker.worktree,
+        worktree,
         taskText: input.taskText,
         ...access,
         ...(modules.M4.tools ? { tools: modules.M4.tools } : {}),
         sourceFeedback: feedback,
         previousCheck,
         previousFailures,
-        maxOptionalContextBytes: research.contextOverflow?.maxOptionalContextBytes,
+        maxOptionalContextBytes: state.contextOverflow?.maxOptionalContextBytes,
         ...(skillMode ? { executionLimits: { ...turnTiming, remainingRunMs: () => budget().remainingMs } } : {}),
-        ...(team ? { teamRole: { id: 'lead', role: 'lead' as const } } : {}),
       };
       const currentContext =
         skillMode && !fullSkillWorkflow
-          ? buildSkillResearchContext(state.problem, state, { ...contextAccess, researchSkill: access.researchSkill! })
-          : modules.M4.build(state.problem, state, contextAccess);
-      materializeResearchToolHelp(currentContext, worker.worktree);
+          ? buildSkillResearchContext(problem, state, { ...contextAccess, researchSkill: access.researchSkill! })
+          : modules.M4.build(problem, state, contextAccess);
+      materializeResearchToolHelp(currentContext, worktree);
       return { ...currentContext };
     };
     let feedbackCheck: ProofCheck | undefined;
-    let feedbackFailures = research.failures;
+    let feedbackFailures = state.failures;
     let reservedTurn = false;
-    let softSliceAtModelBoundary: (() => boolean) | undefined;
-    let softSliceCheckpoint = false;
-    let savedEditCheckpoint = false;
-    let contextSchedulingCheckpoint = false;
+    let activeCheckpoint: ReturnType<typeof createResearchTurnCheckpoint> | undefined;
     let explicitCompaction = false,
       contextUsageVersion = 0,
       compactedUsageVersion = -1;
     let sessionHasHistory = false;
-    let turnActivity: ((activity: MathAgentActivity) => void) | undefined;
     let turnContext: { digest: string; fresh: boolean } | undefined;
-    let dispatched: { responsibility: string; threadId: string; compaction?: 'pending' | 'completed' } | undefined;
-    const markCompaction = (threadId: string, compaction: 'pending' | 'completed') => {
-      if (dispatched?.threadId === threadId) dispatched = { ...dispatched, compaction };
-      else dispatched = undefined;
-    };
-    let rebuildContext = false;
+    let dispatched: { responsibility: string; threadId: string } | undefined;
     const usage = new ResearchUsage({
       state,
-      research,
+      research: state,
       signal,
       remainingMs: () => budget().remainingMs,
       changed: () => {
@@ -407,16 +345,16 @@ export async function runResearchLead(input: {
     const failureDetail = (error: unknown, sessionError?: string, diagnostic?: MathAgentFailureDiagnostic) =>
       researchFailureDetail(error, sessionError, diagnostic, usage.stopReason);
     const locallyStopped = (detail?: string) => usage.stopReason !== undefined && detail === usage.stopReason;
-    const checkpointNotesDigest = () => readCheckpointNotesDigest(worker.worktree);
-    const currentCheckpointNotesDigest = () => savedContextCheckpoint(research, worker.worktree);
+    const checkpointNotesDigest = () => readCheckpointNotesDigest(worktree);
+    const currentCheckpointNotesDigest = () => savedContextCheckpoint(state, worktree);
     const contextCheckpointInstruction =
       'Before further searches or experiments, save the exact current argument, ' +
       'attempted methods, useful declaration and file references, and the unresolved inference in RESEARCH.md.';
     const requestContextCheckpoint = (lastInputTokens: number) => {
-      const threadId = research.threadId;
-      if (!threadId || (research.contextCheckpoint?.threadId === threadId && research.contextCheckpoint.requestId))
+      const threadId = state.threadId;
+      if (!threadId || (state.contextCheckpoint?.threadId === threadId && state.contextCheckpoint.requestId))
         return false;
-      research.contextCheckpoint = {
+      state.contextCheckpoint = {
         threadId,
         requestId: crypto.randomUUID(),
         requestedAt: Date.now(),
@@ -426,172 +364,13 @@ export async function runResearchLead(input: {
       save();
       return true;
     };
-    const modelTurn = async <T>(
-      run: (started: (turnId: string) => void) => Promise<T>,
-      onStarted: (turnId: string) => void,
-    ): Promise<T | undefined> => {
-      if (!dispatchAllowed() || budget().remainingMs <= 0 || signal.aborted) return undefined;
-      const kind = team && !team.mayStartProofWork ? 'planning' : 'proof';
-      state.dispatchCounts ??= {};
-      state.dispatchCounts[kind] = (state.dispatchCounts[kind] ?? 0) + 1;
-      reservedTurn = false;
-      contextSchedulingCheckpoint = false;
-      softSliceCheckpoint = false;
-      savedEditCheckpoint = false;
-      usage.begin();
-      team?.beginLeadTurn();
-      const activeSession = session!;
-      let finished = false;
-      let toolsRunning = 0;
-      let interruptTimer: ReturnType<typeof setTimeout> | undefined;
-      let checkpointClosing = false;
-      const live = () => !finished && !signal.aborted && session === activeSession;
-      // Only runs that already pinned edit probes need their speculative verifier.
-      const editController = state.savedEditChecks && !team && skillMode ? new AbortController() : undefined;
-      const checkEdit = editController
-        ? createSavedEditCheck({
-            problem: state.problem,
-            worktree: worker.worktree,
-            env: access.environment,
-            signal: AbortSignal.any([signal, editController.signal]),
-            timeoutMs: Math.min(5_000, input.proofTimeoutMs ?? Infinity),
-          })
-        : undefined;
-      let editProbe: Promise<void> | undefined;
-      let editFailure: Error | undefined;
-      const closeStalledTurn = () => {
-        if (!live() || checkpointClosing) return;
-        checkpointClosing = true;
-        void close().catch(() => {});
-      };
-      const interruptForCheckpoint = (event: string, details: Record<string, unknown>) => {
-        if (!live() || interruptTimer) return false;
-        emit(event, details);
-        interruptTimer = setTimeout(closeStalledTurn, interruptGraceMs);
-        interruptTimer.unref();
-        void activeSession.interrupt().catch(closeStalledTurn);
-        return true;
-      };
-      let milestoneTurnId: string | undefined;
-      const milestoneCurrent = () => live() && !interruptTimer && !softSliceCheckpoint;
-      const milestone =
-        kind === 'proof'
-          ? createSoftSlice(milestoneSettings, {
-              current: milestoneCurrent,
-              notice: (reason, completedCompactions) => {
-                emit(reason === 'time' ? 'soft_slice_milestone_requested' : 'compaction_circuit_breaker_triggered', {
-                  turnId: milestoneTurnId,
-                  completedCompactions,
-                  graceMs: milestoneSettings.graceMs,
-                });
-                const submission = team
-                  ? 'Use theoremos_team route_summary to review the team. Collect useful checked results and coordinate active teammates. ' +
-                    'If slots are free, delegate focused independent obligations using the team tools. '
-                  : skillMode
-                    ? 'Write .scratch/declaration-submission.json only if you have at least one locally compiled standalone helper to nominate. Never write an empty declarations array. '
-                    : 'Save standalone helpers in the owned Lean files for host checking. ';
-                void activeSession
-                  .notify?.(
-                    submission +
-                      'Write fewer than 20 lines in worktree-root RESEARCH.md covering what is established, the exact obstruction, ' +
-                      'and the next route or smaller obligation. Save your files and return after the current request and tools settle.',
-                    activeSession.advisoryNotifications === 'native-history'
-                      ? { mode: 'advisory' }
-                      : { waitForRequest: true },
-                  )
-                  .catch(error => {
-                    if (milestoneCurrent()) emit('soft_slice_notice_failed', { reason: failureDetail(error) });
-                  });
-              },
-              interrupt: () => {
-                softSliceCheckpoint = interruptForCheckpoint('soft_slice_checkpoint_requested', {
-                  turnId: milestoneTurnId,
-                  boundary: 'wait-limit',
-                });
-              },
-            })
-          : undefined;
-      if (milestone)
-        softSliceAtModelBoundary = () => {
-          if (toolsRunning || !milestone.useBoundary()) return false;
-          softSliceCheckpoint = true;
-          emit('soft_slice_checkpoint_requested', { turnId: milestoneTurnId, boundary: 'request' });
-          return true;
-        };
-      turnActivity = activity => {
-        if (checkEdit && activity.event === 'item_completed' && activity.itemType === 'fileChange' && live()) {
-          editProbe = checkEdit()
-            .then(sourceDigest => {
-              if (sourceDigest && live() && !savedEditCheckpoint)
-                savedEditCheckpoint = interruptForCheckpoint('saved_edit_checkpoint_requested', { sourceDigest });
-            })
-            .catch(error => {
-              editFailure = error instanceof Error ? error : new Error('math_saved_edit_check_failed');
-              interruptForCheckpoint('saved_edit_check_failed', { reason: editFailure.message });
-            });
-        }
-        if (activity.itemType && !nonToolItems.has(activity.itemType)) {
-          if (activity.event === 'item_started') toolsRunning++;
-          else if (activity.event === 'item_completed') {
-            toolsRunning = Math.max(0, toolsRunning - 1);
-            if (!toolsRunning && activeSession.usageSource !== 'upstream-requests' && milestone?.useBoundary())
-              softSliceCheckpoint = interruptForCheckpoint('soft_slice_checkpoint_requested', {
-                turnId: milestoneTurnId,
-                boundary: 'tool',
-              });
-          }
-        }
-        if (live() && activity.itemType === 'contextCompaction') {
-          if (activity.event === 'item_started') markCompaction(activeSession.threadId, 'pending');
-          if (activity.event === 'item_completed') {
-            markCompaction(activeSession.threadId, 'completed');
-            milestone?.compacted();
-          }
-        }
-      };
-      const started = (turnId: string) => {
-        onStarted(turnId);
-        milestoneTurnId = turnId;
-        milestone?.start();
-      };
-      let completed = false;
-      try {
-        const result = await run(started);
-        const detail = failureDetail(undefined, activeSession.lastError, activeSession.lastFailureDiagnostic);
-        if (usage.stopReason && detail !== usage.stopReason) throw new Error(detail);
-        const resultStatus =
-          typeof result === 'string'
-            ? result
-            : result && typeof result === 'object' && 'status' in result
-              ? result.status
-              : undefined;
-        completed = resultStatus === 'completed';
-        if (milestone?.requested && completed) softSliceCheckpoint = true;
-        if (completed) recovered();
-        return result;
-      } finally {
-        finished = true;
-        editController?.abort();
-        milestone?.stop();
-        softSliceAtModelBoundary = undefined;
-        clearTimeout(interruptTimer);
-        turnActivity = undefined;
-        try {
-          await editProbe;
-          if (checkpointClosing) await close();
-          if (editFailure) throw editFailure;
-        } finally {
-          usage.finish(completed);
-        }
-      }
-    };
     const reserveTurn = () => {
       if (!dispatchAllowed() || state.turns >= input.maxTurns || budget().remainingMs <= 0 || signal.aborted)
         return false;
-      // Reserve synchronously before opening a session so peers cannot overspend the shared budget.
+      // Reserve before session startup. Return the slot if the turn never starts.
       reservedTurn = true;
       state.turns++;
-      research.phase = 'running';
+      state.phase = 'running';
       save();
       return true;
     };
@@ -610,59 +389,166 @@ export async function runResearchLead(input: {
       const current = session,
         closingSessionId = usage.sessionId;
       session = undefined;
-      team?.setLeadSession(undefined);
       try {
         closing = current.close();
         await closing;
         if (
-          team &&
+          sharedTeam &&
           current.processIdentity &&
           confirmHarnessProcessStopped(current.processIdentity).status === 'stopped'
         ) {
-          team.leadWriterStopped();
           state.writerProcess = undefined;
           save();
         }
       } catch (error) {
-        cleanupErrors.push(error);
+        cleanupFailure ??= { error };
         throw error;
       } finally {
         usage.sessionClosed(closingSessionId);
       }
     };
+    const stopWriter = (current: MathAgentSession, submission?: SingleSolverProofSubmission) =>
+      stopProofWriter({
+        session: current,
+        record: state,
+        workerId,
+        close,
+        save,
+        deferred: reason => emit('proof_ready_freeze_deferred', { ...submission, reason }),
+        confirmed: reason => emit('proof_ready_freeze_confirmed', { ...submission, reason }),
+      });
     const cancel = () => {
       void close().catch(() => {});
     };
     signal.addEventListener('abort', cancel, { once: true });
-    const beginTurn = async (currentContext: ContextBundle, operation: ResearchOperation) => {
+    const rememberSessionThread = (threadId: string) => {
+      if (state.threadId === threadId) return false;
+      state.contextCheckpointBaseline = { threadId, notesDigest: checkpointNotesDigest() };
+      state.threadId = threadId;
+      return true;
+    };
+    const openResearchSession = async (instructions: string): Promise<'ready' | DispatchOutcome> => {
+      const project = path.join(worktree, problem.projectRelative);
+      while (!session) {
+        signal.throwIfAborted();
+        if (!dispatchAllowed() || budget().remainingMs <= 0) return 'stopped';
+        try {
+          const sessionId = crypto.randomUUID();
+          const resumingThread = state.threadId;
+          const usageCallbacks = usage.bindSession(sessionId, () => session?.lastInputTokens);
+          if (usageCallbacks.requestGate)
+            usageCallbacks.requestGate.checkpoint = () =>
+              Boolean(sharedTeam && nativePlanReview && planApprovalStatus(state) === 'pending') ||
+              (activeCheckpoint?.atRequestBoundary() ?? false);
+          access.assertHarnessCurrent?.();
+          session = await modules.M1.open({
+            executable: input.executable,
+            profile: input.profile,
+            ...(sessionSkill ? { skills: [sessionSkill] } : {}),
+            ...(sharedTeam
+              ? {
+                  sharedProofTeam: {
+                    capacity: state.researchDelegation!.mode === 'team' ? state.researchDelegation!.maxAgents : 1,
+                    requireMetering: input.maxTotalTokens > 0,
+                  },
+                  isolateProcess: true,
+                  leanHealthCheck: researchLeanHealthCheck(input.root, project, modules.M4.tools),
+                  ...(!mayStartProofWork() ? { readOnlyWorkspace: true, tools: sharedPlanningTools } : {}),
+                }
+              : {}),
+            hiddenRoots: [prepareTacticBatteryFailureCacheRoot()],
+            soloProofWorkspace: !sharedTeam,
+            readableRoots: researchToolRoots(input.root, modules.M4.tools),
+            proofProjectRoot: project,
+            ...(singleHandoff ? { completedOutput: singleHandoff.output } : {}),
+            workspace: worktree,
+            environment: {
+              ...access.environment,
+              DEEPSCIENTIST_MATH_WORKER_ID: workerId,
+              DEEPSCIENTIST_MATH_WORKER_WORKTREE: worktree,
+            },
+            model: state.model,
+            effort: state.effort,
+            threadId: state.threadId,
+            ...turnTiming,
+            instructions,
+            onActivity: activity => {
+              state.lastActivity = { ...activity, at: Date.now() };
+              emit('worker_activity', { activity: activity.event, itemType: activity.itemType });
+              if (activity.event === 'lean_environment_ready')
+                emit('lean_environment_ready', { workerId, health: activity.health });
+              activeCheckpoint?.onActivity(activity);
+            },
+            ...usageCallbacks,
+            onUsage: (value, context) => {
+              usageCallbacks.onUsage(value, context);
+              if (!explicitCompaction) contextUsageVersion++;
+            },
+          });
+          if (
+            state.agentSessionPlan &&
+            session.executionPlan &&
+            canonicalMathJson(state.agentSessionPlan) !== canonicalMathJson(session.executionPlan)
+          )
+            throw new Error('math_agent_session_plan_changed');
+          usage.sessionOpened(session);
+          sessionHasHistory = Boolean(resumingThread && resumingThread === session.threadId);
+          if (sharedTeam && session.processIdentity) {
+            state.writerProcess = session.processIdentity;
+            save();
+          }
+        } catch (error) {
+          if (recordUnconfirmedWriterStartup(state, error, save)) throw error;
+          signal.throwIfAborted();
+          if (error instanceof LeanEnvironmentHealthCheckError)
+            emit('lean_environment_unavailable', { workerId, health: error.health });
+          const detail = failureDetail(error);
+          if (!recoverableResearchFailure(detail)) throw error;
+          await retryFailedTurn(detail);
+          if (researchFailureReason(detail) === 'math_model_context_window_exceeded') return 'rebuild';
+        }
+      }
+      if (signal.aborted) {
+        await close();
+        signal.throwIfAborted();
+      }
+      sessionInstructions = instructions;
+      if (session.threadId) {
+        rememberSessionThread(session.threadId);
+        save();
+      }
+      return 'ready';
+    };
+    const beginTurn = async (
+      currentContext: ContextBundle,
+      operation: ResearchOperation,
+    ): Promise<'ready' | DispatchOutcome> => {
       // A new session validates its launch inputs immediately before opening, including retries.
       if (session) access.assertHarnessCurrent?.();
       usage.resetTurn();
-      rebuildContext = false;
       turnContext = {
         digest: mathDigest(
           canonicalMathJson({
             instructions: currentContext.instructions,
             operation,
-            problem: state.problem.receiptDigest,
+            problem: problem.receiptDigest,
             environment: state.environmentDigest,
             model: state.model,
-            optionalBytes:
-              research.contextOverflow?.maxOptionalContextBytes ?? currentContext.manifest?.maxOptionalBytes,
-            sources: state.problem.ownedFiles.map(file => [
+            optionalBytes: state.contextOverflow?.maxOptionalContextBytes ?? currentContext.manifest?.maxOptionalBytes,
+            sources: problem.ownedFiles.map(file => [
               file,
-              mathDigest(fs.readFileSync(path.join(worker.worktree, state.problem.projectRelative, file))),
+              mathDigest(fs.readFileSync(path.join(worktree, problem.projectRelative, file))),
             ]),
           }),
         ),
-        fresh: !research.threadId,
+        fresh: !state.threadId,
       };
-      if (turnContext.fresh && research.contextOverflow?.failedFreshContextDigests.includes(turnContext.digest))
+      if (turnContext.fresh && state.contextOverflow?.failedFreshContextDigests.includes(turnContext.digest))
         throw new Error('math_model_context_capacity_blocked');
-      writeOwnedDeclarationIndex(state.problem, worker.worktree);
+      writeOwnedDeclarationIndex(problem, worktree);
       if (currentContext.manifest) {
-        research.lastContextManifest = currentContext.manifest;
-        writeMathJsonDurable(path.join(worker.worktree, 'CONTEXT-MANIFEST.json'), currentContext.manifest);
+        state.lastContextManifest = currentContext.manifest;
+        writeMathJsonDurable(path.join(worktree, 'CONTEXT-MANIFEST.json'), currentContext.manifest);
         emit('context_compiled', {
           contentDigest: currentContext.manifest.contentDigest,
           requiredTaskIds: currentContext.manifest.requiredTaskIds,
@@ -675,14 +561,14 @@ export async function runResearchLead(input: {
           maxBytes: currentContext.manifest.maxBytes,
         });
       }
-      if (!reserveTurn()) return false;
+      if (!reserveTurn()) return 'stopped';
       if (currentContext.knowledgeRetrievals?.length && currentContext.manifest) {
         const ledger = (state.knowledgeRetrievals ??= { dropped: 0, observations: [] });
         for (const retrieval of currentContext.knowledgeRetrievals) {
           const observation = {
             ...retrieval,
-            workerId: worker.id,
-            workerTurn: research.turns,
+            workerId,
+            workerTurn: state.turns,
             runTurn: state.turns,
             contextDigest: currentContext.manifest.contentDigest,
             at: Date.now(),
@@ -695,123 +581,17 @@ export async function runResearchLead(input: {
         ledger.dropped += excess;
         save();
       }
-      if (!session) {
-        const workspace = worker.worktree;
-        while (!session) {
-          signal.throwIfAborted();
-          if (!dispatchAllowed() || budget().remainingMs <= 0) return false;
-          try {
-            const sessionId = crypto.randomUUID();
-            const resumingThread = research.threadId;
-            const usageCallbacks = usage.bindSession(sessionId, () => session?.lastInputTokens);
-            if (usageCallbacks.requestGate)
-              usageCallbacks.requestGate.checkpoint = () => softSliceAtModelBoundary?.() ?? false;
-            if (team && usageCallbacks.requestGate)
-              usageCallbacks.requestGate = team.leadRequestGate(usageCallbacks.requestGate);
-            access.assertHarnessCurrent?.();
-            session = await modules.M1.open({
-              executable: input.executable,
-              profile: input.profile,
-              ...(sessionSkill ? { skills: [sessionSkill] } : {}),
-              ...(team
-                ? {
-                    tools: team.tools(),
-                    isolateProcess: true,
-                    ...(!team.mayStartProofWork ? { readOnlyWorkspace: true } : {}),
-                    nativeAgentControl: team.nativeAgentControlOptions(),
-                  }
-                : {}),
-              ...(team
-                ? {
-                    leanHealthCheck: researchLeanHealthCheck(
-                      input.root,
-                      path.join(worker.worktree, state.problem.projectRelative),
-                      modules.M4.tools,
-                    ),
-                  }
-                : {}),
-              hiddenRoots: [prepareTacticBatteryFailureCacheRoot(), ...(team?.hiddenRoots ?? [])],
-              soloProofWorkspace: !team,
-              readableRoots: researchToolRoots(input.root, modules.M4.tools),
-              proofProjectRoot: path.join(worker.worktree, state.problem.projectRelative),
-              completedOutput: singleHandoff.output,
-              workspace,
-              environment: {
-                ...access.environment,
-                DEEPSCIENTIST_MATH_WORKER_ID: worker.id,
-                DEEPSCIENTIST_MATH_WORKER_WORKTREE: workspace,
-              },
-              model: state.model,
-              effort: state.effort,
-              threadId: research.threadId,
-              ...turnTiming,
-              instructions: currentContext.instructions,
-              onActivity: activity => {
-                research.lastActivity = { ...activity, at: Date.now() };
-                emit('worker_activity', { activity: activity.event, itemType: activity.itemType });
-                // Solo activity is telemetry. Requests and proof transitions save their own checkpoints.
-                if (team) save();
-                if (activity.event === 'lean_environment_ready')
-                  emit('lean_environment_ready', { workerId: worker.id, health: activity.health });
-                turnActivity?.(activity);
-              },
-              ...usageCallbacks,
-              onUsage: (value, context) => {
-                usageCallbacks.onUsage(value, context);
-                if (!explicitCompaction) contextUsageVersion++;
-              },
-            });
-            if (
-              state.agentSessionPlan &&
-              session.executionPlan &&
-              canonicalMathJson(state.agentSessionPlan) !== canonicalMathJson(session.executionPlan)
-            )
-              throw new Error('math_agent_session_plan_changed');
-            usage.sessionOpened(session);
-            sessionHasHistory = Boolean(resumingThread && resumingThread === session.threadId);
-            team?.setLeadSession(session);
-            if (team && session.processIdentity) {
-              state.writerProcess = session.processIdentity;
-              save();
-            }
-          } catch (error) {
-            if (recordUnconfirmedWriterStartup(research, error, save)) throw error;
-            signal.throwIfAborted();
-            if (error instanceof LeanEnvironmentHealthCheckError)
-              emit('lean_environment_unavailable', { workerId: worker.id, health: error.health });
-            const detail = failureDetail(error);
-            if (!recoverableResearchFailure(detail)) throw error;
-            await retryFailedTurn(detail);
-            if (researchFailureReason(detail) === 'math_model_context_window_exceeded') {
-              rebuildContext = true;
-              if (unreserveTurn()) save();
-              return false;
-            }
-          }
-        }
-        if (signal.aborted) {
-          await close();
-          signal.throwIfAborted();
-        }
-        sessionInstructions = currentContext.instructions;
-        if (session.threadId) {
-          if (!research.threadId || research.threadId !== session.threadId)
-            research.contextCheckpointBaseline = { threadId: session.threadId, notesDigest: checkpointNotesDigest() };
-          research.threadId = session.threadId;
-          save();
-        }
-      }
-      if ((await maintainContext()) !== 'unchanged') {
-        // Select the dispatch again if maintenance changed what this thread retains.
-        rebuildContext = true;
+      const opened = session ? 'ready' : await openResearchSession(currentContext.instructions);
+      if (opened === 'stopped') return opened;
+      if (opened === 'rebuild' || (await maintainContext())) {
+        // Recompile the turn after recovering from an overflow or changing thread history.
         if (unreserveTurn()) save();
-        return false;
+        return 'rebuild';
       }
-      // Opening a session can await while another worker exhausts the shared allowance.
-      return dispatchAllowed();
+      return dispatchAllowed() ? 'ready' : 'stopped';
     };
     const retryFailedTurn = async (error?: string, diagnostic?: MathAgentFailureDiagnostic): Promise<void> => {
-      research.lastFailure = {
+      state.lastFailure = {
         at: Date.now(),
         reason: researchFailureReason(error, diagnostic),
         ...(diagnostic ? { diagnostic: safeFailureDiagnostic(diagnostic) } : {}),
@@ -819,18 +599,14 @@ export async function runResearchLead(input: {
       save();
       if (!dispatchAllowed()) return;
       if (researchFailureReason(error) === 'math_model_context_window_exceeded') {
-        const overflow = (research.contextOverflow ??= { maxOptionalContextBytes: 0, failedFreshContextDigests: [] });
+        const overflow = (state.contextOverflow ??= { maxOptionalContextBytes: 0, failedFreshContextDigests: [] });
         overflow.maxOptionalContextBytes = 0;
         if (turnContext?.fresh && !overflow.failedFreshContextDigests.includes(turnContext.digest))
           overflow.failedFreshContextDigests.push(turnContext.digest);
-        if (team && research.threadId && team.archive.nativeControl?.rootThreadId === research.threadId) {
-          if (nativeContextRecovery === 'attempted') throw new Error('math_model_context_capacity_blocked');
-          nativeContextRecovery = 'pending';
-        }
         await rotateSession('context');
         retries = 0;
         emit('worker_context_recovering', {
-          reason: research.lastFailure.reason,
+          reason: state.lastFailure.reason,
           contextDigest: turnContext?.digest,
           maxOptionalContextBytes: 0,
         });
@@ -839,12 +615,12 @@ export async function runResearchLead(input: {
       }
       const retry = modules.M3.retry(error, retries, { ...state, turns: state.turns - Number(reservedTurn) }, budget());
       if (!retry) {
-        const previous = research.recovery?.phase !== 'recovered' ? research.recovery : undefined;
+        const previous = state.recovery?.phase !== 'recovered' ? state.recovery : undefined;
         const cooldown = retries >= 3 ? planResearchCooldown(error, previous?.cycles ?? 0, budget()) : undefined;
         if (!cooldown) throw new Error(researchFailureReason(error));
         await rotateSession('request');
         const now = Date.now();
-        research.recovery = {
+        state.recovery = {
           phase: 'cooling-down',
           reason: cooldown.reason,
           cycles: cooldown.cycle,
@@ -856,7 +632,7 @@ export async function runResearchLead(input: {
           reason: cooldown.reason,
           cycle: cooldown.cycle,
           delayMs: cooldown.delayMs,
-          nextRetryAt: research.recovery.nextRetryAt,
+          nextRetryAt: state.recovery.nextRetryAt,
         });
         save();
         await waitForRecovery();
@@ -864,9 +640,9 @@ export async function runResearchLead(input: {
         return;
       }
       retries = retry.attempt;
-      // Close failed writers before retrying. A bound native team must reopen its existing root.
+      // Close failed writers before rotating the thread.
       if (
-        research.threadId &&
+        state.threadId &&
         (retry.reason === 'math_model_tool_failed' ||
           (retry.reason === 'math_model_request_failed' && retries === 2) ||
           (retries === 1 && ['math_model_request_timeout', 'math_codex_transport_closed'].includes(retry.reason)))
@@ -884,93 +660,83 @@ export async function runResearchLead(input: {
     const rotateSession = async (reason: 'context' | 'request') => {
       dispatched = undefined;
       sessionInstructions = undefined;
-      const previous = research.threadId;
+      const previous = state.threadId;
       await close();
-      if (previous && team && team.archive.nativeControl?.rootThreadId === previous) {
-        // Child lineage, mailbox ownership and the host's usage baseline all bind this thread ID.
-        sessionHasHistory = false;
-        compactedUsageVersion = -1;
-        save();
-        emit('context_reconnecting', { threadId: previous, turns: research.turns, reason });
-        return;
-      }
-      if (previous) research.previousThreadIds = [...(research.previousThreadIds ?? []), previous];
-      research.threadId = undefined;
-      research.lastInputTokens = undefined;
-      research.contextCheckpoint = undefined;
-      research.contextCheckpointBaseline = undefined;
+      if (previous) state.previousThreadIds = [...(state.previousThreadIds ?? []), previous];
+      state.threadId = undefined;
+      state.lastInputTokens = undefined;
+      state.contextCheckpoint = undefined;
+      state.contextCheckpointBaseline = undefined;
       sessionHasHistory = false;
       compactedUsageVersion = -1;
-      research.usageBeforeThread = research.usage;
+      state.usageBeforeThread = state.usage;
       save();
-      emit('context_restarted', { previousThreadId: previous, turns: research.turns, reason });
+      emit('context_restarted', { previousThreadId: previous, turns: state.turns, reason });
     };
-    const maintainContext = async (): Promise<'unchanged' | 'compacted' | 'rotated'> => {
-      const recoverNative = nativeContextRecovery === 'pending';
-      if ((skillMode && !recoverNative) || !research.threadId) return 'unchanged';
-      const threadId = research.threadId;
+    const maintainContext = async (): Promise<boolean> => {
+      if (skillMode || !state.threadId) return false;
+      const threadId = state.threadId;
       const notesDigest = currentCheckpointNotesDigest();
-      if (!session) {
-        if (!notesDigest) return 'unchanged';
-        emit('context_checkpoint_ready', { threadId, notesDigest });
-        await rotateSession('context');
-        return 'rotated';
-      }
-      if (!sessionHasHistory) return 'unchanged';
-      const lastInputTokens = Math.max(session.lastInputTokens ?? 0, research.lastInputTokens ?? 0);
-      if (!recoverNative && lastInputTokens < 96_000 && !notesDigest) return 'unchanged';
-      if (recoverNative) nativeContextRecovery = 'attempted';
-      if (session.compact && (recoverNative || compactedUsageVersion !== contextUsageVersion || notesDigest)) {
+      if (session && !sessionHasHistory) return false;
+      const lastInputTokens = Math.max(session?.lastInputTokens ?? 0, state.lastInputTokens ?? 0);
+      if (!notesDigest && (!session || lastInputTokens < 96_000)) return false;
+      // Wait for new usage or saved notes before asking for native compaction again.
+      if (session?.compact && compactedUsageVersion === contextUsageVersion && !notesDigest) return false;
+      if (notesDigest) emit('context_checkpoint_ready', { threadId, notesDigest });
+      if (session?.compact) {
         const startedAt = Date.now();
-        if (notesDigest) emit('context_checkpoint_ready', { threadId, notesDigest });
         emit('context_compaction_requested', { threadId, lastInputTokens });
         usage.beginMaintenance();
         explicitCompaction = true;
         try {
           await session.compact();
           signal.throwIfAborted();
-          markCompaction(threadId, 'completed');
+          dispatched = undefined;
           compactedUsageVersion = contextUsageVersion;
-          research.contextCheckpoint = undefined;
-          research.contextCheckpointBaseline = { threadId, notesDigest: checkpointNotesDigest() };
-          research.lastInputTokens = session.lastInputTokens;
+          state.contextCheckpoint = undefined;
+          state.contextCheckpointBaseline = { threadId, notesDigest: checkpointNotesDigest() };
+          state.lastInputTokens = session.lastInputTokens;
           emit('context_compaction_completed', { threadId, maintenanceMs: Date.now() - startedAt });
           save();
-          return 'compacted';
+          return true;
         } catch (error) {
           signal.throwIfAborted();
           emit('context_compaction_failed', { threadId, reason: failureDetail(error) });
-          if (recoverNative) throw new Error('math_model_context_capacity_blocked', { cause: error });
         } finally {
           explicitCompaction = false;
           usage.finishMaintenance();
         }
-        await rotateSession('context');
-        return 'rotated';
       }
-      if (recoverNative) throw new Error('math_model_context_capacity_blocked');
-      if (session.compact) return 'unchanged'; // Wait for a new usage observation before another native maintenance request.
-      if (notesDigest) emit('context_checkpoint_ready', { threadId, notesDigest });
       await rotateSession('context');
-      return 'rotated';
+      return true;
     };
-    const checkWhole = async (candidate = research.candidate) => {
-      const previousFailures = research.failures;
+    const recordKnowledgeUses = (uses: readonly KnowledgeUse[], commit: string) => {
+      const records = (state.knowledgeUses ??= []);
+      for (const use of uses) {
+        const record = { ...use, workerId, commit };
+        const key = canonicalMathJson(record);
+        if (records.some(previous => canonicalMathJson(previous) === key)) continue;
+        records.push(record);
+        emit('knowledge_use_observed', { ...record });
+      }
+    };
+    const checkWhole = async (candidate = state.candidate) => {
+      const previousFailures = state.failures;
       const checkStarted = Date.now();
-      emit('proof_check_started', { turn: research.turns });
-      research.check = await modules.M2.check(
-        state.problem,
-        worker.worktree,
+      emit('proof_check_started', { turn: state.turns });
+      const check = (state.check = await modules.M2.check(
+        problem,
+        worktree,
         access.environment,
         signal,
         lastCheck,
         input.proofTimeoutMs,
-      );
-      research.failures = rememberSolverFailure(research.check, previousFailures);
-      const reused = research.check === lastCheck || research.check.verification === lastCheck?.verification;
+      ));
+      state.failures = rememberSolverFailure(check, previousFailures);
+      const reused = check === lastCheck || check.verification === lastCheck?.verification;
       emit('proof_checked', {
-        passed: research.check.passed,
-        commit: research.check.commit,
+        passed: check.passed,
+        commit: check.commit,
         reused,
         durationMs: Date.now() - checkStarted,
       });
@@ -978,7 +744,7 @@ export async function runResearchLead(input: {
         let claims: unknown;
         try {
           claims = parseMathResponse(
-            committedSource(worker.worktree, research.check.commit, 'RESEARCH.md'),
+            committedSource(worktree, check.commit, 'RESEARCH.md'),
             'math-result',
             {},
             'summary',
@@ -986,125 +752,71 @@ export async function runResearchLead(input: {
         } catch {
           /* Ordinary notes need no usage response. */
         }
-        {
-          const records = (state.knowledgeUses ??= []);
-          for (const [index, target] of state.problem.targets.entries()) {
-            const task = {
-              id: `original_goal_${index + 1}`,
-              kind: 'goal' as const,
-              objective: `Prove ${target.theoremName}`,
-              revision: 0,
-              dependsOn: [],
-              ...target,
-            };
-            const observed = inspectKnowledgeUses(
-              claims,
-              access.knowledgeSnapshot,
-              task,
-              research.check,
-              access.installedLibrary,
-            );
-            const checked = await checkKnowledgeApplications(observed.uses, {
-              task,
-              projectRoot: path.join(worker.worktree, state.problem.projectRelative),
-              env: access.environment,
-              environmentDigest: state.environmentDigest,
-              commit: research.check.commit,
-              signal,
-              timeoutMs: input.proofTimeoutMs ?? Infinity,
-              originalContexts: state.problem.targets,
-              previous: records,
-              sourceAtCommit: file =>
-                committedSource(
-                  worker.worktree,
-                  research.check!.commit,
-                  path.posix.join(state.problem.projectRelative, file),
-                ),
-            });
-            for (const use of checked) {
-              const record = { ...use, workerId: worker.id, commit: research.check!.commit };
-              const key = canonicalMathJson(record);
-              if (!records.some(previous => canonicalMathJson(previous) === key)) {
-                records.push(record);
-                emit('knowledge_use_observed', { ...record });
-              }
-            }
-            if (observed.rejected)
-              emit('knowledge_use_rejected', { commit: research.check!.commit, rejected: observed.rejected });
-          }
-          if (records.length > 256) records.splice(0, records.length - 256);
+        const records = (state.knowledgeUses ??= []);
+        for (const [index, target] of problem.targets.entries()) {
+          const task = {
+            id: `original_goal_${index + 1}`,
+            kind: 'goal' as const,
+            objective: `Prove ${target.theoremName}`,
+            revision: 0,
+            dependsOn: [],
+            ...target,
+          };
+          const observed = inspectKnowledgeUses(claims, access.knowledgeSnapshot, task, check, access.installedLibrary);
+          const checked = await checkKnowledgeApplications(observed.uses, {
+            task,
+            projectRoot: path.join(worktree, problem.projectRelative),
+            env: access.environment,
+            environmentDigest: state.environmentDigest,
+            commit: check.commit,
+            signal,
+            timeoutMs: input.proofTimeoutMs ?? Infinity,
+            originalContexts: problem.targets,
+            previous: records,
+            sourceAtCommit: file =>
+              committedSource(worktree, check.commit, path.posix.join(problem.projectRelative, file)),
+          });
+          recordKnowledgeUses(checked, check.commit);
+          if (observed.rejected) emit('knowledge_use_rejected', { commit: check.commit, rejected: observed.rejected });
         }
+        if (records.length > 256) records.splice(0, records.length - 256);
       }
-      lastCheck = research.check;
+      lastCheck = check;
       save();
-      if (research.check.passed) {
-        state.check = research.check;
+      if (check.passed) {
         state.candidate = candidate;
-        winner = { worktree: worker.worktree, check: research.check };
+        winner = { worktree, check };
         save();
-        emit('candidate_selected', { commit: research.check.commit });
+        emit('candidate_selected', { commit: check.commit });
         abort();
         return;
       }
-      if (['unavailable', 'blocked'].includes(research.check.verification.status))
+      if (['unavailable', 'blocked'].includes(check.verification.status))
         throw new VerifierFailureError({
           stage: 'solver-proof-check',
-          sourceCommit: research.check.commit,
-          verification: research.check.verification,
+          sourceCommit: check.commit,
+          verification: check.verification,
         });
     };
     const skillProofLifecycle = skillMode
       ? createSkillProofLifecycle({
           state,
-          worktree: worker.worktree,
+          worktree,
           environment: access.environment,
           skill: access.researchSkill!,
           signal,
           proofTimeoutMs: input.proofTimeoutMs,
-          writerStopped: () => !session && !research.writerStopUnconfirmed,
+          writerStopped: () => !session && !state.writerStopUnconfirmed,
+          checkHelpers: !sharedTeam,
           sourceFeedback,
-          exclusiveCheck,
           checkWhole,
           save,
           emit,
         })
       : undefined;
     const resumeSkillProofWork = async () => {
-      if (team && !team.mayStartProofWork) return;
+      if (!mayStartProofWork()) return;
       await skillProofLifecycle?.resumePending();
-      if (!winner && !signal.aborted && deferredLeadAdoptions && team) {
-        deferredLeadAdoptions = false;
-        await team.flushAdoptions();
-        await skillProofLifecycle!.resumePending();
-      }
-    };
-    const awaitNativePlanApproval = async () => {
-      if (planApprovalStatus(state) !== 'pending') return true;
-      if (!dispatchAllowed() || state.turns >= input.maxTurns || budget().remainingMs <= 0) {
-        emit('plan_approval_unanswered', { planVersion: state.cooperation?.planVersion });
-        return false;
-      }
-      // A resumed run can be waiting on a saved plan before it reserves a new turn.
-      if (state.phase !== 'running') {
-        research.phase = 'running';
-        save();
-      }
-      const stateFile = path.join(path.dirname(state.worktree), 'state.json');
-      const read = () => drainPlanApprovals(state, stateFile, signal, save, input.emit);
-      read();
-      if (planApprovalStatus(state) !== 'pending') return true;
-      input.executionBudget?.setWaiting(true);
-      save();
-      try {
-        do {
-          await delay(200, undefined, { signal });
-          read();
-        } while (planApprovalStatus(state) === 'pending');
-      } finally {
-        input.executionBudget?.setWaiting(false);
-        save();
-      }
-      return true;
     };
     let deliveredApprovedPlan = false;
     let liveDraft = false;
@@ -1113,16 +825,17 @@ export async function runResearchLead(input: {
       operation: ResearchOperation;
       turnSession: MathAgentSession;
       executionError?: string;
+      checkpointReason?: ResearchTurnCheckpointReason;
     };
     type ProofTurn = { candidate: ResearchCandidate; turnError?: string; diagnostic?: MathAgentFailureDiagnostic };
     const dispatchTurn = async (): Promise<DispatchedTurn | DispatchOutcome> => {
       if (
         !skillMode &&
-        research.threadId &&
-        research.contextCheckpoint?.threadId === research.threadId &&
-        !research.contextCheckpoint.requestId
+        state.threadId &&
+        state.contextCheckpoint?.threadId === state.threadId &&
+        !state.contextCheckpoint.requestId
       )
-        requestContextCheckpoint(Math.max(session?.lastInputTokens ?? 0, research.lastInputTokens ?? 0));
+        requestContextCheckpoint(Math.max(session?.lastInputTokens ?? 0, state.lastInputTokens ?? 0));
       await maintainContext();
       const options: readonly ResearchOperation[] = ['direct'];
       const action =
@@ -1137,36 +850,30 @@ export async function runResearchLead(input: {
       const onStarted = (turnId: string) => {
         // Some headless CLIs report a native ID only after starting. Persist that exact
         // identity before publishing a turn; an empty ID cannot stand for a saved thread.
-        if (!session?.threadId) throw new Error('math_agent_session_binding_missing');
-        if (research.threadId !== session.threadId) {
-          research.contextCheckpointBaseline = { threadId: session.threadId, notesDigest: checkpointNotesDigest() };
-          research.threadId = session.threadId;
-          save();
-        }
-        emit('turn_started', { turnId, threadId: session.threadId, turn: research.turns, totalTurns: state.turns });
+        const threadId = session?.threadId;
+        if (!threadId) throw new Error('math_agent_session_binding_missing');
+        if (rememberSessionThread(threadId)) save();
+        emit('turn_started', { turnId, threadId, turn: state.turns, totalTurns: state.turns });
       };
       const repair = sourceFeedback();
-      if (repair) research.check = undefined;
+      if (repair) state.check = undefined;
       const currentContext = context(repair, feedbackCheck, feedbackFailures);
       const responsibility = skillMode ? mathDigest(currentContext.instructions) : undefined;
-      const sameResponsibility =
+      const continuation =
         responsibility !== undefined &&
         dispatched?.responsibility === responsibility &&
-        Boolean(research.threadId) &&
-        dispatched.threadId === research.threadId &&
+        Boolean(state.threadId) &&
+        dispatched.threadId === state.threadId &&
         currentContext.continuationMessage !== undefined;
-      const continuation = sameResponsibility && !dispatched?.compaction;
       const checkpointInstruction =
-        research.threadId &&
-        research.contextCheckpoint?.threadId === research.threadId &&
-        !currentCheckpointNotesDigest()
+        state.threadId && state.contextCheckpoint?.threadId === state.threadId && !currentCheckpointNotesDigest()
           ? contextCheckpointInstruction
           : undefined;
       Object.assign(currentContext, finalizeResearchDispatch(currentContext, { continuation, checkpointInstruction }));
-      if (team?.reviewPlan && !deliveredApprovedPlan) {
+      if (nativePlanReview && !deliveredApprovedPlan) {
         const approval = state.cooperation?.planApproval;
         currentContext.message =
-          (team.mayStartProofWork
+          (mayStartProofWork()
             ? `The human approved plan version ${approval!.approvedVersion}. Begin proof research and coordinate the native team. Approved route:\n` +
               nativeApprovalPlanBrief(state.cooperation!.tasks)
             : 'This turn is for planning only. Read the frozen statement and publish one concrete route objective for each original theorem ' +
@@ -1176,17 +883,56 @@ export async function runResearchLead(input: {
           currentContext.message;
       }
       if (session && sessionInstructions !== currentContext.instructions) await close();
-      if (!(await beginTurn(currentContext, operation))) {
-        return rebuildContext ? 'rebuild' : 'stopped';
-      }
-      let candidate: ResearchCandidate | undefined;
-      let executionError: string | undefined;
+      const admission = await beginTurn(currentContext, operation);
+      if (admission !== 'ready') return admission;
       const turnSession = session!;
+      let candidate: ResearchCandidate;
+      let executionError: string | undefined;
+      let checkpoint: ReturnType<typeof createResearchTurnCheckpoint> | undefined;
       try {
-        candidate = await modelTurn(
-          started =>
-            modules.M1.execute(state.problem, currentContext, operation, worker, turnSession, signal, turnId => {
-              if (team?.reviewPlan && team.mayStartProofWork) deliveredApprovedPlan = true;
+        if (!dispatchAllowed() || budget().remainingMs <= 0 || signal.aborted) return 'stopped';
+        const kind = mayStartProofWork() ? 'proof' : 'planning';
+        const counts = (state.dispatchCounts ??= {});
+        counts[kind] = (counts[kind] ?? 0) + 1;
+        reservedTurn = false;
+        usage.begin();
+        let completed = false;
+        try {
+          const turnCheckpoint = createResearchTurnCheckpoint({
+            session: turnSession,
+            signal,
+            milestone:
+              kind === 'proof'
+                ? { settings: milestoneSettings, mode: sharedTeam ? 'team' : skillMode ? 'skill' : 'legacy' }
+                : undefined,
+            // Only existing runs with pinned edit probes use a speculative checker.
+            savedEdit:
+              state.savedEditChecks && !sharedTeam && skillMode
+                ? {
+                    problem,
+                    worktree,
+                    env: access.environment,
+                    timeoutMs: Math.min(5_000, input.proofTimeoutMs ?? Infinity),
+                  }
+                : undefined,
+            isCurrent: () => session === turnSession,
+            close,
+            onCompaction: () => {
+              dispatched = undefined;
+            },
+            failureDetail,
+            emit,
+          });
+          checkpoint = activeCheckpoint = turnCheckpoint;
+          candidate = await modules.M1.execute(
+            problem,
+            currentContext,
+            operation,
+            worker,
+            turnSession,
+            signal,
+            turnId => {
+              if (nativePlanReview && mayStartProofWork()) deliveredApprovedPlan = true;
               dispatched =
                 responsibility === undefined ? undefined : { responsibility, threadId: turnSession.threadId };
               emit('context_dispatched', {
@@ -1196,94 +942,86 @@ export async function runResearchLead(input: {
                 messageDigest: mathDigest(currentContext.message),
                 compiledContentDigest: currentContext.manifest?.contentDigest,
               });
-              started(turnId);
-            }),
-          onStarted,
-        );
+              onStarted(turnId);
+              turnCheckpoint.start(turnId);
+            },
+          );
+          const detail = failureDetail(undefined, turnSession.lastError, turnSession.lastFailureDiagnostic);
+          if (usage.stopReason && detail !== usage.stopReason) throw new Error(detail);
+          completed = candidate.status === 'completed';
+          if (completed) recovered();
+        } finally {
+          activeCheckpoint = undefined;
+          try {
+            await checkpoint?.finish(completed);
+          } finally {
+            usage.finish(completed);
+          }
+        }
       } catch (error) {
         signal.throwIfAborted();
         executionError = failureDetail(error, turnSession.lastError, turnSession.lastFailureDiagnostic);
         if (
-          !savedEditCheckpoint &&
-          !softSliceCheckpoint &&
-          !(team?.reviewPlan && planApprovalStatus(state) === 'pending') &&
+          !checkpoint?.reason &&
+          !(nativePlanReview && planApprovalStatus(state) === 'pending') &&
           !recoverableResearchFailure(executionError) &&
           !locallyStopped(executionError)
         )
           throw error;
         candidate = {
           status: 'failed',
-          worktree: worker.worktree,
-          problemReceiptDigest: state.problem.receiptDigest,
+          worktree,
+          problemReceiptDigest: problem.receiptDigest,
           operation,
-          provenance: { workerId: worker.id, threadId: turnSession.threadId },
+          provenance: { workerId, threadId: turnSession.threadId },
         };
       }
-      if (!candidate) return 'stopped';
-      return { candidate, operation, turnSession, executionError };
+      return { candidate, operation, turnSession, executionError, checkpointReason: checkpoint?.reason };
     };
     const settleTurn = async ({
       candidate,
       operation,
       turnSession,
       executionError,
+      checkpointReason,
     }: DispatchedTurn): Promise<ProofTurn | SettlementOutcome> => {
-      if (candidate.status !== 'failed' && currentCheckpointNotesDigest()) contextSchedulingCheckpoint = true;
-      if (savedEditCheckpoint || softSliceCheckpoint || contextSchedulingCheckpoint)
-        candidate = { ...candidate, status: 'checkpoint' };
+      const reason =
+        checkpointReason ??
+        (candidate.status !== 'failed' && currentCheckpointNotesDigest()
+          ? 'math_context_scheduling_checkpoint'
+          : undefined);
+      if (reason) candidate = { ...candidate, status: 'checkpoint' };
       const lastInputTokens = session?.lastInputTokens;
       sessionHasHistory = true;
       const diagnostic = safeFailureDiagnostic(session?.lastFailureDiagnostic);
       const turnError = executionError ?? failureDetail(session?.lastError, undefined, diagnostic);
-      if (team && !team.mayStartProofWork) {
+      if (!mayStartProofWork()) {
         // The planner's response never becomes a proof candidate. Stop its process before
         // pausing the execution clock and wait in the host, outside any model turn.
-        await stopProofWriter({
-          session: turnSession,
-          record: research,
-          workerId: worker.id,
-          close,
-          save,
-          deferred: reason => emit('proof_ready_freeze_deferred', { reason }),
-          confirmed: reason => emit('proof_ready_freeze_confirmed', { reason }),
-        });
-        team.leadWriterStopped();
+        await stopWriter(turnSession);
         state.writerProcess = undefined;
         save();
         if (planApprovalStatus(state) === 'pending') {
           retries = 0;
-          emit('turn_checkpoint', { turn: research.turns, reason: 'math_team_plan_approval' });
+          emit('turn_checkpoint', { turn: state.turns, reason: 'math_team_plan_approval' });
         } else if (candidate.status === 'failed') await retryFailedTurn(turnError, diagnostic);
         return 'planning';
       }
       if (access.libraryCatalog && candidate.status !== 'failed') {
         let request: LibraryInstallationRequested | undefined;
         try {
-          request = takeLibraryRequest(state.problem, worker.worktree, access.libraryCatalog);
+          request = takeLibraryRequest(problem, worktree, access.libraryCatalog);
         } catch (error) {
           emit('library_request_rejected', { reason: error instanceof Error ? error.message : String(error) });
-          fs.rmSync(path.join(worker.worktree, 'LIBRARY_REQUEST.json'), { force: true });
+          fs.rmSync(path.join(worktree, 'LIBRARY_REQUEST.json'), { force: true });
         }
         if (request) {
           if (skillMode) {
-            await stopProofWriter({
-              session: turnSession,
-              record: research,
-              workerId: worker.id,
-              close,
-              save,
-              deferred: reason => emit('proof_ready_freeze_deferred', { reason }),
-              confirmed: reason => emit('proof_ready_freeze_confirmed', { reason }),
-            });
-            if (team) {
-              team.leadWriterStopped();
-              state.writerProcess = undefined;
-              save();
-            }
+            await stopWriter(turnSession);
           } else await close();
           access.assertHarnessCurrent?.();
           if (access.researchSkill) assertMathAgentSkillsCurrent([access.researchSkill]);
-          if (!sourceFeedback()) commitSolverSources(state.problem, worker.worktree);
+          if (!sourceFeedback()) commitSolverSources(problem, worktree);
           emit('library_installation_requested', {
             names: request.request.names,
             catalogDigest: request.request.catalogDigest,
@@ -1292,13 +1030,13 @@ export async function runResearchLead(input: {
         }
       }
       if (
-        candidate.worktree !== worker.worktree ||
-        candidate.problemReceiptDigest !== state.problem.receiptDigest ||
+        candidate.worktree !== worktree ||
+        candidate.problemReceiptDigest !== problem.receiptDigest ||
         candidate.operation !== operation ||
-        candidate.provenance.workerId !== worker.id
+        candidate.provenance.workerId !== workerId
       )
         throw new Error('math_candidate_identity_changed');
-      const singleSubmission = singleHandoff.takeSubmission();
+      const singleSubmission = singleHandoff?.takeSubmission();
       // Keep a settled solo draft in its existing session while it has open goals.
       // The writer still stops before the host freezes or checks its source.
       if (
@@ -1311,15 +1049,14 @@ export async function runResearchLead(input: {
         state.turns < input.maxTurns &&
         budget().remainingMs > 0 &&
         !signal.aborted &&
-        !fs.existsSync(path.join(worker.worktree, '.scratch', DECLARATION_SUBMISSION_FILE)) &&
+        !fs.existsSync(path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE)) &&
         !sourceFeedback() &&
-        originalProofHasHoles(state.problem, worker.worktree)
+        originalProofHasHoles(problem, worktree)
       ) {
-        research.lastInputTokens = lastInputTokens ?? research.lastInputTokens;
-        research.candidate = candidate;
-        research.check = undefined;
+        state.lastInputTokens = lastInputTokens ?? state.lastInputTokens;
+        state.candidate = candidate;
+        state.check = undefined;
         retries = 0;
-        nativeContextRecovery = undefined;
         liveDraft = true;
         save();
         emit('research_draft_saved', { originalProblemAcceptance: 'not-assessed' });
@@ -1329,58 +1066,30 @@ export async function runResearchLead(input: {
       if (singleSubmission || skillMode) {
         // The runtime has settled the turn and stopped new requests. Reap all remaining
         // writer processes before the ordinary source freeze and independent host check.
-        await stopProofWriter({
-          session: turnSession,
-          record: research,
-          workerId: worker.id,
-          close,
-          save,
-          deferred: reason => emit('proof_ready_freeze_deferred', { ...singleSubmission, reason }),
-          confirmed: reason => emit('proof_ready_freeze_confirmed', { ...singleSubmission, reason }),
-        });
-        if (team) {
-          team.leadWriterStopped();
-          state.writerProcess = undefined;
-          save();
-        }
+        await stopWriter(turnSession, singleSubmission);
         access.assertHarnessCurrent?.();
         // submitted is a delivery status, never proof acceptance. The usual M2 check below
         // fingerprints the stopped writer's actual sources and verifies every original target.
         if (singleSubmission) candidate = { ...candidate, status: 'completed' };
       }
       if (candidate.status === 'failed') await close();
-      research.lastInputTokens = lastInputTokens ?? research.lastInputTokens;
-      research.candidate = candidate;
+      state.lastInputTokens = lastInputTokens ?? state.lastInputTokens;
+      state.candidate = candidate;
       const turn = candidate.status;
       if (!['completed', 'failed', 'checkpoint'].includes(turn)) return 'unsupported';
       if (turn !== 'failed') {
         retries = 0;
-        nativeContextRecovery = undefined;
       }
       if (turn === 'checkpoint')
         emit('turn_checkpoint', {
-          turn: research.turns,
-          ...(team?.leadCompletionCheckpoint
-            ? { reason: 'math_team_completion_checkpoint' }
-            : team?.leadAdoptionCheckpoint
-              ? { reason: 'math_team_adoption_checkpoint' }
-              : savedEditCheckpoint
-                ? { reason: 'math_saved_edit_checkpoint' }
-                : softSliceCheckpoint
-                  ? { reason: 'math_soft_slice_checkpoint' }
-                  : contextSchedulingCheckpoint
-                    ? { reason: 'math_context_scheduling_checkpoint' }
-                    : {}),
+          turn: state.turns,
+          ...(reason ? { reason } : {}),
         });
       if (turn === 'failed')
         emit('turn_failed', { reason: researchFailureReason(turnError), ...(diagnostic ? { diagnostic } : {}) });
       const sourceError = sourceFeedback();
       if (sourceError) {
-        if (team?.archive.completionRequested) {
-          emit('team_completion_rejected', { reason: sourceError, requestedAt: team.archive.completionRequested.at });
-          team.archive.completionRequested = undefined;
-        }
-        research.check = undefined;
+        state.check = undefined;
         save();
         emit('source_rejected', { reason: sourceError });
         if (turn === 'failed' && turnError && !locallyStopped(turnError)) {
@@ -1394,18 +1103,11 @@ export async function runResearchLead(input: {
         return 'rejected';
       }
       if (skillMode) {
-        await team?.flushAdoptions();
         const { commit, wholeProofReady } = await skillProofLifecycle!.freezeSources();
-        if (team?.archive.completionRequested) {
-          const requested = team.archive.completionRequested;
-          team.archive.completionRequested = undefined;
-          emit('team_completion_frozen', { commit, wholeProofReady, requestedAt: requested.at });
-          save();
-        }
         // An unfinished research turn can publish useful helpers without repeatedly
         // compiling every original hole. Ordinary diagnostics remain advisory.
         if (!wholeProofReady) {
-          research.check = undefined;
+          state.check = undefined;
           save();
           emit('research_saved', { commit, originalProblemAcceptance: 'not-assessed' });
           if (turn === 'failed') await retryFailedTurn(turnError, diagnostic);
@@ -1415,16 +1117,16 @@ export async function runResearchLead(input: {
       return { candidate, turnError, diagnostic };
     };
     const verifyTurn = async ({ candidate, turnError, diagnostic }: ProofTurn) => {
-      const previousCheck = research.check;
-      const previousFailures = research.failures;
+      const previousCheck = state.check;
+      const previousFailures = state.failures;
       if (skillProofLifecycle) await skillProofLifecycle.checkFrozenWholeProof(candidate);
       else {
-        research.phase = 'checking';
+        state.phase = 'checking';
         save();
         try {
-          await exclusiveCheck(() => checkWhole(candidate));
+          await checkWhole(candidate);
         } finally {
-          research.phase = 'running';
+          state.phase = 'running';
           save();
         }
       }
@@ -1439,19 +1141,19 @@ export async function runResearchLead(input: {
       access.assertKnowledgeCurrent?.();
       if (
         (!skillMode || fullSkillWorkflow) &&
-        !team &&
-        !research.turns &&
+        !sharedTeam &&
+        !state.turns &&
         access.installedLibrary &&
         modules.M2.applyLibrary &&
         budget().remainingMs > 0
       ) {
         const closed = await applyOriginalLibraryTasks({
-          problem: state.problem,
+          problem,
           library: access.installedLibrary,
           taskText: input.taskText,
           environmentDigest: state.environmentDigest,
-          worktree: worker.worktree,
-          workerId: worker.id,
+          worktree,
+          workerId,
           env: access.environment,
           signal,
           timeoutMs: Math.min(input.proofTimeoutMs ?? Infinity, budget().remainingMs),
@@ -1460,40 +1162,41 @@ export async function runResearchLead(input: {
           emit,
           onProof: (task, proof) => {
             // A saved host proof still needs whole-problem acceptance after a restart.
-            research.phase = 'checking';
-            const records = (state.knowledgeUses ??= []);
-            for (const use of inspectKnowledgeUses(
-              undefined,
-              access.knowledgeSnapshot,
-              task,
-              proof,
-              access.installedLibrary,
-            ).uses) {
-              const record = { ...use, workerId: worker.id, commit: proof.commit };
-              if (!records.some(previous => canonicalMathJson(previous) === canonicalMathJson(record))) {
-                records.push(record);
-                emit('knowledge_use_observed', { ...record });
-              }
-            }
+            state.phase = 'checking';
+            recordKnowledgeUses(
+              inspectKnowledgeUses(undefined, access.knowledgeSnapshot, task, proof, access.installedLibrary).uses,
+              proof.commit,
+            );
             save();
           },
         });
-        if ((closed || research.phase === 'checking') && !signal.aborted) await exclusiveCheck(() => checkWhole());
+        if ((closed || state.phase === 'checking') && !signal.aborted) await checkWhole();
       }
       let dispatchedTurn!: DispatchedTurn;
       let proofTurn!: ProofTurn;
       await (input.drive ?? driveResearch)(async step => {
         switch (step) {
           case 'poll':
-            return { after: 'poll', aborted: signal.aborted, review: Boolean(team?.reviewPlan) };
+            return { after: 'poll', aborted: signal.aborted, review: Boolean(nativePlanReview) };
           case 'approve':
-            return { after: 'approve', released: await awaitNativePlanApproval() };
+            return {
+              after: 'approve',
+              released: await waitForPlanApproval({
+                state,
+                signal,
+                save,
+                emit: input.emit,
+                unanswered: () => emit('plan_approval_unanswered', { planVersion: state.cooperation?.planVersion }),
+                canContinue: () => dispatchAllowed() && state.turns < input.maxTurns && budget().remainingMs > 0,
+                setWaiting: waiting => input.executionBudget?.setWaiting(waiting),
+              }),
+            };
           case 'recover':
             await resumeSkillProofWork();
             return { after: 'recover', winner: Boolean(winner) };
           case 'admit':
-            if (research.phase === 'checking') {
-              research.phase = 'running';
+            if (state.phase === 'checking') {
+              state.phase = 'running';
               save();
             }
             return {
@@ -1519,23 +1222,20 @@ export async function runResearchLead(input: {
       });
     } catch (error) {
       if (!signal.aborted) {
-        errors.push(error);
+        failure = { error };
         if (error instanceof VerificationCheckpointError)
           emit('worker_checkpoint', { reason: error.message, key: error.checkpoint.key });
         else if (error instanceof LibraryInstallationRequested) emit('worker_checkpoint', { reason: error.message });
         else {
-          research.error = error instanceof Error ? error.message : 'math_worker_failed';
+          state.error = error instanceof Error ? error.message : 'math_worker_failed';
           const verification =
             verifierFailureDiagnostic(error) ??
-            (research.error === 'math_verifier_unavailable'
+            (state.error === 'math_verifier_unavailable'
               ? new VerifierFailureError({ stage: 'worker-boundary' }, error).diagnostic
               : undefined);
-          if (verification) {
-            research.verifierFailure = verification;
-            state.verifierFailure = verification;
-          }
+          if (verification) state.verifierFailure = verification;
           emit('worker_failed', {
-            reason: research.error,
+            reason: state.error,
             ...(verification ? { verification } : {}),
             ...(error instanceof MathGitError ? { git: error.diagnostic } : {}),
           });
@@ -1546,47 +1246,27 @@ export async function runResearchLead(input: {
       signal.removeEventListener('abort', cancel);
       try {
         if (liveDraft && session && !signal.aborted) {
-          await stopProofWriter({
-            session,
-            record: research,
-            workerId: worker.id,
-            close,
-            save,
-            deferred: reason => emit('proof_ready_freeze_deferred', { reason }),
-          });
+          await stopWriter(session);
           if (!sourceFeedback()) {
             const { commit } = await skillProofLifecycle!.freezeSources();
             emit('research_saved', { commit, originalProblemAcceptance: 'not-assessed' });
           }
         } else await close();
       } catch (error) {
-        if (!cleanupErrors.includes(error)) cleanupErrors.push(error);
+        cleanupFailure ??= { error };
       }
-      if (reservedTurn) {
-        state.turns--;
-      }
+      unreserveTurn();
       updateUsage();
       save();
     }
     input.signal.throwIfAborted();
     // Quarantine is the actionable failure even if ordinary session cleanup also failed.
-    const unconfirmedStop = errors.find(
-      error => error instanceof Error && error.message.startsWith('math_writer_stop_unconfirmed:'),
-    );
-    if (unconfirmedStop) throw unconfirmedStop;
-    if (cleanupErrors.length) throw cleanupErrors[0];
-    if (!winner && errors.length)
-      throw (
-        errors.find(error => error instanceof LibraryInstallationRequested) ??
-        errors.find(error => error instanceof VerificationCheckpointError) ??
-        errors[0]
-      );
+    const error = failure?.error;
+    if (error instanceof Error && error.message.startsWith('math_writer_stop_unconfirmed:')) throw error;
+    if (cleanupFailure) throw cleanupFailure.error;
+    if (!winner && failure) throw failure.error;
     return winner;
   } finally {
-    try {
-      await team?.close();
-    } finally {
-      input.signal.removeEventListener('abort', abort);
-    }
+    input.signal.removeEventListener('abort', abort);
   }
 }

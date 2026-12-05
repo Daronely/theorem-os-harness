@@ -4,8 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { comparisonReport } from '../scripts/mathematics/compareMathRuns';
 import * as inspection from '../src/solver/inspection';
-import * as deepseek from '../src/runtime/deepseek';
-import * as sub2api from '../src/runtime/sub2api';
+import { prepareSub2apiProfile } from '../src/runtime/sub2api';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import type { SolverRunState } from '../src/solver/archive';
 import { comparisonPlan, historicalSkillBaseline } from './helpers/comparisonPlan';
@@ -22,16 +21,13 @@ function archivedSkillPlan(loading: 'native' | 'file' = 'native', common = false
   roots.push(directory);
   const plan = historicalSkillBaseline(comparisonPlan(directory, 2), loading);
   if (common) {
+    const profile = path.join(fs.realpathSync(directory), 'profile');
+    const digest = prepareSub2apiProfile(profile, 'deepseek-flash', 'high');
     Object.assign(plan, {
       commonResearchSkill: plan.skillBaseline,
-      commonProviderProfile: { profile: '/frozen-existing-profile', digest: mathDigest('same-provider') },
+      commonProviderProfile: { profile, digest },
     });
     for (const job of plan.jobs) Object.assign(job, { commonResearchSkill: plan.skillBaseline });
-    vi.spyOn(deepseek, 'selectedDeepSeekProfile').mockReturnValue(undefined);
-    vi.spyOn(sub2api, 'selectedSub2apiProfile').mockReturnValue({
-      profile: '/frozen-existing-profile',
-      digest: mathDigest('same-provider'),
-    });
   }
   fs.writeFileSync(path.join(directory, 'comparison.json'), JSON.stringify(plan));
   return { directory, plan };

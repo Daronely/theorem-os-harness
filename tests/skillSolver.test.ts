@@ -13,12 +13,11 @@ import { localExample } from './helpers/solver';
 import { bindResearchHarness } from '../src/runtime/researchHarness';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
 import * as connectivity from '../src/runtime/codexConnectivity';
-import * as buildManifest from '../src/math/mathBuildManifest';
-import { mathDigest } from '../src/math/mathRuntimeIo';
 
 vi.mock('../src/math/mathBuildManifest', async original => ({
   ...(await original<typeof import('../src/math/mathBuildManifest')>()),
   readMathBuildManifest: vi.fn(),
+  readMathBuildManifestDigest: (await import('./helpers/buildManifest')).fixtureBuildDigest,
 }));
 vi.mock('../src/math/leanToolchainReadiness', () => ({
   checkResolvedLeanToolchainReadiness: () => ({ status: 'ready' }),
@@ -66,7 +65,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
     vi.stubEnv('DEEPSCIENTIST_MATH_ENV_FILE', path.join(example.directory, 'empty.env'));
     vi.stubEnv('DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST', undefined);
     vi.stubEnv('DEEPSCIENTIST_MATH_PANTOGRAPH_SHA256', undefined);
-    vi.stubEnv('THEOREMOS_CODEX_BACKEND_EXECUTABLE', process.execPath);
+    vi.stubEnv('DEEPSCIENTIST_MATH_CODEX_EXECUTABLE', process.execPath);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     open.mockClear();
   });
@@ -165,9 +164,6 @@ describe('opt-in skill research CLI and pinned identity', () => {
   });
 
   it('resumes a native team seed from the same path both before and after the seed completes', async () => {
-    vi.spyOn(buildManifest, 'readMathBuildManifestDigest').mockImplementation(file =>
-      mathDigest(fs.readFileSync(file)),
-    );
     const profile = path.join(example.directory, 'offline-profile');
     fs.mkdirSync(profile);
     vi.stubEnv('CODEX_HOME', profile);
@@ -184,7 +180,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(await runSolver([...resume, sourceStateFile], root, modules, undefined, 'cli')).toBe(0);
     const seeded = state();
     expect(seeded).toMatchObject({
-      agentTeam: { transport: 'native-agent-control' },
+      agentTeam: { transport: 'codex-shared' },
       continuationDigest: expect.any(String),
       phase: 'prepared',
       turns: 0,
@@ -297,7 +293,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
     },
   );
 
-  it('rejects a new direct Westlake Chat team before saving a run', async () => {
+  it('rejects the Westlake Chat bridge before saving a shared team run', async () => {
     const profile = path.join(example.directory, 'westlake-profile');
     prepareWestlakeProfile(profile, 'deepseek-flash', 'high');
     vi.stubEnv('THEOREMOS_CODEX_BACKEND_EXECUTABLE', path.join(example.directory, 'missing-native-backend'));
@@ -318,23 +314,41 @@ describe('opt-in skill research CLI and pinned identity', () => {
       const saved = state();
       saved.agentHarness = bindResearchHarness('codex', process.execPath, profile);
       saved.agentTeam!.transport = transport;
+      saved.agentSessionPlan = { ...saved.agentSessionPlan!, structuredOutput: 'validated-output-file' };
       const stateFile = output + '.runtime/state.json';
       writeSolverRunState(stateFile, saved);
       const original = fs.readFileSync(stateFile);
-      if (transport === 'host-tools') {
-        await expect(runSolver([...args, '--resume'], root, modules, undefined, 'cli')).rejects.toThrow(
-          'math_legacy_collaboration_retired',
-        );
-      } else {
-        expect(await runSolver([...args, '--resume'], root, modules, undefined, 'cli')).toBe(1);
-        rejected(
-          'math_westlake_native_team_unsupported: select a native-compatible Codex profile such as the Responses gateway.',
-        );
-      }
+      await expect(runSolver([...args, '--resume'], root, modules, undefined, 'cli')).rejects.toThrow(
+        'archive/isolated-codex-teams',
+      );
       expect(fs.readFileSync(stateFile)).toEqual(original);
       expect(open).not.toHaveBeenCalled();
     },
   );
+
+  it('does not resume a shared team record with host-managed workers', async () => {
+    expect(await runSolver(args, root, modules, undefined, 'cli')).toBe(0);
+    const saved = state();
+    saved.agentTeam!.workers.push({
+      id: 'historical-member',
+      role: 'researcher',
+      worktree: path.join(example.directory, 'member'),
+      phase: 'prepared',
+      status: 'idle',
+      turns: 0,
+      cursor: 0,
+      seedCommit: saved.problem.baseCommit,
+      tasks: [],
+    });
+    const stateFile = output + '.runtime/state.json';
+    writeSolverRunState(stateFile, saved);
+    const original = fs.readFileSync(stateFile);
+    await expect(runSolver([...args, '--resume'], root, modules, undefined, 'cli')).rejects.toThrow(
+      'math_legacy_collaboration_retired',
+    );
+    expect(fs.readFileSync(stateFile)).toEqual(original);
+    expect(open).not.toHaveBeenCalled();
+  });
 
   it('freezes optional profiles without filling seats and preserves them on resume', async () => {
     const team = [...args, '--research-mode', 'skill', '--skill-delegation', 'team', '--skill-max-agents', '8'];
@@ -477,7 +491,7 @@ describe('opt-in skill research CLI and pinned identity', () => {
     expect(await runSolver(flags, root, modules, undefined, 'cli')).toBe(0);
     const saved = state();
     expect(saved).toMatchObject({
-      agentTeam: { transport: 'native-agent-control' },
+      agentTeam: { transport: 'codex-shared' },
       researchDelegation: { mode: 'team', maxAgents: 4 },
       workerCount: 1,
       turns: 0,

@@ -39,7 +39,7 @@ Lean rejects the first candidate on `0 + n = n`. The second uses `Nat.zero_add` 
 | --- | --- |
 | Submit a problem, inspect diagnostics or resume a run | [CLI guide](docs/usage.md) · [Web workbench](docs/web-workbench.md) |
 | Review a formal statement before proving it | [Formalization](docs/formalization.md) · [Statement fidelity](docs/formalization-fidelity.md) |
-| Understand how the solver works | [Run lifecycle](src/solver/run.ts) · [Research team](src/solver/agentTeam.ts) · [Final acceptance](src/solver/evaluation.ts) |
+| Understand how the solver works | [Run lifecycle](src/solver/run.ts) · [Research sessions](src/solver/research.ts) · [Final acceptance](src/solver/evaluation.ts) |
 | Change a research policy or run a benchmark | [M1–M5 interfaces](docs/solver-modules.md) · [Examples](examples/README.md) |
 | Make and test a change | [Contributing](CONTRIBUTING.md) · [CI workflow](.github/workflows/verify.yml) |
 

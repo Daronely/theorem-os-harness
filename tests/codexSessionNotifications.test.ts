@@ -9,6 +9,7 @@ import type { ModelRequestGate, ModelRequestReceipt } from '../src/runtime/model
 import { prepareSub2apiProfile, SUB2API_PROVIDER } from '../src/runtime/sub2api';
 import { prepareWestlakeProfile, WESTLAKE_PROVIDER } from '../src/runtime/westlake';
 import { nativeFileWatchFixture } from './helpers/nativeFileWatchFixture';
+import { deferred } from './helpers/async';
 
 // The child may call only the disposable loopback transport. All upstream fetches are mocked below.
 // Like Codex, this fixture cancels an unfinished request when turn/steer arrives.
@@ -119,7 +120,7 @@ async function fixture(
     reviewIncomplete?: (value: unknown, turnId: string) => string | undefined;
     submitTool?: boolean;
     holdSteerAbort?: boolean;
-    beforeRequest?: (requestNumber: number) => void;
+    beforeRequest?: (requestNumber: number) => void | Promise<void>;
     checkpoint?: () => boolean;
   } = {},
 ) {
@@ -206,7 +207,7 @@ async function fixture(
     };
   };
   requestGate.beforeRequest = async () => {
-    extra.beforeRequest?.(++requestNumber);
+    await extra.beforeRequest?.(++requestNumber);
   };
   requestGate.checkpoint = extra.checkpoint;
   session = await createCodexMathSession({
@@ -385,6 +386,44 @@ describe('soft notifications at real provider request boundaries', () => {
       'math_codex_transport_closed',
     );
     expect(checkpoint).toHaveBeenCalledTimes(checked);
+  });
+
+  it('does not use a previous turn request to deliver a reminder in the next turn', async () => {
+    const priorRequest = deferred();
+    const currentRequest = deferred();
+    const beforeRequest = vi.fn((number: number) => {
+      if (number === 2) return priorRequest.promise;
+      if (number === 3) return currentRequest.promise;
+    });
+    const { running } = await fixture('sub2api', { beforeRequest });
+    streams[0].finish();
+    await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(1);
+    try {
+      control('request:prior-turn');
+      await expect.poll(() => beforeRequest.mock.calls.length).toBe(2);
+      control('complete:prior-turn');
+      expect(await running).toBe('completed');
+
+      const continued = session!.run('Continue.', 'next-turn', directory, () => {});
+      void continued.catch(() => {});
+      await expect.poll(() => beforeRequest.mock.calls.length).toBe(3);
+      const reminder = session!.notify!('Reminder for this turn.', { waitForRequest: true });
+      void reminder.catch(() => {});
+
+      priorRequest.resolve();
+      await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(2);
+      expect(trace().filter(item => item.event === 'steer')).toEqual([]);
+
+      currentRequest.resolve();
+      await reminder;
+      expect(trace().filter(item => item.event === 'steer')).toMatchObject([{ expectedTurnId: 'next-turn' }]);
+      control('complete:next-turn');
+      expect(await continued).toBe('completed');
+      expect(receipts).toHaveLength(1);
+    } finally {
+      priorRequest.resolve();
+      currentRequest.resolve();
+    }
   });
 
   it.each(['sub2api', 'westlake'] as const)(

@@ -159,7 +159,7 @@ describe('external evaluator execution failures', () => {
       receipt,
       {},
       new AbortController().signal,
-      { timeoutMs: Infinity, teamContributions: true },
+      { timeoutMs: Infinity },
     );
     expect(value).toEqual({
       status: verdict,
@@ -167,7 +167,6 @@ describe('external evaluator execution failures', () => {
       method: 'official-comparator',
       official: true,
       comparison,
-      verification: receipt,
     });
   });
 

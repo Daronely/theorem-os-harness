@@ -14,7 +14,7 @@
 
 ## 理解和修改运行时
 
-从 [CLI 入口](../bin/math.ts) 到[求解器](../src/solver/run.ts)：[研究会话](../src/solver/research.ts)负责执行和恢复，[团队接口](../src/solver/agentTeam.ts)把任务和交付关联到隔离工作区。运行过程写入 [S1 档案](../src/solver/archive.ts)，候选交由 [S3 验收器](../src/solver/evaluation.ts)复查完整原题。可选的 [Web 服务](../apps/web/)调用同一运行时。
+从 [CLI 入口](../bin/math.ts) 到[求解器](../src/solver/run.ts)：[研究会话](../src/solver/research.ts)负责执行和恢复，团队由 Codex 在同一工作区内分工。运行过程写入 [S1 档案](../src/solver/archive.ts)，候选交由 [S3 验收器](../src/solver/evaluation.ts)复查完整原题。可选的 [Web 服务](../apps/web/)调用同一运行时。
 
 | 修改方向 | 对应文档 |
 | --- | --- |

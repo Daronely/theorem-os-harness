@@ -14,6 +14,24 @@ type ProviderProfile = {
   features?: Record<string, boolean>;
 };
 
+function providerProfileDigest(directory: string, config = readMathText(path.join(directory, 'config.toml'))) {
+  return mathDigest(
+    canonicalMathJson({
+      'config.toml': config,
+      'models.json': readMathText(path.join(directory, 'models.json')),
+    }),
+  );
+}
+
+export function selectedProviderProfile(directory: string, supportedProviders: readonly string[]) {
+  const configFile = path.join(directory, 'config.toml');
+  if (!fs.existsSync(configFile)) return;
+  const config = readMathText(configFile);
+  const id = parseToml(config).model_provider;
+  if (typeof id !== 'string' || !supportedProviders.includes(id)) return;
+  return { id, profile: fs.realpathSync(directory), digest: providerProfileDigest(directory, config) };
+}
+
 export function createProviderProfile(provider: ProviderProfile) {
   const files = (directory: string, model: string, effort: string) => {
     provider.validate(model, effort);
@@ -49,21 +67,12 @@ export function createProviderProfile(provider: ProviderProfile) {
   };
   const expectedDigest = (directory: string, model: string, effort: string) =>
     mathDigest(canonicalMathJson(files(directory, model, effort)));
-  const digest = (directory: string) =>
-    mathDigest(
-      canonicalMathJson(
-        Object.fromEntries(
-          ['config.toml', 'models.json'].map(name => [name, readMathText(path.join(directory, name))]),
-        ),
-      ),
-    );
   return {
     expectedDigest,
-    digest,
+    digest: (directory: string) => providerProfileDigest(directory),
     selected(directory: string): { profile: string; digest: string } | undefined {
-      const configFile = path.join(directory, 'config.toml');
-      if (!fs.existsSync(configFile) || parseToml(readMathText(configFile)).model_provider !== provider.id) return;
-      return { profile: fs.realpathSync(directory), digest: digest(directory) };
+      const selected = selectedProviderProfile(directory, [provider.id]);
+      if (selected) return { profile: selected.profile, digest: selected.digest };
     },
     prepare(directory: string, model: string, effort: string): string {
       const contents = files(directory, model, effort);

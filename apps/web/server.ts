@@ -86,8 +86,10 @@ import { WebFormalizations } from './formalizations';
 import {
   webFormalizationDefaults,
   webFormalizationLimits,
+  type WebFormalization,
   type WebFormalizationCapabilities,
   type WebFormalizationRequest,
+  type WorkerFormalizationInput,
 } from './formalizationTypes';
 import { SUB2API_PROVIDER } from '../../src/runtime/sub2api';
 import { inspectScopedLeanDeclarations } from '../../src/math/leanSource';
@@ -95,6 +97,8 @@ import {
   formalizationCompiledCandidate,
   formalizationCompiledCandidateDigest,
   formalizationDigest,
+  type FormalizationCompiledCandidate,
+  type FormalizationEvidence,
 } from '../../src/math/formalization';
 import { isStatementReviewed } from './presentation';
 import { WebConversations } from './conversations';
@@ -654,114 +658,79 @@ export function createWebService(
   });
   const trajectories = new WebTrajectories(storage);
   const research = new WebResearchApi(storage, jobs, knowledge, runner);
-  const formalizations = new WebFormalizations(
-    runner,
-    storage,
-    webFormalizationLimits,
-    (owner, formalization, evidence, input) => {
-      const digest = formalizationCompiledCandidateDigest(formalizationCompiledCandidate(evidence));
-      const existing = jobs
-        .list(owner)
-        .find(
-          run =>
-            run.formalizationId === formalization.id &&
-            !run.continueFrom &&
-            run.source === evidence.candidate.source &&
-            run.environment === evidence.request.environment &&
-            !['rejected', 'interrupted', 'superseded'].includes(run.formalization?.confirmation ?? '') &&
-            (!run.formalization?.candidateDigest || run.formalization.candidateDigest === digest),
-        );
-      if (existing) return existing.id;
-      const run = jobs.create(
-        owner,
-        {
-          ...webDefaults,
-          ...webFormalizationDefaults.research,
-          ...formalization.research,
-          ...webAgentTeamPreset(),
-          ...(formalization.humanReview ? { planApproval: true } : {}),
-          providerId: input.provider.id,
-          apiKey: input.apiKey,
-          autoExplain: formalization.autoExplain,
-          explanationLanguage: formalization.explanationLanguage,
-          model: input.model,
-          effort: formalization.researchEffort ?? input.effort,
-          source: evidence.candidate.source,
-          environment: evidence.request.environment,
-          task: '依据自然语言原题及其 Lean 陈述，证明全部目标，保留所有定义、假设与声明。',
-          formalizationId: formalization.id,
-        },
-        input.provider,
-        undefined,
-        undefined,
-        {
-          evidence,
-          provenance: {
-            id: formalization.id,
-            evidenceSha256: formalizationDigest(evidence),
-            original: formalization.original,
-            candidateDigest: digest,
-            confirmedAt: formalization.confirmedAt!,
-            confirmation: formalization.confirmation ?? 'automatic',
-            ...(formalization.reviewMode ? { reviewMode: formalization.reviewMode } : {}),
-          },
-        },
-      );
-      milestone(owner, 'firstRunAt');
-      return run.id;
-    },
-    {
-      start: (owner, formalization, compiled, input) => {
-        const digest = formalizationCompiledCandidateDigest(compiled);
-        const existing = jobs
-          .list(owner)
-          .find(
-            run =>
-              run.formalizationId === formalization.id &&
-              !run.continueFrom &&
-              run.formalization?.candidateDigest === digest &&
-              run.source === compiled.candidate.source &&
-              run.environment === compiled.request.environment,
-          );
-        if (existing) return existing.id;
-        const run = jobs.create(
-          owner,
-          {
-            ...webDefaults,
-            ...webFormalizationDefaults.research,
-            ...formalization.research,
-            ...webAgentTeamPreset(),
-            providerId: input.provider.id,
-            apiKey: input.apiKey,
-            model: input.model,
-            effort: formalization.researchEffort ?? input.effort,
-            autoExplain: formalization.autoExplain,
-            explanationLanguage: formalization.explanationLanguage,
-            source: compiled.candidate.source,
-            environment: compiled.request.environment,
-            formalizationId: formalization.id,
-            task: '证明编译通过的固定候选陈述的全部目标，保留所有定义、假设与声明。原题含义审核正在后台进行。',
-          },
-          input.provider,
-          undefined,
-          undefined,
-          {
-            compiled,
+  const startFormalizedProof = (
+    owner: string,
+    formalization: WebFormalization,
+    statement: FormalizationEvidence | FormalizationCompiledCandidate,
+    input: WorkerFormalizationInput,
+  ) => {
+    const { source } = statement.candidate;
+    const { environment } = statement.request;
+    const pendingReview = statement.schema === 'theorem-os.formalization-compiled-candidate.v1';
+    const digest = formalizationCompiledCandidateDigest(
+      pendingReview ? statement : formalizationCompiledCandidate(statement),
+    );
+    const existing = jobs.list(owner).find(run => {
+      if (
+        run.formalizationId !== formalization.id ||
+        run.continueFrom ||
+        run.source !== source ||
+        run.environment !== environment
+      )
+        return false;
+      const previousDigest = run.formalization?.candidateDigest;
+      return pendingReview
+        ? previousDigest === digest
+        : !['rejected', 'interrupted', 'superseded'].includes(run.formalization?.confirmation ?? '') &&
+            (!previousDigest || previousDigest === digest);
+    });
+    if (existing) return existing.id;
+    const provenance = { id: formalization.id, original: formalization.original, candidateDigest: digest };
+    const proof = jobs.create(
+      owner,
+      {
+        ...webDefaults,
+        ...webFormalizationDefaults.research,
+        ...formalization.research,
+        ...webAgentTeamPreset(),
+        ...(!pendingReview && formalization.humanReview ? { planApproval: true } : {}),
+        providerId: input.provider.id,
+        apiKey: input.apiKey,
+        autoExplain: formalization.autoExplain,
+        explanationLanguage: formalization.explanationLanguage,
+        model: input.model,
+        effort: formalization.researchEffort ?? input.effort,
+        source,
+        environment,
+        task: pendingReview
+          ? '证明编译通过的固定候选陈述的全部目标，保留所有定义、假设与声明。原题含义审核正在后台进行。'
+          : '依据自然语言原题及其 Lean 陈述，证明全部目标，保留所有定义、假设与声明。',
+        formalizationId: formalization.id,
+      },
+      input.provider,
+      undefined,
+      undefined,
+      pendingReview
+        ? { compiled: statement, provenance: { ...provenance, confirmation: 'pending' } }
+        : {
+            evidence: statement,
             provenance: {
-              id: formalization.id,
-              original: formalization.original,
-              candidateDigest: digest,
-              confirmation: 'pending',
+              ...provenance,
+              evidenceSha256: formalizationDigest(statement),
+              confirmedAt: formalization.confirmedAt!,
+              confirmation: formalization.confirmation ?? 'automatic',
+              ...(formalization.reviewMode ? { reviewMode: formalization.reviewMode } : {}),
             },
           },
-        );
-        milestone(owner, 'firstRunAt');
-        return run.id;
-      },
-      update: (owner, id, digest, confirmation, approved) =>
-        jobs.reviewFormalization(owner, id, digest, confirmation, approved),
-    },
-  );
+    );
+    milestone(owner, 'firstRunAt');
+    return proof.id;
+  };
+  const formalizations = new WebFormalizations(runner, storage, webFormalizationLimits, startFormalizedProof, {
+    start: startFormalizedProof,
+    update: (owner, id, digest, confirmation, approved) =>
+      jobs.reviewFormalization(owner, id, digest, confirmation, approved),
+  });
   const prechecker = runner.check ? new WebPrechecker(runner.check.bind(runner)) : undefined;
   const community = new WebCommunity(storage, runner.check?.bind(runner));
   const communityActor = (session?: Session): CommunityActor | undefined => {

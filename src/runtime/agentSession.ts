@@ -8,8 +8,6 @@ import type { MathAgentTools } from './agentTeamTools';
 export type { MathAgentTools, MathAgentToolDefinition, MathAgentToolContext } from './agentTeamTools';
 import type { HarnessProcessIdentity } from './harnessProcess';
 import type { LeanEnvironmentHealth } from '../math/leanEnvironmentHealth';
-import type { NativeAgentControlOptions, NativeAgentControlConnection } from './nativeAgentControl';
-export type { NativeAgentControlOptions, NativeAgentControlConnection } from './nativeAgentControl';
 
 type Json = Record<string, unknown>;
 
@@ -39,10 +37,10 @@ export type MathAgentOptions = {
   instructions: string;
   /** The host supplies the workspace and tool guidance for a solo proof writer. */
   soloProofWorkspace?: boolean;
+  /** Stock Codex manages Lead and its children in one isolated proof workspace. */
+  sharedProofTeam?: { capacity: number; requireMetering: boolean };
   skills?: readonly MathAgentSkill[];
   tools?: MathAgentTools;
-  /** Host backend for Codex's built-in collaboration tools, with isolated native children. */
-  nativeAgentControl?: NativeAgentControlOptions;
   /** Tie the complete native writer tree to this host with a dedicated PID namespace. */
   isolateProcess?: boolean;
   /** Native planning can read the proof workspace and write only to its scratch directory. */
@@ -99,9 +97,6 @@ export type MathAgentSession = {
   readonly advisoryNotifications?: 'native-history';
   readonly isolationReceipt?: Record<string, unknown>;
   readonly processIdentity?: HarnessProcessIdentity;
-  readonly nativeAgentControl?: NativeAgentControlConnection;
-  /** Safe startup overrides acknowledged by thread creation, not an effective-config readback. */
-  readonly nativeConfiguration?: MathNativeConfiguration;
   /** Selected execution contracts, not a claim of mathematical acceptance or complete usage. */
   readonly executionPlan?: MathAgentSessionPlan;
   run: (message: string, messageId: string, workspace: string, onStarted: (turnId: string) => void) => Promise<string>;
@@ -115,17 +110,6 @@ export type MathAgentSession = {
     MathProcessStopReceipt | Readonly<{ status: 'unconfirmed'; reason: 'turn-not-settled' | 'shutdown-failed' }>
   >;
 };
-
-export type MathNativeConfiguration = Readonly<{
-  source: 'thread-start-overrides';
-  overrides: Readonly<{
-    includeSkillInstructions: false;
-    deferMailboxPreemption?: true;
-    rootAgentUsageHintText?: '';
-    subagentUsageHintText?: '';
-    multiAgentModeHintText?: string;
-  }>;
-}>;
 
 export type MathAgentHarnessId = 'codex' | 'claude-code' | 'opencode' | 'cli';
 

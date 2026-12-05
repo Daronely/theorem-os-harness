@@ -23,24 +23,10 @@ import { researchFailureCategory } from '../../src/solver/modules/search';
 import { summarizeKnowledgeFunnel } from '../../src/solver/knowledgeFunnel';
 import { buildTokenBudget, reportedTotalTokens } from '../../src/solver/usageBudget';
 import { MAX_RESEARCH_WORKERS } from '../../src/solver/modules/organization';
-import {
-  DEEPSEEK_PROVIDER,
-  deepSeekProfileDigest,
-  expectedDeepSeekProfileDigest,
-  selectedDeepSeekProfile,
-} from '../../src/runtime/deepseek';
-import {
-  WESTLAKE_PROVIDER,
-  westlakeProfileDigest,
-  expectedWestlakeProfileDigest,
-  selectedWestlakeProfile,
-} from '../../src/runtime/westlake';
-import {
-  SUB2API_PROVIDER,
-  sub2apiProfileDigest,
-  expectedSub2apiProfileDigest,
-  selectedSub2apiProfile,
-} from '../../src/runtime/sub2api';
+import { DEEPSEEK_PROVIDER, deepSeekProfileDigest, expectedDeepSeekProfileDigest } from '../../src/runtime/deepseek';
+import { WESTLAKE_PROVIDER, westlakeProfileDigest, expectedWestlakeProfileDigest } from '../../src/runtime/westlake';
+import { SUB2API_PROVIDER, sub2apiProfileDigest, expectedSub2apiProfileDigest } from '../../src/runtime/sub2api';
+import { selectedProviderProfile } from '../../src/runtime/providerProfile';
 import { assertExperimentKnowledge, type ExperimentKnowledge } from './experimentKnowledge';
 import type { ResearchSkillIdentity } from '../../src/solver/researchSkill';
 import type { ResearchHarnessIdentity } from '../../src/runtime/researchHarness';
@@ -204,8 +190,7 @@ function assertComparisonHarnesses(plan: Plan): void {
 }
 
 function currentProviderProfile(profile: string) {
-  const selected =
-    selectedDeepSeekProfile(profile) ?? selectedSub2apiProfile(profile) ?? selectedWestlakeProfile(profile);
+  const selected = selectedProviderProfile(profile, Object.keys(providerProfiles));
   if (!selected) throw new Error('comparison_common_provider_unverified');
   return { profile: selected.profile, digest: selected.digest };
 }

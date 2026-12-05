@@ -37,7 +37,7 @@ bun run math inspect --run "$THEOREMOS_REPLAY/result.json"
 | --- | --- |
 | 提交题目、读诊断、恢复运行 | [CLI 指南](docs/usage.md) · [网页工作台](docs/web-workbench.md) |
 | 在证明前核对形式化题意 | [形式化流程](docs/formalization.md) · [题意保持](docs/formalization-fidelity.md) |
-| 阅读求解器代码 | [运行入口](src/solver/run.ts) · [研究团队](src/solver/agentTeam.ts) · [最终验收](src/solver/evaluation.ts) |
+| 阅读求解器代码 | [运行入口](src/solver/run.ts) · [研究会话](src/solver/research.ts) · [最终验收](src/solver/evaluation.ts) |
 | 替换研究策略、复验基准 | [M1–M5 模块接口](docs/solver-modules.md) · [示例索引](examples/README.md) |
 | 修改代码并运行检查 | [贡献指南](CONTRIBUTING.zh-CN.md) · [CI 工作流](.github/workflows/verify.yml) |
 

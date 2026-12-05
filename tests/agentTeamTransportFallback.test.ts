@@ -49,7 +49,7 @@ function fixture(
     researchDelegation: { mode: 'team', maxAgents: 3 },
     agentTeam: {
       schema: 'theorem-os.agent-team.v1',
-      transport: 'native-agent-control',
+      transport: 'codex-shared',
       workers: [],
       events: [],
       deliveries: [],
@@ -122,78 +122,69 @@ function fixture(
 
 const startupError = 'math_codex_rpc_failed:-32603:thread/start';
 
-describe('AgentResearchTeam startup transport', () => {
+describe('shared Codex team startup', () => {
   it('surfaces a native startup failure without creating a host-tools team', async () => {
     const f = fixture(async options => {
-      expect(options.nativeAgentControl).toBeDefined();
+      expect(options.sharedProofTeam).toBeDefined();
       throw new Error(startupError);
     });
     await expect(f.run()).rejects.toThrow(startupError);
     expect(f.start).toHaveBeenCalledOnce();
     expect(readSolverRunState(f.stateFile)).toMatchObject({
       turns: 0,
-      agentTeam: { transport: 'native-agent-control' },
+      agentTeam: { transport: 'codex-shared' },
     });
     expect(f.emit.mock.calls.map(([event]) => event)).not.toContain('team_transport_fallback');
   });
 
-  it('leaves saved host-tools teams readable without starting their writers', async () => {
-    const f = fixture(async () => {
-      throw new Error('Historical teams must use their pinned revision.');
-    });
-    f.state.agentTeam!.transport = 'host-tools';
-    writeSolverRunState(f.stateFile, f.state);
-    await expect(f.run()).rejects.toThrow('math_legacy_collaboration_retired');
-    expect(f.start).not.toHaveBeenCalled();
-    expect(readSolverRunState(f.stateFile)).toMatchObject({ turns: 0, agentTeam: { transport: 'host-tools' } });
-  });
-
-  it.each(['abort', 'auth', 'auth-wrapped', 'prior-turn', 'shutdown-unconfirmed'] as const)(
-    'preserves transport on %s',
-    async mode => {
-      const error =
-        mode === 'auth'
-          ? new Error('math_codex_authentication_failed')
-          : mode === 'auth-wrapped'
-            ? new Error('math_native_agent_control_backend_required', {
-                cause: new Error('math_codex_authentication_failed'),
-              })
-            : mode === 'shutdown-unconfirmed'
-              ? new Error('math_codex_startup_shutdown_unconfirmed')
-              : new Error(startupError);
-      const f = fixture(
-        async (_options, controller) => {
-          if (mode === 'abort') controller.abort(new Error('user cancelled'));
-          throw error;
-        },
-        mode === 'prior-turn' ? { turns: 1, threadId: 'previous-lead' } : undefined,
-      );
-      await expect(f.run()).rejects.toThrow(mode === 'abort' ? 'user cancelled' : error.message);
-      expect(f.start).toHaveBeenCalledOnce();
-      expect(readSolverRunState(f.stateFile).agentTeam?.transport).toBe('native-agent-control');
-      expect(f.emit.mock.calls.map(([event]) => event)).not.toContain('team_transport_fallback');
+  it.each(['host-tools', 'native-agent-control'] as const)(
+    'keeps saved %s teams readable without starting their writers',
+    async transport => {
+      const f = fixture(async () => {
+        throw new Error('Historical teams must use their pinned revision.');
+      });
+      f.state.agentTeam!.transport = transport;
+      writeSolverRunState(f.stateFile, f.state);
+      await expect(f.run()).rejects.toThrow('math_legacy_collaboration_retired');
+      expect(f.start).not.toHaveBeenCalled();
+      expect(readSolverRunState(f.stateFile)).toMatchObject({ turns: 0, agentTeam: { transport } });
     },
   );
+
+  it.each(['abort', 'auth', 'prior-turn', 'shutdown-unconfirmed'] as const)('preserves transport on %s', async mode => {
+    const error =
+      mode === 'auth'
+        ? new Error('math_codex_authentication_failed')
+        : mode === 'shutdown-unconfirmed'
+          ? new Error('math_codex_startup_shutdown_unconfirmed')
+          : new Error(startupError);
+    const f = fixture(
+      async (_options, controller) => {
+        if (mode === 'abort') controller.abort(new Error('user cancelled'));
+        throw error;
+      },
+      mode === 'prior-turn' ? { turns: 1, threadId: 'previous-lead' } : undefined,
+    );
+    await expect(f.run()).rejects.toThrow(mode === 'abort' ? 'user cancelled' : error.message);
+    expect(f.start).toHaveBeenCalledOnce();
+    expect(readSolverRunState(f.stateFile).agentTeam?.transport).toBe('codex-shared');
+    expect(f.emit.mock.calls.map(([event]) => event)).not.toContain('team_transport_fallback');
+  });
 });
 
-describe('native Lead recovery', () => {
-  it.each(['transport exit', 'context overflow'] as const)('reopens the same team root after %s', async failure => {
+describe('shared team recovery', () => {
+  it.each(['transport exit', 'context overflow'] as const)('continues in the same checkout after %s', async failure => {
     const threadId = 'native-lead';
     const sequence: string[] = [];
-    const compact = vi.fn(async () => {
-      sequence.push('compact');
-    });
     const f = fixture(
       async options => {
         const reopening = f.start.mock.calls.length > 1;
-        expect(options.nativeAgentControl).toBeDefined();
-        expect(options.threadId).toBe(reopening ? threadId : undefined);
-        if (!reopening)
-          f.state.agentTeam!.nativeControl = { sessionId: threadId, rootThreadId: threadId, sequence: 0, mailbox: [] };
+        expect(options.sharedProofTeam).toBeDefined();
+        expect(options.threadId).toBeUndefined();
+        expect(options.workspace).toBe(f.state.worktree);
         let lastError: string | undefined;
         return {
-          threadId,
-          compact,
+          threadId: reopening ? 'replacement-lead' : threadId,
           get lastError() {
             return lastError;
           },
@@ -218,15 +209,12 @@ describe('native Lead recovery', () => {
       2,
     );
     await f.run();
-    expect(sequence).toEqual(
-      failure === 'transport exit'
-        ? ['first', 'close', 'retry', 'close']
-        : ['first', 'close', 'compact', 'retry', 'close'],
-    );
+    expect(sequence).toEqual(['first', 'close', 'retry', 'close']);
     expect(readSolverRunState(f.stateFile)).toMatchObject({
-      threadId,
+      threadId: 'replacement-lead',
+      previousThreadIds: [threadId],
       turns: 2,
-      agentTeam: { nativeControl: { sessionId: threadId, rootThreadId: threadId } },
+      agentTeam: { transport: 'codex-shared' },
     });
   });
 });
@@ -234,12 +222,6 @@ describe('native Lead recovery', () => {
 describe('native Lead plan approval', () => {
   it('stops the planning writer, waits for the exact version, then resumes the same thread', async () => {
     const setWaiting = vi.fn();
-    const retiredRoute = {
-      routeId: 'structural-symmetry',
-      retiredAt: 1,
-      source: 'lead' as const,
-      reason: 'Counterexample in the member report.',
-    };
     const close = vi.fn(async () => {});
     const stopForFreeze = vi.fn(async () => ({ status: 'stopped' as const }));
     const f = fixture(
@@ -247,7 +229,10 @@ describe('native Lead plan approval', () => {
         const planning = f.start.mock.calls.length === 1;
         expect(options.threadId).toBe(planning ? undefined : 'native-plan-lead');
         expect(Boolean(options.readOnlyWorkspace)).toBe(planning);
-        expect(JSON.stringify(options.tools!.definitions)).toContain('publish_plan');
+        expect(options.sharedProofTeam).toBeDefined();
+        if (planning) expect(options.tools!.definitions).toHaveLength(1);
+        else expect(options.tools).toBeUndefined();
+        if (planning) expect(JSON.stringify(options.tools!.definitions)).toContain('publish_plan');
         return {
           threadId: 'native-plan-lead',
           close,
@@ -260,32 +245,6 @@ describe('native Lead plan approval', () => {
               expect(message).toContain('The human approved plan version');
               expect(message).toContain('Verify the available identity lemma.');
               expect(message).toContain('Check the identity.');
-              const control = options.nativeAgentControl!;
-              const threadId = 'native-plan-lead';
-              const connection = { request: vi.fn(), update: vi.fn(), input: vi.fn() };
-              const callNative = (operation: string, payload: Record<string, unknown>) =>
-                control.request(
-                  { version: 1, sessionId: threadId, threadId, operation, operationId: operation, payload },
-                  connection,
-                  { signal: f.controller.signal },
-                );
-              await callNative('attach', { threadId, sessionId: threadId });
-              await expect(
-                callNative('spawn', {
-                  caller: threadId,
-                  source: { subagent: { thread_spawn: { parent_thread_id: threadId, agent_path: '/root/prover' } } },
-                  bootstrap: { config: { model: f.state.model, reasoningEffort: f.state.effort } },
-                  input: {
-                    kind: 'message',
-                    mode: 'triggerTurn',
-                    message: { kind: 'plaintext', text: 'Route: structural-symmetry\nCheck the remaining lemma.' },
-                  },
-                }),
-              ).rejects.toThrow('math_team_route_retired:structural-symmetry');
-              expect(readSolverRunState(f.stateFile).agentTeam).toMatchObject({
-                retiredRoutes: [retiredRoute],
-                workers: [],
-              });
               fs.writeFileSync(
                 path.join(workspace, f.state.problem.projectRelative, f.state.problem.ownedFiles[0]!),
                 LOCAL_EXAMPLE_PROOF,
@@ -296,11 +255,13 @@ describe('native Lead plan approval', () => {
             const context = { threadId: 'native-plan-lead', turnId, signal: f.controller.signal };
             const call = (callId: string, args: unknown) =>
               options.tools!.call('theoremos_team', args, { ...context, callId });
-            const goal = { theoremName: f.state.problem.targets[0]!.theoremName, objective: 'Use the left identity.' };
-            expect(await call('incomplete', { operation: 'publish_plan', goals: [goal] })).toMatchObject({
-              ok: false,
-              error: expect.stringContaining('math_team_plan_targets_mismatch'),
-            });
+            const goal = {
+              theoremName: f.state.problem.targets[0]!.theoremName,
+              objective: 'Use the left identity.',
+            };
+            await expect(call('incomplete', { operation: 'publish_plan', goals: [goal] })).rejects.toThrow(
+              'math_team_plan_targets_mismatch',
+            );
             const goals = f.state.problem.targets.map(target => ({
               theoremName: target.theoremName,
               objective: 'Check the identity.',
@@ -313,10 +274,6 @@ describe('native Lead plan approval', () => {
               }),
             ).toMatchObject({ ok: true, status: 'pending', planVersion: expect.any(String) });
             expect(options.requestGate?.checkpoint?.()).toBe(true);
-            expect(await call('finish-blocked', { operation: 'finish', summary: 'done' })).toMatchObject({
-              ok: false,
-              error: expect.stringContaining('math_team_plan_approval_required'),
-            });
             return 'checkpoint';
           },
         };
@@ -325,7 +282,6 @@ describe('native Lead plan approval', () => {
       2,
       { review: true, setWaiting },
     );
-    f.state.agentTeam!.retiredRoutes = [retiredRoute];
     const running = f.run();
     await vi.waitFor(() => expect(setWaiting).toHaveBeenCalledWith(true));
     expect(stopForFreeze).toHaveBeenCalledOnce();
@@ -336,9 +292,9 @@ describe('native Lead plan approval', () => {
     const pending = readSolverRunState(f.stateFile);
     const plan = exportRunPlan(pending);
     expect(plan.tasks.map(task => task.kind)).toEqual(['goal', 'goal', 'research']);
-    expect(buildRunInspection(pending).planApproval).toMatchObject({
-      status: 'pending',
-      planVersion: plan.baseVersion,
+    expect(buildRunInspection(pending)).toMatchObject({
+      agentTeam: { transport: 'codex-shared' },
+      planApproval: { status: 'pending', planVersion: plan.baseVersion },
     });
     await expect(queuePlanApproval(f.stateFile, { id: 'stale', planVersion: 'other-version' })).rejects.toThrow(
       'math_plan_approval_version_conflict',

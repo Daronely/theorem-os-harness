@@ -13,12 +13,31 @@ export function deliveredDeclarationChange(delivery: AgentTeamProofDelivery, fil
   return changes.length === 1 ? changes[0] : undefined;
 }
 
+/** Match exact names and source bytes in one repository for the lifetime of an archive read. */
+export function committedDeclarationVersions(repository: string, projectRelative: string) {
+  const sources = new Map<string, string>();
+  return (commit: string, file: string, name: string) => {
+    const key = commit + '\0' + file;
+    const source = sources.get(key) ?? committedSource(repository, commit, path.posix.join(projectRelative, file));
+    sources.set(key, source);
+    try {
+      const loc = locateKnowledgeDeclaration(source, name);
+      if (loc.qualifiedName !== name) return;
+      const body = source.slice(source.lastIndexOf('\n', loc.startOffset - 1) + 1, loc.endOffset).trimEnd() + '\n';
+      return { key: leanDeclarationKeys(source).get(loc.startOffset), digest: mathDigest(body) };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'math_knowledge_declaration_missing_or_ambiguous') return;
+      throw error;
+    }
+  };
+}
+
 /** Direct, recorded transfers of identical declarations. A missing source never establishes authorship. */
 export function teamDeclarationForwarding(state: SolverRunState, proofsRoot: string) {
   const team = state.agentTeam!,
     archive = path.join(proofsRoot, 'sources.git');
-  const deliveries = new Map<string, AgentTeamProofDelivery>(),
-    sources = new Map<string, string>();
+  const deliveries = new Map<string, AgentTeamProofDelivery>();
+  const version = committedDeclarationVersions(archive, state.problem.projectRelative);
   function read(id: string) {
     if (deliveries.has(id)) return deliveries.get(id)!;
     const ref = team.deliveries.find(r => r.id === id);
@@ -30,20 +49,6 @@ export function teamDeclarationForwarding(state: SolverRunState, proofsRoot: str
       throw new Error('math_knowledge_run_team_delivery_changed');
     deliveries.set(id, d);
     return d;
-  }
-  function version(at: string, file: string, name: string) {
-    const key = at + '\0' + file,
-      source = sources.get(key) ?? committedSource(archive, at, path.posix.join(state.problem.projectRelative, file));
-    sources.set(key, source);
-    try {
-      const loc = locateKnowledgeDeclaration(source, name);
-      if (loc.qualifiedName !== name) return;
-      const body = source.slice(source.lastIndexOf('\n', loc.startOffset - 1) + 1, loc.endOffset).trimEnd() + '\n';
-      return { key: leanDeclarationKeys(source).get(loc.startOffset), digest: mathDigest(body) };
-    } catch (error) {
-      if (error instanceof Error && error.message === 'math_knowledge_declaration_missing_or_ambiguous') return;
-      throw error;
-    }
   }
   function origins(d: AgentTeamProofDelivery, file: string, name: string) {
     const result = new Map<string, { deliveryId: string; producerId: string; taskId: string }>();

@@ -1,16 +1,14 @@
 import type { SolverRunState } from './archive';
-import type { AgentTeamState, AgentTeamTask, AgentTeamWorker } from './agentTeamState';
+import type { AgentTeamTask, AgentTeamWorker } from './agentTeamState';
 import { projectAgentTeamBudget } from './agentTeamBudget';
-import { buildTokenBudget } from './usageBudget';
+import { buildTokenBudget, type TokenBudget } from './usageBudget';
 
 const WORKERS = 4,
   TASKS = 4,
-  REFERENCES = 8,
-  EVENTS = 8;
+  REFERENCES = 8;
 const TASK_TEXT = 600,
   EVENT_TEXT = 800,
   RESEARCH_TEXT = 2000;
-const HISTORY_BYTES = 256 * 1024;
 
 type Activity = NonNullable<AgentTeamWorker['activity']>;
 
@@ -24,11 +22,11 @@ function preview(value: string, limit: number) {
   return { text: value, truncated: false };
 }
 
-function taskProjection(task: AgentTeamTask, historyOffset: number, full = false) {
+function taskProjection(task: AgentTeamTask, historyOffset: number) {
   const textTruncated: string[] = [];
   const field = (name: string, value?: string) => {
     if (value === undefined) return undefined;
-    const result = full ? { text: value, truncated: false } : preview(value, TASK_TEXT);
+    const result = preview(value, TASK_TEXT);
     if (result.truncated) textTruncated.push(name);
     return result.text;
   };
@@ -40,23 +38,20 @@ function taskProjection(task: AgentTeamTask, historyOffset: number, full = false
     objectiveRevision: task.objectiveRevision ?? 1,
     workKind: task.workKind,
     ...(task.routeId ? { routeId: task.routeId } : {}),
-    profileEvidence: full
-      ? task.profileEvidence
-      : task.profileEvidence && {
-          skillDigest: task.profileEvidence.skillDigest,
-          selected: task.profileEvidence.selected,
-          loaded: task.profileEvidence.loaded,
-          unresolved: task.profileEvidence.unresolved,
-          sourceCount: task.profileEvidence.sources.length,
-        },
-    objectiveHistory: full ? task.objectiveHistory : undefined,
+    profileEvidence: task.profileEvidence && {
+      skillDigest: task.profileEvidence.skillDigest,
+      selected: task.profileEvidence.selected,
+      loaded: task.profileEvidence.loaded,
+      unresolved: task.profileEvidence.unresolved,
+      sourceCount: task.profileEvidence.sources.length,
+    },
     objectiveHistoryCount: task.objectiveHistory?.length ?? 0,
-    progress: (full ? task.progress : task.progress?.slice(-1))?.map(item => ({
+    progress: task.progress?.slice(-1).map(item => ({
       ...item,
       summary: field('progress.summary', item.summary),
       nextStep: field('progress.nextStep', item.nextStep),
-      knowledgeUses: full ? item.knowledgeUses : undefined,
-      evidenceRefs: full ? item.evidenceRefs : undefined,
+      knowledgeUses: undefined,
+      evidenceRefs: undefined,
     })),
     progressCount: task.progress?.length ?? 0,
     objective: field('objective', task.message),
@@ -73,13 +68,11 @@ function taskProjection(task: AgentTeamTask, historyOffset: number, full = false
     sourceCommit: task.sourceCommit,
     researchArtifactId: task.researchArtifactId,
     deliveryId: task.deliveryId,
-    failedCheck: full
-      ? task.failedCheck
-      : task.failedCheck && {
-          file: task.failedCheck.declaration.file,
-          name: task.failedCheck.declaration.name,
-          commit: task.failedCheck.commit,
-        },
+    failedCheck: task.failedCheck && {
+      file: task.failedCheck.declaration.file,
+      name: task.failedCheck.declaration.name,
+      commit: task.failedCheck.commit,
+    },
     declarationCount: task.declarations?.length,
     cancelRequested: task.cancelRequested && {
       ...task.cancelRequested,
@@ -105,7 +98,12 @@ function activity(worker: AgentTeamWorker, current: AgentTeamTask | undefined, i
   return 'idle';
 }
 
-function taskBudget(state: Readonly<SolverRunState>, worker: AgentTeamWorker, task: AgentTeamTask) {
+function taskBudget(
+  state: Readonly<SolverRunState>,
+  worker: AgentTeamWorker,
+  task: AgentTeamTask,
+  budget: TokenBudget,
+) {
   const unavailable = Boolean(
     worker.requestUsageAccounting?.receipts?.some(
       receipt => receipt.taskId === task.id && receipt.status === 'missing',
@@ -113,7 +111,7 @@ function taskBudget(state: Readonly<SolverRunState>, worker: AgentTeamWorker, ta
     (task.turns === undefined && task.status !== 'queued' && state.taskUsage?.[task.id] === undefined),
   );
   const projection = projectAgentTeamBudget({
-    tokenBudget: state.tokenBudget ?? buildTokenBudget(0, []),
+    tokenBudget: budget,
     maxTurns: state.agentTeam?.hostLimits?.maxTurns ?? Infinity,
     turns: state.turns ?? 0,
     task: { id: task.id, budget: task.budget, turns: task.turns },
@@ -134,7 +132,7 @@ function taskBudget(state: Readonly<SolverRunState>, worker: AgentTeamWorker, ta
   };
 }
 
-function workerTaskView(state: Readonly<SolverRunState>, worker: AgentTeamWorker, assignmentTaskId?: string) {
+function workerTaskView(state: Readonly<SolverRunState>, worker: AgentTeamWorker, budget: TokenBudget) {
   const selected = new Set<number>();
   let current: AgentTeamTask | undefined,
     queuedTaskCount = 0;
@@ -159,47 +157,14 @@ function workerTaskView(state: Readonly<SolverRunState>, worker: AgentTeamWorker
       const task = worker.tasks[index]!;
       return {
         ...taskProjection(task, index),
-        ...(task.id === assignmentTaskId ? { objective: undefined, profileEvidence: undefined } : {}),
-        budget: taskBudget(state, worker, task),
+        budget: taskBudget(state, worker, task, budget),
       };
     });
   return { current, tasks, queuedTaskCount };
 }
 
-function contextBudget(state: Readonly<SolverRunState>, focusAgentId?: string) {
-  const team = state.agentTeam,
-    limits = team?.hostLimits;
-  if (!state.tokenBudget)
-    return {
-      tokenBudget: undefined,
-      turns: state.turns,
-      maxTurns: limits?.maxTurns,
-      turnLimitKnown: Boolean(limits),
-      leadReserve: team?.leadReserve,
-    };
-  const worker = team?.workers.find(item => item.id === focusAgentId);
-  const task = worker?.tasks.find(item => item.status === 'running');
-  const budget = projectAgentTeamBudget({
-    tokenBudget: state.tokenBudget,
-    maxTurns: limits?.maxTurns ?? Infinity,
-    turns: state.turns,
-    leadReserve: team?.leadReserve,
-    task: task && { id: task.id, budget: task.budget, turns: task.turns },
-    taskUsage: state.taskUsage,
-    taskUsageUnavailable:
-      task &&
-      worker?.requestUsageAccounting?.receipts?.some(
-        receipt => receipt.taskId === task.id && receipt.status === 'missing',
-      ),
-  });
-  return { ...budget, maxTurns: limits?.maxTurns, turnLimitKnown: Boolean(limits) };
-}
-
-/** A bounded observation shared by poll/wait and both kinds of dispatch context. */
-export function agentTeamOverview(
-  state: Readonly<SolverRunState>,
-  options: { focusAgentId?: string; assignmentTaskId?: string; budget?: unknown; workerLimit?: number } = {},
-) {
+/** A bounded view of historical team state for CLI inspection and the workbench. */
+export function agentTeamOverview(state: Readonly<SolverRunState>, tokenBudget: TokenBudget, workerLimit = WORKERS) {
   const team = state.agentTeam;
   const workers = team?.workers ?? [];
   const research = team?.researchState;
@@ -218,27 +183,18 @@ export function agentTeamOverview(
   for (let index = adoptions.length - 1; index >= 0 && selectedAdoptions.size < REFERENCES; index--)
     selectedAdoptions.add(index);
   const rank = (worker: AgentTeamWorker) =>
-    worker.id === options.focusAgentId
+    worker.status === 'running' || worker.status === 'preparing' || worker.pendingDelivery || integrating.has(worker.id)
       ? 0
-      : worker.status === 'running' ||
-          worker.status === 'preparing' ||
-          worker.pendingDelivery ||
-          integrating.has(worker.id)
-        ? 1
-        : worker.status === 'stopped'
-          ? 3
-          : 2;
+      : worker.status === 'stopped'
+        ? 2
+        : 1;
   const visibleWorkers = workers
     .map((worker, index) => ({ worker, index, rank: rank(worker) }))
     .sort((left, right) => left.rank - right.rank || right.index - left.index)
-    .slice(0, options.workerLimit ?? WORKERS)
+    .slice(0, workerLimit)
     .sort((left, right) => left.index - right.index)
     .map(({ worker }) => {
-      const { current, tasks, queuedTaskCount } = workerTaskView(
-        state,
-        worker,
-        worker.id === options.focusAgentId ? options.assignmentTaskId : undefined,
-      );
+      const { current, tasks, queuedTaskCount } = workerTaskView(state, worker, tokenBudget);
       const error = worker.error && preview(worker.error, TASK_TEXT);
       const stopReason = worker.writerStopUnconfirmed && preview(worker.writerStopUnconfirmed.reason, TASK_TEXT);
       const usage = buildTokenBudget(0, [worker]),
@@ -348,7 +304,15 @@ export function agentTeamOverview(
           ...(error && error.truncated ? { errorTruncated: true } : {}),
         };
       }),
-    budget: options.budget ?? contextBudget(state, options.focusAgentId),
+    budget: {
+      ...projectAgentTeamBudget({
+        tokenBudget,
+        maxTurns: team?.hostLimits?.maxTurns ?? Infinity,
+        turns: state.turns,
+        leadReserve: team?.leadReserve,
+      }),
+      turnLimitKnown: Boolean(team?.hostLimits),
+    },
     totals: {
       workers: workers.length,
       tasks: taskCount,
@@ -373,277 +337,5 @@ export function agentTeamOverview(
       omissions:
         'Only selected members, current/next/recent tasks and recent references are shown. Use global history for omitted members and tasks; archived state is retained.',
     },
-  };
-}
-
-function oneLine(value: string, limit: number) {
-  const clipped = preview(value.trim().replace(/[\s\p{Cc}]+/gu, ' '), limit);
-  return clipped.truncated ? clipped.text + '…' : clipped.text;
-}
-
-/** Bound each section by its serialized UTF-8 bytes, including JSON escapes. */
-function routeSummaryRows<T, Row>(rows: readonly T[], bytes: number, project: (item: T) => Row) {
-  let used = 2; // Array brackets.
-  const selected: Row[] = [];
-  for (const item of rows) {
-    const row = project(item);
-    const size = Buffer.byteLength(JSON.stringify(row)) + Number(selected.length > 0);
-    if (used + size > bytes) break;
-    selected.push(row);
-    used += size;
-  }
-  return selected;
-}
-
-const routeTaskRank = { running: 0, queued: 1, paused: 2, completed: 3 } as const;
-
-/** A read-only index for route decisions. Full task and proof evidence stays behind history and inspect. */
-export function agentTeamRouteSummary(
-  team: Readonly<AgentTeamState>,
-  { routeId, includeRetired = true }: { routeId?: string; includeRetired?: boolean } = {},
-) {
-  const retired = new Map((team.retiredRoutes ?? []).map(route => [route.routeId, route]));
-  const matched = team.workers.flatMap(worker =>
-    worker.tasks
-      .filter(
-        task =>
-          (routeId === undefined || routeId === task.routeId) &&
-          (includeRetired || !task.routeId || !retired.has(task.routeId)),
-      )
-      .map(task => ({ workerId: worker.id, task })),
-  );
-  const byTask = new Map(matched.map(({ task }) => [task.id, task]));
-  const activeRoutes = new Map<
-    string | null,
-    { routeId: string | null; running: number; queued: number; paused: number; completed: number }
-  >();
-  const taskRows = matched
-    .flatMap(({ task, workerId }) => {
-      const status = task.status;
-      if (status !== 'running' && status !== 'queued' && status !== 'paused' && status !== 'completed') return [];
-      const key = task.routeId ?? null;
-      if (!key || !retired.has(key)) {
-        let group = activeRoutes.get(key);
-        if (!group) {
-          group = { routeId: key, running: 0, queued: 0, paused: 0, completed: 0 };
-          activeRoutes.set(key, group);
-        }
-        group[status]++;
-      }
-      return [{ task, workerId, status }];
-    })
-    .sort(
-      (a, b) => routeTaskRank[a.status] - routeTaskRank[b.status] || (b.task.sequence ?? 0) - (a.task.sequence ?? 0),
-    );
-  const routes = routeSummaryRows(
-    [...activeRoutes.values()].sort((a, b) => b.running + b.queued + b.paused - (a.running + a.queued + a.paused)),
-    800,
-    route => route,
-  );
-  const tasks = routeSummaryRows(taskRows, 2200, ({ task, workerId, status }) => ({
-    taskId: oneLine(task.id, 64),
-    workerId,
-    routeId: task.routeId ?? null,
-    status,
-    workKind: task.workKind ?? null,
-    objective: oneLine(task.message, 100),
-  }));
-  const retirementRows = includeRetired
-    ? [...retired.values()].toReversed().filter(route => routeId === undefined || route.routeId === routeId)
-    : [];
-  const retiredRoutes = routeSummaryRows(retirementRows, 950, route => ({
-    routeId: route.routeId,
-    source: route.source,
-    reason: oneLine(route.reason, 120),
-    evidenceRefCount: route.evidenceRefs?.length ?? 0,
-  }));
-  const helpers = team.landedHelpers ?? [];
-  const landedHelpers = routeSummaryRows(helpers.slice(-8).reverse(), 1200, helper => ({
-    file: oneLine(helper.file, 96),
-    qualifiedName: oneLine(helper.qualifiedName, 120),
-    signature: oneLine(helper.type, 120),
-    landedAt: helper.landedAt ?? null,
-  }));
-  const deliveries =
-    routeId === undefined && includeRetired
-      ? team.deliveries
-      : team.deliveries.filter(delivery => byTask.has(delivery.taskId));
-  const recentDeliveries = routeSummaryRows(deliveries.slice(-8).reverse(), 1250, delivery => {
-    const task = byTask.get(delivery.taskId);
-    return {
-      id: oneLine(delivery.id, 64),
-      producer: delivery.agentId,
-      kind: delivery.kind ?? 'proof',
-      declarationCount:
-        delivery.declarationCount ??
-        (task?.deliveryId === delivery.id && task.declarations ? task.declarations.length : null),
-      summary: oneLine(delivery.summary ?? task?.summary ?? 'Independently checked delivery.', 100),
-    };
-  });
-  const research = team.researchState;
-  return {
-    ok: true,
-    routeId: routeId ?? null,
-    canonicalCommit: team.canonicalCommit,
-    routes,
-    tasks,
-    retiredRoutes,
-    landedHelpers,
-    recentDeliveries,
-    research: research ? { revision: research.revision, summary: oneLine(research.summary, 160) } : null,
-    omitted: {
-      routes: activeRoutes.size - routes.length,
-      tasks: taskRows.length - tasks.length,
-      retiredRoutes: retirementRows.length - retiredRoutes.length,
-      landedHelpers: helpers.length - landedHelpers.length,
-      recentDeliveries: deliveries.length - recentDeliveries.length,
-    },
-  };
-}
-
-/** Task order is append-only once the host has filled the optional legacy sequence values. */
-export function agentTeamTaskHistory(
-  team: Readonly<AgentTeamState>,
-  input: { agentId?: string; offset?: number; limit?: number } = {},
-) {
-  const { agentId, offset = 0, limit = 4 } = input;
-  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 8)
-    throw new Error('math_team_history_arguments_invalid');
-  let total: number;
-  let entries: { agentId: string; task: AgentTeamTask; index: number }[];
-  if (agentId) {
-    const worker = team.workers.find(item => item.id === agentId);
-    if (!worker) throw new Error('math_team_agent_unknown:' + agentId);
-    total = worker.tasks.length;
-    entries = worker.tasks
-      .slice(offset, offset + limit)
-      .map((task, index) => ({ agentId, task, index: offset + index }));
-  } else {
-    const all = team.workers.flatMap(worker =>
-      worker.tasks.map((task, index) => ({ agentId: worker.id, task, index })),
-    );
-    all.sort(
-      (left, right) =>
-        (left.task.sequence ?? Number.MAX_SAFE_INTEGER) - (right.task.sequence ?? Number.MAX_SAFE_INTEGER),
-    );
-    total = all.length;
-    entries = all.slice(offset, offset + limit);
-  }
-  // Include the next whole task or leave it for the next page; a byte limit never skips a row.
-  // One legal task is always returned even when its full text exceeds the ordinary page budget.
-  const tasks = [];
-  let bytes = Buffer.byteLength(JSON.stringify(team.researchState ?? null));
-  for (const entry of entries) {
-    const projection = taskProjection(entry.task, entry.index, true);
-    const size = Buffer.byteLength(JSON.stringify(projection));
-    if (tasks.length && bytes + size > HISTORY_BYTES) break;
-    tasks.push({ agentId: entry.agentId, ...projection });
-    bytes += size;
-  }
-  return {
-    ok: true,
-    agentId,
-    offset,
-    total,
-    coordination: team.coordination,
-    tasks,
-    nextOffset: offset + tasks.length < total ? offset + tasks.length : null,
-    ...(team.researchState && { researchState: { ...team.researchState, advisory: true } }),
-    declarations:
-      'Task text is complete. Declaration arrays are omitted; inspect a checked deliveryId for exact declarations and evidence.',
-    pagination:
-      'Pages stop at a complete task boundary. Follow nextOffset; a single large task can exceed the ordinary 256 KiB page budget.',
-  };
-}
-
-function eventPreview(event: AgentTeamState['events'][number]) {
-  const result = preview(event.text, EVENT_TEXT);
-  return { ...event, text: result.text, ...(result.truncated ? { textTruncated: true } : {}) };
-}
-
-/** A truncated preview never acknowledges the unreturned message body. */
-export function agentTeamInboxPreview(
-  team: Readonly<AgentTeamState>,
-  actor: string,
-  after: number,
-  previewAfter = after,
-) {
-  const events: ReturnType<typeof eventPreview>[] = [];
-  let through = after,
-    truncated = false,
-    more = false;
-  const start = Math.max(after, previewAfter);
-  for (const item of team.events) {
-    if (item.to !== actor || item.sequence <= start) continue;
-    if (events.length === EVENTS) {
-      more = true;
-      break;
-    }
-    const event = eventPreview(item);
-    events.push(event);
-    truncated ||= Boolean(event.textTruncated);
-    if (start === after && !truncated) through = event.sequence;
-  }
-  return {
-    after,
-    through,
-    previewAfter: start,
-    previewThrough: events.at(-1)?.sequence ?? start,
-    events,
-    more: more || truncated,
-    continuation:
-      'Read addressed native messages for complete updates; use history and inspect-research for saved task results. Previews do not acknowledge their bodies.',
-  };
-}
-
-export function agentTeamRecentEvents(team: Readonly<AgentTeamState> | undefined, actor: string) {
-  const events = team?.events ?? [];
-  const accepted = new Set(
-    team?.nativeControl?.mailbox
-      .filter(mail => mail.status === 'accepted' && mail.hostEventSequence !== undefined)
-      .map(mail => mail.hostEventSequence),
-  );
-  const recent: ReturnType<typeof eventPreview>[] = [];
-  for (let index = events.length - 1; index >= 0 && recent.length < EVENTS; index--) {
-    const event = events[index]!;
-    if (event.to === actor && !accepted.has(event.sequence)) recent.push(eventPreview(event));
-  }
-  return recent.reverse();
-}
-
-export function agentTeamDispatchTask(task: AgentTeamTask) {
-  return {
-    id: task.id,
-    status: task.status,
-    routeId: task.routeId,
-    summary: task.summary && preview(task.summary, TASK_TEXT).text,
-    error: task.error && preview(task.error, TASK_TEXT).text,
-    sourceCommit: task.sourceCommit,
-    researchArtifactId: task.researchArtifactId,
-    deliveryId: task.deliveryId,
-    failedCheck: task.failedCheck && {
-      file: task.failedCheck.declaration.file,
-      name: task.failedCheck.declaration.name,
-      commit: task.failedCheck.commit,
-    },
-    cancelRequested: task.cancelRequested && {
-      ...task.cancelRequested,
-      reason: task.cancelRequested.reason && preview(task.cancelRequested.reason, TASK_TEXT).text,
-    },
-    pauseRequested: task.pauseRequested && {
-      ...task.pauseRequested,
-      reason: preview(task.pauseRequested.reason, TASK_TEXT).text,
-    },
-  };
-}
-
-export function agentTeamDispatchBudget(state: Readonly<SolverRunState>) {
-  const tokenBudget = state.tokenBudget;
-  const maxTurns = state.agentTeam?.hostLimits?.maxTurns;
-  return {
-    remainingTurns: maxTurns == null ? undefined : Math.max(0, maxTurns - state.turns),
-    tokenLimit: tokenBudget?.maxTotalTokens || undefined,
-    reportedTokens: tokenBudget?.maxTotalTokens ? tokenBudget.reportedTotalTokens : undefined,
-    tokenStatus: tokenBudget?.maxTotalTokens ? tokenBudget.status : undefined,
   };
 }
