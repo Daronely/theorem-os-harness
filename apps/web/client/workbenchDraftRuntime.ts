@@ -30,6 +30,8 @@ import { setChatThreadRuntime } from './ui/ChatWorkspace';
 import { setPlanDecisionSummaryRuntime } from './decisionSummaryModel';
 import { setGuidanceOutcomeRuntime } from './guidanceOutcomeModel';
 import { setFirstResearchBudgetRuntime } from './firstResearchBudgetValidation';
+import { setFirstResearchStartRuntime } from './ui/FirstResearchStart';
+import { setResearchStartCostRuntime } from './researchStartCost';
 import { loadLeanSource } from './sourceText';
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -59,6 +61,8 @@ export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setPlanDecisionSummaryRuntime>[0] &
   Parameters<typeof setGuidanceOutcomeRuntime>[0] &
   Parameters<typeof setFirstResearchBudgetRuntime>[0] &
+  Parameters<typeof setFirstResearchStartRuntime>[0] &
+  Parameters<typeof setResearchStartCostRuntime>[0] &
   Parameters<typeof setChatStatementDecisionRuntime>[0] &
   Parameters<typeof setChatThreadRuntime>[0] &
   Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
@@ -101,6 +105,8 @@ export async function loadWorkbenchDrafts() {
   setPlanDecisionSummaryRuntime(runtime);
   setGuidanceOutcomeRuntime(runtime);
   setFirstResearchBudgetRuntime(runtime);
+  setFirstResearchStartRuntime(runtime);
+  setResearchStartCostRuntime(runtime);
   setChatStatementDecisionRuntime(runtime);
   setChatThreadRuntime(runtime);
   setProblemDraftLifecycleRuntime(runtime);

@@ -43,7 +43,6 @@ const runner: WebRunner = {
     send({ type: 'observation', observation: record.observation! });
     send({ type: 'result', result: record.result! });
   },
-  check: deny,
   formalize: deny,
   explain: deny,
 };

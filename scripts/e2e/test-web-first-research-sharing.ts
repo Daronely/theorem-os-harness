@@ -140,13 +140,16 @@ try {
         if (pathname === '/api/session' && request.method() === 'GET') {
           const response = await route.fetch(),
             session = (await response.json()) as WebSession;
-          session.quota = {
-            windowHours: 24,
-            windowEndsAt: '2026-11-11T00:00:00.000Z',
-            formalizations: { limit: 5, used: 2 },
-            runs: { limit: 5, used: 1 },
-            explanations: { limit: 1, used: 0 },
-          };
+          session.quota =
+            width === 390
+              ? undefined
+              : {
+                  windowHours: 24,
+                  windowEndsAt: '2026-11-11T00:00:00.000Z',
+                  formalizations: { limit: 5, used: 2 },
+                  runs: { limit: 5, used: width === 320 ? 7 : 1 },
+                  explanations: { limit: 1, used: 0 },
+                };
           await route.fulfill({ response, json: session });
           return;
         }
@@ -174,7 +177,10 @@ try {
       await openChatBudget(page);
       assert.match(await page.locator('[data-chat-budget]').innerText(), language === 'zh' ? /不限/u : /Unlimited/u);
       assert.doesNotMatch(await page.locator('[data-chat-budget]').innerText(), /(?:0 Token|0 min|0 分钟)/u);
-      assert.match(await page.locator('[data-first-research-quota]').innerText(), /3[\s\S]*4/u);
+      const quota = page.locator('[data-first-research-quota]');
+      if (width === 390) assert.equal(await quota.count(), 0);
+      else if (width === 320) assert.match(await quota.innerText(), /3 statement runs · 0 proof runs/u);
+      else assert.match(await quota.innerText(), /3[\s\S]*4/u);
       await page.locator('[data-first-research-more] > summary').click();
       await noOverflow(page);
       await openChatParticipation(page);
@@ -226,6 +232,12 @@ try {
             ? /自动开始证明/u
             : /automatically/u,
       );
+      await page.locator('[data-first-budget=custom]').press('Enter');
+      await page.waitForFunction(() => document.activeElement?.id === 'formalize-minutes');
+      await page.locator('#formalize-minutes').fill('5');
+      assert.equal(await page.locator('[data-first-research-more][open]').count(), 1);
+      assert.match(await page.locator('[data-chat-budget]').innerText(), language === 'zh' ? /5 分钟/u : /5 min/u);
+      await page.locator('#formalize-minutes').fill('');
       await page.locator('#formalize-original').fill('Prove $n+0=n$ for every natural number $n$.');
       assert.equal(await page.locator('#formalize-start').isEnabled(), true, 'Model-list checks are optional');
       assert.match(

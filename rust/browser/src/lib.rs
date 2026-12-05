@@ -173,6 +173,8 @@ mod explanation_solution_route;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod first_research_budget;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod first_research_start;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod formalization_draft;
 #[cfg(all(
     target_arch = "wasm32",
@@ -265,6 +267,8 @@ mod research_draft_store;
 mod research_invite;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_mutation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_start_cost;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_transport;
 #[cfg(all(

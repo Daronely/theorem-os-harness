@@ -39,7 +39,7 @@ const service = createWebService(
   }),
   {
     async readiness() {
-      return { ready: true, message: 'Disposable simple workbench fixture' };
+      return { ready: true, nativeTeam: true, message: 'Disposable simple workbench fixture' };
     },
     async run() {
       workerCalls++;
@@ -88,9 +88,9 @@ async function toolbarLayout(actor: Page) {
     const submit = toolbar.querySelector('#formalize-start')!.getBoundingClientRect();
     const settingsText = document.createRange();
     settingsText.selectNodeContents(toolbar.querySelector('#formalize-settings > summary > span')!);
-    const controls = [...toolbar.querySelectorAll(':scope > details > summary, :scope > button, #formalize-start')].map(
-      control => control.getBoundingClientRect(),
-    );
+    const controls = [
+      ...toolbar.querySelectorAll(':scope > details > summary, :scope > button:not([hidden]), #formalize-start'),
+    ].map(control => control.getBoundingClientRect());
     const available = bounds.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     const needed = settings.width + submit.width + (parseFloat(style.columnGap) || 0);
     return {
@@ -178,7 +178,7 @@ try {
       assert.equal(await startLabel.isVisible(), width === 1440, 'The full label fits in the wide composer');
       assert.equal(
         await actor.locator('#formalize-start').getAttribute('aria-label'),
-        locale === 'en' ? 'Start statement review' : '开始核对题目',
+        locale === 'en' ? 'Start solving' : '开始解题',
       );
       assert.equal(await actor.locator('#topbar-draft:visible').count(), 1);
       assert.equal(
@@ -339,8 +339,9 @@ try {
       assert.equal(await actor.locator('#formalize-settings [data-chat-participation]').isVisible(), true);
       assert.equal(await actor.locator('.first-research-setup-steps, [data-setup-next], [data-setup-part]').count(), 0);
       const guided = actor.locator('input[name="chat-participation"][value="guided"]');
-      assert.equal(await guided.isChecked(), true);
-      await actor.locator('input[name="chat-participation"][value="automatic"]').check();
+      const automatic = actor.locator('input[name="chat-participation"][value="automatic"]');
+      assert.equal(await automatic.isChecked(), true);
+      await guided.check();
       assert.equal(
         await actor.locator('#formalize-settings').evaluate(node => (node as HTMLDetailsElement).open),
         true,
@@ -348,9 +349,9 @@ try {
       );
       assert.equal(
         await actor.locator('#formalize-start').getAttribute('aria-label'),
-        locale === 'en' ? 'Start solving' : '开始解题',
+        locale === 'en' ? 'Start statement review' : '开始核对题目',
       );
-      await guided.check();
+      await automatic.check();
       assert.equal(
         await actor.locator('#formalize-settings').evaluate(node => (node as HTMLDetailsElement).open),
         true,

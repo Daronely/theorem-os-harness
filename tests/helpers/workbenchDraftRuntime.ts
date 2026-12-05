@@ -43,13 +43,18 @@ type Runtime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatDraftRuntime>[0] &
   Parameters<typeof setChatReferenceRuntime>[0] &
   Parameters<typeof setSubmissionIdentityRuntime>[0] &
-  Parameters<typeof setTrajectoryRuntime>[0] & { initSync(options: { module: Uint8Array }): void };
+  Parameters<typeof setTrajectoryRuntime>[0] & {
+    initSync(options: { module: Uint8Array }): void;
+    estimate_research_amounts(tokens: Float64Array, rate: number): Float64Array | undefined;
+    parse_research_rate(raw: string): number | undefined;
+  };
 
 const glue = new URL('../../out/web/browser/workbench.js', import.meta.url);
 const wasm = await fs.readFile(new URL('workbench_bg.wasm', glue)).catch(() => {
   throw new Error('Run bun run build:web before running the workbench draft tests.');
 });
-const runtime: Runtime = await import(/* @vite-ignore */ glue.href);
+export const workbenchRuntime: Runtime = await import(/* @vite-ignore */ glue.href);
+const runtime = workbenchRuntime;
 runtime.initSync({ module: wasm });
 setTaskDraftRuntime(runtime);
 setDraftRecoveryRuntime(runtime);

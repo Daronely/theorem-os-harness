@@ -521,6 +521,7 @@ function nativeBrowserKeys() {
     'draft_autosave',
     'first_research_budget',
     'formalization_evidence_view',
+    'research_start_cost',
     'share/reading/route',
     'task_draft',
     'workbench_editor',
