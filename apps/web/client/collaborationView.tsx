@@ -21,7 +21,8 @@ import { TaskPlanEditor } from './taskPlanEditor';
 import { KnowledgeView } from './knowledgeView';
 import { createTaskSourceComparison, taskSourceKey, type TaskSourceComparison } from './taskSourceComparison';
 import { GuidanceComposer } from './guidanceComposer';
-import { recordedTask, ResearchProgressView, taskCheckKey } from './researchProgressView';
+import { recordedTask, ResearchProgressView } from './researchProgressView';
+import { taskCheckKey, taskCheckMarkup } from './taskEvidence';
 import { MathematicalChangesView } from './mathematicalChangesView';
 import { ReviewView } from './reviewView';
 import { CollaborationNavigation, type CollaborationSection } from './collaborationNavigation';
@@ -44,7 +45,7 @@ import { renderAgentRoute } from './ui/AgentRoute';
 import { renderProgressSummary, type Meter } from './ui/ProgressSummary';
 import { renderTaskInspector } from './ui/TaskInspector';
 import { CollaborationSurface } from './ui/CollaborationSurface';
-import { Code, Detail, Facts, Host, renderOptions, renderSection } from './ui/Section';
+import { Detail, Facts, Host, renderOptions, renderSection } from './ui/Section';
 import { locale, localizeText, t } from '../i18n';
 
 type Task = WebObservation['inspection']['tasks'][number];
@@ -1777,7 +1778,7 @@ export class CollaborationView {
     view.navigation.update(view.observation, this.connected, view.archives.length);
   }
   /** One artifact at a time; keyed by request, so a new read remounts the heading for focus. */
-  private renderArtifact(view: ViewState, artifact: { title: string; body: VNode } | null) {
+  private renderArtifact(view: ViewState, artifact: { title: string; body: VNode | string } | null) {
     renderSection(
       view.element.querySelector<HTMLElement>('[data-collab-artifact]')!,
       artifact && (
@@ -1785,7 +1786,11 @@ export class CollaborationView {
           <h4 data-collab-artifact-heading tabIndex={-1}>
             {artifact.title}
           </h4>
-          <div data-collab-artifact-body>{artifact.body}</div>
+          {typeof artifact.body === 'string' ? (
+            <div data-collab-artifact-body dangerouslySetInnerHTML={{ __html: artifact.body }} />
+          ) : (
+            <div data-collab-artifact-body>{artifact.body}</div>
+          )}
         </Fragment>
       ),
     );
@@ -1797,7 +1802,7 @@ export class CollaborationView {
       view.navigation.reveal(heading);
       heading.focus({ preventScroll: true });
     }
-    return (body: VNode) => this.renderArtifact(view, { title, body });
+    return (body: VNode | string) => this.renderArtifact(view, { title, body });
   }
   private clearSourceComparison(view: ViewState) {
     view.sourceComparison?.free();
@@ -1865,22 +1870,9 @@ export class CollaborationView {
         `/api/runs/${encodeURIComponent(runId)}/checks/${encodeURIComponent(id)}`,
       );
       if (request !== view.artifactRequest) return;
-      if (check.id !== id || (identity && taskCheckKey(check) !== identity))
-        throw new Error(t('读取结果与所选检查回执身份不同，未展示替代材料。'));
-      show(
-        <>
-          <Facts
-            facts={[
-              [t('任务'), check.taskId],
-              [t('任务版本'), check.taskVersion],
-              ['commit', check.commit],
-              [t('源码摘要'), check.sourceDigest],
-              [t('环境摘要'), check.environmentDigest],
-            ]}
-          />
-          <Code value={check.record} />
-        </>,
-      );
+      const markup = taskCheckMarkup(check, id, identity);
+      if (markup === undefined) throw new Error(t('读取结果与所选检查回执身份不同，未展示替代材料。'));
+      show(markup);
     } catch (error) {
       if (request !== view.artifactRequest) return;
       show(<p class="collab-error">{errorText(error)}</p>);

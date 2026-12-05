@@ -1,7 +1,7 @@
 import { Fragment } from 'preact';
-import type { WebCheckReceipt, WebDelivery, WebObservation } from '../collaboration';
+import type { WebDelivery, WebObservation } from '../collaboration';
 import { createElement, observedTime } from './collaborationUi';
-import { taskSourceKey } from './taskSourceComparison';
+import { deliveryEvidenceScope, deliveryLinks } from './taskEvidence';
 import { Code, Detail, Facts, renderSection } from './ui/Section';
 import { locale, localizeText, t } from '../i18n';
 
@@ -14,15 +14,6 @@ export function recordedTask(observation: WebObservation, id: string, version?: 
   return previous ? { task: previous, historical: true } : undefined;
 }
 
-export const taskCheckKey = (check: WebCheckReceipt) =>
-  JSON.stringify([
-    check.id,
-    check.taskId,
-    check.taskVersion,
-    check.commit,
-    check.sourceDigest,
-    check.environmentDigest,
-  ]);
 export const kindLabels: Record<string, string> = {
   progress: t('研究进展'),
   research: t('研究发现'),
@@ -64,6 +55,7 @@ export class ResearchProgressView {
   readonly overview = createElement('section', 'collab-research-overview');
   readonly element = createElement('section', 'collab-deliveries');
   private observation?: WebObservation;
+  private evidenceScope = '';
   private selected = '';
   private producer = '';
   private task = '';
@@ -80,6 +72,7 @@ export class ResearchProgressView {
   update(observation: WebObservation) {
     if (this.observation && observation.sequence < this.observation.sequence) return;
     this.observation = observation;
+    this.evidenceScope = deliveryEvidenceScope(observation);
     this.producers = choices(
       [
         ...(observation.deliveries ?? []).map(item => item.producer),
@@ -568,40 +561,8 @@ export class ResearchProgressView {
   }
 
   private deliveryDetails(delivery: WebDelivery) {
-    const observation = this.observation!,
-      environment = observation.inspection.configuration.environmentDigest;
     const mathematicalSource = !['statement-review', 'backtranslation'].includes(delivery.kind);
-    const bound =
-      mathematicalSource &&
-      delivery.taskId &&
-      delivery.taskDigest &&
-      delivery.commit &&
-      delivery.sourceDigest &&
-      recordedTask(observation, delivery.taskId, delivery.taskDigest);
-    const same = (item: {
-      taskId: string;
-      taskVersion: string;
-      commit: string;
-      sourceDigest: string;
-      environmentDigest: string;
-    }) =>
-      Boolean(
-        bound &&
-        environment &&
-        item.taskId === delivery.taskId &&
-        item.taskVersion === delivery.taskDigest &&
-        item.commit === delivery.commit &&
-        item.sourceDigest === delivery.sourceDigest &&
-        item.environmentDigest === environment,
-      );
-    const sources = observation.sources.filter(same);
-    const verification = delivery.evidence?.verification;
-    const checkIds = new Set(
-      verification && verification.targetCommit === delivery.commit
-        ? verification.results.map(item => item.receiptId)
-        : [],
-    );
-    const checks = observation.checks.filter(check => same(check) && checkIds.has(check.id));
+    const links = deliveryLinks(delivery, this.evidenceScope);
     const key = delivery.id;
     // Keyed by delivery: another selection remounts, so its details start closed unless their keys were open.
     return (
@@ -640,41 +601,9 @@ export class ResearchProgressView {
           <Detail title={t('完整研究发现')} value={delivery.finding} detailKey={`delivery-finding-${key}`} />
         ) : null}
         <h5>{t('对应材料')}</h5>
-        <div class="collab-artifact-links">
-          {sources.map(source => {
-            const identity = taskSourceKey(source);
-            return (
-              <button
-                key={identity}
-                type="button"
-                class="button"
-                data-collab-source={source.taskId}
-                data-source-version={source.taskVersion}
-                data-source-snapshot={identity}
-                data-focus-key={`delivery-source-${identity}`}
-              >
-                {t('已保存源码 · {0} · {1}', source.file, source.commit.slice(0, 8))}
-              </button>
-            );
-          })}
-          {checks.map(check => {
-            const identity = taskCheckKey(check);
-            return (
-              <button
-                key={identity}
-                type="button"
-                class="button"
-                data-collab-check={check.id}
-                data-check-identity={identity}
-                data-focus-key={`delivery-check-${identity}`}
-              >
-                {t('关联检查 · {0}', check.id)}
-              </button>
-            );
-          })}
-        </div>
-        {!sources.length && help(t('本次观察中未关联到身份一致的已保存源码。'))}
-        {!checks.length && help(t('本次观察中未关联到交付明确引用且身份一致的检查回执。'))}
+        <div class="collab-artifact-links" dangerouslySetInnerHTML={{ __html: links.markup }} />
+        {!links.hasSources && help(t('本次观察中未关联到身份一致的已保存源码。'))}
+        {!links.hasChecks && help(t('本次观察中未关联到交付明确引用且身份一致的检查回执。'))}
         <details class="collab-detail" data-delivery-identity data-detail-key={`delivery-identity-${key}`}>
           <summary>{tx('版本与来源', 'Versions and sources')}</summary>
           <Facts
@@ -697,13 +626,7 @@ export class ResearchProgressView {
           {delivery.dependencies.length ? (
             <Detail title={t('依赖版本')} value={delivery.dependencies} detailKey={`delivery-dependencies-${key}`} />
           ) : null}
-          {sources.length || checks.length ? (
-            <Facts
-              facts={[
-                [t('材料环境'), [...new Set([...sources, ...checks].map(item => item.environmentDigest))].join(', ')],
-              ]}
-            />
-          ) : null}
+          {links.environment ? <Facts facts={[[t('材料环境'), links.environment]]} /> : null}
           <h5>{t('原始提示引用')}</h5>
           {help(t('由 Agent 提供的文字引用，未自动解释为检查回执或可访问路径。'))}
           <Code value={delivery.evidenceRefs} />

@@ -35,6 +35,7 @@ await fs.mkdir(output, { recursive: true });
 const environmentDigest = mathDigest('offline browser research progress fixture'),
   now = () => new Date().toISOString();
 const raw = '<img src=x onerror="globalThis.__researchXss=1"><script>globalThis.__researchXss=2</script>';
+const receiptText = '<strong data-fixture-receipt>recorded Lean output & details</strong>';
 const retainedFinding = Array.from(
   { length: 90 },
   (_, index) => `retained-note-line-${index}: inspect the same immutable delivery`,
@@ -96,7 +97,13 @@ function check(id: string, source: WebTaskSource): WebCheckReceipt {
     commit: source.commit,
     sourceDigest: source.sourceDigest,
     environmentDigest: source.environmentDigest,
-    record: { receiptId: id, status: 'kernel_verified', passed: true, fixture: 'simulated receipt; no Lean process' },
+    record: {
+      receiptId: id,
+      status: 'kernel_verified',
+      passed: true,
+      fixture: 'simulated receipt; no Lean process',
+      output: receiptText,
+    },
   };
 }
 const checks = [
@@ -293,7 +300,7 @@ function observation(id: string): WebObservation {
       runId: snapshot.runId,
       snapshot,
       evidence: 'recorded-not-replayed',
-      phase: 'cooperative',
+      phase: 'independent',
       problem: {
         id: 'research-progress-fixture',
         statement: 'Prove the original theorem',
@@ -304,8 +311,9 @@ function observation(id: string): WebObservation {
       configuration: {
         model: 'fixture',
         effort: 'low',
-        workers: 3,
-        coordination: 'cooperative',
+        workers: 1,
+        coordination: 'independent',
+        researchMode: 'legacy',
         buildDigest: mathDigest('research-fixture'),
         environmentDigest,
       },
@@ -505,8 +513,9 @@ const input: WebRunInput = {
   task: 'Inspect research progress and immutable deliveries',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 3,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const frontier = '[data-research-frontier]',
   blockers = '[data-research-blockers]',
@@ -672,7 +681,10 @@ try {
     ])
       assert.ok((await page.locator('[data-task-source-side="after"]').innerText()).includes(value));
     await page.locator(`${detail} [data-collab-check="check-current"]`).click();
-    await page.locator('[data-collab-artifact]').filter({ hasText: 'kernel_verified' }).waitFor();
+    const receipt = page.locator('[data-collab-artifact] pre').filter({ hasText: 'kernel_verified' });
+    await receipt.waitFor();
+    assert.equal(JSON.parse((await receipt.textContent())!).output, receiptText);
+    assert.equal(await receipt.locator('[data-fixture-receipt]').count(), 0);
     h.intercept = async route => {
       if (
         route.request().method() !== 'GET' ||

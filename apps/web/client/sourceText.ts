@@ -3,6 +3,7 @@ import { setSourceDiffRuntime, type SourceDiffRuntime } from './sourceDiff';
 import type { EvidenceRuntime } from './evidenceRuntime';
 import { setRichProseRuntime } from './explainText';
 import { setTrajectoryRuntime, type TrajectoryRuntime } from './trajectory';
+import { setTaskEvidenceRuntime, type TaskEvidenceRuntime } from './taskEvidence';
 import { setTaskSourceRuntime, type TaskSourceRuntime } from './taskSourceComparison';
 import type { DraftRuntime } from './workbenchDraftRuntime';
 
@@ -78,6 +79,7 @@ type WorkbenchBrowser = SourceDiffRuntime &
   SourceSearchRuntime &
   EvidenceRuntime &
   TrajectoryRuntime &
+  TaskEvidenceRuntime &
   TaskSourceRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
@@ -103,6 +105,7 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       setSourceSearchRuntime(module);
       setRichProseRuntime(module);
       setTrajectoryRuntime(module);
+      setTaskEvidenceRuntime(module);
       setTaskSourceRuntime(module);
       return module;
     })
