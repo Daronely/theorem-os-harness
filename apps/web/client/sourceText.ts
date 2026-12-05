@@ -8,6 +8,8 @@ import { setTaskBrowserRuntime, type TaskBrowserRuntime } from './taskBrowser';
 import { setTaskSourceRuntime, type TaskSourceRuntime } from './taskSourceComparison';
 import { setTaskInspectorRuntime, type TaskInspectorRuntime } from './ui/TaskInspector';
 import { setTaskBoardRuntime, type TaskBoardRuntime } from './ui/TaskBoard';
+import { setAgentPanelsRuntime, type AgentPanelsRuntime } from './agentPanels';
+import { setCollaborationNavigationRuntime, type CollaborationNavigationRuntime } from './collaborationNavigation';
 import type { DraftRuntime } from './workbenchDraftRuntime';
 
 export type SourceSelection = { start: number; end: number };
@@ -87,6 +89,8 @@ type WorkbenchBrowser = SourceDiffRuntime &
   TaskEvidenceRuntime &
   TaskSourceRuntime &
   TaskInspectorRuntime &
+  AgentPanelsRuntime &
+  CollaborationNavigationRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
     lean_token_offsets: RustTokens;
@@ -116,6 +120,8 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       setTaskEvidenceRuntime(module);
       setTaskSourceRuntime(module);
       setTaskInspectorRuntime(module);
+      setAgentPanelsRuntime(module);
+      setCollaborationNavigationRuntime(module);
       return module;
     })
     .catch(() => {

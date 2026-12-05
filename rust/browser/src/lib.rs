@@ -392,6 +392,10 @@ mod task_draft;
 ))]
 mod task_graph;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_agent_panels;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_collaboration_navigation;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_diagnostic_location;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_editor;

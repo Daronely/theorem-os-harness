@@ -245,8 +245,9 @@ const input = (task: string): WebRunInput => ({
   task,
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 3,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 });
 type Harness = ScenarioHarness;
 const screenshots: string[] = [];

@@ -188,7 +188,7 @@ function makeObservation(id: string): WebObservation {
           sessionRole: 'lead',
           phase: 'waiting',
           turns: 11,
-          dispatchWait: { status: 'unknown' },
+          dispatchWait: { status: 'recorded', observation: { reason: 'waiting for a check' } },
         },
         {
           id: 'researcher',
@@ -502,8 +502,9 @@ try {
     task: 'Inspect long mathematical task interactions',
     maxTurns: 2,
     maxRunSeconds: 60,
-    workers: 2,
-    coordination: 'cooperative',
+    workers: 1,
+    coordination: 'independent',
+    researchMode: 'legacy',
   };
   const run = await postRun({ page }, input, 'Interaction flow');
   const deadline = Date.now() + 10_000;
@@ -632,6 +633,8 @@ try {
   }
 
   scenario = 'receive an observation with an increasing sequence';
+  const leadWait = page.locator(`${agentList} [data-detail-key="wait-lead"]`);
+  await leadWait.evaluate(node => ((node as HTMLDetailsElement).open = true));
   await begin(scenario, {
     search,
     list,
@@ -643,6 +646,7 @@ try {
   });
   control.observation.inspection.tasks.find(task => task.id === 'task-073')!.owner = 'lead';
   control.observation.inspection.workers[0]!.turns = 12;
+  control.observation.inspection.workers[0]!.dispatchWait.observation = { reason: 'waiting for a reply' };
   control.observation.sequence++;
   control.observation.observedAt = now();
   let increasingNext = true;
@@ -698,6 +702,8 @@ try {
     assert.equal(increasingMeasure.retained.stableTask, true, 'increasing observation retains an unchanged task card');
     assert.equal(increasingMeasure.retained.selectedTask, true, 'increasing observation retains the updated task card');
     assert.equal(increasingMeasure.retained.lead, true, 'increasing observation retains the agent card');
+    assert.equal(await leadWait.evaluate(node => (node as HTMLDetailsElement).open), true);
+    assert.match(await leadWait.locator('pre').innerText(), /waiting for a reply/u);
     assert.equal(increasingMeasure.focus.sameNode, true, 'increasing observation preserves focus');
     assert.deepEqual(
       increasingMeasure.selection.after,

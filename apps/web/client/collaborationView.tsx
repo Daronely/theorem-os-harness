@@ -9,11 +9,7 @@ import {
   errorText,
   observedTime,
   coverageLabel,
-  roleLabel,
-  schedulingLabel,
   workerNames,
-  workerPhaseLabel,
-  dispatchWaitLabel,
   editStatusLabel,
   type WebApi,
 } from './collaborationUi';
@@ -26,7 +22,7 @@ import { taskCheckKey, taskCheckMarkup } from './taskEvidence';
 import { createTaskBrowser, type TaskFeedback } from './taskBrowser';
 import { MathematicalChangesView } from './mathematicalChangesView';
 import { ReviewView } from './reviewView';
-import { CollaborationNavigation, type CollaborationSection } from './collaborationNavigation';
+import { createCollaborationNavigation, type CollaborationSection } from './collaborationNavigation';
 import { detailLevel, onDetailLevel, setDetailLevel, type DetailLevel } from './detailLevel';
 import {
   compactGraphMetrics,
@@ -38,8 +34,7 @@ import {
 } from './taskGraphLayout';
 import { createTaskBoard, createTaskGraphViewport } from './ui/TaskBoard';
 import { revealGraph } from './motion';
-import { renderAgentCards } from './ui/AgentCards';
-import { renderCollaborationNow } from './ui/CollaborationNow';
+import { createAgentPanels } from './agentPanels';
 import { taskNames } from './agentRoute';
 import { AgentActivity } from './agentActivity';
 import { renderAgentRoute } from './ui/AgentRoute';
@@ -67,7 +62,9 @@ type ViewState = {
   progress: ResearchProgressView;
   changes: MathematicalChangesView;
   reviews: ReviewView;
-  navigation: CollaborationNavigation;
+  navigation: ReturnType<typeof createCollaborationNavigation>;
+  agentPanels: ReturnType<typeof createAgentPanels>;
+  disposed?: boolean;
   guidanceReturnTask?: { id: string; version: string };
   taskPositions: Record<TaskView, ScrollPosition>;
   taskListReturn?: { taskId: string; viewport: ScrollPosition; list: ScrollPosition };
@@ -175,7 +172,9 @@ export class CollaborationView {
     this.stopDetail();
     this.planEditor.dispose();
     for (const view of this.views.values()) {
-      view.navigation.disconnect();
+      view.disposed = true;
+      view.navigation.free();
+      view.agentPanels.free();
       view.artifactRequest++;
       this.clearSourceComparison(view);
       view.inspector?.free();
@@ -255,6 +254,7 @@ export class CollaborationView {
     ) {
       // Sources, reviews and pending editor responses belong to the old frozen problem. Dispose only
       // this run's surface; callbacks on its detached view cannot replace the next round's content.
+      view.disposed = true;
       view.artifactRequest++;
       this.clearSourceComparison(view);
       view.inspector?.free();
@@ -262,10 +262,12 @@ export class CollaborationView {
       view.taskGraph?.free();
       view.taskList?.free();
       view.graphViewport.free();
-      view.navigation.disconnect();
+      view.navigation.free();
+      view.agentPanels.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
       this.views.delete(run.id);
+      if (this.current === view) this.current = undefined;
       view = undefined;
     }
     if (!view) {
@@ -393,7 +395,8 @@ export class CollaborationView {
       loading: false,
       taskSearchComposing: false,
       graphViewport: createTaskGraphViewport(element),
-      navigation: new CollaborationNavigation(
+      agentPanels: createAgentPanels(element),
+      navigation: createCollaborationNavigation(
         element,
         runId,
         () => this.provideGuidance(view, () => view.guidance.focus()),
@@ -889,11 +892,10 @@ export class CollaborationView {
       completedResearch: inspection.progress.completedResearchTasks,
       ended: run.status !== 'queued' && run.status !== 'running',
     });
-    this.renderNow(view, run);
+    view.agentPanels.update(inspection, run.status !== 'queued' && run.status !== 'running');
     this.renderFocus(view, run);
     this.renderTasks(view);
     this.renderInspector(view);
-    this.renderAgents(view);
     view.progress.update(observation);
     view.changes.update(observation);
     view.reviews.update(observation, run);
@@ -1202,7 +1204,6 @@ export class CollaborationView {
     if (view.observation) {
       const tasks = this.visibleTasks(view);
       this.renderTaskCards(view, tasks, this.taskMode(view));
-      this.renderAgents(view);
       this.renderTaskSelection(view, tasks, view.observation.inspection.tasks);
     }
   }
@@ -1238,57 +1239,8 @@ export class CollaborationView {
       time: clockTime,
     });
   }
-  private renderNow(view: ViewState, run: WebRun) {
-    const inspection = view.observation!.inspection,
-      tasks = new Map(inspection.tasks.map(task => [task.id, task]));
-    const working = inspection.workers.filter(worker => worker.scheduling?.status === 'working');
-    const names = workerNames(inspection.workers),
-      theorems = taskNames(inspection.tasks);
-    renderCollaborationNow(view.element.querySelector<HTMLElement>('[data-collab-now]')!, {
-      ended: run.status === 'queued' || run.status === 'running' ? undefined : { accepted: isAcceptedRun(run) },
-      waiting: inspection.waiting ? inspection.waiting.reason : undefined,
-      working: working.map(worker => ({
-        id: worker.id,
-        name: names.get(worker.id) ?? worker.id,
-        phase: workerPhaseLabel(worker.phase) ?? t('未记录'),
-        task: worker.task,
-        ...(worker.task && theorems.has(worker.task) ? { taskName: theorems.get(worker.task) } : {}),
-        objective: worker.task ? localizeText(tasks.get(worker.task)?.objective ?? '') || undefined : undefined,
-      })),
-      others: inspection.workers.length - working.length,
-    });
-  }
-  private renderAgents(view: ViewState) {
-    const workers = view.observation?.inspection.workers ?? [];
-    renderAgentCards(
-      view.element.querySelector<HTMLElement>('[data-collab-agents]')!,
-      workers.map(worker => ({
-        id: worker.id,
-        role: `${roleLabel(worker.role)} / ${roleLabel(worker.sessionRole) ?? t('无当前会话')}`,
-        scheduling: schedulingLabel(worker.scheduling?.status) ?? t('未记录'),
-        schedulingStatus: worker.scheduling?.status ?? 'unknown',
-        phase: workerPhaseLabel(worker.phase) ?? t('未记录'),
-        turns: String(worker.turns),
-        task: worker.task,
-        details: [
-          ...(worker.dispatchWait.status !== 'unknown'
-            ? [
-                {
-                  title: t('等待原因 · {0}', dispatchWaitLabel(worker.dispatchWait.status)),
-                  value: worker.dispatchWait,
-                  id: `wait-${worker.id}`,
-                },
-              ]
-            : []),
-          ...(worker.lastFailure
-            ? [{ title: t('最近故障'), value: worker.lastFailure, id: `failure-${worker.id}` }]
-            : []),
-          ...(worker.recovery ? [{ title: t('恢复状态'), value: worker.recovery, id: `recovery-${worker.id}` }] : []),
-        ],
-      })),
-    );
-  }
   private updateCommands(view: ViewState) {
+    if (view.disposed) return;
     const skill = view.element.dataset.withoutCooperation === 'true';
     const refresh = view.element.querySelector<HTMLButtonElement>('[data-collab-refresh]')!;
     refresh.disabled = !this.connected || view.loading;

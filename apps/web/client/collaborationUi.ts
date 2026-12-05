@@ -44,13 +44,6 @@ export const roleLabel = labels({
 /** Each Agent by its role label ("Researcher 2" when several share one); see agentNames. */
 export const workerNames = (workers: readonly { id: string; role: string }[] = []) =>
   agentNames(workers.map(worker => ({ id: worker.id, role: roleLabel(worker.role) })));
-export const schedulingLabel = labels({
-  working: t('工作中'),
-  preparing: t('准备中'),
-  stopping: t('停止中'),
-  idle: t('空闲'),
-  stopped: t('已停止'),
-});
 export const workerPhaseLabel = labels({
   prepared: t('已准备'),
   running: t('研究中'),
@@ -58,7 +51,6 @@ export const workerPhaseLabel = labels({
   evaluating: t('验收中'),
   finished: t('已结束'),
 });
-export const dispatchWaitLabel = labels({ recorded: t('已记录'), stale: t('记录已过期'), unknown: t('未记录') });
 export const recipientLabel = labels({ lead: 'Lead', task: t('任务'), worker: 'Agent' });
 /** Plan edits, their rechecks and command receipts. */
 export const editStatusLabel = labels({

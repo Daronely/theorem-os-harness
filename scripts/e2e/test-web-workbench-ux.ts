@@ -329,8 +329,9 @@ const input: WebRunInput = {
   task: 'Inspect mathematical workbench usability',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 3,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const sections = [
   'overview',
@@ -819,7 +820,7 @@ try {
   );
 
   await scenario(
-    'guidance shows character count, retains the 4000 limit, and explains busy, stale task, offline and ended states',
+    'historical guidance preserves its draft on rejection and explains busy, stale task, offline and ended states',
     async h => {
       const { page } = h,
         run = await create(h),
@@ -851,15 +852,19 @@ try {
         control.emit();
         await poll(page);
         assert.equal((await page.locator(text).inputValue()).length, 4000);
+        const rejected = page.waitForResponse(
+          response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/guidance'),
+        );
         release.resolve();
+        assert.equal((await rejected).status(), 409);
         await page.locator(`${submit}:enabled`).waitFor();
-        assert.equal(await page.locator(text).inputValue(), '');
-        assert.equal((await page.locator('[data-guidance-count]').innerText()).replace(/\s/g, ''), '0/4000');
+        assert.equal((await page.locator(text).inputValue()).length, 4000);
+        assert.match(await page.locator('[data-guidance-notice]').innerText(), /指导未提交，草稿已保留/u);
       } finally {
         release.resolve();
       }
       h.effect = undefined;
-      assert.equal(commands.filter(c => c.runId === run.id && c.command.type === 'guidance').length, 1);
+      assert.equal(commands.filter(c => c.runId === run.id && c.command.type === 'guidance').length, 0);
       await jump(page, 'tasks');
       await page.locator('.collab-graph [data-collab-task="base"]').click();
       await page.locator('[data-collab-guide-task]').click();

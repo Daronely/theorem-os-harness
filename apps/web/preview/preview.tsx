@@ -5,7 +5,7 @@ import { compareSources } from '../client/sourceDiff';
 import { loadLeanSource } from '../client/sourceText';
 import { installTermHints } from '../client/termHints';
 import { layoutTaskGraph, loadTaskGraphLayout } from '../client/taskGraphLayout';
-import { renderAgentCards } from '../client/ui/AgentCards';
+import { createAgentPanels } from '../client/agentPanels';
 import { CollaborationSurface } from '../client/ui/CollaborationSurface';
 import { createCommandPalette } from '../client/ui/CommandPalette';
 import { renderAgentRoute } from '../client/ui/AgentRoute';
@@ -330,35 +330,44 @@ function drawCollaboration(root: HTMLElement) {
       hasChecks: false,
     },
   });
+  const agentPanels = createAgentPanels(root);
+  agentPanels.update(
+    {
+      tasks: cards.map(({ id, name, objective }) => ({ id, theorem: name, objective })),
+      workers: [
+        {
+          id: 'lead',
+          role: 'lead',
+          sessionRole: 'lead',
+          scheduling: { status: 'idle', since: 0 },
+          phase: 'prepared',
+          turns: 4,
+          dispatchWait: { status: 'unknown' },
+        },
+        {
+          id: 'prover-2',
+          role: 'prover',
+          sessionRole: 'prover',
+          scheduling: { status: 'working', since: 0 },
+          phase: 'running',
+          turns: 9,
+          task: 'T2',
+          dispatchWait: { status: 'unknown' },
+          lastFailure: { reason: 'timeout', at: 7, category: 'timeout' },
+        },
+      ],
+    },
+    false,
+  );
   addEventListener('pagehide', event => {
     if (!event.persisted) {
       inspector.free();
       taskGraph.free();
       graphViewport.free();
       taskList.free();
+      agentPanels.free();
     }
   });
-  renderAgentCards(part('[data-collab-agents]'), [
-    {
-      id: 'lead',
-      role: 'Lead / Lead',
-      scheduling: t('空闲'),
-      schedulingStatus: 'idle',
-      phase: t('已准备'),
-      turns: '4',
-      details: [],
-    },
-    {
-      id: 'prover-2',
-      role: 'Prover / Prover',
-      scheduling: t('工作中'),
-      schedulingStatus: 'working',
-      phase: t('研究中'),
-      turns: '9',
-      task: 'T2',
-      details: [{ title: t('最近故障'), value: { kind: 'timeout', turn: 7 }, id: 'failure-prover-2' }],
-    },
-  ]);
 }
 
 const palette = createCommandPalette(() => [

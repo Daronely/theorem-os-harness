@@ -1,6 +1,7 @@
 use crate::{
     browser_translate::translated,
     markup_text::escape_html as escape,
+    workbench_agent_panels::worker_names,
     workbench_task_inspector::{kind_label, state_label},
     workbench_task_usage::{Usage, token_label},
 };
@@ -51,19 +52,6 @@ struct Proof {
 struct Worker {
     id: String,
     role: String,
-}
-
-impl Worker {
-    fn role(&self) -> &str {
-        match self.role.as_str() {
-            "lead" => "Lead",
-            "researcher" => "Researcher",
-            "prover" => "Prover",
-            "engineer" => "Engineer",
-            "reviewer" => "Reviewer",
-            role => role,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -180,26 +168,12 @@ impl WorkbenchTaskBrowser {
             .iter()
             .map(|task| (task.id.as_str(), task.name()))
             .collect();
-        let mut role_counts = HashMap::new();
-        for worker in &self.observation.workers {
-            *role_counts.entry(worker.role()).or_insert(0u32) += 1;
-        }
-        let mut seen = HashMap::new();
-        let mut owners = HashMap::new();
-        for worker in &self.observation.workers {
-            let role = worker.role();
-            if role.is_empty() {
-                continue;
-            }
-            let index = seen.entry(role).or_insert(0u32);
-            *index += 1;
-            let name = if role_counts[role] > 1 {
-                format!("{role} {index}")
-            } else {
-                role.to_owned()
-            };
-            owners.insert(worker.id.as_str(), name);
-        }
+        let owners = worker_names(
+            self.observation
+                .workers
+                .iter()
+                .map(|worker| (worker.id.as_str(), worker.role.as_str())),
+        );
         let mut peak = 0.0_f64;
         let mut sum = None;
         for total in tasks.iter().filter_map(|task| task.usage.as_ref()?.total()) {
