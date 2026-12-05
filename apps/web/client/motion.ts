@@ -297,24 +297,11 @@ export function sealVerdict(mark: HTMLElement, passed: boolean) {
   track(mark, 'seal', animations, () => ring?.remove());
 }
 
-/** A side viewer opening: beside the content it wipes open from the content's edge; full-screen it settles into place. */
-export function revealViewer(viewer: HTMLElement, modal: boolean) {
+/** Start the viewer's native tween under the workbench's shared motion lifecycle. */
+export function revealViewer(viewer: HTMLElement, animation: () => Animation) {
   finish(viewer);
   if (!allowed(viewer)) return;
-  track(viewer, 'viewer', [
-    viewer.animate(
-      modal
-        ? [
-            { opacity: 0, transform: 'scale(.98)' },
-            { opacity: 1, transform: 'none' },
-          ]
-        : [
-            { opacity: 0, clipPath: 'inset(0 0 0 100% round 14px)' },
-            { opacity: 1, clipPath: 'inset(0 0 0 0 round 14px)' },
-          ],
-      { duration: modal ? 320 : 440, easing: easeExpo },
-    ),
-  ]);
+  track(viewer, 'viewer', [animation()]);
 }
 type Box = { left: number; top: number; width: number; height: number };
 const boxOf = (row: HTMLElement): Box => ({

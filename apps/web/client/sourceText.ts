@@ -53,6 +53,19 @@ type WorkbenchEditorConstructor = new (
   showDialog: (dialog: HTMLDialogElement) => void,
 ) => WorkbenchEditor;
 export let NativeWorkbenchEditor: WorkbenchEditorConstructor | undefined;
+export type WorkbenchSideViewer = {
+  update(focusKey: string, modes: string): void;
+  opening_animation(): Animation;
+  free(): void;
+};
+type WorkbenchSideViewerConstructor = new (
+  dialog: HTMLDialogElement,
+  close: HTMLButtonElement,
+  modes: HTMLElement,
+  translate: typeof import('../i18n').t,
+  action: (mode?: string) => void,
+) => WorkbenchSideViewer;
+export let NativeWorkbenchSideViewer: WorkbenchSideViewerConstructor | undefined;
 export type RunUpdates = {
   readonly connected: boolean;
   start(): void;
@@ -69,6 +82,7 @@ type WorkbenchBrowser = SourceDiffRuntime &
     lean_token_offsets: RustTokens;
     select_source_diagnostic: RustDiagnostic;
     WorkbenchEditor: WorkbenchEditorConstructor;
+    WorkbenchSideViewer: WorkbenchSideViewerConstructor;
     RunUpdates: new (changed: (version: string) => void, connectionChanged: () => void) => RunUpdates;
   };
 let sourceModule: Promise<WorkbenchBrowser | undefined> | undefined;
@@ -82,6 +96,7 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       nativeTokens = module.lean_token_offsets;
       nativeDiagnostic = module.select_source_diagnostic;
       NativeWorkbenchEditor = module.WorkbenchEditor;
+      NativeWorkbenchSideViewer = module.WorkbenchSideViewer;
       setSourceDiffRuntime(module);
       setSourceSearchRuntime(module);
       setRichProseRuntime(module);

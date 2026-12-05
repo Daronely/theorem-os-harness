@@ -1,4 +1,4 @@
-import type { WebEvent, WebRun, WebRunStatus } from '../shared';
+import type { WebContinuation, WebEvent, WebRun, WebRunStatus } from '../shared';
 import type { WebExplainAnswer, WebExplainTurn } from '../explain';
 import type { WebApi } from './collaborationUi';
 import { decodeLeanMarks, setLeanMessagesRuntime, type LeanMessagesRuntime } from './leanMessages';
@@ -134,9 +134,8 @@ export type TrajectoryRuntime = LeanMessagesRuntime & {
   workbench_trajectory_merge(current: TrajectoryData, page: TrajectoryPage): TrajectoryData;
   workbench_trajectory_build(input: string): string;
   workbench_trajectory_tally(steps: string, data: string): string;
-  workbench_trajectory_step_content(
-    step: string,
-    context: string,
+  workbench_trajectory_step_rows(
+    input: string,
     translate: typeof import('../i18n').t,
     localize: typeof import('../i18n').localizeText,
     eventLabel: (event: WebEvent) => string,
@@ -375,19 +374,15 @@ export type TrajectoryInput = {
   live?: readonly { id: string; phase: string; task?: string }[];
 };
 
-export type TrajectoryStepContent = {
-  title: string;
-  code: boolean;
-  meta: string[];
-  badge: [string, 'passed' | 'failed' | 'warning' | 'running' | 'human' | 'muted' | 'plain'] | null;
-  body: string;
-  continuation: import('../shared').WebContinuation | null;
+type TrajectoryStepRows = {
+  rows: { key: string; kind: string; tone: string; open: boolean | null; retries: number | null; html: string }[];
+  continuations: Record<string, WebContinuation>;
 };
 
-export function trajectoryStepContent(
-  ...args: Parameters<TrajectoryRuntime['workbench_trajectory_step_content']>
-): TrajectoryStepContent {
-  return JSON.parse(runtime.workbench_trajectory_step_content(...args));
+export function trajectoryStepRows(
+  ...args: Parameters<TrajectoryRuntime['workbench_trajectory_step_rows']>
+): TrajectoryStepRows {
+  return JSON.parse(runtime.workbench_trajectory_step_rows(...args));
 }
 
 export function trajectoryOutcomeText(...args: Parameters<TrajectoryRuntime['workbench_trajectory_outcome_text']>) {

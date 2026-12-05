@@ -1,3 +1,5 @@
+mod rows;
+
 use super::{Names, label, name, short_name, with_chips, workbench_trajectory_plan_markup};
 use crate::{archive_chrome::lucide_icon, markup_text::escape_html as escape};
 use js_sys::Function;
@@ -9,26 +11,29 @@ use web_sys::Document;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Context {
+struct Common {
     run_id: String,
     live: bool,
-    key: String,
     simple: bool,
-    retry: bool,
     proofs: usize,
+    lead: Option<String>,
+    names: Names,
+    tasks: Names,
+    end_label: Option<String>,
+    goals: Option<Vec<Goal>>,
+    latest: Option<Latest>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StepContext {
+    key: String,
     final_source: bool,
     own: bool,
     checked_version: Option<String>,
     usage: Option<String>,
-    lead: Option<String>,
-    tone: String,
-    names: Names,
-    tasks: Names,
     modes: Vec<String>,
     open_mode: Option<String>,
-    end_label: Option<String>,
-    goals: Option<Vec<Goal>>,
-    latest: Option<Latest>,
 }
 
 #[derive(Deserialize)]
@@ -45,8 +50,7 @@ struct Latest {
     elapsed: String,
 }
 
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Default)]
 struct Content {
     title: String,
     code: bool,
@@ -96,7 +100,7 @@ fn svg(document: &Document, name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn outcome_tone(status: &str) -> &str {
+fn outcome_tone(status: &str) -> &'static str {
     match status {
         "passed" => "passed",
         "failed" => "failed",
@@ -139,8 +143,10 @@ pub fn workbench_trajectory_delivery_title(kind: &str, translator: &Function) ->
 }
 
 struct View<'a> {
-    context: Context,
-    document: Document,
+    context: &'a StepContext,
+    common: &'a Common,
+    retry: bool,
+    document: &'a Document,
     translator: &'a Function,
     localize: &'a Function,
     event_label: &'a Function,
@@ -156,7 +162,7 @@ impl View<'_> {
         let markup = workbench_trajectory_plan_markup(
             &plan.to_string(),
             first,
-            &serde_json::to_string(&self.context.tasks).map_err(super::serde_error)?,
+            &serde_json::to_string(&self.common.tasks).map_err(super::serde_error)?,
             &format!("{}-plan", self.context.key),
             self.translator,
             self.localize,
@@ -177,7 +183,7 @@ impl View<'_> {
             let (tone, mark, status) = if passed {
                 (
                     if conditional { "warning" } else { "passed" },
-                    svg(&self.document, "check"),
+                    svg(self.document, "check"),
                     self.translate(
                         if conditional {
                             "有条件通过"
@@ -201,7 +207,7 @@ impl View<'_> {
                     ),
                 )
             };
-            let task = escape(name(&self.context.tasks, text(&result["taskId"])));
+            let task = escape(name(&self.common.tasks, text(&result["taskId"])));
             write!(
                 body,
                 r#"<li class="{tone}">{mark}<code>{task}</code><span>{}</span></li>"#,
@@ -214,7 +220,7 @@ impl View<'_> {
     }
 
     fn end(&self) -> String {
-        let Some(goals) = &self.context.goals else {
+        let Some(goals) = &self.common.goals else {
             return String::new();
         };
         let mut body = String::new();
@@ -263,7 +269,7 @@ impl View<'_> {
                 buttons,
                 r#"<button type="button" class="text-button{}" aria-expanded="{open}"{} data-focus-key="{key}-{mode}" data-trajectory-mode="{mode}">{}{}</button>"#,
                 if open { " active" } else { "" }, if open { r#" aria-controls="trajectory-viewer""# } else { "" },
-                label_html(self, label), svg(&self.document, "panel-right"),
+                label_html(self, label), svg(self.document, "panel-right"),
             ).unwrap();
         }
         if step["kind"] == "delivery" {
@@ -273,7 +279,7 @@ impl View<'_> {
         if version.is_null() && step["kind"] == "proof" && self.context.final_source {
             write!(
                 buttons, r#"<button type="button" class="text-button" data-action="open-source">{}{}</button>"#,
-                label_html(self, "完整源码"), svg(&self.document, "arrow-up-right"),
+                label_html(self, "完整源码"), svg(self.document, "arrow-up-right"),
             ).unwrap();
         }
         let saved = version.get("source").is_some();
@@ -286,7 +292,7 @@ impl View<'_> {
                 .checked_version
                 .clone()
                 .filter(|value| !value.is_empty());
-            let label = if attempt || (self.context.proofs > 1 && step["assembled"] != true) {
+            let label = if attempt || (self.common.proofs > 1 && step["assembled"] != true) {
                 format!("{title} · {number}")
             } else {
                 title.to_owned()
@@ -295,13 +301,13 @@ impl View<'_> {
                 buttons,
                 r#"<button type="button" class="text-button" data-focus-key="{key}-continue" data-trajectory-continue title="{}">{}{}</button>"#,
                 label_html(self, "用这道题开一次新运行，把这一版的代码交给每个 Agent 参考"),
-                svg(&self.document, "git-branch-plus"), label_html(self, "从这一版继续"),
+                svg(self.document, "git-branch-plus"), label_html(self, "从这一版继续"),
             ).unwrap();
             if attempt && step["outcome"] == "passed" && step["reused"] != true {
                 let mut query = form_urlencoded::Serializer::new(String::new());
                 query
                     .append_pair("create", "1")
-                    .append_pair("fromRun", &self.context.run_id)
+                    .append_pair("fromRun", &self.common.run_id)
                     .append_pair("task", task_id)
                     .append_pair("commit", commit);
                 if let Some(version) = &task_version {
@@ -311,13 +317,13 @@ impl View<'_> {
                     buttons,
                     r#"<a class="text-button" data-save-library href="library.html?{}">{}{}</a>"#,
                     escape(&query.finish()),
-                    svg(&self.document, "book-open"),
+                    svg(self.document, "book-open"),
                     label_html(self, "保存到我的 Library"),
                 )
                 .unwrap();
             }
             Some(Continuation {
-                run_id: self.context.run_id.clone(),
+                run_id: self.common.run_id.clone(),
                 task_id: task_id.into(),
                 commit: commit.into(),
                 label,
@@ -326,7 +332,7 @@ impl View<'_> {
         } else {
             None
         };
-        if attempt && !saved && !self.context.live {
+        if attempt && !saved && !self.common.live {
             write!(
                 buttons,
                 r#"<span class="trajectory-note">{}</span>"#,
@@ -338,14 +344,13 @@ impl View<'_> {
     }
 
     fn render(&self, step: &Value) -> Result<Content, JsValue> {
-        let ctx = &self.context;
         let mut content = Content::default();
-        let task = |id| name(&ctx.tasks, id);
+        let task = |id| name(&self.common.tasks, id);
         let worker = |id: &str| {
-            if ctx.simple || id.is_empty() {
+            if self.common.simple || id.is_empty() {
                 String::new()
             } else {
-                name(&ctx.names, id).to_owned()
+                name(&self.common.names, id).to_owned()
             }
         };
         let t = |key| self.translate(key, &[]);
@@ -386,29 +391,29 @@ impl View<'_> {
                         "完整证明"
                     })
                 };
-                content.title = if attempt && ctx.retry {
+                content.title = if attempt && self.retry {
                     number.clone()
                 } else {
                     task_title.clone()
                 };
-                content.code = attempt && !ctx.retry;
+                content.code = attempt && !self.retry;
                 content.meta.push(worker(text(&step["workerId"])));
-                if attempt && ctx.retry {
+                if attempt && self.retry {
                     content.meta.push(workbench_trajectory_outcome_text(
                         outcome,
                         headline.clone(),
                         self.translator,
                     ));
                 } else {
-                    if (attempt && (!ctx.simple || step["number"] != 1))
-                        || (!attempt && !assembled && ctx.proofs > 1)
+                    if (attempt && (!self.common.simple || step["number"] != 1))
+                        || (!attempt && !assembled && self.common.proofs > 1)
                     {
                         content.meta.push(number.clone());
                     }
                     content.body.push_str(&self.result(outcome, headline));
                 }
                 if attempt {
-                    content.meta.extend(ctx.usage.iter().cloned());
+                    content.meta.extend(self.context.usage.iter().cloned());
                     content.badge = if step["integrated"] == true {
                         Some((t("已集成"), "passed".into()))
                     } else if step["reused"] == true {
@@ -458,14 +463,15 @@ impl View<'_> {
                 let recipient = &guidance["recipient"];
                 let id = text(&recipient["id"]);
                 let to = match text(&recipient["kind"]) {
-                    "lead" => ctx
+                    "lead" => self
+                        .common
                         .lead
                         .as_deref()
-                        .map(|lead| name(&ctx.names, lead))
+                        .map(|lead| name(&self.common.names, lead))
                         .unwrap_or("Lead"),
                     "task" => task(id),
                     _ if id.is_empty() => "Agent",
-                    _ => name(&ctx.names, id),
+                    _ => name(&self.common.names, id),
                 };
                 content.title = t("你的指导");
                 content.meta.push(format!("→ {to}"));
@@ -497,7 +503,7 @@ impl View<'_> {
                     "conditional" => Some("有条件结果"),
                     _ => None,
                 }
-                .map(|label| (t(label), ctx.tone.clone()));
+                .map(|label| (t(label), rows::step_tone(step).into()));
                 let summary = text(&delivery["summary"]);
                 if !summary.is_empty() {
                     content.body = quote(&call(self.localize, summary));
@@ -545,13 +551,13 @@ impl View<'_> {
                 content.title = match text(&step["status"]) {
                     "cancelled" => t("运行已取消"),
                     "error" => t("运行失败"),
-                    _ => ctx.end_label.clone().unwrap_or_default(),
+                    _ => self.common.end_label.clone().unwrap_or_default(),
                 };
                 content.body = self.end();
             }
             "live" => {
                 content.title = t("进行中");
-                if let Some(latest) = &ctx.latest {
+                if let Some(latest) = &self.common.latest {
                     content
                         .body
                         .push_str(r#"<p class="trajectory-live-latest">"#);
@@ -570,7 +576,7 @@ impl View<'_> {
                 }
                 content.body.push_str(r#"<ul class="trajectory-live">"#);
                 for item in step["workers"].as_array().into_iter().flatten() {
-                    let id = name(&ctx.names, text(&item["id"]));
+                    let id = name(&self.common.names, text(&item["id"]));
                     let phase = call(self.phase_label, text(&item["phase"]));
                     write!(
                         content.body,
@@ -607,29 +613,4 @@ fn quote(text: &str) -> String {
 
 fn label_html(view: &View, key: &str) -> String {
     label(view.translator, key, &[])
-}
-
-#[wasm_bindgen]
-pub fn workbench_trajectory_step_content(
-    step: &str,
-    context: &str,
-    translator: &Function,
-    localize: &Function,
-    event_label: &Function,
-    phase_label: &Function,
-) -> Result<String, JsValue> {
-    let step = serde_json::from_str(step).map_err(super::serde_error)?;
-    let context = serde_json::from_str(context).map_err(super::serde_error)?;
-    let document = web_sys::window()
-        .and_then(|window| window.document())
-        .ok_or("Missing trajectory document")?;
-    let view = View {
-        context,
-        document,
-        translator,
-        localize,
-        event_label,
-        phase_label,
-    };
-    serde_json::to_string(&view.render(&step)?).map_err(super::serde_error)
 }

@@ -419,6 +419,8 @@ mod workbench_presentation;
 ))]
 mod workbench_research_roadmap;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_side_viewer;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_solution_route;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_source_indent;

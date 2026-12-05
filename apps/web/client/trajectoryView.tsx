@@ -19,14 +19,13 @@ import {
   trajectoryOutcomeText,
   trajectoryFilterMarkup,
   trajectoryHeadingMarkup,
-  trajectoryStepContent,
+  trajectoryStepRows,
   trajectoryTallyMarkup,
   trajectoryTaskNames,
   trajectoryVersionKey as detailKey,
   type ExplainAsk,
   type LoadedVersion,
   type TrajectoryData,
-  type TrajectoryOutcome,
   type TrajectoryPages,
   type QuestionKey,
   type QuestionPanel,
@@ -59,34 +58,6 @@ const limits = {
 };
 // Within this distance of the bottom the reader is at the latest step, and new steps keep the view there.
 const followSlack = 48;
-type Tone = 'passed' | 'failed' | 'warning' | 'running' | 'human' | 'muted' | 'plain';
-type StepOf<K extends TrajectoryStep['kind']> = Extract<TrajectoryStep, { kind: K }>;
-const outcomeTone = (outcome: TrajectoryOutcome): Tone =>
-  outcome === 'passed' ? 'passed' : outcome === 'failed' ? 'failed' : outcome === 'conditional' ? 'warning' : 'running';
-function stepTone(step: TrajectoryStep): Tone {
-  if (step.kind === 'attempt' || step.kind === 'proof' || step.kind === 'evaluation') return outcomeTone(step.outcome);
-  if (step.kind === 'recheck') return step.results.some(result => !result.passed) ? 'failed' : 'passed';
-  if (step.kind === 'edit') return step.edit.status === 'rejected' ? 'warning' : 'human';
-  if (step.kind === 'guidance') return 'human';
-  if (step.kind === 'approval') return step.event.type === 'plan_approved' ? 'human' : 'warning';
-  if (step.kind === 'delivery')
-    return step.delivery.status === 'accepted' || step.delivery.status === 'verified'
-      ? 'passed'
-      : step.delivery.status === 'changes_requested'
-        ? 'warning'
-        : step.delivery.status === 'failed'
-          ? 'failed'
-          : 'plain';
-  if (step.kind === 'notice') return 'muted';
-  if (step.kind === 'stop') return step.event.type === 'cancelled' ? 'muted' : 'failed';
-  if (step.kind === 'end')
-    return step.status === 'error' ? 'failed' : step.status === 'cancelled' ? 'muted' : 'warning';
-  if (step.kind === 'live') return 'running';
-  return 'plain';
-}
-// A failed step is marked by a small red dot alone (drawn in CSS): failing is how proving goes, not an alarm.
-const toneIcons: Partial<Record<Tone, string>> = { passed: 'check', warning: 'triangle-alert', human: 'user-round' };
-const toneText: Partial<Record<Tone, string>> = { passed: t('通过'), failed: t('未通过'), running: t('进行中') };
 const modeLabels: Record<Mode, string> = {
   code: t('看代码'),
   diff: t('对比上一版'),
@@ -94,15 +65,6 @@ const modeLabels: Record<Mode, string> = {
   ask: t('问为什么'),
   finding: t('展开全文'),
 };
-const kindIcons: Partial<Record<TrajectoryStep['kind'], string>> = { problem: 'book-open', plan: 'list-ordered' };
-function Marker(props: { step: TrajectoryStep; tone: Tone }) {
-  const icon = toneIcons[props.tone] ?? kindIcons[props.step.kind];
-  return (
-    <span class="trajectory-marker" aria-hidden="true">
-      {props.tone === 'running' ? <span class="pulse-dot" /> : icon ? <Icon name={icon} /> : null}
-    </span>
-  );
-}
 /** The shape of a few steps while the trajectory is first read. */
 const StepsLoading = () => (
   <div class="skeleton-block" aria-busy="true">
@@ -172,20 +134,13 @@ type Ctx = {
   candidate: boolean;
   simple: boolean;
   /** Token use of each task, shown on its latest attempt in the detailed view. */ usage: Map<string, number>;
-  /** For an attempt inside its task's run of consecutive attempts: whether it is the last of them. */ retry?: {
-    latest: boolean;
-  };
 };
-type Content = { title: ComponentChildren; meta?: string[]; badge?: [string, Tone]; body?: ComponentChildren };
 
-const toneClass = (tone: Tone) =>
-  tone === 'running' || tone === 'passed' || tone === 'failed' || tone === 'warning' ? tone : '';
 const elapsed = (ms: number) => `+${formatDuration(Math.max(0, ms))}`;
 const time = (value: string | undefined) => (value ? Date.parse(value) : Number.NaN);
 const live = (run: WebRun) => run.status === 'queued' || run.status === 'running';
 const atEnd = (viewport: HTMLElement) =>
   viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= followSlack;
-const settledStep = (step: TrajectoryStep) => stepTone(step) === 'passed';
 function Tally(props: {
   run: WebRun;
   steps: readonly TrajectoryStep[];
@@ -708,7 +663,7 @@ export class TrajectoryView {
     const origin = time(run.createdAt),
       now = built.steps.at(-1);
     // The tasks an Agent is on right now: their runs of attempts stay open.
-    const working = new Set(now?.kind === 'live' ? now.workers.flatMap(item => (item.task ? [item.task] : [])) : []);
+    const working = now?.kind === 'live' ? now.workers.flatMap(item => (item.task ? [item.task] : [])) : [];
     // The account waits for a complete read made after the run ended, so it never counts a run still being read.
     const settled =
       !live(run) &&
@@ -845,9 +800,11 @@ export class TrajectoryView {
                   </div>
                 )}
                 {details.length > 0 ? (
-                  <ol class="trajectory-steps">
-                    {details.map(item => this.step({ ...ctx, key: item.key, index: item.index }, item.step))}
-                  </ol>
+                  this.stepList(
+                    ctx,
+                    details.map(item => [item]),
+                    [],
+                  )
                 ) : (
                   <p class="trajectory-note">{selected.detail || t('这个节点还没有检查记录。')}</p>
                 )}
@@ -907,15 +864,7 @@ export class TrajectoryView {
             <p class="trajectory-note">{t('这次运行很长，最早的一部分记录超出保留范围，没有显示。')}</p>
           )}
           {shown.length ? (
-            <ol class="trajectory-steps" data-latest={latest}>
-              {simple
-                ? shown.map(item => this.step({ ...ctx, key: item.key, index: item.index }, item.step))
-                : retryRuns(shown).map(run =>
-                    run.length > 1
-                      ? this.retries(ctx, run, working)
-                      : this.step({ ...ctx, key: run[0]!.key, index: run[0]!.index }, run[0]!.step),
-                  )}
-            </ol>
+            this.stepList(ctx, simple ? shown.map(item => [item]) : retryRuns(shown), working, latest)
           ) : (
             <p class="trajectory-empty">
               {span
@@ -950,163 +899,6 @@ export class TrajectoryView {
         </section>
         {this.viewer({ ...ctx, key: '', index: -1 }, built)}
       </div>
-    );
-  }
-  private step(ctx: Ctx, step: TrajectoryStep) {
-    const tone = stepTone(step),
-      content = this.content(ctx, step);
-    const at = Number.isFinite(step.at) ? new Date(step.at) : undefined,
-      origin = time(ctx.run.createdAt);
-    // Settled steps fold to their title line; running and failed ones stay open. The reader's own choice wins.
-    // Inside a run of attempts only the last stays open by default, and only while it has not passed.
-    const unsettled = !settledStep(step) && (!ctx.retry || ctx.retry.latest);
-    const foldable = Boolean(content.body),
-      open = !foldable || (ctx.state.open.get(ctx.key) ?? unsettled),
-      body = `trajectory-body-${ctx.index}`;
-    const title = (
-      <>
-        {content.title}
-        {content.meta?.filter(Boolean).map((item, index) => (
-          <span key={index} class="trajectory-meta">
-            {item}
-          </span>
-        ))}
-        {content.badge && <span class={`badge ${toneClass(content.badge[1])}`}>{content.badge[0]}</span>}
-        {!open && toneText[tone] && <span class="sr-only">{toneText[tone]}</span>}
-      </>
-    );
-    return (
-      <li
-        key={ctx.key}
-        class="trajectory-step"
-        data-kind={step.kind}
-        data-tone={tone}
-        data-step={ctx.key}
-        data-open={foldable ? String(open) : undefined}
-        tabIndex={-1}
-      >
-        <Marker step={step} tone={tone} />
-        <div class="trajectory-main">
-          <div class="trajectory-line">
-            <h4>
-              {foldable ? (
-                <button
-                  type="button"
-                  class="trajectory-fold"
-                  aria-expanded={open}
-                  aria-controls={open ? body : undefined}
-                  data-focus-key={`${ctx.key}-fold`}
-                  onClick={() => this.fold(ctx.key, !open)}
-                >
-                  {title}
-                  <Icon name="chevron-right" />
-                </button>
-              ) : (
-                title
-              )}
-            </h4>
-            {at && step.kind !== 'live' && (
-              <time dateTime={at.toISOString()} title={clockTime(at.toISOString())}>
-                {elapsed(step.at - origin)}
-              </time>
-            )}
-          </div>
-          {open && foldable && (
-            <div class="trajectory-body" id={body}>
-              {content.body}
-            </div>
-          )}
-        </div>
-      </li>
-    );
-  }
-  /**
-   * 详细: a task's consecutive attempts as one line, 「zero_add · 第 1–3 次 · 第 3 次通过」, opening to each attempt. The run
-   * folds once its last attempt passed, unless an Agent is on the task again; the reader's own choice wins.
-   */
-  private retries(ctx: Omit<Ctx, 'key' | 'index'>, run: readonly Item[], working: ReadonlySet<string>) {
-    const last = run.at(-1)!,
-      step = last.step as StepOf<'attempt'>,
-      first = run[0]!.step as StepOf<'attempt'>,
-      tone = stepTone(step);
-    const key = `retry-${run[0]!.key}`,
-      body = `trajectory-body-retry-${run[0]!.index}`;
-    const open = ctx.state.open.get(key) ?? (!settledStep(step) || (working.has(step.taskId) && live(ctx.run)));
-    const workers = new Set(run.map(item => (item.step as StepOf<'attempt'>).workerId));
-    const worker =
-      !ctx.simple && workers.size === 1 && step.workerId ? (ctx.names.get(step.workerId) ?? step.workerId) : '';
-    const span = first.number === 1 ? t('试了 {0} 次', run.length) : t('第 {0}–{1} 次', first.number, step.number);
-    const result =
-      step.outcome === 'passed'
-        ? t('第 {0} 次通过', step.number)
-        : step.outcome === 'conditional'
-          ? t('第 {0} 次有条件通过', step.number)
-          : step.outcome === 'running'
-            ? t('第 {0} 次检查中', step.number)
-            : run.every(item => (item.step as StepOf<'attempt'>).outcome === 'failed')
-              ? t('都没通过')
-              : t('第 {0} 次没通过', step.number);
-    const badge: Content['badge'] = step.integrated
-      ? [t('已集成'), 'passed']
-      : step.reused
-        ? [t('沿用上次检查'), 'muted']
-        : undefined;
-    const at = Number.isFinite(step.at) ? new Date(step.at) : undefined,
-      origin = time(ctx.run.createdAt);
-    const title = (
-      <>
-        <code class="trajectory-task">{ctx.tasks.get(step.taskId) ?? step.taskId}</code>
-        {[worker, span, result].filter(Boolean).map((item, index) => (
-          <span key={index} class="trajectory-meta">
-            {item}
-          </span>
-        ))}
-        {badge && <span class={`badge ${toneClass(badge[1])}`}>{badge[0]}</span>}
-        {!open && toneText[tone] && <span class="sr-only">{toneText[tone]}</span>}
-      </>
-    );
-    return (
-      <li
-        key={key}
-        class="trajectory-step"
-        data-kind="retries"
-        data-tone={tone}
-        data-step={key}
-        data-open={String(open)}
-        data-retries={run.length}
-        tabIndex={-1}
-      >
-        <Marker step={step} tone={tone} />
-        <div class="trajectory-main">
-          <div class="trajectory-line">
-            <h4>
-              <button
-                type="button"
-                class="trajectory-fold"
-                aria-expanded={open}
-                aria-controls={open ? body : undefined}
-                data-focus-key={`${key}-fold`}
-                onClick={() => this.fold(key, !open)}
-              >
-                {title}
-                <Icon name="chevron-right" />
-              </button>
-            </h4>
-            {at && (
-              <time dateTime={at.toISOString()} title={clockTime(at.toISOString())}>
-                {elapsed(step.at - origin)}
-              </time>
-            )}
-          </div>
-          {open && (
-            <ol class="trajectory-steps trajectory-retries" id={body}>
-              {run.map(item =>
-                this.step({ ...ctx, key: item.key, index: item.index, retry: { latest: item === last } }, item.step),
-              )}
-            </ol>
-          )}
-        </div>
-      </li>
     );
   }
   private fold(key: string, open: boolean) {
@@ -1167,78 +959,111 @@ export class TrajectoryView {
     item?.focus({ preventScroll: true });
   }
 
-  private content(ctx: Ctx, step: TrajectoryStep): Content {
-    const saved = step.kind === 'attempt' || step.kind === 'proof' ? step.ref : undefined;
-    const version = saved?.version;
-    const checkedVersion =
-      saved?.check?.taskVersion ??
-      (version &&
-        ctx.run.observation?.checks.find(
-          check =>
-            check.taskId === version.taskId &&
-            check.commit === version.commit &&
-            saved?.check?.receiptIds.includes(check.id),
-        )?.taskVersion);
-    const latest = step.kind === 'live' ? ctx.run.events.at(-1) : undefined;
-    const at = latest && time(latest.at);
-    const used = ctx.usage.get(ctx.key);
-    const modes = this.modes(step, ctx.run);
-    const content = trajectoryStepContent(
-      JSON.stringify(step),
+  private stepList(
+    ctx: Omit<Ctx, 'key' | 'index'>,
+    groups: readonly (readonly Item[])[],
+    working: string[],
+    latest?: string,
+  ) {
+    const origin = time(ctx.run.createdAt);
+    const lastEvent = ctx.run.events.at(-1);
+    const at = lastEvent ? time(lastEvent.at) : NaN;
+    const owner = !!this.own?.allowed(ctx.run);
+    const { rows, continuations } = trajectoryStepRows(
       JSON.stringify({
-        runId: ctx.run.id,
-        live: live(ctx.run),
-        key: ctx.key,
-        simple: ctx.simple,
-        retry: !!ctx.retry,
-        proofs: ctx.proofs,
-        finalSource: ctx.lastProof === step && ctx.candidate,
-        own: version?.source !== undefined && !!this.own?.allowed(ctx.run),
-        checkedVersion,
-        usage: used === undefined ? undefined : t('Token {0}', tokenText(used)),
-        lead: ctx.state.data.context.workers.find(item => item.role === 'lead')?.id,
-        tone: stepTone(step),
-        names: Object.fromEntries(ctx.names),
-        tasks: Object.fromEntries(ctx.tasks),
-        modes,
-        openMode: ctx.state.panel?.key === ctx.key ? ctx.state.panel.mode : undefined,
-        endLabel: step.kind === 'end' ? stoppedLabel(ctx.run) : undefined,
-        goals: step.kind === 'end' ? summarizeGoals(ctx.run)?.goals : undefined,
-        latest: latest && {
-          message: readableMessage(latest, ctx.names),
-          at: latest.at,
-          clock: Number.isFinite(at) ? clockTime(latest.at) : '',
-          elapsed: Number.isFinite(at) ? elapsed(at! - time(ctx.run.createdAt)) : '',
+        common: {
+          runId: ctx.run.id,
+          live: live(ctx.run),
+          simple: ctx.simple,
+          proofs: ctx.proofs,
+          lead: ctx.state.data.context.workers.find(item => item.role === 'lead')?.id,
+          names: Object.fromEntries(ctx.names),
+          tasks: Object.fromEntries(ctx.tasks),
+          endLabel: stoppedLabel(ctx.run),
+          goals: summarizeGoals(ctx.run)?.goals,
+          latest: lastEvent && {
+            message: readableMessage(lastEvent, ctx.names),
+            at: lastEvent.at,
+            clock: Number.isFinite(at) ? clockTime(lastEvent.at) : '',
+            elapsed: Number.isFinite(at) ? elapsed(at - origin) : '',
+          },
         },
+        groups: groups.map(group =>
+          group.map(({ step, key, index }) => {
+            const saved = step.kind === 'attempt' || step.kind === 'proof' ? step.ref : undefined;
+            const version = saved?.version;
+            const checkedVersion =
+              saved?.check?.taskVersion ??
+              (version &&
+                ctx.run.observation?.checks.find(
+                  check =>
+                    check.taskId === version.taskId &&
+                    check.commit === version.commit &&
+                    saved?.check?.receiptIds.includes(check.id),
+                )?.taskVersion);
+            const used = ctx.usage.get(key);
+            const iso = step.kind !== 'live' && Number.isFinite(step.at) ? new Date(step.at).toISOString() : undefined;
+            return {
+              step,
+              index,
+              time: iso && { iso, clock: clockTime(iso), elapsed: elapsed(step.at - origin) },
+              context: {
+                key,
+                finalSource: ctx.lastProof === step && ctx.candidate,
+                own: version?.source !== undefined && owner,
+                checkedVersion,
+                usage: used === undefined ? undefined : t('Token {0}', tokenText(used)),
+                modes: this.modes(step, ctx.run),
+                openMode: ctx.state.panel?.key === key ? ctx.state.panel.mode : undefined,
+              },
+            };
+          }),
+        ),
+        folds: Object.fromEntries(ctx.state.open),
+        working,
       }),
       t,
       localizeText,
       event => readableMessage(event, ctx.names),
       workerPhaseLabel,
     );
-    return {
-      title: content.code ? <code class="trajectory-task">{content.title}</code> : content.title,
-      meta: content.meta,
-      badge: content.badge ?? undefined,
-      body: content.body ? (
-        <div
-          class="trajectory-step-detail"
-          dangerouslySetInnerHTML={{ __html: content.body }}
-          onClick={event => {
-            const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button');
-            if (!button) return;
-            const mode = button.dataset.trajectoryMode as Mode | undefined;
-            if (mode && modes.includes(mode)) {
-              const panel = ctx.state.panel;
-              ctx.state.panel = panel?.key === ctx.key && panel.mode === mode ? undefined : { key: ctx.key, mode };
-              this.render();
-            } else if (button.hasAttribute('data-trajectory-continue') && content.continuation) {
-              this.own?.start(ctx.run, { ...content.continuation, label: content.continuation.label.slice(0, 200) });
-            }
-          }}
-        />
-      ) : undefined,
-    };
+    return (
+      <ol
+        class="trajectory-steps"
+        data-latest={latest}
+        onClick={event => {
+          const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button');
+          const key = button?.closest<HTMLElement>('.trajectory-step')?.dataset.step;
+          if (!button || !key) return;
+          if (button.hasAttribute('data-trajectory-fold')) {
+            this.fold(key, button.getAttribute('aria-expanded') !== 'true');
+          } else if (button.hasAttribute('data-trajectory-continue') && Object.hasOwn(continuations, key)) {
+            const next = continuations[key]!;
+            this.own?.start(ctx.run, { ...next, label: next.label.slice(0, 200) });
+          } else if (button.dataset.trajectoryMode) {
+            const mode = button.dataset.trajectoryMode as Mode;
+            const panel = ctx.state.panel;
+            ctx.state.panel = panel?.key === key && panel.mode === mode ? undefined : { key, mode };
+            this.render();
+          }
+        }}
+      >
+        {rows.map(row => (
+          <li
+            key={row.key}
+            class="trajectory-step"
+            data-kind={row.kind}
+            data-tone={row.tone}
+            data-step={row.key}
+            data-focus-key={`${row.key}-row`}
+            data-open={row.open === null ? undefined : String(row.open)}
+            data-retries={row.retries ?? undefined}
+            tabIndex={-1}
+            dangerouslySetInnerHTML={{ __html: row.html }}
+          />
+        ))}
+      </ol>
+    );
   }
 
   private modes(step: TrajectoryStep, run: WebRun): Mode[] {

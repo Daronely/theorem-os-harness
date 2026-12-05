@@ -73,11 +73,31 @@ pub(crate) fn animate(
     easing: &str,
     fill: &str,
 ) -> Result<Animation, JsValue> {
+    animate_property(
+        element,
+        "transform",
+        keyframes,
+        duration,
+        delay,
+        easing,
+        fill,
+    )
+}
+
+pub(crate) fn animate_property(
+    element: &Element,
+    property: &str,
+    keyframes: [(f64, &str); 2],
+    duration: f64,
+    delay: f64,
+    easing: &str,
+    fill: &str,
+) -> Result<Animation, JsValue> {
     let frames = Array::new();
-    for (opacity, transform) in keyframes {
+    for (opacity, value) in keyframes {
         let frame = Object::new();
         Reflect::set(&frame, &"opacity".into(), &opacity.into())?;
-        Reflect::set(&frame, &"transform".into(), &transform.into())?;
+        Reflect::set(&frame, &property.into(), &value.into())?;
         frames.push(&frame);
     }
     let options = Object::new();
