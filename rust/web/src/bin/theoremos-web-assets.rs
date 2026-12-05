@@ -616,6 +616,66 @@ fn bundle_reports(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()
     Ok(())
 }
 
+fn hosted_page_entries(output: &Path) -> io::Result<()> {
+    for (asset, mount, root, zh, en) in [
+        (
+            "community.js",
+            "mount_community",
+            "community-root",
+            "暂时无法连接服务，请稍后重试。",
+            "Could not connect. Please try again.",
+        ),
+        (
+            "paper.js",
+            "mount_paper",
+            "paper",
+            "无法读取论文初稿。",
+            "Could not load the paper draft.",
+        ),
+        (
+            "practice.js",
+            "mount_practice_page",
+            "practice-root",
+            "暂时无法打开研究演练。",
+            "Could not open the research exercise.",
+        ),
+    ] {
+        fs::write(
+            output.join(asset),
+            format!(
+                r#"try {{
+    const {{ default: init, {mount} }} = await import("./browser/workbench.js");
+    await init();
+    const page = {mount}();
+    function dispose(event) {{
+        if (event.persisted) return;
+        removeEventListener("pagehide", dispose);
+        page.free();
+    }}
+    addEventListener("pagehide", dispose);
+}} catch {{
+    const root = document.getElementById({root});
+    if (root) {{
+        // The Rust locale reader is unavailable if WebAssembly could not start.
+        function supported(value) {{ return value === "zh" || value === "en" ? value : undefined; }}
+        let saved;
+        try {{ saved = supported(localStorage.getItem("theorem-os.web-locale.v1")); }} catch {{}}
+        const linked = supported(new URLSearchParams(location.search).get("lang"));
+        const lang = linked ?? saved ?? ((navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en");
+        root.setAttribute("role", "alert");
+        root.textContent = lang === "en" ? {en} : {zh};
+    }}
+}}
+"#,
+                root = json!(root),
+                en = json!(en),
+                zh = json!(zh)
+            ),
+        )?;
+    }
+    Ok(())
+}
+
 fn build(repo: &Path) -> io::Result<()> {
     let repo = repo.canonicalize()?;
     let output = repo.join("out/web");
@@ -664,6 +724,7 @@ try {
 }
 "#,
     )?;
+    hosted_page_entries(&output)?;
     // Each page has its own entry so the English dictionary stays an on-demand import.
     for entry in [
         "app.ts",
@@ -671,15 +732,13 @@ try {
         "formalize.ts",
         "research.ts",
         "invite.ts",
-        "practice.ts",
-        "community.ts",
     ] {
         bundle(&repo, "out/web", &[entry], Some(&english))?;
     }
     bundle(
         &repo,
         "out/web",
-        &["theme.ts", "explain.ts", "math.ts", "paper.tsx"],
+        &["theme.ts", "explain.ts", "math.ts"],
         None,
     )?;
     bundle_reports(&repo, &reports, temporary.path())?;

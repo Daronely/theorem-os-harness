@@ -1,5 +1,5 @@
 mod events;
-mod prose;
+pub(crate) mod prose;
 mod routes;
 
 use crate::{

@@ -1,6 +1,6 @@
 import { en } from '#workbench-english';
-import { errors } from './i18n/errors';
-import { libraryTrials } from './i18n/libraryTrials';
+import errors from './i18n/errors.json';
+import libraryTrials from './i18n/libraryTrials.json';
 
 /**
  * Interface language for the workbench, login and share pages. Chinese strings are the keys and the default;

@@ -1,4 +1,4 @@
-use crate::browser::{Listener, translated};
+use crate::{browser::Listener, workbench_messages::localize};
 use js_sys::{Date, Function, Object, Reflect};
 use serde::Deserialize;
 use serde_json::Value;
@@ -91,7 +91,6 @@ pub(super) struct Boards {
 
 struct Leaderboard {
     root: Element,
-    localize: Function,
     english: bool,
     week: Cell<bool>,
     periods: RefCell<BoardPeriods>,
@@ -166,7 +165,7 @@ impl Leaderboard {
                 &tr,
                 "td",
                 if row.unnamed { "community-muted" } else { "" },
-                &translated(&self.localize, &row.name, &[]),
+                &localize(self.english, &row.name),
             )?;
             child(&tr, "td", "", &row.solved.to_string())?;
             child(&tr, "td", "", &row.points.to_string())?;
@@ -202,7 +201,6 @@ pub(super) fn mount_boards(
     root: Element,
     english: bool,
     browse: Function,
-    localize: Function,
 ) -> Result<Boards, JsValue> {
     let tx = |zh: &'static str, en: &'static str| text(english, zh, en);
     root.set_inner_html(&format!(
@@ -233,7 +231,6 @@ pub(super) fn mount_boards(
 
     let state = Rc::new(Leaderboard {
         root: root.clone(),
-        localize,
         english,
         week: Cell::new(false),
         periods: RefCell::default(),
@@ -311,7 +308,6 @@ struct ActivityView {
     no_results: Element,
     pager: Element,
     english: bool,
-    localize: Function,
     items: RefCell<Vec<ActivityItem>>,
     only_checks: Cell<bool>,
     page: Cell<usize>,
@@ -404,7 +400,7 @@ impl ActivityView {
         time.set_attribute("datetime", &item.at)?;
         let sentence = child(&li, "span", "", "")?;
         let (who, class) = match item.who.as_deref().filter(|who| !who.is_empty()) {
-            Some(who) => (translated(&self.localize, who, &[]), ""),
+            Some(who) => (localize(self.english, who).into_owned(), ""),
             None => (
                 text(self.english, "管理员", "Admin").to_owned(),
                 "community-muted",
@@ -468,7 +464,6 @@ pub(super) fn mount_activity(
     root: Element,
     english: bool,
     open_task: Function,
-    localize: Function,
 ) -> Result<Activity, JsValue> {
     let tx = |zh: &'static str, en: &'static str| text(english, zh, en);
     root.set_inner_html(&format!(
@@ -508,7 +503,6 @@ pub(super) fn mount_activity(
         no_results: field(&root, "[data-feed-empty]")?,
         pager: field(&root, ".community-pager")?,
         english,
-        localize,
         items: RefCell::default(),
         only_checks: Cell::new(false),
         page: Cell::new(0),

@@ -1,4 +1,5 @@
 use super::{Session, window};
+use crate::workbench_messages::localize;
 use js_sys::{Function, JSON, Reflect};
 use serde::Deserialize;
 use serde_json::json;
@@ -100,7 +101,6 @@ struct Page {
     session: Rc<Session>,
     abort: AbortController,
     refresh_overview: Function,
-    localized_error: Function,
     back: Function,
     login_href: String,
     detail: RefCell<Option<Detail>>,
@@ -115,11 +115,7 @@ impl Page {
     }
 
     fn localize(&self, text: &str) -> String {
-        self.localized_error
-            .call1(&JsValue::UNDEFINED, &text.into())
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| text.to_owned())
+        localize(self.english, text).into_owned()
     }
 
     fn error(&self, error: &JsValue) -> String {
@@ -350,7 +346,6 @@ pub(super) fn mount(
         session,
         abort: AbortController::new()?,
         refresh_overview: function("refreshOverview")?,
-        localized_error: function("localizeMessage")?,
         back: function("back")?,
         login_href: Reflect::get(&adapters, &"loginHref".into())?
             .as_string()

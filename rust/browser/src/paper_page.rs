@@ -1,4 +1,5 @@
-use js_sys::{Array, Error, Function, Reflect, encode_uri_component};
+use crate::{workbench_messages::localize, workbench_presentation::Locale};
+use js_sys::{Array, Error, Reflect, encode_uri_component};
 use serde::Deserialize;
 use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
@@ -168,7 +169,6 @@ struct Page {
     run: String,
     base: String,
     english: bool,
-    localize: Function,
     lifetime: AbortController,
     poll: RefCell<Option<Poll>>,
     tick: RefCell<Option<Closure<dyn Fn()>>>,
@@ -182,11 +182,7 @@ impl Page {
     }
 
     fn localize(&self, value: &str) -> String {
-        self.localize
-            .call1(&JsValue::UNDEFINED, &value.into())
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| value.to_owned())
+        localize(self.english, value).into_owned()
     }
 
     fn read_error(&self) -> &str {
@@ -629,12 +625,14 @@ impl Drop for PaperPage {
 }
 
 #[wasm_bindgen]
-pub fn mount_paper(root: Element, english: bool, localize: Function) -> Result<PaperPage, JsValue> {
+pub fn mount_paper() -> Result<PaperPage, JsValue> {
     let window = web_sys::window().ok_or_else(|| Error::new("Paper window is unavailable"))?;
-    let doc = root
-        .owner_document()
+    let doc = window
+        .document()
         .ok_or_else(|| Error::new("Paper document is unavailable"))?;
     let query = UrlSearchParams::new_with_str(&window.location().search()?)?;
+    let english = Locale::detect(&window, &query) == Locale::English;
+    let root = doc.get_element_by_id("paper").ok_or("Missing paper main")?;
     let run = query.get("run").unwrap_or_default();
     let chat = query.get("chat").filter(|chat| !chat.is_empty());
     let back_query = UrlSearchParams::new()?;
@@ -662,7 +660,6 @@ pub fn mount_paper(root: Element, english: bool, localize: Function) -> Result<P
         ),
         run,
         english,
-        localize,
         lifetime: AbortController::new()?,
         poll: RefCell::default(),
         tick: RefCell::default(),

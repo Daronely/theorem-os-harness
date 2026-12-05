@@ -15,10 +15,11 @@ use web_sys::{Document, Element, Node, Window};
 
 const EXCLUDED: &str = "pre, code, textarea, script, style, svg, math, .math, .katex, [data-solution-route], [data-typeset-prose]";
 
-pub(super) struct Prose {
+pub(crate) struct Prose {
     window: Window,
     document: Document,
     script: String,
+    renderer_global: &'static str,
     stylesheet: String,
     style_ready: Cell<bool>,
     renderer: RefCell<Option<Function>>,
@@ -70,6 +71,33 @@ impl Prose {
         relative: &str,
         version: &str,
     ) -> Result<Rc<Self>, JsValue> {
+        Self::with_assets(
+            window,
+            document,
+            format!("{relative}data/math.js?v={version}"),
+            format!("{relative}assets/katex/katex.min.css"),
+            "katex",
+        )
+    }
+
+    #[cfg(feature = "workbench")]
+    pub(crate) fn workbench(window: Window, document: Document) -> Result<Rc<Self>, JsValue> {
+        Self::with_assets(
+            window,
+            document,
+            "math.js".into(),
+            "assets/katex/katex.min.css".into(),
+            "theoremosMath",
+        )
+    }
+
+    fn with_assets(
+        window: Window,
+        document: Document,
+        script: String,
+        stylesheet: String,
+        renderer_global: &'static str,
+    ) -> Result<Rc<Self>, JsValue> {
         let options = |display| {
             super::encode(&json!({
                 "displayMode": display,
@@ -84,8 +112,9 @@ impl Prose {
         Ok(Rc::new(Self {
             window,
             document,
-            script: format!("{relative}data/math.js?v={version}"),
-            stylesheet: format!("{relative}assets/katex/katex.min.css"),
+            script,
+            renderer_global,
+            stylesheet,
             style_ready: Cell::new(false),
             renderer: RefCell::new(None),
             request: RefCell::new(None),
@@ -96,7 +125,7 @@ impl Prose {
     }
 
     fn script_renderer(&self) -> Option<Function> {
-        let math = super::property(self.window.as_ref(), "katex");
+        let math = super::property(self.window.as_ref(), self.renderer_global);
         Reflect::get(&math, &"render".into()).ok()?.dyn_into().ok()
     }
 
@@ -213,6 +242,30 @@ impl Prose {
         self.prepare()
     }
 
+    #[cfg(feature = "workbench")]
+    pub(crate) fn render_inline(
+        self: &Rc<Self>,
+        root: &Element,
+        selector: &str,
+    ) -> Result<(), JsValue> {
+        let hosts = root.query_selector_all(selector)?;
+        for index in 0..hosts.length() {
+            if let Some(host) = hosts
+                .item(index)
+                .and_then(|node| node.dyn_into::<Element>().ok())
+            {
+                self.render_formula(Formula {
+                    source: host.text_content().unwrap_or_default(),
+                    host,
+                    suffix: String::new(),
+                    display: false,
+                })?;
+            }
+        }
+        let _ = self.settle();
+        Ok(())
+    }
+
     pub(super) fn typeset(self: &Rc<Self>, root: &Element) -> Result<Promise, JsValue> {
         let walker = self
             .document
@@ -307,12 +360,16 @@ impl Prose {
         });
         host.set_attribute("title", &segment.text)?;
         host.set_attribute("translate", "no")?;
-        let formula = Formula {
+        self.render_formula(Formula {
             host: host.clone(),
             source: segment.text.clone(),
             suffix: suffix.to_owned(),
             display,
-        };
+        })?;
+        Ok(host)
+    }
+
+    fn render_formula(&self, formula: Formula) -> Result<(), JsValue> {
         if let Some(renderer) = self.renderer.borrow().as_ref() {
             if formula.render(renderer, &self.options).is_err() {
                 formula.fallback();
@@ -320,11 +377,11 @@ impl Prose {
         } else {
             formula.fallback();
             if Date::now() >= self.next_attempt.get() {
-                host.set_attribute("data-math-state", "loading")?;
+                formula.host.set_attribute("data-math-state", "loading")?;
             }
             self.pending.borrow_mut().push(formula);
         }
-        Ok(host)
+        Ok(())
     }
 }
 

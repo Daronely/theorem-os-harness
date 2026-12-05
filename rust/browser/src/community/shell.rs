@@ -3,7 +3,7 @@ use super::{
     task_list::{self, Filter, field, items},
     window,
 };
-use crate::browser::Listener;
+use crate::{browser::Listener, workbench_messages::localize, workbench_presentation::Locale};
 use js_sys::{Error, Function, JSON, Object, Promise, Reflect, encode_uri_component};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +12,7 @@ use std::{
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::{future_to_promise, spawn_local};
-use web_sys::{AbortController, Element, Event, HtmlElement, KeyboardEvent};
+use web_sys::{AbortController, Element, Event, HtmlElement, KeyboardEvent, UrlSearchParams};
 
 const TABS: [(&str, &str, &str); 4] = [
     ("tasks", "题目", "Problems"),
@@ -65,14 +65,6 @@ fn login_href(dest: &str) -> String {
         "/login.html?returnTo={}",
         String::from(encode_uri_component(dest))
     )
-}
-
-fn localized(localizer: &Function, value: &str) -> String {
-    localizer
-        .call1(&JsValue::UNDEFINED, &value.into())
-        .ok()
-        .and_then(|answer| answer.as_string())
-        .unwrap_or_else(|| value.to_owned())
 }
 
 fn read(value: JsValue) -> Result<Value, JsValue> {
@@ -179,11 +171,10 @@ impl Actions {
         }
     }
 
-    fn adapters(&self, localize: &Function, destination: &str) -> Result<JsValue, JsValue> {
+    fn adapters(&self, destination: &str) -> Result<JsValue, JsValue> {
         let object = Object::new();
         for (key, value) in [
             ("refreshOverview", self.refresh.as_ref().clone()),
-            ("localizeMessage", JsValue::from(localize.clone())),
             ("loginHref", login_href(destination).into()),
             ("back", self.back.as_ref().clone()),
         ] {
@@ -199,7 +190,6 @@ struct Page {
     tabs: Element,
     container: Element,
     english: bool,
-    localize: Function,
     session: Rc<Session>,
     abort: AbortController,
     reads: Cell<u32>,
@@ -242,7 +232,7 @@ impl Page {
                     "Could not connect. Please try again.",
                 )
             });
-            let _ = self.set_error(&localized(&self.localize, message));
+            let _ = self.set_error(&localize(self.english, message));
         }
     }
 
@@ -420,7 +410,7 @@ impl Page {
         let description = if who.is_empty() {
             format!("{id} · ")
         } else {
-            format!("{id} · {} · ", localized(&self.localize, who))
+            format!("{id} · {} · ", localize(self.english, who))
         };
         let detail = add(&button, "span", "", &description)?;
         let at = field(item, "at");
@@ -463,7 +453,7 @@ impl Page {
                     self.navigated.get(),
                     self.session.clone(),
                     self.actions
-                        .adapters(&self.localize, &format!("/community.html#task-{id}"))?,
+                        .adapters(&format!("/community.html#task-{id}"))?,
                 )?),
                 Route::Boards => Panel::Boards(feeds::mount_boards(
                     self.container.clone(),
@@ -473,7 +463,6 @@ impl Page {
                         .as_ref()
                         .unchecked_ref::<Function>()
                         .clone(),
-                    self.localize.clone(),
                 )?),
                 Route::Activity => Panel::Activity(feeds::mount_activity(
                     self.container.clone(),
@@ -483,14 +472,12 @@ impl Page {
                         .as_ref()
                         .unchecked_ref::<Function>()
                         .clone(),
-                    self.localize.clone(),
                 )?),
                 Route::Join => Panel::Join(join::mount(
                     self.container.clone(),
                     self.english,
                     self.session.clone(),
-                    self.actions
-                        .adapters(&self.localize, "/community.html#join")?,
+                    self.actions.adapters("/community.html#join")?,
                 )?),
             };
             *panel = Some((route, mounted));
@@ -677,11 +664,14 @@ impl Drop for CommunityPage {
 }
 
 #[wasm_bindgen]
-pub fn mount_community(
-    root: Element,
-    english: bool,
-    localize: Function,
-) -> Result<CommunityPage, JsValue> {
+pub fn mount_community() -> Result<CommunityPage, JsValue> {
+    let browser_window = window();
+    let query = UrlSearchParams::new_with_str(&browser_window.location().search()?)?;
+    let english = Locale::detect(&browser_window, &query) == Locale::English;
+    let root = browser_window
+        .document()
+        .and_then(|doc| doc.get_element_by_id("community-root"))
+        .ok_or("Missing community main")?;
     chrome(english)?;
     let (loading, view, tabs, container) = scaffold(&root, english)?;
     let abort = AbortController::new()?;
@@ -691,7 +681,6 @@ pub fn mount_community(
         tabs: tabs.clone(),
         container,
         english,
-        localize,
         session: Rc::default(),
         abort,
         reads: Cell::default(),

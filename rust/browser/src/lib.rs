@@ -353,6 +353,8 @@ mod workbench_explanation;
 mod workbench_formalization;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_lean_feedback;
+#[cfg(all(any(test, target_arch = "wasm32"), feature = "workbench"))]
+mod workbench_messages;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_presentation;
 #[cfg(all(

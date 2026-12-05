@@ -1,8 +1,11 @@
 mod model;
 mod view;
 
-use crate::browser::Listener;
-use js_sys::{Array, Date, Function};
+use crate::{
+    archive_chrome::render_archive_icons, archive_page::prose::Prose, browser::Listener,
+    workbench_presentation::Locale,
+};
+use js_sys::{Array, Date};
 use model::{Instruction, Plan, Recording, Route, STORAGE_KEY, State};
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -34,7 +37,6 @@ struct Exercise {
     window: Window,
     root: Element,
     english: bool,
-    render_icons: Function,
     recording: Recording,
     state: State,
     draft: Plan,
@@ -105,7 +107,7 @@ impl Exercise {
                 let _ = details.set_attribute("open", "");
             }
         }
-        let _ = self.render_icons.call1(&JsValue::UNDEFINED, &article);
+        let _ = render_archive_icons();
         if focus {
             let _ = self.find::<HtmlElement>(".practice-content h2").focus();
         }
@@ -310,16 +312,15 @@ pub struct PracticePage {
 }
 
 #[wasm_bindgen]
-pub fn mount_practice_page(
-    english: bool,
-    render_math: Function,
-    render_icons: Function,
-) -> Result<PracticePage, JsValue> {
+pub fn mount_practice_page() -> Result<PracticePage, JsValue> {
     let window = web_sys::window().ok_or("Missing window")?;
     let document = window.document().ok_or("Missing document")?;
     let root = document
         .get_element_by_id("practice-root")
         .ok_or("Missing exercise root")?;
+    let url = Url::new(&window.location().href()?)?;
+    let english = Locale::detect(&window, &url.search_params()) == Locale::English;
+    let prose = Prose::workbench(window.clone(), document.clone())?;
     let recording = Recording::load().map_err(|error| JsValue::from_str(&error.to_string()))?;
     let stored = window
         .local_storage()
@@ -338,7 +339,6 @@ pub fn mount_practice_page(
         window,
         root: root.clone(),
         english,
-        render_icons,
         recording,
         draft: state.plan.clone(),
         state,
@@ -349,7 +349,7 @@ pub fn mount_practice_page(
     exercise.mount_shell(&document);
     exercise.persist();
     exercise.refresh(false);
-    render_math.call1(&JsValue::UNDEFINED, &root)?;
+    prose.render_inline(&root, "[data-practice-math]")?;
     let exercise = Rc::new(RefCell::new(exercise));
     let listeners = [
         ("click", Exercise::click as fn(&mut Exercise, Event)),

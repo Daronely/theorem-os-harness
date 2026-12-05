@@ -17,6 +17,7 @@ formalization-report = ["web-sys/Selection"]
 regex-lite = { version = "0.1", optional = true }
 
 [dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

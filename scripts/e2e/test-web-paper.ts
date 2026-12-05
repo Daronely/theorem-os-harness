@@ -223,6 +223,16 @@ try {
   assert.equal(await dialog.getByLabel('模型服务商', { exact: true }).inputValue(), 'custom');
   assert.equal(await name.inputValue(), 'my-model/v1');
   assert.equal(paperStructureIssues('\\ref{missing}\n\\usepackage{x}\n\\begin{proof}').length, 3);
+
+  const english = await context.newPage();
+  english.setDefaultTimeout(10_000);
+  await english.route(
+    url => url.pathname === `/api/runs/${id}/paper/pdf`,
+    route => route.fulfill({ status: 422, json: { error: 'PDF 编译失败（main.tex:12）。Missing $ inserted' } }),
+  );
+  await english.goto(`${origin}/paper.html?run=${id}&lang=en`);
+  await english.getByRole('button', { name: 'Export PDF', exact: true }).click();
+  await english.getByRole('alert').getByText('PDF compilation failed at main.tex:12. Missing $ inserted').waitFor();
   console.log(
     'Paper draft inherits the research model and effort, reuses the tab key for the same provider, and persists the draft.',
   );
