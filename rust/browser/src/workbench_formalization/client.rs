@@ -1,7 +1,7 @@
-use super::{field, formalization_is_active, present, string};
+use super::{Labels, field, formalization_is_active, present, string};
 use crate::{
-    browser::translated, formalization_draft::FormalizationDraft,
-    submission_identity::SubmissionIdentity,
+    formalization_draft::FormalizationDraft, submission_identity::SubmissionIdentity,
+    workbench_messages::localize,
 };
 use js_sys::{Array, Error, Function, JSON, Object, Reflect, encode_uri_component};
 use std::{
@@ -30,8 +30,8 @@ pub struct FormalizationClient {
     window: Window,
     embedded: bool,
     default_environment: String,
-    translator: Function,
-    localize_error: Function,
+    labels: Labels,
+    localize_error: Option<Function>,
     csrf: RefCell<String>,
     identity: RefCell<Option<Rc<SubmissionIdentity>>>,
     recovering_submission: Cell<bool>,
@@ -47,11 +47,27 @@ impl FormalizationClient {
         translator: Function,
         localize_error: Function,
     ) -> Result<Self, JsValue> {
+        Self::with_labels(
+            embedded,
+            default_environment,
+            Labels::Callback(translator),
+            Some(localize_error),
+        )
+    }
+}
+
+impl FormalizationClient {
+    pub(super) fn with_labels(
+        embedded: bool,
+        default_environment: String,
+        labels: Labels,
+        localize_error: Option<Function>,
+    ) -> Result<Self, JsValue> {
         Ok(Self {
             window: web_sys::window().ok_or("Missing browser window")?,
             embedded,
             default_environment,
-            translator,
+            labels,
             localize_error,
             csrf: RefCell::new(String::new()),
             identity: RefCell::new(None),
@@ -59,7 +75,10 @@ impl FormalizationClient {
             generation: Cell::new(0),
         })
     }
+}
 
+#[wasm_bindgen]
+impl FormalizationClient {
     pub async fn load_session(&self) -> Result<JsValue, JsValue> {
         let session = self.request("/api/session", "GET", None).await?;
         self.csrf.replace(string(&session, "csrfToken"));
@@ -295,18 +314,22 @@ impl FormalizationClient {
             return Ok(payload);
         }
         let message = field(&payload, "error").as_string().unwrap_or_else(|| {
-            translated(
-                &self.translator,
-                "请求失败 ({0})",
-                &[&response.status().to_string()],
-            )
+            self.labels
+                .text("请求失败 ({0})", &[&response.status().to_string()])
         });
-        let localized = self
-            .localize_error
-            .call1(&JsValue::UNDEFINED, &JsValue::from_str(&message))
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or(message);
+        let localized = match &self.labels {
+            Labels::Native(english) => localize(*english, &message).into_owned(),
+            Labels::Callback(_) => self
+                .localize_error
+                .as_ref()
+                .and_then(|callback| {
+                    callback
+                        .call1(&JsValue::UNDEFINED, &JsValue::from_str(&message))
+                        .ok()
+                })
+                .and_then(|value| value.as_string())
+                .unwrap_or(message),
+        };
         Err(Error::new(&localized).into())
     }
 }

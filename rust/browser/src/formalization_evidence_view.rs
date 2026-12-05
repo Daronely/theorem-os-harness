@@ -339,6 +339,16 @@ pub fn render_formalization_evidence(
     let source = String::from(JSON::stringify(report)?);
     let report: Value =
         serde_json::from_str(&source).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    render_evidence(host, &report, translate, rich, date)
+}
+
+pub(crate) fn render_evidence(
+    host: &Element,
+    report: &Value,
+    translate: Function,
+    rich: Function,
+    date: Function,
+) -> Result<(), JsValue> {
     let document = host.owner_document().ok_or("Missing report document")?;
     let view = View {
         document,
@@ -349,9 +359,9 @@ pub fn render_formalization_evidence(
     host.set_text_content(None);
     view.backtranslation(host, &report["backtranslation"])?;
     view.plan(host, &report["plan"])?;
-    view.coverage(host, &report)?;
-    for (index, review) in items(&report, "reviews").iter().enumerate() {
+    view.coverage(host, report)?;
+    for (index, review) in items(report, "reviews").iter().enumerate() {
         view.review(host, review, index)?;
     }
-    view.footer(host, &report)
+    view.footer(host, report)
 }

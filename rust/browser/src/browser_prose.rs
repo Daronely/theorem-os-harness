@@ -2,7 +2,7 @@ use crate::{
     archive_assets::{load_element, load_script},
     rich_prose::{Kind, Segment, segments, whitespace},
 };
-use js_sys::{Array, Date, Function, Promise, Reflect};
+use js_sys::{Array, Date, Function, JSON, Promise, Reflect};
 use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
@@ -80,7 +80,7 @@ impl Prose {
         )
     }
 
-    #[cfg(feature = "workbench")]
+    #[cfg(any(feature = "workbench", feature = "formalization-report"))]
     pub(crate) fn workbench(window: Window, document: Document) -> Result<Rc<Self>, JsValue> {
         Self::with_assets(
             window,
@@ -99,15 +99,18 @@ impl Prose {
         renderer_global: &'static str,
     ) -> Result<Rc<Self>, JsValue> {
         let options = |display| {
-            super::encode(&json!({
-                "displayMode": display,
-                "throwOnError": true,
-                "trust": false,
-                "strict": "ignore",
-                "maxSize": 20,
-                "maxExpand": 1000,
-                "output": "htmlAndMathml",
-            }))
+            JSON::parse(
+                &json!({
+                    "displayMode": display,
+                    "throwOnError": true,
+                    "trust": false,
+                    "strict": "ignore",
+                    "maxSize": 20,
+                    "maxExpand": 1000,
+                    "output": "htmlAndMathml",
+                })
+                .to_string(),
+            )
         };
         Ok(Rc::new(Self {
             window,
@@ -125,7 +128,7 @@ impl Prose {
     }
 
     fn script_renderer(&self) -> Option<Function> {
-        let math = super::property(self.window.as_ref(), self.renderer_global);
+        let math = Reflect::get(self.window.as_ref(), &self.renderer_global.into()).ok()?;
         Reflect::get(&math, &"render".into()).ok()?.dyn_into().ok()
     }
 
@@ -236,7 +239,7 @@ impl Prose {
         request
     }
 
-    fn settle(self: &Rc<Self>) -> Promise {
+    pub(crate) fn settle(self: &Rc<Self>) -> Promise {
         if self.pending.borrow().is_empty() {
             return Promise::resolve(&JsValue::UNDEFINED);
         }
@@ -315,7 +318,7 @@ impl Prose {
         Ok(())
     }
 
-    fn append(&self, parent: &Node, parts: &[Segment]) -> Result<(), JsValue> {
+    pub(crate) fn append(&self, parent: &Node, parts: &[Segment]) -> Result<(), JsValue> {
         for (index, segment) in parts.iter().enumerate() {
             let node: Node = match segment.kind {
                 Kind::Text => {

@@ -1,17 +1,24 @@
 //! Source and correspondence navigation for the self-contained formalization report.
-use js_sys::{Function, JSON};
-use serde::{Deserialize, Serialize};
+use crate::{
+    formalization_quotes::whole_quotes,
+    workbench_messages::{english, translate},
+    workbench_presentation::{Locale, localize_document},
+};
+use js_sys::JSON;
+use serde::Deserialize;
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{
     Element, Event, EventTarget, HtmlElement, KeyboardEvent, ScrollBehavior, ScrollToOptions,
-    Window,
+    UrlSearchParams, Window,
 };
 
 #[cfg(feature = "workbench")]
-mod hosted;
+pub(crate) mod hosted;
+pub(crate) mod source;
+mod view;
 
-#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq)]
 struct Span {
     line: usize,
     start: usize,
@@ -21,6 +28,8 @@ struct Span {
 #[derive(Deserialize)]
 struct Correspondence {
     lean: Vec<Span>,
+    #[serde(rename = "leanText")]
+    lean_text: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +47,9 @@ struct LineRange {
 struct Evidence {
     correspondences: Vec<Correspondence>,
     targets: Vec<Target>,
+    #[serde(rename = "problemId")]
+    problem_id: String,
+    statement: String,
 }
 
 const FRAGMENT: &str = r#"[data-action="correspondence"]"#;
@@ -48,7 +60,6 @@ struct Fragment {
     level: usize,
 }
 
-#[derive(Serialize)]
 struct Step<'a> {
     indices: &'a [usize],
     level: usize,
@@ -95,8 +106,7 @@ impl Fragment {
     }
 }
 
-#[derive(Clone, Copy, Default, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Default)]
 enum Pane {
     Lean,
     #[default]
@@ -122,15 +132,8 @@ struct Report {
     selection: RefCell<Selection>,
     active_lines: RefCell<Vec<usize>>,
     hover_lines: RefCell<Vec<usize>>,
-    render: Function,
-    highlight: Function,
-    span_scroll_left: Function,
-}
-
-fn as_js(value: impl Serialize) -> Result<JsValue, JsValue> {
-    JSON::parse(
-        &serde_json::to_string(&value).map_err(|error| JsValue::from_str(&error.to_string()))?,
-    )
+    view: RefCell<view::View>,
+    data: JsValue,
 }
 
 fn target(event: &Event) -> Option<Element> {
@@ -181,9 +184,7 @@ impl Report {
     }
 
     fn highlight(&self, name: &str, spans: &[Span]) -> Result<(), JsValue> {
-        self.highlight
-            .call2(&JsValue::UNDEFINED, &name.into(), &as_js(spans)?)?;
-        Ok(())
+        source::highlight_spans(name, &self.rows, spans)
     }
 
     fn point(&self, spans: Option<Vec<Span>>) -> Result<(), JsValue> {
@@ -197,21 +198,9 @@ impl Report {
     }
 
     fn draw(&self) -> Result<(), JsValue> {
-        #[derive(Serialize)]
-        struct View<'a> {
-            pane: Pane,
-            active: &'a [usize],
-            step: Option<Step<'a>>,
-        }
-        let view = {
-            let selection = self.selection.borrow();
-            as_js(View {
-                pane: selection.pane,
-                active: &selection.active,
-                step: selection.fragment.as_ref().map(Fragment::step),
-            })?
-        };
-        self.render.call1(&JsValue::UNDEFINED, &view)?;
+        self.view
+            .borrow_mut()
+            .draw(&self.data, &self.selection.borrow(), false)?;
         self.split.set_attribute(
             "data-pane",
             match self.selection.borrow().pane {
@@ -236,10 +225,13 @@ impl Report {
         let report = Rc::clone(self);
         let frame = Closure::once_into_js(move || {
             let (scroll, element, share, left) = if let Some(span) = span {
-                let left = as_js(span)
-                    .and_then(|span| report.span_scroll_left.call1(&JsValue::UNDEFINED, &span))
-                    .ok()
-                    .and_then(|value| value.as_f64());
+                let left = Some(source::span_scroll_left(
+                    &report.lean,
+                    &report.rows,
+                    span.line,
+                    span.start as u32,
+                    span.end as u32,
+                ));
                 (&report.lean, report.row(span.line).cloned(), 3.0, left)
             } else {
                 let element = index.and_then(|index| {
@@ -379,6 +371,7 @@ impl Report {
                     self.choose(next)?;
                 }
             }
+            Some("download-statement") => self.view.borrow().download()?,
             Some("pane") => {
                 self.selection.borrow_mut().pane =
                     if action.get_attribute("data-pane").as_deref() == Some("lean") {
@@ -452,33 +445,73 @@ fn listen(
 }
 
 #[wasm_bindgen]
-pub fn mount_formalization_report(
-    data: &str,
-    whole: Vec<u32>,
-    render: Function,
-    highlight: Function,
-    span_scroll_left: Function,
-) -> Result<(), JsValue> {
-    let evidence =
-        serde_json::from_str(data).map_err(|error| JsValue::from_str(&error.to_string()))?;
+pub fn mount_formalization_report() -> Result<(), JsValue> {
     let window = web_sys::window().ok_or("Missing window")?;
     let document = window.document().ok_or("Missing document")?;
-    let split = document
-        .get_element_by_id("formal-split")
-        .ok_or("Missing report split")?;
-    let lean = document
-        .get_element_by_id("formal-lean")
-        .ok_or("Missing Lean pane")?;
-    let prose = document
-        .get_element_by_id("formal-prose")
-        .ok_or("Missing prose pane")?;
-    let elements = lean.query_selector_all(".lean-row")?;
-    let rows = (0..elements.length())
-        .filter_map(|index| elements.item(index)?.dyn_into().ok())
+    let element = |id: &str| {
+        document
+            .get_element_by_id(id)
+            .ok_or_else(|| JsValue::from_str(&format!("Missing {id}")))
+    };
+    let params = UrlSearchParams::new_with_str(&window.location().search()?)?;
+    let locale = Locale::detect(&window, &params);
+    let in_english = locale == Locale::English;
+    document
+        .document_element()
+        .ok_or("Missing document root")?
+        .set_attribute("lang", locale.html_lang())?;
+    if in_english {
+        localize_document(&document, english)?;
+    }
+    let button = element("locale-switch")?.dyn_into::<HtmlElement>()?;
+    locale.prepare_switch(&button)?;
+    listen(button.as_ref(), "click", {
+        let window = window.clone();
+        move |_| locale.switch(&window)
+    })?;
+    element("formal-loading")?.set_attribute("hidden", "")?;
+    let Some(raw) = document
+        .get_element_by_id("report-data")
+        .and_then(|payload| payload.text_content())
+        .filter(|data| !data.is_empty())
+    else {
+        element("formal-missing")?.remove_attribute("hidden")?;
+        return Ok(());
+    };
+    let evidence: Evidence =
+        serde_json::from_str(&raw).map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let data = JSON::parse(&raw)?;
+    let lean = element("formal-lean")?;
+    let prose = element("formal-prose")?;
+    let rows = source::report_lean_rows(&element("formal-lean-code")?, &evidence.statement)?;
+    let count = translate(in_english, "{0} 行", &[&rows.len().to_string()]);
+    element("formal-lean-count")?.set_text_content(Some(&count));
+    element("formal-problem-id")?.set_text_content(Some(&evidence.problem_id));
+    document.set_title(&format!(
+        "{} · {} · TheoremOS",
+        evidence.problem_id,
+        translate(in_english, "形式化对照", &[])
+    ));
+    let quotes: Vec<_> = evidence
+        .correspondences
+        .iter()
+        .map(|item| {
+            (!item.lean.is_empty())
+                .then_some(item.lean_text.as_deref())
+                .flatten()
+        })
         .collect();
+    let quotes = serde_json::to_string(&quotes).map_err(|error| error.to_string())?;
+    let whole = whole_quotes(&evidence.statement, &quotes)?;
+    let view = view::View::new(
+        element("formal-toolbar")?,
+        element("formal-chosen")?,
+        prose.clone(),
+        in_english,
+    )?;
     let report = Rc::new(Report {
         window,
-        split,
+        split: element("formal-split")?,
         lean,
         prose,
         rows,
@@ -487,10 +520,10 @@ pub fn mount_formalization_report(
         selection: RefCell::default(),
         active_lines: RefCell::default(),
         hover_lines: RefCell::default(),
-        render,
-        highlight,
-        span_scroll_left,
+        view: RefCell::new(view),
+        data,
     });
+    element("formal-content")?.remove_attribute("hidden")?;
     report.paint()?;
     report.draw()?;
     listen(document.as_ref(), "click", {

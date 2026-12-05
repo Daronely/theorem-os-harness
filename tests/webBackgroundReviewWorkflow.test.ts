@@ -123,16 +123,7 @@ const capabilities = {
 let browser: Browser, service: http.Server, origin: string;
 beforeAll(async () => {
   const [standalone, chat, workbench, wasm] = await Promise.all([
-    build({
-      entryPoints: [path.join(client, 'formalize.ts')],
-      outfile: path.join(output, 'formalize.js'),
-      bundle: true,
-      write: false,
-      platform: 'browser',
-      target: 'es2023',
-      jsx: 'automatic',
-      jsxImportSource: 'preact',
-    }),
+    fs.readFile(path.join(root, 'out/web/formalize.js')),
     build({
       stdin: {
         resolveDir: client,
@@ -182,9 +173,8 @@ beforeAll(async () => {
     fs.readFile(path.join(root, 'out/web/browser/workbench.js')),
     fs.readFile(path.join(root, 'out/web/browser/workbench_bg.wasm')),
   ]);
-  const bundles = new Map(
-    [...standalone.outputFiles, ...chat.outputFiles].map(file => [`/${path.basename(file.path)}`, file.contents]),
-  );
+  const bundles = new Map(chat.outputFiles.map(file => [`/${path.basename(file.path)}`, file.contents]));
+  bundles.set('/formalize.js', standalone);
   bundles.set('/browser/workbench.js', workbench);
   bundles.set('/browser/workbench_bg.wasm', wasm);
   service = http.createServer(async (request, response) => {

@@ -1,11 +1,19 @@
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
 ))]
 mod archive_assets;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
 ))]
 mod archive_chrome;
 #[cfg(all(
@@ -25,7 +33,11 @@ mod archive_directory;
 mod archive_evidence;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
 ))]
 mod archive_export;
 #[cfg(all(
@@ -113,9 +125,22 @@ mod background_review;
 mod brief_fonts;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
 ))]
 mod browser;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
+))]
+mod browser_prose;
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "workbench", feature = "formalization-report")
@@ -353,9 +378,15 @@ mod workbench_explanation;
 mod workbench_formalization;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_lean_feedback;
-#[cfg(all(any(test, target_arch = "wasm32"), feature = "workbench"))]
+#[cfg(all(
+    any(test, target_arch = "wasm32"),
+    any(feature = "workbench", feature = "formalization-report")
+))]
 mod workbench_messages;
-#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
 mod workbench_presentation;
 #[cfg(all(
     target_arch = "wasm32",

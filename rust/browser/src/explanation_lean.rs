@@ -1,8 +1,8 @@
-use js_sys::{Array, Function, Reflect};
+use crate::formalization_report::source::{highlight_ranges, span_range, span_scroll_left};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use wasm_bindgen::{JsCast, prelude::*};
-use web_sys::{Element, HtmlElement, Range};
+use wasm_bindgen::prelude::*;
+use web_sys::{Element, HtmlElement};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct Lines {
@@ -341,7 +341,12 @@ impl ExplanationLean {
             })
             .collect();
         self.mark("is-use", &lines);
-        self.highlight_text(&spans);
+        let _ = highlight_ranges(
+            "explain-use",
+            spans
+                .iter()
+                .filter_map(|span| span_range(&self.rows, span.line, span.start, span.end)),
+        );
         Ok(())
     }
 
@@ -351,32 +356,7 @@ impl ExplanationLean {
     }
 
     pub fn span_scroll_left(&self, scroll: &HtmlElement, line: u32, start: u32, end: u32) -> f64 {
-        let span = Span {
-            line: line as usize,
-            start,
-            end,
-        };
-        let (Some(range), Some(gutter)) = (
-            self.span_range(&span),
-            self.rows.first().and_then(|row| row.children().item(1)),
-        ) else {
-            return 0.0;
-        };
-        let bounds = range.get_bounding_client_rect();
-        let pane = scroll.get_bounding_client_rect();
-        let room = 16.0;
-        let left = gutter.get_bounding_client_rect().right() + room;
-        let right = pane.left() + f64::from(scroll.client_width()) - room;
-        let x = f64::from(scroll.scroll_left());
-        if bounds.left() >= left && bounds.right() <= right {
-            return x;
-        }
-        let target = if bounds.left() < left || bounds.width() > right - left {
-            left
-        } else {
-            right - bounds.width()
-        };
-        (x + bounds.left() - target).max(0.0)
+        span_scroll_left(scroll, &self.rows, line as usize, start, end)
     }
 }
 
@@ -460,62 +440,4 @@ impl ExplanationLean {
             .and_then(|links| index("data-link").and_then(|i| links.get(i)))
             .map_or(&[], |link| link.lean.as_slice())
     }
-
-    fn span_range(&self, span: &Span) -> Option<Range> {
-        let row = self.rows.get(span.line.checked_sub(1)?)?;
-        let text = row.children().item(2)?;
-        let document = row.owner_document()?;
-        let walker = document
-            .create_tree_walker_with_what_to_show(&text, 4)
-            .ok()?;
-        let range = document.create_range().ok()?;
-        let mut offset = 0;
-        let mut started = false;
-        while let Some(node) = walker.next_node().ok()? {
-            let length = node.node_value()?.encode_utf16().count() as u32;
-            let next = offset + length;
-            if !started && span.start < next {
-                range
-                    .set_start(&node, span.start.checked_sub(offset)?)
-                    .ok()?;
-                started = true;
-            }
-            if started && span.end <= next {
-                range.set_end(&node, span.end.checked_sub(offset)?).ok()?;
-                return Some(range);
-            }
-            offset = next;
-        }
-        None
-    }
-
-    fn highlight_text(&self, spans: &[Span]) {
-        let _ = (|| -> Option<()> {
-            let global = js_sys::global();
-            let constructor = property(&global, "Highlight")?
-                .dyn_into::<Function>()
-                .ok()?;
-            let registry = property(&property(&global, "CSS")?, "highlights")?;
-            let ranges = Array::new();
-            for span in spans {
-                if let Some(range) = self.span_range(span) {
-                    ranges.push(&range);
-                }
-            }
-            let name = JsValue::from_str("explain-use");
-            if ranges.length() == 0 {
-                let delete = property(&registry, "delete")?.dyn_into::<Function>().ok()?;
-                delete.call1(&registry, &name).ok()?;
-            } else {
-                let highlight = Reflect::construct(&constructor, &ranges).ok()?;
-                let set = property(&registry, "set")?.dyn_into::<Function>().ok()?;
-                set.call2(&registry, &name, &highlight).ok()?;
-            }
-            Some(())
-        })();
-    }
-}
-
-fn property(object: &JsValue, name: &str) -> Option<JsValue> {
-    Reflect::get(object, &JsValue::from_str(name)).ok()
 }

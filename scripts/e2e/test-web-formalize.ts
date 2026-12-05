@@ -315,15 +315,39 @@ try {
     assert.equal(writes.length, 1);
     assert.equal(await page.locator('#formalize-source-text').textContent(), original);
     items[0]!.status = 'review';
-    items[0]!.report = { ...report, effort: items[0]!.effort };
+    const leanPrefix = '/- 🧪 -/ ';
+    const reviewedStatement = leanPrefix + report.statement.replaceAll('\n', '\r\n');
+    const correspondence = report.correspondences[0]!;
+    items[0]!.report = {
+      ...report,
+      effort: items[0]!.effort,
+      statement: reviewedStatement,
+      correspondences: [
+        {
+          ...correspondence,
+          lean: correspondence.lean.map(span => ({
+            ...span,
+            start: span.start + leanPrefix.length,
+            end: span.end + leanPrefix.length,
+          })),
+        },
+      ],
+    };
     await page.locator('#formalize-refresh').click();
     await page.locator('#formalize-review').waitFor();
     assert.equal(await page.locator('#formalize-confirm').isDisabled(), true);
     assert.match(await page.locator('#formalize-prose').innerText(), /The statement preserves/u);
-    assert.match(await page.locator('#formalize-code').innerText(), /sorry/u);
+    const leanCode = page.locator('#formalize-code');
+    assert.deepEqual(await leanCode.locator('.lean-text').allTextContents(), reviewedStatement.trimEnd().split('\r\n'));
+    assert.equal(await leanCode.locator('.lean-tok-comment').textContent(), leanPrefix.trimEnd());
+    assert.equal(await leanCode.locator('.lean-tok-placeholder').textContent(), 'sorry');
     const fragment = page.locator('#formalize-prose .formal-original [data-action="correspondence"]');
     await fragment.press('Space');
     assert.equal(await page.locator('#formalize-code .lean-row.is-active').getAttribute('data-line'), '1');
+    assert.deepEqual(
+      await page.evaluate(() => Array.from(CSS.highlights.get('explain-use') ?? [], range => String(range))),
+      [correspondence.leanText],
+    );
     await page.locator('#formalize-code .lean-row[data-line="1"]').click();
     assert.equal(await page.locator('#formalize-prose .formal-correspondence.is-active').count(), 1);
     assert.equal(await page.locator('#formalize-use').isVisible(), false);

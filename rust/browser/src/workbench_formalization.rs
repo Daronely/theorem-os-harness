@@ -1,6 +1,7 @@
 use crate::{
     background_review::background_review_pending,
     browser::{Listener, translated},
+    workbench_messages,
 };
 use js_sys::{Array, Date, Function, Number, Object, Reflect, encode_uri_component};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -10,6 +11,22 @@ use web_sys::{Element, HtmlAnchorElement, HtmlButtonElement, HtmlDetailsElement,
 mod client;
 mod controller;
 mod form;
+mod reason;
+
+#[derive(Clone)]
+enum Labels {
+    Native(bool),
+    Callback(Function),
+}
+
+impl Labels {
+    fn text(&self, key: &str, args: &[&str]) -> String {
+        match self {
+            Self::Native(english) => workbench_messages::translate(*english, key, args),
+            Self::Callback(callback) => translated(callback, key, args),
+        }
+    }
+}
 
 struct Record<'a>(&'a JsValue);
 
@@ -99,7 +116,7 @@ pub fn formalization_needs_poll(item: &JsValue) -> bool {
 pub struct FormalizationPage {
     shell: HtmlElement,
     embedded: bool,
-    translator: Function,
+    labels: Labels,
     locale: String,
     date_options: Object,
     _click: Listener,
@@ -118,6 +135,28 @@ impl FormalizationPage {
         act: Function,
         error: Function,
     ) -> Result<FormalizationPage, JsValue> {
+        Self::with_labels(
+            shell,
+            embedded,
+            Labels::Callback(translator),
+            locale,
+            select,
+            act,
+            error,
+        )
+    }
+}
+
+impl FormalizationPage {
+    fn with_labels(
+        shell: HtmlElement,
+        embedded: bool,
+        labels: Labels,
+        locale: String,
+        select: Function,
+        act: Function,
+        error: Function,
+    ) -> Result<Self, JsValue> {
         let date_options = Object::new();
         for (part, format) in [
             ("month", "short"),
@@ -128,7 +167,7 @@ impl FormalizationPage {
             Reflect::set(&date_options, &part.into(), &format.into())?;
         }
         let scope = shell.clone();
-        let labels = translator.clone();
+        let copy_labels = labels.clone();
         let click = Listener::new(shell.clone().into(), "click", move |event| {
             let Some(target) = event
                 .target()
@@ -153,7 +192,7 @@ impl FormalizationPage {
                 else {
                     return;
                 };
-                let labels = labels.clone();
+                let labels = copy_labels.clone();
                 let error = error.clone();
                 spawn_local(async move {
                     let clipboard = web_sys::window().map(|window| window.navigator().clipboard());
@@ -163,9 +202,9 @@ impl FormalizationPage {
                         copied = JsFuture::from(clipboard.write_text(&source)).await.is_ok();
                     }
                     if copied {
-                        button.set_text_content(Some(&translated(&labels, "代码已复制", &[])));
+                        button.set_text_content(Some(&labels.text("代码已复制", &[])));
                     } else {
-                        let message = translated(&labels, "复制失败，请选择代码复制。", &[]);
+                        let message = labels.text("复制失败，请选择代码复制。", &[]);
                         let _ = error.call1(&JsValue::UNDEFINED, &message.into());
                     }
                 });
@@ -179,7 +218,7 @@ impl FormalizationPage {
         Ok(Self {
             shell,
             embedded,
-            translator,
+            labels,
             locale,
             date_options,
             _click: click,
@@ -187,11 +226,11 @@ impl FormalizationPage {
         })
     }
 
-    pub fn draw_list(
+    fn draw_list_with(
         &self,
         items: &Array,
         selected: &str,
-        render_title: &Function,
+        render_title: impl Fn(&Element, &str) -> Result<(), JsValue>,
     ) -> Result<(), JsValue> {
         if self.embedded {
             self.html(".formalize-history")?
@@ -223,13 +262,24 @@ impl FormalizationPage {
             button.append_child(&title)?;
             button.append_child(&meta)?;
             list.append_child(&button)?;
-            render_title.call2(
-                &JsValue::UNDEFINED,
-                title.as_ref(),
-                &field(&item, "original"),
-            )?;
+            render_title(&title, &string(&item, "original"))?;
         }
         Ok(())
+    }
+}
+
+#[wasm_bindgen]
+impl FormalizationPage {
+    pub fn draw_list(
+        &self,
+        items: &Array,
+        selected: &str,
+        render_title: &Function,
+    ) -> Result<(), JsValue> {
+        self.draw_list_with(items, selected, |node, title| {
+            render_title.call2(&JsValue::UNDEFINED, node.as_ref(), &title.into())?;
+            Ok(())
+        })
     }
 
     pub fn draw_current(&self, value: &JsValue, reason_text: &str) -> Result<(), JsValue> {
@@ -400,7 +450,7 @@ impl FormalizationPage {
 
 impl FormalizationPage {
     fn t(&self, key: &str, args: &[&str]) -> String {
-        translated(&self.translator, key, args)
+        self.labels.text(key, args)
     }
 
     fn html(&self, selector: &str) -> Result<HtmlElement, JsValue> {

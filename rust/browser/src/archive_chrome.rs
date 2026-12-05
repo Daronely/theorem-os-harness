@@ -40,23 +40,9 @@ pub fn render_archive_icons() -> Result<(), JsValue> {
         let Some(name) = placeholder.get_attribute("data-lucide") else {
             continue;
         };
-        let Some(paths) = ICONS.icons.get(&name) else {
+        let Some(svg) = lucide_icon(&document, &name)? else {
             continue;
         };
-        let svg = document.create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")?;
-        for (key, value) in [
-            ("width", "24"),
-            ("height", "24"),
-            ("viewBox", "0 0 24 24"),
-            ("fill", "none"),
-            ("stroke", "currentColor"),
-            ("stroke-width", "2"),
-            ("stroke-linecap", "round"),
-            ("stroke-linejoin", "round"),
-            ("aria-hidden", "true"),
-        ] {
-            svg.set_attribute(key, value)?;
-        }
         for key in placeholder
             .get_attribute_names()
             .iter()
@@ -68,12 +54,35 @@ pub fn render_archive_icons() -> Result<(), JsValue> {
         }
         svg.class_list()
             .add_2("lucide", &format!("lucide-{name}"))?;
-        svg.set_inner_html(paths);
         placeholder.replace_with_with_node_1(&svg)?;
     }
     Ok(())
 }
 
+pub(crate) fn lucide_icon(document: &Document, name: &str) -> Result<Option<Element>, JsValue> {
+    let Some(paths) = ICONS.icons.get(name) else {
+        return Ok(None);
+    };
+    let svg = document.create_element_ns(Some("http://www.w3.org/2000/svg"), "svg")?;
+    for (key, value) in [
+        ("class", "lucide"),
+        ("width", "24"),
+        ("height", "24"),
+        ("viewBox", "0 0 24 24"),
+        ("fill", "none"),
+        ("stroke", "currentColor"),
+        ("stroke-width", "2"),
+        ("stroke-linecap", "round"),
+        ("stroke-linejoin", "round"),
+        ("aria-hidden", "true"),
+    ] {
+        svg.set_attribute(key, value)?;
+    }
+    svg.set_inner_html(paths);
+    Ok(Some(svg))
+}
+
+#[cfg(any(feature = "public-site", feature = "workbench"))]
 #[wasm_bindgen]
 pub fn mount_archive_chrome() -> Result<(), JsValue> {
     crate::mount_language_links()?;

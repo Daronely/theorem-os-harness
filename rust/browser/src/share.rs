@@ -1,8 +1,8 @@
 use crate::share_continuation::{self, Action, public_token, reading_id};
 use crate::{
     archive_chrome::render_archive_icons,
-    archive_page::prose::Prose,
     browser::Listener,
+    browser_prose::Prose,
     workbench_messages::{english, localize, localize_text, translate},
     workbench_presentation::{Locale, localize_document},
 };

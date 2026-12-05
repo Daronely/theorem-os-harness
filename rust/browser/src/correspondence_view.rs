@@ -16,27 +16,25 @@ struct Pair {
     explanations: Vec<String>,
 }
 
-impl Pair {
-    fn aspect(&self) -> &str {
-        match self.aspect.as_str() {
-            "domains" => "对象与取值范围",
-            "assumptions" => "假设",
-            "conclusions" => "结论",
-            "definitions" => "用到的定义",
-            "quantifierScope" => "量词范围",
-            "instanceCoherence" => "类型类实例",
-            value => value,
-        }
+pub(crate) fn aspect_label(aspect: &str) -> &str {
+    match aspect {
+        "domains" => "对象与取值范围",
+        "assumptions" => "假设",
+        "conclusions" => "结论",
+        "definitions" => "用到的定义",
+        "quantifierScope" => "量词范围",
+        "instanceCoherence" => "类型类实例",
+        value => value,
     }
+}
 
-    fn relation(&self) -> (&str, &str) {
-        match self.relation.as_str() {
-            "direct" => ("直接对应", "passed"),
-            "equivalent" => ("等价改写", "passed"),
-            "mismatch" => ("不一致", "failed"),
-            "unresolved" => ("未能判定", "warning"),
-            value => (value, "warning"),
-        }
+pub(crate) fn relation_label(relation: &str) -> (&str, &str) {
+    match relation {
+        "direct" => ("直接对应", "passed"),
+        "equivalent" => ("等价改写", "passed"),
+        "mismatch" => ("不一致", "failed"),
+        "unresolved" => ("未能判定", "warning"),
+        value => (value, "warning"),
     }
 }
 
@@ -199,8 +197,8 @@ impl Browser {
         let index = index.to_string();
         row.set_attribute("data-item", &index)?;
         let header = self.add(&row, "div", "formal-correspondence-head")?;
-        self.label(&header, "span", "formal-aspect", pair.aspect())?;
-        let (relation, tone) = pair.relation();
+        self.label(&header, "span", "formal-aspect", aspect_label(&pair.aspect))?;
+        let (relation, tone) = relation_label(&pair.relation);
         self.label(&header, "span", &format!("badge {tone}"), relation)?;
         if pair.reviewers > 1 {
             self.write(
@@ -406,8 +404,8 @@ impl CorrespondenceView {
         // Keep join order stable, as it reflects the first occurrence of each reviewer aspect.
         let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
         for pair in std::iter::once(first).chain(pairs) {
-            let relation = pair.relation().0;
-            let aspect = self.browser.t(pair.aspect(), &[]);
+            let relation = relation_label(&pair.relation).0;
+            let aspect = self.browser.t(aspect_label(&pair.aspect), &[]);
             if let Some((_, names)) = groups.iter_mut().find(|(name, _)| *name == relation) {
                 if !names.contains(&aspect) {
                     names.push(aspect);

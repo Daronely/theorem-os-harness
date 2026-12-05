@@ -4,7 +4,7 @@ mod route;
 
 use super::{Address, Page, Share};
 use crate::{
-    archive_markup::escape_html as esc, archive_page::prose::Prose, browser::Listener,
+    archive_markup::escape_html as esc, browser::Listener, browser_prose::Prose,
     solution_route_ui::SolutionRouteView,
 };
 use data::Explanation;

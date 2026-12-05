@@ -1,5 +1,5 @@
 mod events;
-pub(crate) mod prose;
+use crate::browser_prose as prose;
 mod routes;
 
 use crate::{

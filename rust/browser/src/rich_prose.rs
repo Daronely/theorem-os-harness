@@ -269,22 +269,22 @@ fn join(atoms: &[Atom<'_>]) -> Vec<Segment> {
     segments
 }
 
-#[derive(Deserialize)]
-struct Range {
-    start: usize,
-    end: usize,
+#[derive(Clone, Copy, Deserialize)]
+pub(crate) struct Range {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 #[derive(Serialize)]
-struct Run {
-    segments: Vec<Segment>,
+pub(crate) struct Run {
+    pub(crate) segments: Vec<Segment>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    link: Option<usize>,
+    pub(crate) link: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    marked: Option<bool>,
+    pub(crate) marked: Option<bool>,
 }
 
-fn linked(text: &str, links: &[Range], marks: &[Range]) -> Vec<Run> {
+pub(crate) fn linked(text: &str, links: &[Range], marks: &[Range]) -> Vec<Run> {
     let atoms = atoms(text);
     let offsets = utf16_offsets(text, &atoms);
 

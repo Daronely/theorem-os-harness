@@ -563,25 +563,14 @@ fn bundle_reports(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()
     )?;
     let glue = json!(assets.join("formalization-report.js"));
     let wasm = json!(assets.join("formalization-report_bg.wasm"));
-    let source = json!(repo.join("apps/web/client/formalization.ts"));
-    let evidence = json!(repo.join("apps/web/client/evidenceRuntime.ts"));
     for (name, entry) in [
         (
             "formalization",
             format!(
-                "import * as runtime from {glue};
-\
-             import bytes from {wasm};
-\
-             import {{ startFormalization }} from {source};
-\
-             import {{ setEvidenceRuntime }} from {evidence};
-\
-             runtime.initSync({{ module: bytes }});
-\
-             setEvidenceRuntime(runtime);
-\
-             startFormalization(runtime.mount_formalization_report, runtime.render_formalization_evidence);",
+                "import {{ initSync, mount_formalization_report }} from {glue};
+                 import bytes from {wasm};
+                 initSync({{ module: bytes }});
+                 mount_formalization_report();",
             ),
         ),
         (
@@ -733,9 +722,43 @@ try {
 }
 "#,
     )?;
+    fs::write(
+        output.join("formalize.js"),
+        r##"const boot = new AbortController();
+let edited = false;
+for (const [selector, event] of [
+    ["#formalize-original", "input"],
+    ["#formalize-environment", "change"],
+    ["#formalize-effort", "change"],
+]) {
+    document.querySelector(selector)?.addEventListener(event, () => { edited = true; }, { signal: boot.signal });
+}
+try {
+    const { default: init, mount_formalization } = await import("./browser/workbench.js");
+    await init();
+    const page = mount_formalization(edited);
+    addEventListener("pagehide", event => {
+        if (!event.persisted) page.free();
+    });
+} catch (cause) {
+    const note = document.getElementById("formalize-error");
+    if (note) {
+        const linked = new URLSearchParams(location.search).get("lang");
+        let saved;
+        try { saved = localStorage.getItem("theorem-os.web-locale.v1"); } catch {}
+        const lang = [linked, saved].find(value => value === "en" || value === "zh")
+            ?? ((navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en");
+        note.textContent = cause?.message || (lang === "en" ? "The request failed. Please try again." : "请求失败，请稍后重试。");
+        note.hidden = false;
+    }
+} finally {
+    boot.abort();
+}
+"##,
+    )?;
     hosted_page_entries(&output)?;
     // Each page has its own entry so the English dictionary stays an on-demand import.
-    for entry in ["app.ts", "formalize.ts", "research.ts", "invite.ts"] {
+    for entry in ["app.ts", "research.ts", "invite.ts"] {
         bundle(&repo, "out/web", &[entry], Some(&english))?;
     }
     bundle(

@@ -33,12 +33,24 @@ pub fn covers_all(whole: &str, quote: &str) -> bool {
 #[wasm_bindgen]
 pub fn whole_quotes(whole: &str, values: &str) -> Result<Vec<u32>, JsValue> {
     let quotes: Vec<Option<String>> = parse(values)?;
+    Ok(
+        whole_quote_indices(whole, quotes.iter().map(Option::as_deref))
+            .into_iter()
+            .map(|index| index as u32)
+            .collect(),
+    )
+}
+
+pub(crate) fn whole_quote_indices<'a>(
+    whole: &str,
+    quotes: impl Iterator<Item = Option<&'a str>>,
+) -> Vec<usize> {
     let mut contains_part = false;
     let mut complete = Vec::new();
-    for (index, quote) in quotes.iter().enumerate() {
+    for (index, quote) in quotes.enumerate() {
         if let Some(quote) = quote {
             if covers_all(whole, quote) {
-                complete.push(index as u32);
+                complete.push(index);
             } else {
                 contains_part = true;
             }
@@ -47,7 +59,7 @@ pub fn whole_quotes(whole: &str, values: &str) -> Result<Vec<u32>, JsValue> {
     if !contains_part {
         complete.clear();
     }
-    Ok(complete)
+    complete
 }
 
 fn edge(unit: u16) -> bool {
@@ -78,9 +90,9 @@ fn tiny(words: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Default, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-struct Range {
-    start: usize,
-    end: usize,
+pub(crate) struct Range {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
 }
 
 impl Range {
@@ -94,14 +106,14 @@ impl Range {
 }
 
 /// Coordinates stay in UTF-16 to match browser selections and the saved review evidence.
-struct Source {
+pub(crate) struct Source {
     text: Vec<u16>,
     atoms: Vec<Range>,
     boundaries: Vec<bool>,
 }
 
 impl Source {
-    fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let offsets = atom_ends(text);
         let text: Vec<_> = text.encode_utf16().collect();
         let mut boundaries = vec![false; text.len() + 1];
@@ -136,7 +148,7 @@ impl Source {
         range
     }
 
-    fn snap(&self, start: usize, end: usize) -> Option<Range> {
+    pub(crate) fn snap(&self, start: usize, end: usize) -> Option<Range> {
         if start >= end {
             return None;
         }
@@ -154,12 +166,12 @@ impl Source {
 }
 
 #[derive(Deserialize)]
-struct Quote {
-    start: usize,
-    end: usize,
-    placed: bool,
+pub(crate) struct Quote {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) placed: bool,
     #[serde(default)]
-    hidden: bool,
+    pub(crate) hidden: bool,
 }
 
 #[derive(Default)]
@@ -197,15 +209,15 @@ struct Run {
 }
 
 #[derive(Serialize)]
-struct Piece {
+pub(crate) struct Piece {
     #[serde(flatten)]
-    range: Range,
-    quote: usize,
-    quotes: Vec<usize>,
-    wider: Vec<Vec<usize>>,
+    pub(crate) range: Range,
+    pub(crate) quote: usize,
+    pub(crate) quotes: Vec<usize>,
+    pub(crate) wider: Vec<Vec<usize>>,
 }
 
-fn pieces(source: &Source, quotes: &[Option<Quote>]) -> Vec<Piece> {
+pub(crate) fn pieces(source: &Source, quotes: &[Option<Quote>]) -> Vec<Piece> {
     let mut groups = BTreeMap::<Range, Group>::new();
     for (index, quote) in quotes.iter().enumerate() {
         let Some(quote) = quote else {

@@ -2,7 +2,7 @@ mod model;
 mod view;
 
 use crate::{
-    archive_chrome::render_archive_icons, archive_page::prose::Prose, browser::Listener,
+    archive_chrome::render_archive_icons, browser::Listener, browser_prose::Prose,
     workbench_presentation::Locale,
 };
 use js_sys::{Array, Date};

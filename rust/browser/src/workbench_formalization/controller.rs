@@ -1,12 +1,16 @@
 use super::{
-    FormalizationPage, client::FormalizationClient, field, formalization_needs_poll, present,
-    string,
+    FormalizationPage, Labels, client::FormalizationClient, field, formalization_needs_poll,
+    present, string,
 };
 use crate::{
-    browser::{Listener, translated},
+    browser::Listener,
+    browser_prose::Prose,
     formalization_draft::FormalizationDraft,
+    formalization_report::hosted::HostedReportNavigation,
+    workbench_messages::{english, translate},
+    workbench_presentation::{Locale, localize_document},
 };
-use js_sys::{Array, Error, Function, Object, Reflect, encode_uri_component};
+use js_sys::{Array, Error, Function, JSON, Object, Reflect, encode_uri_component};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     rc::Rc,
@@ -46,11 +50,8 @@ struct Page {
     language: String,
     default_environment: String,
     example_data: Array,
-    translate: Function,
-    owner: Function,
-    titles: Function,
-    reason: Function,
-    report: Function,
+    prose: Rc<Prose>,
+    report: HostedReportNavigation,
     client: FormalizationClient,
     draft: RefCell<FormalizationDraft>,
     view: OnceCell<FormalizationPage>,
@@ -82,7 +83,7 @@ impl Page {
     }
 
     fn t(&self, key: &str) -> String {
-        translated(&self.translate, key, &[])
+        translate(self.language == "en", key, &[])
     }
 
     fn error(&self, message: &str) {
@@ -246,9 +247,10 @@ impl Page {
 
     fn draw_list(&self) -> Result<(), JsValue> {
         let records = self.records.borrow();
-        self.titles.call0(&JsValue::UNDEFINED)?;
         self.view()
-            .draw_list(&records.items, &records.selected, &self.titles)
+            .draw_list_with(&records.items, &records.selected, |node, title| {
+                self.prose.render_route(node, title, false)
+            })
     }
 
     fn draw_current(&self) -> Result<(), JsValue> {
@@ -257,13 +259,10 @@ impl Page {
         let reason = if reason.is_empty() {
             String::new()
         } else {
-            self.reason
-                .call1(&JsValue::UNDEFINED, &reason.into())?
-                .as_string()
-                .unwrap_or_default()
+            super::reason::message(self.language == "en", &reason)
         };
         self.view().draw_current(&item, &reason)?;
-        self.report.call1(&JsValue::UNDEFINED, &item)?;
+        self.report.update(&item)?;
         self.controls()
     }
 
@@ -425,8 +424,7 @@ impl Page {
         self.records.borrow_mut().selected = string(&item, "id");
         self.store(item);
         self.checked.set_checked(false);
-        self.report
-            .call1(&JsValue::UNDEFINED, &JsValue::UNDEFINED)?;
+        self.report.update(&JsValue::UNDEFINED)?;
         self.remember()?;
         self.draw_current()?;
         self.draw_list()?;
@@ -560,11 +558,19 @@ impl Page {
             self.window.location().replace("login.html")?;
             return Ok(());
         }
-        let owner = self
-            .owner
-            .call1(&JsValue::UNDEFINED, &session)?
+        let owner = field(&session, "draftOwner")
             .as_string()
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                let account = field(&session, "account");
+                if present(&account) {
+                    let name = field(&account, "username")
+                        .as_string()
+                        .unwrap_or_else(|| string(&account, "email"));
+                    format!("account:{name}")
+                } else {
+                    string(&session, "csrfToken")
+                }
+            });
         let snapshot = self.snapshot()?;
         if let Some(saved) =
             self.client
@@ -648,26 +654,46 @@ impl Drop for HostedFormalization {
 }
 
 #[wasm_bindgen]
-pub fn mount_formalization(
-    shell: HtmlElement,
-    config: JsValue,
-) -> Result<HostedFormalization, JsValue> {
-    let function = |name: &str| Reflect::get(&config, &name.into())?.dyn_into::<Function>();
+pub fn mount_formalization(edited: bool) -> Result<HostedFormalization, JsValue> {
     let window = web_sys::window().ok_or("Missing browser window")?;
     let document = window.document().ok_or("Missing document")?;
+    let shell: HtmlElement = document
+        .query_selector(".formalize-shell")?
+        .ok_or("Missing formalization page")?
+        .dyn_into()?;
     let params = UrlSearchParams::new_with_str(&window.location().search()?)?;
-    let language = string(&config, "language");
-    let default_environment = string(&config, "environment");
-    let translate = function("translate")?;
-    let edited = field(&config, "edited").as_bool().unwrap_or(false);
-    let client = FormalizationClient::new(
-        false,
-        default_environment.clone(),
-        translate.clone(),
-        function("localize")?,
-    )?;
+    let locale = Locale::detect(&window, &params);
+    let language = locale.code().to_owned();
+    let in_english = locale == Locale::English;
+    document
+        .document_element()
+        .ok_or("Missing document root")?
+        .set_attribute("lang", locale.html_lang())?;
+    if in_english {
+        localize_document(&document, english)?;
+    }
+    locale.localize_site_links(&document)?;
+    let locale_button: HtmlElement = document
+        .get_element_by_id("locale-switch")
+        .ok_or("Missing locale switch")?
+        .dyn_into()?;
+    locale.prepare_switch(&locale_button)?;
+    let locale_switch = Listener::new(locale_button.into(), "click", {
+        let window = window.clone();
+        move |_| {
+            let _ = locale.switch(&window);
+        }
+    })?;
+    let default_environment = String::from("mathlib");
+    let labels = Labels::Native(in_english);
+    let client =
+        FormalizationClient::with_labels(false, default_environment.clone(), labels.clone(), None)?;
     let draft =
         FormalizationDraft::new(false, edited, language.clone(), default_environment.clone())?;
+    let prose = Prose::workbench(window.clone(), document.clone())?;
+    let report = HostedReportNavigation::mount(control(&shell, "#formalize-review")?, in_english)?;
+    let example_data =
+        JSON::parse(include_str!("../../../../apps/web/problemExamples.json"))?.dyn_into()?;
     let page = Rc::new(Page {
         window,
         document,
@@ -681,12 +707,9 @@ pub fn mount_formalization(
         client,
         draft: RefCell::new(draft),
         view: OnceCell::new(),
-        translate,
-        owner: function("owner")?,
-        titles: function("titles")?,
-        reason: function("reason")?,
-        report: function("report")?,
-        example_data: field(&config, "examples").dyn_into()?,
+        prose,
+        report,
+        example_data,
         default_environment,
         language: language.clone(),
         busy: Cell::default(),
@@ -730,11 +753,11 @@ pub fn mount_formalization(
             }
         }
     });
-    let view = FormalizationPage::new(
+    let view = FormalizationPage::with_labels(
         page.shell.clone(),
         false,
-        page.translate.clone(),
-        string(&config, "locale"),
+        labels,
+        locale.html_lang().into(),
         select.as_ref().unchecked_ref::<Function>().clone(),
         action.as_ref().unchecked_ref::<Function>().clone(),
         error.as_ref().unchecked_ref::<Function>().clone(),
@@ -759,7 +782,7 @@ pub fn mount_formalization(
         page.load_example(&example)?;
     }
 
-    let mut listeners = Vec::new();
+    let mut listeners = vec![locale_switch];
     for (selector, event, kind) in [
         ("#formalize-example", "change", "example"),
         ("#formalize-original", "input", "original"),
