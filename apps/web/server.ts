@@ -1026,9 +1026,10 @@ export function createWebService(
       formalizations.forget(id);
       explanations.forget(id);
       if (identityWriter) paperQueue('stop', id);
-      research.projects.forgetOwner(id);
-      if (!identityWriter)
+      if (!identityWriter) {
+        research.projects.forgetOwner(id);
         void research.assets.deleteOwner(id).catch(() => console.error('[web_cleanup_failed] research cleanup failed'));
+      }
       try {
         jobs.forget(id);
       } catch (error) {
@@ -1473,7 +1474,6 @@ export function createWebService(
               conversations.forget(owner);
               formalizations.forget(owner);
               trajectories.forgetOwner(owner);
-              research.projects.forgetOwner(owner);
               auth.invalidateLoginCode(accountLogin(account));
               for (const cached of sessions.values()) {
                 if (cached.account?.id !== account.id) continue;

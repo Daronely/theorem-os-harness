@@ -760,11 +760,8 @@ impl App {
             if route == "/api/product/status" && req.method() == "GET" {
                 return self.product_status(false).await;
             }
-            // Both backends write project records. Keep one writer while
-            // the other project mutations are still in the dispatcher.
             if !self.public_only
                 && let Some(route) = research_projects::route(req.method().as_str(), &path)
-                && (upstream.is_none() || route.serves_with_dispatcher())
             {
                 return research_projects::handle(self, req, url, route, &accept).await;
             }

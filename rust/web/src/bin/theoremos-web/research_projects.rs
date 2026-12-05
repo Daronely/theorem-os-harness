@@ -49,6 +49,10 @@ use view::{Project, Viewer};
 
 const MISSING: ReadError = ReadError::Http(404, "研究不存在。");
 const INVALID: ReadError = ReadError::Http(400, "研究资料格式无效。");
+const RETIRED_COORDINATION: ReadError = ReadError::Http(
+    409,
+    "旧协作任务请使用对应的历史版本继续。新建多人研究使用 Codex 原生团队。",
+);
 
 pub(super) enum Route {
     Session,
@@ -84,6 +88,7 @@ pub(super) enum Route {
     ReadFeedback(String, Option<String>),
     CandidateReview(String, String),
     CommentOnReview(String, String),
+    RetiredCoordination,
     Collections(collections::Route),
     SharedProofs(shared_proofs::Route),
     Invitations(invitations::Route),
@@ -114,44 +119,6 @@ pub(super) enum Mutation {
 }
 
 impl Route {
-    pub(super) fn serves_with_dispatcher(&self) -> bool {
-        matches!(
-            self,
-            Self::Session
-                | Self::People
-                | Self::Feed
-                | Self::Profile(..)
-                | Self::SaveProfile
-                | Self::Notifications
-                | Self::ReadNotifications
-                | Self::Follow(..)
-                | Self::Inbox
-                | Self::Overview
-                | Self::Usage
-                | Self::Search
-                | Self::Brief(_)
-                | Self::Budget(..)
-                | Self::Problem(_)
-                | Self::SaveStage(_)
-                | Self::Knowledge(_)
-                | Self::History(_)
-                | Self::InboxReadAll
-                | Self::InboxMark(_)
-                | Self::PrivateAnnotations(_)
-                | Self::ProjectAnnotations(..)
-                | Self::SavePrivateAnnotation(..)
-                | Self::Collections(_)
-                | Self::SharedProofs(_)
-                | Self::Invitations(invitations::Route::PreviewLink(_))
-                | Self::CompareRelease(_)
-                | Self::List
-                | Self::Activity(_)
-                | Self::Collaboration(_)
-                | Self::WorkImpact(..)
-                | Self::PrepareLibraryProposal(..)
-        )
-    }
-
     fn writes(&self) -> bool {
         match self {
             Self::SaveProfile
@@ -170,6 +137,7 @@ impl Route {
             | Self::ReviewFeedback(..)
             | Self::DecideFeedback(..)
             | Self::CommentOnReview(..)
+            | Self::RetiredCoordination
             | Self::CollaborationWrite(..)
             | Self::Mutate(_) => true,
             Self::Budget(_, route) => route.writes(),
@@ -194,6 +162,7 @@ pub(super) fn validate_library_proposal_origin(
 }
 
 pub(super) fn route(method: &str, path: &str) -> Option<Route> {
+    let path = path.trim_end_matches('/');
     if let Some((run, route)) = budget::route(method, path) {
         return Some(Route::Budget(run, route));
     }
@@ -240,6 +209,10 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
             }
             ("POST", ["theorems", project, "runs", run, "plan-approval"]) => {
                 return Some(Route::ProjectPlanApproval((*project).into(), (*run).into()));
+            }
+            ("POST", ["theorems", _, "runs", _, "guidance" | "edits"])
+            | ("POST", ["theorems", _, "feedback", _, "candidate-delivery"]) => {
+                return Some(Route::RetiredCoordination);
             }
             ("GET", ["theorems", project, "runs", run, "annotations"]) => {
                 return Some(Route::ProjectAnnotations((*project).into(), (*run).into()));
@@ -310,7 +283,6 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
             _ => {}
         }
     }
-    let path = path.trim_end_matches('/');
     if method == "PUT" && path == "/api/research/profile" {
         return Some(Route::SaveProfile);
     }
@@ -390,14 +362,14 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
         }
     }
     let tail = path.strip_prefix("/api/research/theorems")?;
-    if tail.is_empty() || tail == "/" {
+    if tail.is_empty() {
         return match method {
             "GET" => Some(Route::List),
             "POST" => Some(Route::Mutate(Mutation::Create)),
             _ => None,
         };
     }
-    let tail = tail.strip_prefix('/')?.trim_end_matches('/');
+    let tail = tail.strip_prefix('/')?;
     if let [project, "library-proposals", feedback, action] =
         tail.split('/').collect::<Vec<_>>().as_slice()
         && id(project)
@@ -623,7 +595,9 @@ pub(super) async fn handle(
     if reply.status != 200 {
         return app.finish_reply(reply, accept).await;
     }
-    let input = if read {
+    let input = if matches!(route, Route::RetiredCoordination) {
+        return api_json(Err(RETIRED_COORDINATION), accept);
+    } else if read {
         None
     } else {
         match read_json(&mut req).await {
@@ -733,9 +707,7 @@ pub(super) async fn handle(
                     let item = match input["kind"].as_str() {
                         Some("discussion") => discussion::submit(&viewer, &project, input)?,
                         Some("proof-submission") => candidate_submit::submit(&viewer, &project, &input)?,
-                        Some("guidance" | "plan-edit" | "route-control") => return Err(ReadError::Http(
-                            409, "旧协作任务请使用对应的历史版本继续。新建多人研究使用 Codex 原生团队。",
-                        )),
+                        Some("guidance" | "plan-edit" | "route-control") => return Err(RETIRED_COORDINATION),
                         _ => return Err(INVALID),
                     };
                     Ok((201, json!({"item":item})))

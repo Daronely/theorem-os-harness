@@ -135,7 +135,7 @@ fn finish(app: &App, account: &Account) -> Result<()> {
         return Err(ReadError::Http(409, "账号正在删除。"));
     }
     let result = (|| {
-        if app.upstream.is_none() {
+        {
             let _sessions = app.sessions.lock().unwrap();
             crate::research_projects::forget_owner(&app.data, &owner)?;
         }
@@ -191,7 +191,7 @@ async fn complete(app: &Arc<App>, account: Account) -> Result<()> {
     }
     crate::proof_scheduler::Scheduler::stop_owner(app, &digest(&account.owner())).await?;
     if let Some(socket) = &app.upstream {
-        // The compatibility dispatcher owns its active jobs and serializes its project writes.
+        // Release the compatibility dispatcher's jobs before deleting the owner's records.
         let response = tokio::time::timeout(
             Duration::from_secs(30),
             run_write::dispatch(

@@ -470,33 +470,20 @@ export class WebResearchApi {
       writable();
       return value;
     };
-    // Rust owns these researcher endpoints when it hosts the workbench.
+    // The hosted dispatcher may read project data for these workflows. Rust owns
+    // every update to the shared project, profile and release records.
     if (
       this.rustHosted &&
-      ((section === 'collaboration' && id === 'inbox') ||
-        (section === 'runs' && action === 'annotations') ||
-        (section === 'workspace' &&
-          (id === 'usage' ||
-            id === 'search' ||
-            id === 'knowledge' ||
-            id === 'history' ||
-            id === 'brief' ||
-            id === 'problem') &&
-          method === 'GET') ||
-        (section === 'workspace' &&
-          id === 'problem' &&
-          action &&
-          ref === 'stages' &&
-          !subaction &&
-          method === 'POST') ||
-        (section === 'workspace' &&
-          id === 'problem' &&
-          action &&
-          ref === 'budget' &&
-          ((!subaction && method === 'PUT') || (subaction === 'inherit' && method === 'POST'))) ||
-        (section === 'profile' && method === 'PUT') ||
-        (section === 'notifications' && id === 'read') ||
-        section === 'follows')
+      !(
+        section === 'personal' ||
+        section === 'library-discovery' ||
+        section === 'library-trials' ||
+        (section === 'workspace' && id === 'problem' && (ref === 'journey' || ref === 'changes')) ||
+        (section === 'library' &&
+          action === 'releases' &&
+          parts.length === 5 &&
+          ((subaction === 'trial-targets' && method === 'GET') || (subaction === 'trials' && method === 'POST')))
+      )
     )
       fail(404, '研究接口不存在。');
     const journey = await this.journey(url, method, viewer, body);

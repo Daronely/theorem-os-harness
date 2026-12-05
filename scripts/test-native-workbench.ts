@@ -1535,6 +1535,7 @@ assert sys.stdin.readline().strip() == "cancel"
       );
       const headers = { ...browser, 'x-csrf-token': csrfToken, 'content-type': 'application/json' };
       const libraryUrl = base + '/api/research/library';
+      const projects = base + '/api/research/theorems';
       const write = (url: string, method: string, input: unknown) =>
         fetch(url, { headers, method, body: JSON.stringify(input) });
       const publish = async (url: string, version: string, visibility: 'public' | 'private') => {
@@ -1563,6 +1564,7 @@ assert sys.stdin.readline().strip() == "cancel"
         assert.deepEqual(await assetJson(await write(url + '/publish', 'POST', input), 202), { item: settled });
         return settled;
       };
+      let compatibilityProjectId = '';
       const { draft, published, privateRelease } = await withoutBackend(socketDir, async () => {
         const ledger = await assetJson<ResearchUsageLedger>(await fetch(base + ledgerRoute, { headers: browser }));
         assert.equal(ledger.knownTokens, 2540);
@@ -1620,7 +1622,6 @@ assert sys.stdin.readline().strip() == "cancel"
         );
         assert.deepEqual(await assetJson(await fetch(overviewUrl)), { projects: [], notifications: [] });
 
-        const projects = base + '/api/research/theorems';
         const projectUrl = projects + '/' + projectId;
         assert.deepEqual(
           await assetJson(await fetch(projects + '?field=logic')),
@@ -1633,6 +1634,37 @@ assert sys.stdin.readline().strip() == "cancel"
         assert.deepEqual(await assetJson(await fetch(projectUrl + '/collaboration')), {
           item: legacyProjects.collaboration('public', projectId),
         });
+        const create = { requestId: 'compatibility-project', title: 'Private project with no dispatcher HTTP' };
+        const created = await assetJson<{ item: { id: string; revision: number } }>(
+          await write(projects, 'POST', create),
+          201,
+        );
+        compatibilityProjectId = created.item.id;
+        assert.deepEqual(created.item, legacyProjects.create(colleagueOwner, create));
+        const ownedProject = projects + '/' + compatibilityProjectId;
+        const version = {
+          requestId: 'compatibility-project-version',
+          expectedRevision: created.item.revision,
+          statement: 'A true proposition',
+          source: 'theorem fixture : True := by trivial',
+          environment: 'standard',
+        };
+        const versioned = await assetJson(await write(ownedProject + '/versions', 'POST', version), 201);
+        assert.deepEqual(await assetJson(await write(ownedProject + '/versions/', 'POST', version), 201), versioned);
+        assert.deepEqual(await assetJson(await fetch(ownedProject, { headers: browser })), versioned);
+        assert.deepEqual(versioned, { item: legacyProjects.detail(colleagueOwner, compatibilityProjectId) });
+        assert.equal((await fetch(ownedProject)).status, 404);
+        const feedback = {
+          requestId: 'compatibility-project-discussion',
+          kind: 'discussion',
+          text: 'Keep the first statement version.',
+        };
+        const discussion = await assetJson(await write(ownedProject + '/feedback', 'POST', feedback), 201);
+        assert.deepEqual(await assetJson(await write(ownedProject + '/feedback', 'POST', feedback), 201), discussion);
+        assert.deepEqual(await assetJson(await fetch(ownedProject + '/feedback', { headers: browser })), {
+          items: legacyProjects.detail(colleagueOwner, compatibilityProjectId).feedback,
+        });
+        assert.equal((await write(ownedProject + '/feedback', 'POST', { ...feedback, text: 'Changed' })).status, 409);
         const { item: draft } = await assetJson<{ item: ResearchAsset }>(
           await write(libraryUrl, 'POST', {
             requestId: 'default-create-skill',
@@ -1797,6 +1829,7 @@ assert sys.stdin.readline().strip() == "cancel"
         assert.deepEqual(await assetJson(deleted), { deleted: true });
       });
       assert.equal((await fetch(profileUrl)).status, 404);
+      assert.equal(storage.getRecord(['research', 'projects', compatibilityProjectId + '.json']), undefined);
       assert.equal(storage.getRecord(['research', 'assets', draft.id, 'asset.json']), undefined);
       for (const publication of [published, privateRelease])
         assert.equal(storage.getRecord(['research', 'publications', publication.id + '.json']), undefined);
@@ -1931,8 +1964,32 @@ assert sys.stdin.readline().strip() == "cancel"
     },
     { THEOREMOS_WEB_ADMINS: email, THEOREMOS_WEB_ALLOWLIST: suspensionTarget.email },
   );
+  const anonymousData = path.join(root, 'anonymous-data');
+  const anonymousStorage = new WebStorage(anonymousData);
+  const anonymousOwner = digest('expired-anonymous-session');
+  anonymousStorage.saveSession({
+    id: anonymousOwner,
+    csrf: digest('expired-anonymous-csrf'),
+    touchedAt: Date.now() - 120_000,
+  });
+  const anonymousProject = new WebResearchProjects(anonymousStorage).create(anonymousOwner, {
+    requestId: 'expired-anonymous-project',
+    title: 'Disposable anonymous project',
+  });
+  await workbench(
+    async base => {
+      assert.equal((await fetch(base + '/api/session')).status, 200);
+      assert.equal(anonymousStorage.getSession(anonymousOwner), undefined);
+      assert.equal(anonymousStorage.getRecord(['research', 'projects', anonymousProject.id + '.json']), undefined);
+    },
+    {
+      THEOREMOS_WEB_AUTH: 'none',
+      THEOREMOS_WEB_DATA_ROOT: anonymousData,
+      THEOREMOS_WEB_SESSION_TTL_SECONDS: '60',
+    },
+  );
   console.log(
-    'The default Rust workbench passed login, profile edits, library publication and usage, project collaboration, proof dispatch and cancellation, and account suspension and deletion without Bun or Node. Compatibility mode passed people, feed and session reads and asset writes with the compatibility HTTP socket offline.',
+    'The default Rust workbench passed login, profile edits, library publication and usage, project collaboration, proof dispatch and cancellation, and account suspension and deletion without Bun or Node. Compatibility mode passed research reads, project and asset writes, and account record cleanup with the compatibility HTTP socket offline.',
   );
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

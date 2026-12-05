@@ -73,10 +73,11 @@ pub(super) fn session_cookie(session: &Session, settings: &Settings, secure: boo
 impl Sessions {
     pub(super) fn revoke(&mut self, root: &Path, id: &str) -> Result<(), ReadError> {
         self.forget(id);
-        if self.settings.as_ref().is_some_and(|s| s.auth.is_none())
-            && let Some(publications) = self.publications.upgrade()
-        {
-            publications.delete_owner(id)?;
+        if self.settings.as_ref().is_some_and(|s| s.auth.is_none()) {
+            crate::research_projects::forget_owner(root, id)?;
+            if let Some(publications) = self.publications.upgrade() {
+                publications.delete_owner(id)?;
+            }
         }
         storage::remove(root, id)
     }
