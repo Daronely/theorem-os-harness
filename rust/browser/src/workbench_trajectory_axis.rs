@@ -1,3 +1,5 @@
+mod view;
+
 use crate::browser_translate::translated;
 use js_sys::{Date, Function};
 use serde::{Deserialize, Serialize};
@@ -102,7 +104,7 @@ struct Block<'a> {
 struct Lane<'a> {
     id: &'a str,
     name: &'a str,
-    blocks: &'a [Block<'a>],
+    blocks: Vec<Block<'a>>,
 }
 
 #[derive(Serialize)]
@@ -177,9 +179,15 @@ pub fn workbench_trajectory_axis(
 ) -> Result<String, JsValue> {
     let error = |cause: serde_json::Error| JsValue::from_str(&cause.to_string());
     let input: Input = serde_json::from_str(input).map_err(error)?;
-    let Some((start, end)) = span(&input) else {
-        return Ok("null".to_owned());
-    };
+    serde_json::to_string(&build_axis(&input, translate, worker_phase_label)).map_err(error)
+}
+
+fn build_axis<'a>(
+    input: &'a Input,
+    translate: &Function,
+    worker_phase_label: &Function,
+) -> Option<Timeline<'a>> {
+    let (start, end) = span(input)?;
 
     let assigned = assignment_times(&input.events);
     let names: HashMap<_, _> = input
@@ -286,20 +294,20 @@ pub fn workbench_trajectory_axis(
                 .into_iter()
                 .filter(|id| !input.order.iter().any(|ordered| ordered == id)),
         );
+    let ordered: Vec<_> = ordered.collect();
     let lanes = ordered
+        .into_iter()
         .map(|id| {
-            let blocks = &lanes[id];
-            let retained = if input.lane_limit > 0 {
-                &blocks[blocks.len().saturating_sub(input.lane_limit)..]
-            } else {
-                blocks
-            };
+            let mut blocks = lanes.remove(id).expect("ordered lanes were recorded");
+            if input.lane_limit > 0 && blocks.len() > input.lane_limit {
+                blocks.drain(..blocks.len() - input.lane_limit);
+            }
             Lane {
                 id,
                 name: names.get(id).copied().unwrap_or(id),
-                blocks: retained,
+                blocks,
             }
         })
         .collect();
-    serde_json::to_string(&Timeline { start, end, lanes }).map_err(error)
+    Some(Timeline { start, end, lanes })
 }

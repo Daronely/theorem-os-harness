@@ -42,6 +42,24 @@ export const emptyTrajectory = (): TrajectoryData => ({
   dropped: { events: 0, versions: 0, plans: 0, deliveries: 0, guidance: 0, edits: 0 },
 });
 
+export type TimelineInput = {
+  items: readonly { step: TrajectoryStep; key: string }[];
+  events: WebEvent[];
+  run: Pick<WebRun, 'createdAt' | 'finishedAt' | 'status'>;
+  order: string[];
+  names: [string, string][];
+  tasks: [string, string][];
+  now: number;
+  laneLimit: number;
+};
+export type TimelineAction = (
+  ...args: ['window', number, number] | ['cursor', string, string] | ['reveal', string] | ['clear']
+) => void;
+export type TimelineView = {
+  update(input: string, window: number[], cursor: string[]): void;
+  free(): void;
+};
+
 export type TrajectoryRuntime = LeanMessagesRuntime & {
   TrajectoryQuestions: new (
     initialQuestion: string,
@@ -50,6 +68,12 @@ export type TrajectoryRuntime = LeanMessagesRuntime & {
     followUpTurns: number,
   ) => TrajectoryQuestions;
   TrajectoryReading: new (steps: readonly TrajectoryStep[]) => TrajectoryReading;
+  TrajectoryTimelineView: new (
+    root: HTMLElement,
+    translate: typeof import('../i18n').t,
+    workerPhaseLabel: (phase: string) => string | undefined,
+    action: TimelineAction,
+  ) => TimelineView;
   TrajectoryPages: new (
     window: Window,
     id: string,
@@ -72,6 +96,36 @@ export type TrajectoryRuntime = LeanMessagesRuntime & {
     lineCount: number,
     translate: typeof import('../i18n').t,
   ): string;
+  workbench_trajectory_source_pending(
+    error: string | undefined,
+    key: string,
+    translate: typeof import('../i18n').t,
+  ): string;
+  workbench_trajectory_source_code(
+    source: string | undefined,
+    file: string,
+    checks: TrajectoryVersionDetail['checks'],
+    failed: readonly string[] | undefined,
+    guiding: boolean,
+    key: string,
+    translate: typeof import('../i18n').t,
+  ): string;
+  workbench_trajectory_source_diff(
+    before: string | undefined,
+    after: string | undefined,
+    folded: boolean,
+    key: string,
+    translate: typeof import('../i18n').t,
+  ): string;
+  workbench_trajectory_source_feedback(
+    source: string | undefined,
+    file: string | undefined,
+    checks: TrajectoryVersionDetail['checks'],
+    ids: readonly string[],
+    askable: boolean,
+    key: string,
+    translate: typeof import('../i18n').t,
+  ): string;
   workbench_trajectory_axis(
     input: string,
     translate: typeof import('../i18n').t,
@@ -80,7 +134,29 @@ export type TrajectoryRuntime = LeanMessagesRuntime & {
   workbench_trajectory_merge(current: TrajectoryData, page: TrajectoryPage): TrajectoryData;
   workbench_trajectory_build(input: string): string;
   workbench_trajectory_tally(steps: string, data: string): string;
-  workbench_trajectory_answer_markup(text: string): string;
+  workbench_trajectory_step_content(
+    step: string,
+    context: string,
+    translate: typeof import('../i18n').t,
+    localize: typeof import('../i18n').localizeText,
+    eventLabel: (event: WebEvent) => string,
+    phaseLabel: (phase: string) => string | undefined,
+  ): string;
+  workbench_trajectory_outcome_text(
+    outcome: TrajectoryOutcome,
+    headline: string | undefined,
+    translate: typeof import('../i18n').t,
+  ): string;
+  workbench_trajectory_delivery_title(kind: string, translate: typeof import('../i18n').t): string;
+  workbench_trajectory_heading_markup(
+    mode: string,
+    simple: boolean,
+    showTitle: boolean,
+    summary: string | undefined,
+    translate: typeof import('../i18n').t,
+  ): string;
+  workbench_trajectory_filter_markup(input: string, translate: typeof import('../i18n').t): string;
+
   workbench_trajectory_tally_markup(
     steps: string,
     data: string,
@@ -124,19 +200,27 @@ export type ExplainRequest = {
   apiKey?: string;
 };
 export type ExplainAsk = (run: WebRun, request: ExplainRequest, signal: AbortSignal) => Promise<WebExplainAnswer>;
-export type TrajectoryQuestionView = {
-  draft: string;
-  turns: (WebExplainTurn & Omit<WebExplainAnswer, 'answer'>)[];
-  pending: string | null;
-  error: string | null;
+export type QuestionKey =
+  { source: 'saved'; ending: string } | { source: 'server' } | { source: 'remembered' } | { source: 'none' };
+export type QuestionPanel = {
+  update(run: WebRun, key: QuestionKey): void;
+  free(): void;
 };
 type TrajectoryQuestions = {
   forget_run(run: string): void;
-  snapshot(run: string, reference: TrajectoryRef): string;
-  set_draft(run: string, reference: TrajectoryRef, draft: string): void;
-  provider_key(provider: string): string | undefined;
-  set_provider_key(provider: string, key: string): void;
-  submit(run: WebRun, reference: TrajectoryRef, needsKey: boolean, ask: ExplainAsk, changed: () => void): boolean;
+  mount_panel(
+    root: HTMLElement,
+    settings: {
+      run: WebRun;
+      reference: TrajectoryRef;
+      focus: string;
+      id: string;
+      english: boolean;
+      questionLimit: number;
+    },
+    ask: ExplainAsk,
+    keyFor: (run: WebRun) => QuestionKey,
+  ): QuestionPanel;
 };
 export type LoadedVersion =
   { status: 'loading' } | { status: 'ready'; detail: TrajectoryVersionDetail } | { status: 'failed'; error: string };
@@ -165,6 +249,10 @@ export function setTrajectoryRuntime(module: TrajectoryRuntime) {
 
 export function createTrajectoryPages(...args: ConstructorParameters<TrajectoryRuntime['TrajectoryPages']>) {
   return new runtime.TrajectoryPages(...args);
+}
+
+export function createTrajectoryTimeline(...args: ConstructorParameters<TrajectoryRuntime['TrajectoryTimelineView']>) {
+  return new runtime.TrajectoryTimelineView(...args);
 }
 
 export function createTrajectoryReading(steps: readonly TrajectoryStep[]) {
@@ -201,6 +289,24 @@ export function trajectoryFeedback(
     source ? savedLineCount(source.source) : 0,
     translate,
   );
+}
+
+export function trajectorySourcePending(...args: Parameters<TrajectoryRuntime['workbench_trajectory_source_pending']>) {
+  return runtime.workbench_trajectory_source_pending(...args);
+}
+
+export function trajectorySourceCode(...args: Parameters<TrajectoryRuntime['workbench_trajectory_source_code']>) {
+  return runtime.workbench_trajectory_source_code(...args);
+}
+
+export function trajectorySourceDiff(...args: Parameters<TrajectoryRuntime['workbench_trajectory_source_diff']>) {
+  return runtime.workbench_trajectory_source_diff(...args);
+}
+
+export function trajectorySourceFeedback(
+  ...args: Parameters<TrajectoryRuntime['workbench_trajectory_source_feedback']>
+) {
+  return runtime.workbench_trajectory_source_feedback(...args);
 }
 
 export function trajectoryAxis(...args: Parameters<TrajectoryRuntime['workbench_trajectory_axis']>) {
@@ -268,6 +374,37 @@ export type TrajectoryInput = {
   /** Agents of the latest observation, for the "in progress" line of a running run. */
   live?: readonly { id: string; phase: string; task?: string }[];
 };
+
+export type TrajectoryStepContent = {
+  title: string;
+  code: boolean;
+  meta: string[];
+  badge: [string, 'passed' | 'failed' | 'warning' | 'running' | 'human' | 'muted' | 'plain'] | null;
+  body: string;
+  continuation: import('../shared').WebContinuation | null;
+};
+
+export function trajectoryStepContent(
+  ...args: Parameters<TrajectoryRuntime['workbench_trajectory_step_content']>
+): TrajectoryStepContent {
+  return JSON.parse(runtime.workbench_trajectory_step_content(...args));
+}
+
+export function trajectoryOutcomeText(...args: Parameters<TrajectoryRuntime['workbench_trajectory_outcome_text']>) {
+  return runtime.workbench_trajectory_outcome_text(...args);
+}
+
+export function trajectoryDeliveryTitle(...args: Parameters<TrajectoryRuntime['workbench_trajectory_delivery_title']>) {
+  return runtime.workbench_trajectory_delivery_title(...args);
+}
+
+export function trajectoryHeadingMarkup(...args: Parameters<TrajectoryRuntime['workbench_trajectory_heading_markup']>) {
+  return runtime.workbench_trajectory_heading_markup(...args);
+}
+
+export function trajectoryFilterMarkup(...args: Parameters<TrajectoryRuntime['workbench_trajectory_filter_markup']>) {
+  return runtime.workbench_trajectory_filter_markup(...args);
+}
 
 export function buildTrajectory(input: TrajectoryInput): TrajectoryStep[] {
   return JSON.parse(
@@ -359,8 +496,4 @@ export function trajectoryPlanMarkup(
     translate,
     localize,
   );
-}
-
-export function trajectoryAnswerMarkup(text: string) {
-  return runtime.workbench_trajectory_answer_markup(text);
 }

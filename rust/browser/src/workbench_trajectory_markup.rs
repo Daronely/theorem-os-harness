@@ -1,4 +1,7 @@
 mod answer;
+mod controls;
+mod step;
+pub(crate) use answer::workbench_trajectory_answer_markup;
 
 use crate::{
     archive_markup::escape_html as escape, browser_translate::translated,

@@ -2734,7 +2734,7 @@ summary.route-item-head:focus-visible{outline-offset:-2px}
 .trajectory-chip,.trajectory-plan code,.trajectory-rechecks code,.trajectory-live code,.trajectory-step[data-kind=notice] h4 code{padding:0 6px;border-radius:var(--radius-sm);background:var(--gray-100);font:var(--text-xs)/1.7 var(--mono);color:var(--gray-700)}
 .trajectory-more,.trajectory-note{font-size:var(--text-xs);color:var(--gray-500)}
 .trajectory-note{margin:0;line-height:1.6}
-.trajectory-plan-details{display:contents}
+.trajectory-plan-details,.trajectory-step-detail{display:contents}
 .trajectory-plan,.trajectory-rechecks,.trajectory-live{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .trajectory-plan>li{min-width:0}
 .trajectory-plan-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 8px;font-size:var(--text-xs);color:var(--gray-600)}
@@ -2785,7 +2785,8 @@ summary.route-item-head:focus-visible{outline-offset:-2px}
 .trajectory-marks-summary .text-button{padding:0}
 .lean-location{display:inline;padding:0;border:0;background:none;font:inherit;color:var(--blue);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .lean-location:hover{color:var(--blue-700)}
-.trajectory-panel>.diff-toolbar{padding:0}
+.trajectory-source{display:contents}
+.trajectory-source>.diff-toolbar{padding:0}
 .trajectory-diff{max-height:420px;overflow:auto;border:1px solid var(--gray-150);border-radius:var(--radius-md);background:var(--gray-25);scrollbar-width:thin}
 .trajectory-feedback{display:grid;gap:8px;min-width:0}
 .trajectory-feedback-entries{display:contents}
@@ -2951,6 +2952,11 @@ summary.route-item-head:focus-visible{outline-offset:-2px}
 .skeleton-steps i.skeleton-dot{flex-shrink:0;width:24px;height:24px;border-radius:50%}
 .skeleton-code{display:grid;gap:9px;padding:14px 15px;border:1px solid var(--gray-150);border-radius:var(--radius-md);background:var(--gray-25)}
 .skeleton-code i{height:9px}
+.trajectory-skeleton-code i:nth-child(1){width:86%}
+.trajectory-skeleton-code i:nth-child(2){width:62%}
+.trajectory-skeleton-code i:nth-child(3){width:74%}
+.trajectory-skeleton-code i:nth-child(4){width:40%}
+.trajectory-skeleton-code i:nth-child(5){width:68%}
 .skeleton-lines{display:grid;gap:9px;padding:10px 0 2px}
 @keyframes skeleton-sweep{0%{background-position:100% 0}70%,100%{background-position:0 0}}
 /* A declaration in the proof structure opens the source at its line. */

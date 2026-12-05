@@ -1,6 +1,5 @@
 use crate::{archive_markup::escape_html as escape, rich_prose::whitespace};
 use std::fmt::Write;
-use wasm_bindgen::prelude::*;
 
 fn inline(text: &str, html: &mut String) {
     let mut written = 0;
@@ -73,8 +72,7 @@ fn lean(lines: &[&str], html: &mut String) {
 }
 
 /// Render an explanation as text, with a small set of formatting and Lean code spans.
-#[wasm_bindgen]
-pub fn workbench_trajectory_answer_markup(text: &str) -> String {
+pub(crate) fn workbench_trajectory_answer_markup(text: &str) -> String {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut html = String::new();
     let mut lines = Vec::new();

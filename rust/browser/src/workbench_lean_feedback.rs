@@ -25,7 +25,7 @@ const INLINE_ROWS: usize = 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Severity {
+pub(crate) enum Severity {
     Error,
     Warning,
     Info,
@@ -137,17 +137,17 @@ pub fn workbench_lean_same_file(named: &str, file: &str) -> bool {
 }
 
 #[derive(Serialize)]
-struct Mark {
-    severity: Severity,
+pub(crate) struct Mark {
+    pub(crate) severity: Severity,
     column: u64,
-    lines: Vec<String>,
-    more: usize,
+    pub(crate) lines: Vec<String>,
+    pub(crate) more: usize,
 }
 
 #[derive(Default, Serialize)]
-struct Marks {
-    lines: BTreeMap<u64, Vec<Mark>>,
-    elsewhere: usize,
+pub(crate) struct Marks {
+    pub(crate) lines: BTreeMap<u64, Vec<Mark>>,
+    pub(crate) elsewhere: usize,
 }
 
 fn marks<'a>(
@@ -321,12 +321,21 @@ pub fn workbench_trajectory_check_marks(
     file: &str,
     line_count: u32,
 ) -> Result<String, JsValue> {
-    let entries = extract_diagnostics(checks, &ids)?;
+    to_json(&trajectory_check_marks(checks, &ids, file, line_count)?)
+}
+
+pub(crate) fn trajectory_check_marks(
+    checks: &Array,
+    ids: &[String],
+    file: &str,
+    line_count: u32,
+) -> Result<Marks, JsValue> {
+    let entries = extract_diagnostics(checks, ids)?;
     let messages = entries
         .iter()
         .flat_map(|entry| read_messages(&entry.text))
         .collect::<Vec<_>>();
-    to_json(&marks(
+    Ok(marks(
         messages.iter(),
         file,
         u64::from(line_count),

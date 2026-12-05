@@ -11,7 +11,9 @@ use std::{
 };
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::spawn_local;
-use web_sys::AbortController;
+use web_sys::{AbortController, Element};
+
+mod view;
 
 const THREAD_LIMIT: usize = 20;
 
@@ -73,14 +75,7 @@ struct Thread {
     turns: Vec<Turn>,
     pending: Option<Pending>,
     error: Option<String>,
-}
-
-#[derive(Serialize)]
-struct View<'a> {
-    draft: &'a str,
-    turns: &'a [Turn],
-    pending: Option<&'a str>,
-    error: Option<&'a str>,
+    redraw: Option<Rc<dyn Fn()>>,
 }
 
 type ThreadRef = Rc<RefCell<Thread>>;
@@ -89,6 +84,10 @@ type RunThreads = VecDeque<(String, ThreadRef)>;
 /// Explanation drafts and credentials are scoped to this workbench tab.
 #[wasm_bindgen]
 pub struct TrajectoryQuestions {
+    data: Rc<Questions>,
+}
+
+struct Questions {
     runs: RefCell<HashMap<String, RunThreads>>,
     provider_keys: RefCell<HashMap<String, String>>,
     initial_question: String,
@@ -107,58 +106,54 @@ impl TrajectoryQuestions {
         follow_up_turns: usize,
     ) -> Self {
         Self {
-            runs: RefCell::new(HashMap::new()),
-            provider_keys: RefCell::new(HashMap::new()),
-            initial_question,
-            missing_key,
-            format_error,
-            follow_up_turns,
+            data: Rc::new(Questions {
+                runs: RefCell::new(HashMap::new()),
+                provider_keys: RefCell::new(HashMap::new()),
+                initial_question,
+                missing_key,
+                format_error,
+                follow_up_turns,
+            }),
         }
     }
 
     pub fn forget_run(&self, run: &str) {
-        self.runs.borrow_mut().remove(run);
+        self.data.runs.borrow_mut().remove(run);
     }
 
-    pub fn snapshot(&self, run: &str, reference: &JsValue) -> Result<String, JsValue> {
-        let thread = self.thread(run, reference)?;
-        let thread = thread.borrow();
-        serde_json::to_string(&View {
-            draft: &thread.draft,
-            turns: &thread.turns,
-            pending: thread.pending.as_ref().map(|value| value.question.as_str()),
-            error: thread.error.as_deref(),
-        })
-        .map_err(json_error)
+    pub fn mount_panel(
+        &self,
+        root: Element,
+        settings: &JsValue,
+        ask: Function,
+        key_for: Function,
+    ) -> Result<view::TrajectoryQuestionPanel, JsValue> {
+        view::TrajectoryQuestionPanel::mount(self.data.clone(), root, settings, ask, key_for)
+    }
+}
+
+impl Questions {
+    fn provider_key(&self, provider: &str) -> String {
+        self.provider_keys
+            .borrow()
+            .get(provider)
+            .cloned()
+            .unwrap_or_default()
     }
 
-    pub fn set_draft(&self, run: &str, reference: &JsValue, draft: String) -> Result<(), JsValue> {
-        let thread = self.thread(run, reference)?;
-        let mut thread = thread.borrow_mut();
-        if thread.pending.is_none() {
-            thread.draft = draft;
-        }
-        Ok(())
-    }
-
-    pub fn provider_key(&self, provider: &str) -> Option<String> {
-        self.provider_keys.borrow().get(provider).cloned()
-    }
-
-    pub fn set_provider_key(&self, provider: String, key: &str) {
+    fn set_provider_key(&self, provider: String, key: &str) {
         self.provider_keys
             .borrow_mut()
             .insert(provider, key.trim_matches(whitespace).to_owned());
     }
 
     /// Starts a question or cancels the one in flight. Returns true when the key input needs focus.
-    pub fn submit(
+    fn submit(
         &self,
         run: &JsValue,
         reference: &JsValue,
         needs_key: bool,
         ask: &Function,
-        changed: &Function,
     ) -> Result<bool, JsValue> {
         let run_id = string(run, "id")?;
         let thread_data = self.thread(&run_id, reference)?;
@@ -185,13 +180,13 @@ impl TrajectoryQuestions {
         let version = field(reference, "version")?;
         let api_key = if needs_key {
             let provider = string(run, "providerId")?;
-            let key = self.provider_key(&provider).unwrap_or_default();
+            let key = self.provider_key(&provider);
             if !(8..=4096).contains(&key.len())
                 || !key.bytes().all(|byte| (b'!'..=b'~').contains(&byte))
             {
                 thread.error = Some(self.missing_key.clone());
                 drop(thread);
-                notify(changed);
+                redraw(&thread_data);
                 return Ok(true);
             }
             Some(key)
@@ -226,10 +221,9 @@ impl TrajectoryQuestions {
         thread.error = None;
         thread.draft.clear();
         drop(thread);
-        notify(changed);
+        redraw(&thread_data);
 
         let response = ask.call3(&JsValue::UNDEFINED, run, &body, &signal);
-        let changed = changed.clone();
         let format_error = self.format_error.clone();
         spawn_local(async move {
             let result = async {
@@ -259,13 +253,13 @@ impl TrajectoryQuestions {
             }
             thread.pending = None;
             drop(thread);
-            notify(&changed);
+            redraw(&thread_data);
         });
         Ok(false)
     }
 }
 
-impl TrajectoryQuestions {
+impl Questions {
     fn thread(&self, run: &str, reference: &JsValue) -> Result<ThreadRef, JsValue> {
         let key = workbench_trajectory_version_key(reference)?;
         let mut runs = self.runs.borrow_mut();
@@ -278,6 +272,7 @@ impl TrajectoryQuestions {
             turns: Vec::new(),
             pending: None,
             error: None,
+            redraw: None,
         }));
         if threads.len() >= THREAD_LIMIT
             && let Some(index) = threads
@@ -291,8 +286,11 @@ impl TrajectoryQuestions {
     }
 }
 
-fn notify(callback: &Function) {
-    let _ = callback.call0(&JsValue::UNDEFINED);
+fn redraw(thread: &ThreadRef) {
+    let redraw = thread.borrow().redraw.clone();
+    if let Some(redraw) = redraw {
+        redraw();
+    }
 }
 
 fn string(object: &JsValue, key: &str) -> Result<String, JsValue> {

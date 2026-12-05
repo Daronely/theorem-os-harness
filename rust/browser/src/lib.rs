@@ -437,6 +437,8 @@ mod workbench_trajectory_questions;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_reader;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_trajectory_source;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_summary;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_timeline;

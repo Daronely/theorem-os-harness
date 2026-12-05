@@ -132,7 +132,7 @@ const explained: {
 let answerNext = () => {},
   dropped = 0;
 const explanation =
-  '**原因**：`rfl` 只在两边按定义算出来相同的时候成立。`Nat` 的加法对第二个参数递归，`0 + n` 算不下去。\n\n改用引理：\n\n```lean\ntheorem zero_add (n : Nat) : 0 + n = n := by\n  exact Nat.zero_add n\n```\n\n<em>原始回答</em>';
+  '**原因**：`rfl` 只在两边按定义算出来相同的时候成立。`Nat` 的加法对第二个参数递归，`0 + n` 算不下去。\n\n改用引理得到 $0 + n = n$。\n\n```lean\ntheorem zero_add (n : Nat) : 0 + n = n := by\n  exact Nat.zero_add n\n```\n\n<em>原始回答</em>';
 const provider = http.createServer((request, response) => {
   const chunks: Buffer[] = [];
   request.on('data', chunk => chunks.push(chunk));
@@ -632,6 +632,13 @@ try {
       changed.some(row => row.startsWith('diff-added') && row.includes('exact Nat.zero_add n')),
     changed.join('\n'),
   );
+  const sourceFold = viewer(page).getByRole('checkbox', { name: '折叠未改动' });
+  const sourceWasFolded = await sourceFold.isChecked();
+  await sourceFold.press('Space');
+  assert.equal(await sourceFold.isChecked(), !sourceWasFolded, 'Space toggles folding in this version comparison');
+  assert.equal(await sourceFold.evaluate(input => input === document.activeElement), true, 'the toggle keeps focus');
+  await sourceFold.press('Space');
+  assert.equal(await sourceFold.isChecked(), sourceWasFolded);
   assert.equal(await page.locator('#detail-panel .trajectory-feedback').count(), 0, 'one panel is open at a time');
   assert.equal(await feedback.getAttribute('aria-expanded'), 'false');
   const modes = viewer(page).locator('[data-viewer-mode]');
@@ -957,6 +964,7 @@ try {
     'bold and code spans are kept, without their marks',
   );
   assert.match(await answer.locator('.trajectory-ask-code').innerText(), /exact Nat\.zero_add n/u);
+  await answer.locator('.katex').waitFor();
   assert.equal(await answer.locator('p').last().innerText(), '<em>原始回答</em>');
   assert.equal(await answer.locator('em').count(), 0);
   assert.equal(

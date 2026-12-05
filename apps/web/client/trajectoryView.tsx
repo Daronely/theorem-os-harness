@@ -1,9 +1,9 @@
 import { render, type ComponentChildren } from 'preact';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import type { WebContinuation, WebRun } from '../shared';
-import { webExplainLimits, type WebExplainAnswer } from '../explain';
+import { webExplainLimits } from '../explain';
 import { summarizeGoals } from '../report';
 import { formatDuration, readableDuration, stoppedLabel } from '../presentation';
-import type { TrajectoryPlan } from '../trajectory';
 import {
   buildTrajectory,
   createTrajectoryPages,
@@ -11,21 +11,25 @@ import {
   createTrajectoryReading,
   emptyTrajectory,
   retryRuns,
-  trajectoryAnswerMarkup,
-  trajectoryAxis,
-  trajectoryCheckMarks,
-  trajectoryFeedback,
-  trajectoryPlanMarkup,
+  trajectorySourceCode,
+  trajectorySourceDiff,
+  trajectorySourceFeedback,
+  trajectorySourcePending,
+  trajectoryDeliveryTitle,
+  trajectoryOutcomeText,
+  trajectoryFilterMarkup,
+  trajectoryHeadingMarkup,
+  trajectoryStepContent,
   trajectoryTallyMarkup,
   trajectoryTaskNames,
   trajectoryVersionKey as detailKey,
   type ExplainAsk,
   type LoadedVersion,
-  type RecheckResult,
   type TrajectoryData,
   type TrajectoryOutcome,
   type TrajectoryPages,
-  type TrajectoryQuestionView,
+  type QuestionKey,
+  type QuestionPanel,
   type TrajectoryReading,
   type TrajectoryRef,
   type TrajectoryStep,
@@ -33,17 +37,14 @@ import {
 import { readableMessage } from './activityReader';
 import { taskNames } from './agentRoute';
 import { tokenText, totalTokens } from './collaborationView';
-import type { LeanMark, LeanMarks } from './leanMessages';
 import { detailLevel, onDetailLevel, setDetailLevel } from './detailLevel';
 import { clockTime, errorText, workerNames, workerPhaseLabel, type WebApi } from './collaborationUi';
-import { statusLabels } from './researchProgressView';
-import { compareSources, type SourceComparison } from './sourceDiff';
-import { DiffRows, fill, renderSection } from './ui/Section';
-import { leanLines } from './ui/DetailPanel';
-import { Icon, Spinner } from './ui/Icon';
+import { renderSection } from './ui/Section';
+import { Icon } from './ui/Icon';
 import { revealSteps } from './motion';
 import { SideViewer } from './ui/SideViewer';
-import { localizeText, t } from '../i18n';
+import { TrajectoryTimeline } from './ui/TrajectoryTimeline';
+import { locale, localizeText, t } from '../i18n';
 import { buildResearchRoadmap } from './researchRoadmap';
 import { ResearchRoadmap } from './ui/ResearchRoadmap';
 import { recordedSolutionRoute } from './solutionRoute';
@@ -58,22 +59,6 @@ const limits = {
 };
 // Within this distance of the bottom the reader is at the latest step, and new steps keep the view there.
 const followSlack = 48;
-const reviewStatuses = new Set(['accepted', 'changes_requested', 'verified', 'failed', 'superseded', 'conditional']);
-const deliveryTitles: Record<string, string> = {
-  review: t('审阅意见'),
-  research: t('研究发现'),
-  progress: t('研究进展'),
-  failure: t('失败报告'),
-  backtranslation: t('声明回译'),
-  'statement-review': t('声明审阅'),
-};
-const guidanceStatus: Record<string, [string, Tone]> = {
-  queued: [t('排队中'), 'muted'],
-  delivered: [t('已送达'), 'passed'],
-  deferred: [t('暂缓'), 'warning'],
-  failed: [t('失败'), 'failed'],
-};
-
 type Tone = 'passed' | 'failed' | 'warning' | 'running' | 'human' | 'muted' | 'plain';
 type StepOf<K extends TrajectoryStep['kind']> = Extract<TrajectoryStep, { kind: K }>;
 const outcomeTone = (outcome: TrajectoryOutcome): Tone =>
@@ -134,14 +119,9 @@ const StepsLoading = () => (
 );
 type Mode = 'code' | 'diff' | 'feedback' | 'ask' | 'finding';
 type Panel = { key: string; mode: Mode };
-/** One stretch of an Agent's work in the time overview: from taking the task (or finishing its last one) to the check. */
-type Block = { start: number; end: number; tone: Tone; key: string; label: string };
-type Lane = { id: string; name: string; blocks: Block[] };
-type Timeline = { start: number; end: number; lanes: Lane[] };
 type Item = { step: TrajectoryStep; key: string; index: number };
 /** Where the key for a question comes from; with none, the panel asks for one and keeps it on this page only. */
-export type ExplainKey =
-  { source: 'saved'; ending: string } | { source: 'server' } | { source: 'remembered' } | { source: 'none' };
+export type ExplainKey = QuestionKey;
 /** What a reader may do with a run of their own: start a new run from a version, and ask why a version failed. */
 export type OwnRunActions = {
   allowed(run: WebRun): boolean;
@@ -167,15 +147,8 @@ type RunState = {
   folded: boolean;
   panel?: Panel;
   built?: Built;
-  /** The open version's code: its lines, the number column (blank rows where Lean's messages sit) and the coloured text. */
-  code?: {
-    key: string;
-    lines: string[];
-    numbers: ComponentChildren[];
-    gaps: Map<number, number>;
-    parts: ComponentChildren[];
-  };
-  comparison?: { key: string; value: SourceComparison };
+  code?: { key: string; detail: Extract<LoadedVersion, { status: 'ready' }>['detail']; html: string };
+  comparison?: { key: string; html: string };
   /** Steps the reader opened or closed, against the default (open unless passed). */ open: Map<string, boolean>;
   /** While the run goes on: whether new steps keep the view at the bottom, and what it was last pinned to. */
   follow: boolean;
@@ -183,7 +156,7 @@ type RunState = {
   seen: Set<string>;
   /** A stretch of the time overview the steps are limited to, and the block the keyboard is on. */
   window?: { start: number; end: number };
-  cursor?: string;
+  cursor?: [string, string];
   mode: 'roadmap' | 'steps';
   mapNode?: string;
 };
@@ -205,32 +178,6 @@ type Ctx = {
 };
 type Content = { title: ComponentChildren; meta?: string[]; badge?: [string, Tone]; body?: ComponentChildren };
 
-const shortName = (name: string) => name.split('.').at(-1) || name;
-/**
- * The number column beside `count` lines: after a line with messages under it (`gaps`, rows by line), as many blank
- * rows as the messages take, and that line's number marked. Blank rows hold a space, so the column ends on its last row.
- */
-function lineNumbers(count: number, gaps: ReadonlyMap<number, number>): ComponentChildren[] {
-  const parts: ComponentChildren[] = [];
-  let text = '';
-  for (let line = 1; line <= count; line++) {
-    if (line > 1) text += '\n';
-    const rows = gaps.get(line);
-    if (rows === undefined) {
-      text += line;
-      continue;
-    }
-    parts.push(
-      text,
-      <span key={line} class="trajectory-line-marked">
-        {line}
-      </span>,
-    );
-    text = '\n '.repeat(rows);
-  }
-  parts.push(text);
-  return parts.filter(part => part !== '');
-}
 const toneClass = (tone: Tone) =>
   tone === 'running' || tone === 'passed' || tone === 'failed' || tone === 'warning' ? tone : '';
 const elapsed = (ms: number) => `+${formatDuration(Math.max(0, ms))}`;
@@ -239,54 +186,6 @@ const live = (run: WebRun) => run.status === 'queued' || run.status === 'running
 const atEnd = (viewport: HTMLElement) =>
   viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= followSlack;
 const settledStep = (step: TrajectoryStep) => stepTone(step) === 'passed';
-const outcomeText = (outcome: TrajectoryOutcome, headline?: string) =>
-  outcome === 'passed'
-    ? t('Lean 检查通过')
-    : outcome === 'conditional'
-      ? t('有条件通过：依赖的任务还没有证完')
-      : outcome === 'running'
-        ? t('检查中')
-        : headline
-          ? t('未通过：{0}', headline)
-          : t('未通过');
-
-/** A few names inline, the rest counted; each keeps its full name on hover. */
-function Chips(props: { ids: readonly string[]; label: (id: string) => string; full?: (id: string) => string }) {
-  const shown = props.ids.slice(0, limits.chips),
-    rest = props.ids.length - shown.length;
-  return (
-    <span class="trajectory-chips">
-      {shown.map(id => (
-        <code key={id} class="trajectory-chip" title={props.full?.(id) ?? id}>
-          {props.label(id)}
-        </code>
-      ))}
-      {rest > 0 && <span class="trajectory-more">{t('另 {0} 个', rest)}</span>}
-    </span>
-  );
-}
-/** Where the original targets stood when the run stopped, the result tab's checklist in one line per state. */
-function EndGoals({ run }: { run: WebRun }) {
-  const goals = summarizeGoals(run)?.goals ?? [];
-  const names = (states: readonly string[]) => goals.filter(goal => states.includes(goal.state)).map(goal => goal.name);
-  const rows = (
-    [
-      [t('已通过 Lean 检查 {0}'), names(['proved', 'checked']), 'passed'],
-      [t('有条件成立 {0}'), names(['conditional']), 'warning'],
-      [t('仍未解决 {0}'), names(['open', 'working', 'planned']), ''],
-    ] as const
-  ).filter(([, ids]) => ids.length);
-  if (!rows.length) return null;
-  return (
-    <>
-      {rows.map(([label, ids, tone]) => (
-        <p key={label} class={`trajectory-result ${tone}`} data-end-goals={tone || 'open'}>
-          {fill(label, <Chips ids={ids} label={shortName} />)}
-        </p>
-      ))}
-    </>
-  );
-}
 function Tally(props: {
   run: WebRun;
   steps: readonly TrajectoryStep[];
@@ -319,61 +218,39 @@ function Tally(props: {
   ) : null;
 }
 
-function PlanDetails(props: { plan: TrajectoryPlan; first?: boolean; tasks: Map<string, string>; detailKey: string }) {
-  const html = trajectoryPlanMarkup(props.plan, props.first ?? false, props.tasks, props.detailKey, t, localizeText);
-  return html ? <div class="trajectory-plan-details" dangerouslySetInnerHTML={{ __html: html }} /> : null;
-}
-
-function Rechecks(props: { results: readonly RecheckResult[]; tasks: Map<string, string> }) {
-  return (
-    <ul class="trajectory-rechecks">
-      {props.results.map(result => {
-        const tone = result.passed ? (result.conditional ? 'warning' : 'passed') : 'failed';
-        return (
-          <li key={result.taskId} class={tone}>
-            {result.passed ? <Icon name="check" /> : <span class="trajectory-dot" aria-hidden="true" />}
-            <code>{props.tasks.get(result.taskId) ?? result.taskId}</code>
-            <span>
-              {result.passed
-                ? result.conditional
-                  ? t('有条件通过')
-                  : t('通过')
-                : result.ref?.check?.headline
-                  ? t('未通过：{0}', result.ref.check.headline)
-                  : t('未通过')}
-            </span>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-function AskReply(props: {
-  turn: { question: string; answer: string; truncated?: boolean; usage?: WebExplainAnswer['usage'] };
+function AskPanel(props: {
+  run: WebRun;
+  reference: TrajectoryRef;
+  focusKey: string;
+  index: number;
+  questions: ReturnType<typeof createTrajectoryQuestions>;
+  explain: NonNullable<OwnRunActions['explain']>;
 }) {
-  const usage = props.turn.usage,
-    tokens =
-      usage?.totalTokens ??
-      (usage?.inputTokens !== undefined && usage.outputTokens !== undefined
-        ? usage.inputTokens + usage.outputTokens
-        : undefined);
-  const note = [
-    props.turn.truncated && t('回答过长，只显示前一部分'),
-    tokens !== undefined && t('约 {0} Token', tokenText(tokens)),
-    t('这是解释，没有经过 Lean 检查'),
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  return (
-    <li class="trajectory-ask-turn">
-      <p class="trajectory-ask-question">{props.turn.question}</p>
-      <div
-        class="trajectory-ask-answer"
-        dangerouslySetInnerHTML={{ __html: trajectoryAnswerMarkup(props.turn.answer) }}
-      />
-      <p class="trajectory-note">{note}</p>
-    </li>
-  );
+  const host = useRef<HTMLDivElement>(null);
+  const panel = useRef<QuestionPanel>();
+  const { run, reference, focusKey, index, questions, explain } = props;
+  useLayoutEffect(() => {
+    const view = questions.mount_panel(
+      host.current!,
+      {
+        run,
+        reference,
+        focus: focusKey,
+        id: `trajectory-ask-${index}`,
+        english: locale === 'en',
+        questionLimit: webExplainLimits.question,
+      },
+      explain.ask,
+      explain.key,
+    );
+    panel.current = view;
+    return () => {
+      view.free();
+      panel.current = undefined;
+    };
+  }, [questions, run.id, focusKey, detailKey(reference)]);
+  useLayoutEffect(() => panel.current?.update(run, explain.key(run)));
+  return <div class="trajectory-ask" ref={host} />;
 }
 
 /** Reads incremental trajectory pages and loads each saved version when its panel opens. */
@@ -728,53 +605,24 @@ export class TrajectoryView {
       this.update(this.root, this.run, this.overviewAction);
     };
     const simple = detailLevel() === 'simple';
-    // The same 简洁/详细 choice as the collaboration surface (./detailLevel); switching here switches both.
-    const level = (
-      <div
-        class="collab-detail-toggle trajectory-detail-toggle"
-        role="group"
-        aria-label={t('信息详略')}
-        title={t('简洁和详细对对话、协作与轨迹同时生效')}
-      >
-        {(['simple', 'full'] as const).map(value => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={(value === 'simple') === simple}
-            data-trajectory-detail={value}
-            data-focus-key={`trajectory-detail-${value}`}
-            onClick={() => setDetailLevel(value)}
-          >
-            {value === 'simple' ? t('简洁') : t('详细')}
-          </button>
-        ))}
-      </div>
-    );
     const heading = (summary?: string, showTitle = true) => (
-      <div class={`trajectory-heading${showTitle ? '' : ' trajectory-heading-actions'}`}>
-        {showTitle && <h3>{state.mode === 'roadmap' ? t('解题路线图') : t('解题轨迹')}</h3>}
-        {summary && <span class="trajectory-summary">{summary}</span>}
-        <div class="trajectory-view-toggle" role="group" aria-label={t('显示方式')}>
-          {(['roadmap', 'steps'] as const).map(mode => (
-            <button
-              key={mode}
-              type="button"
-              data-trajectory-view={mode}
-              aria-pressed={state.mode === mode}
-              onClick={() => {
-                state.mode = mode;
-                state.panel = undefined;
-                state.pinned = undefined;
-                this.render();
-              }}
-            >
-              <Icon name={mode === 'roadmap' ? 'git-branch' : 'list-ordered'} />
-              {mode === 'roadmap' ? t('路线图') : t('事件明细')}
-            </button>
-          ))}
-        </div>
-        {state.mode === 'steps' && level}
-      </div>
+      <div
+        class={`trajectory-heading${showTitle ? '' : ' trajectory-heading-actions'}`}
+        dangerouslySetInnerHTML={{ __html: trajectoryHeadingMarkup(state.mode, simple, showTitle, summary, t) }}
+        onClick={event => {
+          const button = (event.target as Element).closest('button');
+          const mode = button?.dataset.trajectoryView;
+          const level = button?.dataset.trajectoryDetail;
+          if (mode === 'roadmap' || mode === 'steps') {
+            state.mode = mode;
+            state.panel = undefined;
+            state.pinned = undefined;
+            this.render();
+          } else if (level === 'simple' || level === 'full') {
+            setDetailLevel(level);
+          }
+        }}
+      />
     );
     const failure = state.pages.error && (
       <p class="trajectory-error" role="status">
@@ -849,11 +697,6 @@ export class TrajectoryView {
     ]
       .filter(Boolean)
       .join(' · ');
-    const choose = (event: Event) => {
-      state.task = (event.currentTarget as HTMLSelectElement).value;
-      state.all = false;
-      this.render();
-    };
     // What the bottom of the list is: a new step, or a change in who is working, moves a following view down.
     const counted = picked.filter(item => item.step.kind !== 'live'),
       tail = shown.at(-1)?.step;
@@ -1021,37 +864,29 @@ export class TrajectoryView {
           {heading(summary)}
           {!simple && this.overview(run, state, items, names, tasks)}
           {(order.length > 1 || span) && (
-            <div class="trajectory-filters">
-              {order.length > 1 && (
-                <label class="trajectory-filter">
-                  <span>{t('只看')}</span>
-                  <select data-focus-key="trajectory-task" value={state.task} onChange={choose}>
-                    <option value="">{t('全部任务')}</option>
-                    {order.map(id => (
-                      <option key={id} value={id}>
-                        {tasks.get(id) ?? id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {span && (
-                <p class="trajectory-window" role="status">
-                  <Icon name="clock-3" />
-                  <span>
-                    {t('只看 {0} 到 {1} 之间的步骤', elapsed(span.start - origin), elapsed(span.end - origin))}
-                  </span>
-                  <button
-                    type="button"
-                    class="text-button"
-                    data-focus-key="trajectory-window-clear"
-                    onClick={() => this.setWindow(undefined)}
-                  >
-                    {t('看全部')}
-                  </button>
-                </p>
-              )}
-            </div>
+            <div
+              class="trajectory-filters"
+              dangerouslySetInnerHTML={{
+                __html: trajectoryFilterMarkup(
+                  JSON.stringify({
+                    tasks: order.map(id => [id, tasks.get(id) ?? id]),
+                    selected: state.task,
+                    window: span && [elapsed(span.start - origin), elapsed(span.end - origin)],
+                  }),
+                  t,
+                ),
+              }}
+              onChange={event => {
+                if (!(event.target instanceof HTMLSelectElement)) return;
+                state.task = event.target.value;
+                state.all = false;
+                this.render();
+              }}
+              onClick={event => {
+                if ((event.target as Element).closest('[data-focus-key="trajectory-window-clear"]'))
+                  this.setWindow(undefined);
+              }}
+            />
           )}
           {failure}
           {hidden > 0 && (
@@ -1333,280 +1168,79 @@ export class TrajectoryView {
   }
 
   private content(ctx: Ctx, step: TrajectoryStep): Content {
-    const { tasks, names } = ctx,
-      task = (id: string) => tasks.get(id) ?? id;
-    const named = (id?: string) => (id ? (names.get(id) ?? id) : undefined),
-      worker = (id?: string) => (ctx.simple ? undefined : named(id));
-    switch (step.kind) {
-      case 'problem':
-        return {
-          title: t('读题'),
-          body: step.targets.length > 0 && (
-            <p class="trajectory-result">{fill(t('要证明 {0}'), <Chips ids={step.targets} label={shortName} />)}</p>
-          ),
-        };
-      case 'plan':
-        return {
-          title: step.first ? t('拟定计划') : t('调整计划'),
-          meta: [worker(step.workerId) ?? ''],
-          body: <PlanDetails plan={step.plan} first={step.first} tasks={tasks} detailKey={`${ctx.key}-plan`} />,
-        };
-      // Inside its run the task is named once, on the run's line; each attempt is its number and how it went.
-      case 'attempt':
-        if (ctx.retry)
-          return {
-            title: t('第 {0} 次', step.number),
-            meta: [
-              worker(step.workerId) ?? '',
-              outcomeText(step.outcome, step.ref?.check?.headline),
-              ctx.usage.has(ctx.key) ? t('Token {0}', tokenText(ctx.usage.get(ctx.key)!)) : '',
-            ],
-            badge: step.integrated ? [t('已集成'), 'passed'] : step.reused ? [t('沿用上次检查'), 'muted'] : undefined,
-            body: (
-              <>
-                {step.note && <p class="trajectory-quote">{step.note}</p>}
-                {this.actions(ctx, step)}
-              </>
-            ),
-          };
-        return {
-          title: <code class="trajectory-task">{task(step.taskId)}</code>,
-          meta: [
-            worker(step.workerId) ?? '',
-            ctx.simple && step.number === 1 ? '' : t('第 {0} 次', step.number),
-            ctx.usage.has(ctx.key) ? t('Token {0}', tokenText(ctx.usage.get(ctx.key)!)) : '',
-          ],
-          badge: step.integrated ? [t('已集成'), 'passed'] : step.reused ? [t('沿用上次检查'), 'muted'] : undefined,
-          body: (
-            <>
-              {this.outcome(step.outcome, step.ref?.check?.headline)}
-              {step.note && <p class="trajectory-quote">{step.note}</p>}
-              {this.actions(ctx, step)}
-            </>
-          ),
-        };
-      case 'proof':
-        return {
-          title: step.assembled ? t('组装完整证明') : t('完整证明'),
-          meta: [worker(step.workerId) ?? '', !step.assembled && ctx.proofs > 1 ? t('第 {0} 次', step.number) : ''],
-          body: (
-            <>
-              {this.outcome(step.outcome, step.ref?.check?.headline)}
-              {this.actions(ctx, step)}
-            </>
-          ),
-        };
-      case 'recheck':
-        return { title: t('重新检查'), body: <Rechecks results={step.results} tasks={tasks} /> };
-      case 'edit': {
-        const rejected = step.edit.status === 'rejected',
-          affected = step.edit.affectedTasks ?? [];
-        return {
-          title: rejected ? t('计划修改未被接受') : t('你修改了计划'),
-          body: (
-            <>
-              {step.plan ? (
-                <PlanDetails plan={step.plan} tasks={tasks} detailKey={`${ctx.key}-plan`} />
-              ) : (
-                affected.length > 0 && (
-                  <p class="trajectory-result">{fill(t('涉及 {0}'), <Chips ids={affected} label={task} />)}</p>
-                )
-              )}
-              {step.results.length > 0 && <Rechecks results={step.results} tasks={tasks} />}
-            </>
-          ),
-        };
-      }
-      case 'guidance': {
-        const recipient = step.guidance.recipient;
-        const to =
-          recipient.kind === 'lead'
-            ? (named(ctx.state.data.context.workers.find(item => item.role === 'lead')?.id) ?? 'Lead')
-            : recipient.kind === 'task'
-              ? task(recipient.id ?? '')
-              : (named(recipient.id) ?? 'Agent');
-        return {
-          title: t('你的指导'),
-          meta: [`→ ${to}`],
-          badge: guidanceStatus[step.guidance.status],
-          body: <p class="trajectory-quote">{localizeText(step.guidance.text)}</p>,
-        };
-      }
-      case 'delivery': {
-        const delivery = step.delivery,
-          status = reviewStatuses.has(delivery.status) ? statusLabels[delivery.status] : undefined;
-        return {
-          title: deliveryTitles[delivery.kind] ?? delivery.kind,
-          meta: [worker(delivery.producer) ?? '', delivery.taskId ? task(delivery.taskId) : ''],
-          badge: status ? [status, stepTone(step)] : undefined,
-          body: (
-            <>
-              {delivery.summary && <p class="trajectory-quote">{localizeText(delivery.summary)}</p>}
-              {this.modes(step, ctx.run).length > 0 && (
-                <div class="trajectory-actions">{this.toggle(ctx, 'finding')}</div>
-              )}
-            </>
-          ),
-        };
-      }
-      case 'evaluation':
-        return {
-          title: t('独立验收完整原题'),
-          body: (
-            <p class={`trajectory-result ${outcomeTone(step.outcome)}`}>
-              {step.outcome === 'passed' ? t('通过') : step.outcome === 'running' ? t('验收中') : t('未通过')}
-            </p>
-          ),
-        };
-      case 'notice': {
-        const id = step.event.details?.taskId;
-        return {
-          title: readableMessage(step.event, names),
-          meta: [id ? task(id) : '', step.count > 1 ? `×${step.count}` : ''],
-        };
-      }
-      case 'approval':
-        return {
-          title:
-            step.event.type === 'plan_approved'
-              ? t('你批准了研究计划，Agent 开始工作')
-              : step.event.type === 'plan_approval_requested'
-                ? t('研究计划等你批准')
-                : t('运行结束时研究计划仍未批准'),
-        };
-      case 'stop':
-        return { title: readableMessage(step.event, names) };
-      // A run that ends without an acceptance verdict says why it stopped, as its badge does, and how far its targets got.
-      case 'end':
-        return {
-          title:
-            step.status === 'cancelled'
-              ? t('运行已取消')
-              : step.status === 'error'
-                ? t('运行失败')
-                : stoppedLabel(ctx.run),
-          body: <EndGoals run={ctx.run} />,
-        };
-      // Who is doing what right now: the role names stay in 简洁 too, or the lines read 研究中 / 检查中 with no one doing it.
-      // The run's newest progress message leads, as on the result tab: what is happening, not only who is busy.
-      case 'live': {
-        const latest = ctx.run.events.at(-1),
-          at = latest && time(latest.at);
-        return {
-          title: t('进行中'),
-          body: (
-            <>
-              {latest && (
-                <p class="trajectory-live-latest">
-                  {Number.isFinite(at) && (
-                    <time dateTime={latest.at} title={clockTime(latest.at)}>
-                      {elapsed(at! - time(ctx.run.createdAt))}
-                    </time>
-                  )}
-                  <span>{readableMessage(latest, names).split('\n', 1)[0]}</span>
-                </p>
-              )}
-              <ul class="trajectory-live">
-                {step.workers.map(item => (
-                  <li key={item.id}>
-                    <span class="trajectory-live-worker">{named(item.id)}</span>
-                    <span>{workerPhaseLabel(item.phase)}</span>
-                    {item.task && <code>{task(item.task)}</code>}
-                  </li>
-                ))}
-              </ul>
-            </>
-          ),
-        };
-      }
-    }
-  }
-  private outcome(outcome: TrajectoryOutcome, headline?: string) {
-    return <p class={`trajectory-result ${outcomeTone(outcome)}`}>{outcomeText(outcome, headline)}</p>;
-  }
-
-  /**
-   * 看代码 / 对比上一版 / 看 Lean 反馈 for an attempt or proof whose version was recorded, each opening the side viewer,
-   * and 从这一版继续, which starts a new run from that version's saved code.
-   */
-  private actions(ctx: Ctx, step: StepOf<'attempt'> | StepOf<'proof'>) {
-    const version = step.ref?.version,
-      saved = version?.source !== undefined,
-      own = this.own;
+    const saved = step.kind === 'attempt' || step.kind === 'proof' ? step.ref : undefined;
+    const version = saved?.version;
     const checkedVersion =
-      step.ref?.check?.taskVersion ??
+      saved?.check?.taskVersion ??
       (version &&
         ctx.run.observation?.checks.find(
           check =>
             check.taskId === version.taskId &&
             check.commit === version.commit &&
-            step.ref?.check?.receiptIds.includes(check.id),
+            saved?.check?.receiptIds.includes(check.id),
         )?.taskVersion);
-    const label =
-      step.kind === 'attempt'
-        ? `${ctx.tasks.get(step.taskId) ?? step.taskId} · ${t('第 {0} 次', step.number)}`
-        : [
-            step.assembled ? t('组装完整证明') : t('完整证明'),
-            ctx.proofs > 1 && !step.assembled ? t('第 {0} 次', step.number) : '',
-          ]
-            .filter(Boolean)
-            .join(' · ');
-    const buttons = [
-      ...this.modes(step, ctx.run).map(mode => this.toggle(ctx, mode)),
-      // Without per-version records, the last whole proof still opens the candidate in the source tab.
-      !version && step.kind === 'proof' && ctx.lastProof === step && ctx.candidate && (
-        <button type="button" class="text-button" data-action="open-source">
-          {t('完整源码')}
-          <Icon name="arrow-up-right" />
-        </button>
-      ),
-      version && saved && own?.allowed(ctx.run) && (
-        <button
-          type="button"
-          class="text-button"
-          data-focus-key={`${ctx.key}-continue`}
-          data-trajectory-continue
-          title={t('用这道题开一次新运行，把这一版的代码交给每个 Agent 参考')}
-          onClick={() =>
-            own.start(ctx.run, {
-              runId: ctx.run.id,
-              taskId: version.taskId,
-              commit: version.commit,
-              label: label.slice(0, 200),
-              ...(checkedVersion ? { taskVersion: checkedVersion } : {}),
-            })
-          }
-        >
-          <Icon name="git-branch-plus" />
-          {t('从这一版继续')}
-        </button>
-      ),
-      version &&
-        saved &&
-        own?.allowed(ctx.run) &&
-        step.kind === 'attempt' &&
-        step.outcome === 'passed' &&
-        !step.reused && (
-          <a
-            class="text-button"
-            data-save-library
-            href={`library.html?${new URLSearchParams({ create: '1', fromRun: ctx.run.id, task: version.taskId, commit: version.commit, ...(checkedVersion ? { taskVersion: checkedVersion } : {}) })}`}
-          >
-            <Icon name="book-open" />
-            {t('保存到我的 Library')}
-          </a>
-        ),
-    ].filter(Boolean);
-    // While the run goes on, a version may simply not be observed yet.
-    const missing = step.kind === 'attempt' && !saved && !live(ctx.run);
-    if (!buttons.length && !missing) return null;
-    return (
-      <div class="trajectory-actions">
-        {buttons}
-        {missing && <span class="trajectory-note">{t('这一版的代码没有保存')}</span>}
-      </div>
+    const latest = step.kind === 'live' ? ctx.run.events.at(-1) : undefined;
+    const at = latest && time(latest.at);
+    const used = ctx.usage.get(ctx.key);
+    const modes = this.modes(step, ctx.run);
+    const content = trajectoryStepContent(
+      JSON.stringify(step),
+      JSON.stringify({
+        runId: ctx.run.id,
+        live: live(ctx.run),
+        key: ctx.key,
+        simple: ctx.simple,
+        retry: !!ctx.retry,
+        proofs: ctx.proofs,
+        finalSource: ctx.lastProof === step && ctx.candidate,
+        own: version?.source !== undefined && !!this.own?.allowed(ctx.run),
+        checkedVersion,
+        usage: used === undefined ? undefined : t('Token {0}', tokenText(used)),
+        lead: ctx.state.data.context.workers.find(item => item.role === 'lead')?.id,
+        tone: stepTone(step),
+        names: Object.fromEntries(ctx.names),
+        tasks: Object.fromEntries(ctx.tasks),
+        modes,
+        openMode: ctx.state.panel?.key === ctx.key ? ctx.state.panel.mode : undefined,
+        endLabel: step.kind === 'end' ? stoppedLabel(ctx.run) : undefined,
+        goals: step.kind === 'end' ? summarizeGoals(ctx.run)?.goals : undefined,
+        latest: latest && {
+          message: readableMessage(latest, ctx.names),
+          at: latest.at,
+          clock: Number.isFinite(at) ? clockTime(latest.at) : '',
+          elapsed: Number.isFinite(at) ? elapsed(at! - time(ctx.run.createdAt)) : '',
+        },
+      }),
+      t,
+      localizeText,
+      event => readableMessage(event, ctx.names),
+      workerPhaseLabel,
     );
+    return {
+      title: content.code ? <code class="trajectory-task">{content.title}</code> : content.title,
+      meta: content.meta,
+      badge: content.badge ?? undefined,
+      body: content.body ? (
+        <div
+          class="trajectory-step-detail"
+          dangerouslySetInnerHTML={{ __html: content.body }}
+          onClick={event => {
+            const button = (event.target as Element | null)?.closest<HTMLButtonElement>('button');
+            if (!button) return;
+            const mode = button.dataset.trajectoryMode as Mode | undefined;
+            if (mode && modes.includes(mode)) {
+              const panel = ctx.state.panel;
+              ctx.state.panel = panel?.key === ctx.key && panel.mode === mode ? undefined : { key: ctx.key, mode };
+              this.render();
+            } else if (button.hasAttribute('data-trajectory-continue') && content.continuation) {
+              this.own?.start(ctx.run, { ...content.continuation, label: content.continuation.label.slice(0, 200) });
+            }
+          }}
+        />
+      ) : undefined,
+    };
   }
+
   private modes(step: TrajectoryStep, run: WebRun): Mode[] {
     if (step.kind === 'delivery')
       return step.delivery.finding && step.delivery.finding !== step.delivery.summary ? ['finding'] : [];
@@ -1623,27 +1257,6 @@ export class TrajectoryView {
   }
   private asks(run: WebRun) {
     return Boolean(this.own?.explain && this.own.allowed(run));
-  }
-
-  private toggle(ctx: Ctx, mode: Mode) {
-    const open = ctx.state.panel?.key === ctx.key && ctx.state.panel.mode === mode;
-    return (
-      <button
-        type="button"
-        class={`text-button${open ? ' active' : ''}`}
-        aria-expanded={open}
-        aria-controls={open ? 'trajectory-viewer' : undefined}
-        data-focus-key={`${ctx.key}-${mode}`}
-        data-trajectory-mode={mode}
-        onClick={() => {
-          ctx.state.panel = open ? undefined : { key: ctx.key, mode };
-          this.render();
-        }}
-      >
-        {modeLabels[mode]}
-        <Icon name="panel-right" />
-      </button>
-    );
   }
 
   /** The open step's code, comparison, feedback or full report, beside the steps or over them on a narrow screen. */
@@ -1676,7 +1289,7 @@ export class TrajectoryView {
     };
     let title: ComponentChildren, subtitle: string, body: ComponentChildren;
     if (step.kind === 'delivery') {
-      title = deliveryTitles[step.delivery.kind] ?? step.delivery.kind;
+      title = trajectoryDeliveryTitle(step.delivery.kind, t);
       subtitle = [
         step.delivery.taskId ? (base.tasks.get(step.delivery.taskId) ?? step.delivery.taskId) : '',
         elapsed(step.at - origin),
@@ -1696,7 +1309,7 @@ export class TrajectoryView {
         );
       subtitle = [
         step.kind === 'attempt' ? t('第 {0} 次', step.number) : '',
-        outcomeText(step.outcome, step.ref?.check?.headline),
+        trajectoryOutcomeText(step.outcome, step.ref?.check?.headline, t),
         elapsed(step.at - origin),
       ]
         .filter(Boolean)
@@ -1745,9 +1358,10 @@ export class TrajectoryView {
     const workers = (
       state.data.context.workers.length ? state.data.context.workers : (run.observation?.inspection.workers ?? [])
     ).map(worker => worker.id);
-    const axis = JSON.parse(
-      trajectoryAxis(
-        JSON.stringify({
+    return (
+      <TrajectoryTimeline
+        key={run.id}
+        input={{
           items,
           events: state.data.events,
           run: { createdAt: run.createdAt, finishedAt: run.finishedAt, status: run.status },
@@ -1756,353 +1370,95 @@ export class TrajectoryView {
           tasks: [...tasks],
           now: Date.now(),
           laneLimit: limits.lane,
-        }),
-        t,
-        workerPhaseLabel,
-      ),
-    ) as Timeline | null;
-    const blocks =
-      axis?.lanes
-        .flatMap(lane => lane.blocks.map(block => ({ ...block, id: `${lane.id}\u0000${block.key}`, lane: lane.name })))
-        .sort((a, b) => a.start - b.start || a.end - b.end) ?? [];
-    if (!axis || blocks.length < 2) return null;
-    const span = axis.end - axis.start,
-      origin = time(run.createdAt);
-    const at = (value: number) => `${((value - axis.start) / span) * 100}%`;
-    const width = (block: { start: number; end: number }) => `max(3px, ${((block.end - block.start) / span) * 100}%)`;
-    const cursor = blocks.find(block => block.id === state.cursor),
-      describe = (block: (typeof blocks)[number]) =>
-        t('{0}：{1}，{2} 到 {3}', block.lane, block.label, elapsed(block.start - origin), elapsed(block.end - origin));
-    // A drag shows its stretch at once and applies it on release; a click without movement opens the block's step.
-    const down = (event: PointerEvent) => {
-      if (event.button !== 0) return;
-      const lanes = event.currentTarget as HTMLElement,
-        track = lanes.querySelector<HTMLElement>('.trajectory-axis-track')!;
-      const brush = lanes.querySelector<HTMLElement>('.trajectory-brush')!,
-        box = track.getBoundingClientRect();
-      const ratio = (x: number) => Math.min(1, Math.max(0, (x - box.left) / box.width)),
-        from = ratio(event.clientX),
-        target = event.target as Element;
-      let to = from;
-      lanes.setPointerCapture(event.pointerId);
-      const move = (next: PointerEvent) => {
-        to = ratio(next.clientX);
-        brush.style.left = `${Math.min(from, to) * 100}%`;
-        brush.style.width = `${Math.abs(to - from) * 100}%`;
-        brush.hidden = false;
-      };
-      const up = (last: PointerEvent) => {
-        lanes.removeEventListener('pointermove', move);
-        lanes.removeEventListener('pointerup', up);
-        lanes.removeEventListener('pointercancel', up);
-        brush.hidden = true;
-        if (last.type === 'pointercancel') return;
-        if (Math.abs(to - from) * box.width < 4) {
-          const key = target.closest<HTMLElement>('[data-block]')?.dataset.block;
-          if (key) this.reveal(key);
-          return;
-        }
-        this.setWindow({ start: axis.start + Math.min(from, to) * span, end: axis.start + Math.max(from, to) * span });
-      };
-      lanes.addEventListener('pointermove', move);
-      lanes.addEventListener('pointerup', up);
-      lanes.addEventListener('pointercancel', up);
-    };
-    const key = (event: KeyboardEvent) => {
-      const position = blocks.findIndex(block => block.id === state.cursor);
-      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-        event.preventDefault();
-        const next =
-          blocks[
-            position < 0
-              ? event.key === 'ArrowRight'
-                ? 0
-                : blocks.length - 1
-              : Math.min(blocks.length - 1, Math.max(0, position + (event.key === 'ArrowRight' ? 1 : -1)))
-          ]!;
-        state.cursor = next.id;
-        this.render();
-      } else if (event.key === 'Enter' && position >= 0) {
-        event.preventDefault();
-        this.setWindow({ start: blocks[position]!.start, end: blocks[position]!.end });
-      } else if (event.key === 'Escape' && state.window) {
-        event.preventDefault();
-        event.stopPropagation();
-        this.setWindow(undefined);
-      }
-    };
-    return (
-      <figure class="trajectory-overview">
-        <figcaption>
-          <span>{t('时间总览')}</span>
-          <span class="trajectory-note">{t('拖动选一段时间只看这段的步骤，点色块打开那一步')}</span>
-        </figcaption>
-        <div
-          class="trajectory-lanes"
-          role="group"
-          tabIndex={0}
-          aria-label={t('时间总览：按左右方向键逐个选择尝试，回车只看这段时间，Esc 取消')}
-          data-focus-key="trajectory-lanes"
-          onPointerDown={down}
-          onKeyDown={key}
-        >
-          {axis.lanes.map(lane => (
-            <div key={lane.id} class="trajectory-lane">
-              <span class="trajectory-lane-name" title={lane.name}>
-                {lane.name}
-              </span>
-              <div class="trajectory-lane-track">
-                {lane.blocks.map(block => {
-                  const id = `${lane.id}\u0000${block.key}`;
-                  return (
-                    <span
-                      key={id}
-                      class={`trajectory-block ${toneClass(block.tone)}${id === state.cursor ? ' cursor' : ''}`}
-                      data-block={block.key}
-                      style={{ left: at(block.start), width: width(block) }}
-                      title={describe({ ...block, id, lane: lane.name })}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-          <div class="trajectory-axis">
-            <span />
-            <div class="trajectory-axis-track">
-              <time>{elapsed(axis.start - origin)}</time>
-              <time>{elapsed(axis.end - origin)}</time>
-            </div>
-          </div>
-          {/* Over the lanes, in their track column: the chosen stretch and the one being dragged. */}
-          <div class="trajectory-overlay" aria-hidden="true">
-            <span />
-            <div class="trajectory-overlay-track">
-              {state.window && (
-                <span
-                  key="window"
-                  class="trajectory-window-mark"
-                  style={{ left: at(state.window.start), width: width(state.window) }}
-                />
-              )}
-              <span key="brush" class="trajectory-brush" hidden />
-            </div>
-          </div>
-        </div>
-        <p class="sr-only" aria-live="polite">
-          {cursor ? describe(cursor) : ''}
-        </p>
-      </figure>
+        }}
+        window={state.window}
+        cursor={state.cursor}
+        onAction={(...action) => {
+          if (action[0] === 'window') this.setWindow({ start: action[1], end: action[2] });
+          else if (action[0] === 'clear') this.setWindow(undefined);
+          else if (action[0] === 'reveal') this.reveal(action[1]);
+          else state.cursor = [action[1], action[2]];
+        }}
+      />
     );
   }
 
-  private pending(ctx: Ctx, loaded: LoadedVersion, ref: TrajectoryRef) {
-    if (loaded.status === 'loading')
-      return (
-        <div class="skeleton-block" aria-busy="true">
-          <span class="skeleton-code" aria-hidden="true">
-            {[86, 62, 74, 40, 68].map(width => (
-              <i key={width} style={{ width: `${width}%` }} />
-            ))}
-          </span>
-          <p class="trajectory-loading">{t('正在读取…')}</p>
-        </div>
-      );
-    if (loaded.status === 'failed')
-      return (
-        <p class="trajectory-error" role="status">
-          {t('读取失败：{0}', loaded.error)}
-          <button
-            type="button"
-            class="text-button"
-            data-focus-key={`${ctx.key}-retry`}
-            onClick={() => {
-              ctx.state.pages.retry_version(ref);
-              this.render();
-            }}
-          >
-            {t('重试')}
-          </button>
-        </p>
-      );
+  private pending(ctx: Ctx, loaded: Exclude<LoadedVersion, { status: 'ready' }>, ref: TrajectoryRef) {
+    const error = loaded.status === 'failed' ? loaded.error : undefined;
+    return (
+      <div
+        class="trajectory-source"
+        dangerouslySetInnerHTML={{ __html: trajectorySourcePending(error, ctx.key, t) }}
+        onClick={event => {
+          if ((event.target as Element).closest('[data-source-retry]')) {
+            ctx.state.pages.retry_version(ref);
+            this.render();
+          }
+        }}
+      />
+    );
   }
 
-  /**
-   * A version's code with its line numbers. While the run goes on, each number is a button that adds its line to the
-   * guidance draft (to `taskId`'s Agent); the numbers are one tab stop, moved through with the arrow keys. A failed
-   * step's code (`failed`, the receipts of its check) has Lean's messages under the lines they are about, and above the
-   * code a link to each of those lines.
-   */
+  /** The saved source highlights failed checks and lets readers of an active run quote a source line. */
   private code(ctx: Ctx, ref: TrajectoryRef, taskId?: string, failed?: readonly string[]) {
     const loaded = ctx.state.pages.version_detail(ref);
     if (loaded.status !== 'ready') return this.pending(ctx, loaded, ref);
-    const source = loaded.detail.source;
-    if (!source) return <p class="trajectory-note">{t('这一版的代码没有保存')}</p>;
-    const marks = failed ? trajectoryCheckMarks(loaded.detail, failed) : undefined;
-    const signature = marks ? JSON.stringify([...marks.lines]) : '';
-    const key = `${detailKey(ref)}\u0000${source.sourceDigest}\u0000${signature}`;
-    if (ctx.state.code?.key !== key) {
-      const text = source.source.replace(/\r\n?/gu, '\n'),
-        lines = text.split('\n'),
-        gaps = new Map<number, number>();
-      const below = new Map<number, ComponentChildren>();
-      for (const [line, items] of marks?.lines ?? []) {
-        gaps.set(
-          line,
-          items.reduce((sum, item) => sum + 1 + item.lines.length + (item.more ? 1 : 0), 0),
-        );
-        below.set(line, this.marks(line, items));
-      }
-      ctx.state.code = { key, lines, gaps, numbers: lineNumbers(lines.length, gaps), parts: leanLines(text, below) };
+    const { source, checks } = loaded.detail,
+      guiding = Boolean(this.guide) && ctx.run.status === 'running',
+      key = JSON.stringify([ctx.key, detailKey(ref), guiding, failed]);
+    if (ctx.state.code?.key !== key || ctx.state.code.detail !== loaded.detail) {
+      ctx.state.code = {
+        key,
+        detail: loaded.detail,
+        html: trajectorySourceCode(source?.source, source?.file ?? '', checks, failed, guiding, ctx.key, t),
+      };
     }
-    const code = ctx.state.code,
-      guiding = Boolean(this.guide) && ctx.run.status === 'running';
-    const add = (line: number) => {
-      const text = code.lines[line - 1]!.trim();
-      this.guide?.(
-        ctx.run,
-        t('{0} 第 {1} 行：{2}', source.file, line, text.length > 200 ? `${text.slice(0, 200)}…` : text),
-        taskId,
-      );
-    };
-    // Blank lines have nothing to add, so they keep a plain number and the arrow keys pass over them.
-    const rove = (event: KeyboardEvent) => {
-      const button = event.target as HTMLElement,
-        step =
-          event.key === 'ArrowDown'
-            ? 'nextElementSibling'
-            : event.key === 'ArrowUp'
-              ? 'previousElementSibling'
-              : undefined;
-      if (!step) return;
-      let next = button[step];
-      while (next && !(next instanceof HTMLButtonElement)) next = next[step];
-      if (!(next instanceof HTMLElement)) return;
-      event.preventDefault();
-      button.tabIndex = -1;
-      next.tabIndex = 0;
-      next.focus();
-    };
-    const firstLine = code.lines.findIndex(line => line.trim());
     return (
-      <>
-        <p class="trajectory-file">
-          <Icon name="file-code-2" />
-          <span>{source.file}</span>
-        </p>
-        {marks && this.markSummary(ctx, marks)}
-        {guiding && <p class="trajectory-note">{t('点行号把这一行加入指导草稿')}</p>}
-        {/* Line guidance needs its column of line buttons; otherwise a phone wraps the lines under their own numbers. */}
-        <div class={`trajectory-code${guiding ? '' : ' lean-wrap'}`} tabIndex={0} aria-label={source.file}>
-          {guiding ? (
-            <div
-              class="trajectory-line-numbers trajectory-gutter"
-              role="group"
-              aria-label={t('行号：把一行加入指导')}
-              onKeyDown={rove}
-            >
-              {code.lines.flatMap((line, index) => [
-                line.trim() ? (
-                  <button
-                    key={index}
-                    type="button"
-                    tabIndex={index === firstLine ? 0 : -1}
-                    data-line={index + 1}
-                    data-marked={code.gaps.has(index + 1) || undefined}
-                    title={t('把第 {0} 行加入指导', index + 1)}
-                    aria-label={t('把第 {0} 行加入指导', index + 1)}
-                    onClick={() => add(index + 1)}
-                  >
-                    {index + 1}
-                  </button>
-                ) : (
-                  <span key={index} aria-hidden="true" data-marked={code.gaps.has(index + 1) || undefined}>
-                    {index + 1}
-                  </span>
-                ),
-                ...Array.from({ length: code.gaps.get(index + 1) ?? 0 }, (_, row) => (
-                  <span key={`${index}-${row}`} aria-hidden="true" />
-                )),
-              ])}
-            </div>
-          ) : (
-            <pre class="trajectory-line-numbers" aria-hidden="true">
-              {code.numbers}
-            </pre>
-          )}
-          <pre class="trajectory-code-text" translate={false}>
-            <code>{code.parts}</code>
-          </pre>
-        </div>
-      </>
+      <div
+        class="trajectory-source"
+        dangerouslySetInnerHTML={{ __html: ctx.state.code.html }}
+        onClick={event => {
+          const button = (event.target as Element).closest<HTMLButtonElement>('button');
+          if (!button) return;
+          if (button.hasAttribute('data-marks-feedback')) {
+            this.showFeedback();
+          } else if (button.dataset.marksLine) {
+            this.jump(Number(button.dataset.marksLine));
+          } else if (source && guiding && button.dataset.line) {
+            const line = Number(button.dataset.line);
+            const text = event.currentTarget
+              .querySelector<HTMLElement>('.trajectory-code-text [data-line="' + line + '"]')
+              ?.textContent?.trim();
+            if (text)
+              this.guide?.(
+                ctx.run,
+                t('{0} 第 {1} 行：{2}', source.file, line, text.length > 200 ? text.slice(0, 200) + '…' : text),
+                taskId,
+              );
+          }
+        }}
+        onKeyDown={event => {
+          const button = event.target as HTMLElement;
+          if (!button.matches('.trajectory-gutter button')) return;
+          const step =
+            event.key === 'ArrowDown'
+              ? 'nextElementSibling'
+              : event.key === 'ArrowUp'
+                ? 'previousElementSibling'
+                : undefined;
+          if (!step) return;
+          let next = button[step];
+          while (next && !(next instanceof HTMLButtonElement)) next = next[step];
+          if (!(next instanceof HTMLElement)) return;
+          event.preventDefault();
+          button.tabIndex = -1;
+          next.tabIndex = 0;
+          next.focus();
+        }}
+      />
     );
   }
-  /** Lean's messages about one line, under it in the code; each row is one line high, so the numbers stay beside their lines. */
-  private marks(line: number, items: readonly LeanMark[]) {
-    return (
-      <span key={`marks-${line}`} class="lean-marks" data-marks={line} tabIndex={-1}>
-        {items.map((item, index) => (
-          <span key={index} class="lean-mark" data-severity={item.severity}>
-            <span class="lean-mark-title">
-              <Icon name={item.severity === 'error' ? 'circle-alert' : 'triangle-alert'} />
-              {item.severity === 'error' ? t('第 {0} 行 · Lean 报错', line) : t('第 {0} 行 · Lean 警告', line)}
-            </span>
-            {item.lines.map((text, row) => (
-              <span key={row} class="lean-mark-row">
-                {text || ' '}
-              </span>
-            ))}
-            {item.more > 0 && (
-              <span class="lean-mark-row lean-mark-more">
-                {t('还有 {0} 行', item.more)}{' '}
-                <button type="button" class="text-button" data-marks-feedback onClick={() => this.showFeedback()}>
-                  {modeLabels.feedback}
-                </button>
-              </span>
-            )}
-          </span>
-        ))}
-      </span>
-    );
-  }
-  /** Above a failed step's code: a link to each line Lean has a message about, and how many errors are about no line of it. */
-  private markSummary(ctx: Ctx, marks: LeanMarks) {
-    const lines = [...marks.lines.keys()],
-      shown = lines.slice(0, limits.chips),
-      warning = [...marks.lines.values()][0]?.[0]?.severity === 'warning';
-    if (!lines.length && !marks.elsewhere) return null;
-    return (
-      <div class="trajectory-marks-summary" data-marks-summary>
-        {lines.length > 0 && (
-          <p>
-            <Icon name={warning ? 'triangle-alert' : 'circle-alert'} />
-            <span>{warning ? t('Lean 警告在') : t('Lean 报错在')}</span>
-            {shown.map(line => (
-              <button
-                key={line}
-                type="button"
-                class="text-button"
-                data-marks-line={line}
-                data-focus-key={`${ctx.key}-marks-${line}`}
-                onClick={() => this.jump(line)}
-              >
-                {t('第 {0} 行', line)}
-              </button>
-            ))}
-            {lines.length > shown.length && <span>{t('等 {0} 行', lines.length)}</span>}
-          </p>
-        )}
-        {marks.elsewhere > 0 && (
-          <p class="trajectory-note">
-            {t('另有 {0} 条报错对不上这一版的代码行，在完整反馈里', marks.elsewhere)}
-            <button type="button" class="text-button" data-marks-feedback onClick={() => this.showFeedback()}>
-              {modeLabels.feedback}
-            </button>
-          </p>
-        )}
-      </div>
-    );
-  }
+
   /** Brings a line of the open code into view, its messages in focus. */
   private jump(line: number) {
     const viewer = this.root?.querySelector<HTMLElement>('#trajectory-viewer'),
@@ -2145,99 +1501,53 @@ export class TrajectoryView {
     if (old.status !== 'ready') return this.pending(ctx, old, before);
     if (current.status !== 'ready') return this.pending(ctx, current, after);
     const a = old.detail.source,
-      b = current.detail.source;
-    if (!a || !b) return <p class="trajectory-note">{t('有一版的代码没有保存，无法对比')}</p>;
-    const key = `${detailKey(before)}\u0000${detailKey(after)}\u0000${a.sourceDigest}\u0000${b.sourceDigest}\u0000${ctx.state.folded}`;
-    if (ctx.state.comparison?.key !== key)
-      ctx.state.comparison = { key, value: compareSources(a.source, b.source, ctx.state.folded) };
-    const comparison = ctx.state.comparison.value;
-    if (comparison.status === 'identical')
-      return <p class="trajectory-note">{comparison.lineEndingsChanged ? t('仅换行格式不同') : t('源码内容相同')}</p>;
-    if (comparison.status === 'unavailable') return <p class="trajectory-note">{t('逐行差异暂不可用')}</p>;
+      b = current.detail.source,
+      key = JSON.stringify([
+        ctx.key,
+        detailKey(before),
+        detailKey(after),
+        a?.sourceDigest,
+        b?.sourceDigest,
+        ctx.state.folded,
+      ]);
+    if (ctx.state.comparison?.key !== key) {
+      ctx.state.comparison = { key, html: trajectorySourceDiff(a?.source, b?.source, ctx.state.folded, ctx.key, t) };
+    }
     return (
-      <>
-        <div class="diff-toolbar">
-          <div class="diff-counts">
-            <span class="diff-count-added">+{comparison.added}</span>
-            <span class="diff-count-removed">-{comparison.removed}</span>
-          </div>
-          <label class="diff-toggle">
-            <input
-              type="checkbox"
-              data-focus-key={`${ctx.key}-fold`}
-              checked={ctx.state.folded}
-              onChange={event => {
-                ctx.state.folded = event.currentTarget.checked;
-                this.render();
-              }}
-            />
-            <span>{t('折叠未改动')}</span>
-          </label>
-        </div>
-        <div class="trajectory-diff" tabIndex={0} aria-label={t('与上一版的差异')}>
-          <table class="diff-table">
-            <caption class="sr-only">{t('与上一版的差异')}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t('上一版')}</th>
-                <th scope="col">{t('这一版')}</th>
-                <th scope="col">{t('源码')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <DiffRows rows={comparison.rows} />
-            </tbody>
-          </table>
-        </div>
-      </>
+      <div
+        class="trajectory-source"
+        dangerouslySetInnerHTML={{ __html: ctx.state.comparison.html }}
+        onChange={event => {
+          const input = event.target;
+          if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-source-fold')) return;
+          ctx.state.folded = input.checked;
+          this.render();
+        }}
+      />
     );
   }
 
-  /**
-   * The Lean output of the step's check, failed receipts first; identical outputs of several theorems are shown once.
-   * Where a message names a line the code view marks, its location is a link to that line.
-   */
+  /** Saved compiler output links back to the checked source lines. */
   private feedback(ctx: Ctx, ref: TrajectoryRef, ids: readonly string[], askable = false) {
     const loaded = ctx.state.pages.version_detail(ref);
     if (loaded.status !== 'ready') return this.pending(ctx, loaded, ref);
-    const output = trajectoryFeedback(loaded.detail, ids, t);
-    // Lean's wording is often the hard part; the panel offers to have the run's model explain it.
-    const hint = askable && (
-      <p class="trajectory-ask-hint">
-        <span>{t('看不懂这段输出？')}</span>
-        <button
-          type="button"
-          class="text-button"
-          data-focus-key={`${ctx.key}-ask-hint`}
-          data-trajectory-ask-hint
-          onClick={() => this.openAsk(ctx)}
-        >
-          <Icon name="message-circle-question" />
-          {t('问问这一步为什么没通过')}
-        </button>
-      </p>
-    );
-    if (!output)
-      return (
-        <>
-          <p class="trajectory-note">{t('没有保存 Lean 输出')}</p>
-          {hint}
-        </>
-      );
+    const { source, checks } = loaded.detail;
     return (
-      <div class="trajectory-feedback">
-        <div
-          class="trajectory-feedback-entries"
-          dangerouslySetInnerHTML={{ __html: output }}
-          onClick={event => {
-            const location = (event.target as Element).closest<HTMLElement>('button[data-location-line]');
-            if (location) this.showLine(Number(location.dataset.locationLine));
-          }}
-        />
-        {hint}
-      </div>
+      <div
+        class="trajectory-source"
+        dangerouslySetInnerHTML={{
+          __html: trajectorySourceFeedback(source?.source, source?.file, checks, ids, askable, ctx.key, t),
+        }}
+        onClick={event => {
+          const button = (event.target as Element).closest<HTMLButtonElement>('button');
+          if (!button) return;
+          if (button.dataset.locationLine) this.showLine(Number(button.dataset.locationLine));
+          else if (button.hasAttribute('data-trajectory-ask-hint')) this.openAsk(ctx);
+        }}
+      />
     );
   }
+
   /** Switches the open failed step to 问为什么, with the question box in focus. */
   private openAsk(ctx: Ctx) {
     ctx.state.panel = { key: ctx.key, mode: 'ask' };
@@ -2250,119 +1560,21 @@ export class TrajectoryView {
    * each question carries the last few answers with it.
    */
   private ask(ctx: Ctx, ref: TrajectoryRef) {
-    const explain = this.own!.explain!,
-      run = ctx.run,
-      key = explain.key(run),
-      questions = (this.questions ??= createTrajectoryQuestions(
-        t('这一步为什么没通过？应该怎么改？'),
-        t('请填写这个服务商的 API Key'),
-        errorText,
-        webExplainLimits.turns,
-      ));
-    const thread = JSON.parse(questions.snapshot(run.id, ref)) as TrajectoryQuestionView;
-    const pending = thread.pending;
-    const id = `trajectory-ask-${ctx.index}`;
-    const submit = (event: Event) => {
-      event.preventDefault();
-      const form = event.currentTarget as HTMLFormElement;
-      const focusKey = questions.submit(run, ref, explain.key(run).source === 'none', explain.ask, () => {
-        if (this.run?.id === run.id && this.states.get(run.id) === ctx.state) this.render();
-      });
-      if (focusKey) form.querySelector<HTMLElement>('[data-ask-key]')?.focus({ preventScroll: true });
-    };
+    const questions = (this.questions ??= createTrajectoryQuestions(
+      t('这一步为什么没通过？应该怎么改？'),
+      t('请填写这个服务商的 API Key'),
+      errorText,
+      webExplainLimits.turns,
+    ));
     return (
-      <div class="trajectory-ask">
-        <p class="trajectory-ask-cost">
-          <Icon name="circle-help" />
-          <span>
-            {t(
-              '每个问题会用这次运行的模型（{0}）调用一次模型服务，按服务商计费，不计入运行预算；回答只作解释，不会改动运行。',
-              ctx.run.model,
-            )}
-          </span>
-        </p>
-        {(thread.turns.length > 0 || pending) && (
-          <ol class="trajectory-ask-thread">
-            {thread.turns.map((turn, index) => (
-              <AskReply key={index} turn={turn} />
-            ))}
-            {pending && (
-              <li key="pending" class="trajectory-ask-turn">
-                <p class="trajectory-ask-question">{pending}</p>
-                <p class="trajectory-loading" role="status">
-                  <Spinner />
-                  {t('正在回答…')}
-                </p>
-              </li>
-            )}
-          </ol>
-        )}
-        {thread.error && (
-          <p class="trajectory-error" role="alert">
-            {thread.error}
-          </p>
-        )}
-        <form class="trajectory-ask-form" onSubmit={submit}>
-          <label class="sr-only" htmlFor={`${id}-question`}>
-            {thread.turns.length ? t('继续问') : t('问题')}
-          </label>
-          <textarea
-            id={`${id}-question`}
-            data-ask-question
-            data-focus-key={`${ctx.key}-ask-question`}
-            rows={3}
-            maxLength={webExplainLimits.question}
-            placeholder={t('继续问，例如：换成哪个引理？')}
-            value={thread.draft}
-            readOnly={Boolean(pending)}
-            onInput={event => {
-              questions.set_draft(run.id, ref, event.currentTarget.value);
-            }}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          {key.source === 'none' && (
-            <label class="trajectory-ask-key">
-              <span>{t('API Key（只用于这些问题，不保存）')}</span>
-              <input
-                type="password"
-                data-ask-key
-                data-focus-key={`${ctx.key}-ask-key`}
-                autocomplete="off"
-                spellcheck={false}
-                defaultValue={questions.provider_key(run.providerId) ?? ''}
-                onInput={event => {
-                  questions.set_provider_key(run.providerId, event.currentTarget.value);
-                }}
-              />
-            </label>
-          )}
-          <div class="trajectory-ask-footer">
-            <span class="trajectory-note">
-              {key.source === 'saved'
-                ? t('使用这个账号保存的 Key（末四位 {0}）', key.ending)
-                : key.source === 'server'
-                  ? t('使用服务器保存的 Key')
-                  : key.source === 'remembered'
-                    ? t('使用这个标签页记住的 Key')
-                    : t('Ctrl / ⌘ + Enter 发送')}
-            </span>
-            <button
-              type="submit"
-              class={`button${pending ? '' : ' button-primary'}`}
-              data-ask-submit
-              data-focus-key={`${ctx.key}-ask-submit`}
-            >
-              <Icon name={pending ? 'square' : 'send'} />
-              {pending ? t('停止') : t('提问')}
-            </button>
-          </div>
-        </form>
-      </div>
+      <AskPanel
+        run={ctx.run}
+        reference={ref}
+        focusKey={ctx.key}
+        index={ctx.index}
+        questions={questions}
+        explain={this.own!.explain!}
+      />
     );
   }
 }
