@@ -1,7 +1,8 @@
 use super::{Address, Page, Share};
 use crate::{
-    browser::{Listener, translated},
+    browser::Listener,
     share_continuation::{self, Action, query},
+    workbench_messages::localize,
 };
 use js_sys::Uint8Array;
 use serde::{Deserialize, de::DeserializeOwned};
@@ -139,7 +140,6 @@ struct View {
     window: Window,
     doc: Document,
     english: bool,
-    localize_error: js_sys::Function,
 }
 
 struct Receiver {
@@ -410,7 +410,7 @@ impl Receiver {
                     "Could not connect to the service. Please retry.",
                 )
                 .to_owned(),
-            Failure::Message(message) => translated(&self.view.localize_error, &message, &[]),
+            Failure::Message(message) => localize(self.view.english, &message).into_owned(),
             Failure::Unexpected => self
                 .label(
                     "操作未完成，请重试。",
@@ -728,7 +728,6 @@ pub(super) fn mount(
             window: parent.window.clone(),
             doc: parent.doc.clone(),
             english: parent.english,
-            localize_error: parent.localize_error.clone(),
         },
         address: address.clone(),
         state: RefCell::default(),

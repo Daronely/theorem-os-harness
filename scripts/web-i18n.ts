@@ -33,9 +33,7 @@ export function bundleSources() {
 
 /** Saved mathematical content can use its own language independently of the interface. */
 export function contentEnglishKeys() {
-  // The share entry passes translators to Rust. Its own labels follow the interface language.
-  const share = web('client', 'share.ts');
-  const sources = bundleSources().filter(file => file !== share && /\btranslator\s*\(/u.test(read(file)));
+  const sources = bundleSources().filter(file => /\btranslator\s*\(/u.test(read(file)));
   return new Map([
     ...scanBundle(sources).keys,
     ...explanationRouteKeys(),

@@ -88,7 +88,7 @@ impl Page {
     }
 
     fn metric(&self, fact: &Fact) -> (String, String) {
-        let label = super::translated(&self.localize_text, &fact.label, &[]);
+        let label = super::localize_text(self.english, &fact.label).into_owned();
         let value = Number::parse_float(&fact.value);
         let text = if value.is_finite() && label == self.t("求解耗时", &[]) {
             let seconds = ((value * 1000.0).max(0.0) / 1000.0).floor();

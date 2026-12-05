@@ -53,6 +53,7 @@
       "client/proofMap.css",
       "math.css"
     ],
+    "share.css": ["client/shareContinuation.css"],
     "research.css": [
       "client/research.css",
       "client/collaborationFlow.css",

@@ -1,6 +1,5 @@
 use super::super::Share;
-use crate::{browser::translated, solution_route_model::build_recorded_route};
-use js_sys::Function;
+use crate::{solution_route_model::build_recorded_route, workbench_messages::translate};
 use serde_json::{Value, json};
 use theoremos_lean_source::outline::headings;
 
@@ -14,8 +13,8 @@ fn section(parts: &mut Vec<Value>, title: String, text: &str, code: bool) {
     }
 }
 
-pub(super) fn recorded(share: &Share, language: &str, id: String, labels: &Function) -> Value {
-    let t = |key| translated(labels, key, &[]);
+pub(super) fn recorded(share: &Share, language: &str, id: String) -> Value {
+    let t = |key| translate(language == "en", key, &[]);
     let task = share
         .formalization
         .as_ref()

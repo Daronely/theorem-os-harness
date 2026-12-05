@@ -1,19 +1,9 @@
-use crate::workbench_presentation::Locale;
+use crate::workbench_presentation::{Locale, localize_document};
 use std::collections::HashMap;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, HtmlAnchorElement, HtmlElement, Url, UrlSearchParams, Window};
+use web_sys::{Document, HtmlAnchorElement, HtmlElement, UrlSearchParams, Window};
 
 const ENGLISH: &str = include_str!("../../../../apps/web/i18n/login.json");
-const ATTRIBUTES: [&str; 7] = [
-    "aria-label",
-    "title",
-    "placeholder",
-    "alt",
-    "content",
-    "aria-description",
-    "data-label",
-];
-
 pub(super) struct Presentation {
     locale: Locale,
     english: Option<HashMap<String, String>>,
@@ -78,71 +68,22 @@ impl Presentation {
     }
 
     fn prepare_document(&self, window: &Window, document: &Document) -> Result<(), JsValue> {
-        let english = self.english.is_some();
         let html = document.document_element().ok_or("Missing document root")?;
         html.set_attribute("lang", self.locale.html_lang())?;
-        if english {
-            let walker = document.create_tree_walker_with_what_to_show(document, 4)?;
-            while let Some(node) = walker.next_node()? {
-                let value = node.node_value().unwrap_or_default();
-                let key = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                if let Some(text) = self.get(&key) {
-                    let leading = value.len() - value.trim_start().len();
-                    node.set_node_value(Some(&format!(
-                        "{}{}{}",
-                        &value[..leading],
-                        text,
-                        &value[value.trim_end().len()..]
-                    )));
-                }
-            }
-            let nodes = document.query_selector_all(
-                "[aria-label],[title],[placeholder],[alt],[content],[aria-description],[data-label]",
-            )?;
-            for index in 0..nodes.length() {
-                if let Some(node) = nodes.item(index) {
-                    let element: web_sys::Element = node.unchecked_into();
-                    for attribute in ATTRIBUTES {
-                        if let Some(value) = element.get_attribute(attribute)
-                            && let Some(text) = self.get(&value)
-                        {
-                            element.set_attribute(attribute, text)?;
-                        }
-                    }
-                }
-            }
+        if self.english.is_some() {
+            localize_document(document, |key| self.get(key))?;
         }
         self.locale.localize_site_links(document)?;
         let button: HtmlElement = document
             .get_element_by_id("locale-switch")
             .ok_or("Missing locale switch")?
             .unchecked_into();
-        let (label, lang, title) = if english {
-            ("中文", "zh-CN", "Switch the interface to Chinese")
-        } else {
-            ("English", "en", "将界面切换为英文")
-        };
-        button.set_text_content(Some(label));
-        button.set_lang(lang);
-        button.set_title(title);
-        button.set_attribute("translate", "no")?;
-        button.set_hidden(false);
+        self.locale.prepare_switch(&button)?;
         self.update_feedback(window, document)
     }
 
     pub(super) fn switch_locale(&self, window: &Window) -> Result<(), JsValue> {
-        let next = self.locale.other();
-        let saved = next.store(window);
-        let location = window.location();
-        let url = Url::new(&location.href()?)?;
-        let params = url.search_params();
-        if params.has("lang") || !saved {
-            params.set("lang", next.code());
-            window
-                .history()?
-                .replace_state_with_url(&JsValue::NULL, "", Some(&url.href()))?;
-        }
-        location.reload()
+        self.locale.switch(window)
     }
 
     pub(super) fn update_feedback(

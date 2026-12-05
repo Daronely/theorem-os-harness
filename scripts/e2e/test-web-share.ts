@@ -233,7 +233,7 @@ try {
         leanText: 'True',
         lean: [{ line: 1, start: 18, end: 22 }],
         reviewers: 2,
-        explanations: ['The conclusion is True.'],
+        explanations: ['**Conclusion:** the code `True` agrees with $x=1$， as a fixture.'],
       },
     ],
   };
@@ -259,8 +259,17 @@ try {
     assert.equal(await reader.locator('#share-correspondences blockquote').textContent(), original);
     assert.equal(await reader.locator('#share-task img, #share-correspondences img').count(), 0);
     assert.equal(await reader.evaluate(() => Boolean((window as any).shareInjected)), false);
-    if (confirmation === 'automatic')
+    if (confirmation === 'automatic') {
+      // The correspondence is rendered while its row is detached from the share document.
+      const explanation = reader.locator('#share-correspondences article > p');
+      assert.equal(await explanation.locator('strong').textContent(), 'Conclusion:');
+      assert.equal(await explanation.locator('code').textContent(), 'True');
+      const formula = explanation.locator('.math[data-math-state="ready"]');
+      await formula.waitFor();
+      assert.equal(await formula.getAttribute('title'), 'x=1');
+      assert.match((await formula.locator('.katex-html > .katex-base').last().textContent()) ?? '', /，$/u);
       await reader.screenshot({ path: path.join(output, 'share-natural-1440.png'), fullPage: true });
+    }
   }
   await reader.setViewportSize({ width: 320, height: 760 });
   assert.ok(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -269,6 +278,11 @@ try {
   mark(
     'natural-language shares preserve original text and review, distinguish all confirmation states and render content safely at narrow widths',
   );
+  await reader.getByRole('button', { name: 'English', exact: true }).click();
+  await reader.getByRole('heading', { name: 'Read the proof', exact: true }).waitFor();
+  assert.equal(new URL(reader.url()).hash, `#${token}`);
+  assert.equal(new URL(reader.url()).searchParams.get('confirmation'), 'legacy');
+  await reader.getByRole('button', { name: '中文', exact: true }).waitFor();
   assert.deepEqual(
     errors.filter(message => !/status of 404/u.test(message)),
     [],

@@ -1,6 +1,12 @@
-use crate::browser::{Listener, translated};
 use crate::share_continuation::{self, Action, public_token, reading_id};
-use js_sys::{Array, Function};
+use crate::{
+    archive_chrome::render_archive_icons,
+    archive_page::prose::Prose,
+    browser::Listener,
+    workbench_messages::{english, localize, localize_text, translate},
+    workbench_presentation::{Locale, localize_document},
+};
+use js_sys::Array;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
@@ -140,18 +146,14 @@ impl Source {
 pub struct SharePage {
     _click: Listener,
     _hash: Listener,
+    _locale: Listener,
 }
 
 struct Page {
     window: Window,
     doc: Document,
     english: bool,
-    translate: Function,
-    localize_error: Function,
-    localize_text: Function,
-    render_rich: Function,
-    labels_zh: Function,
-    labels_en: Function,
+    prose: Rc<Prose>,
     snapshot: RefCell<Option<Rc<Share>>>,
     reading: RefCell<Option<reading::ReadingPage>>,
     receiver: RefCell<Option<receiver::ReceiverPage>>,
@@ -177,7 +179,7 @@ impl Page {
     }
 
     fn t(&self, key: &str, args: &[&str]) -> String {
-        translated(&self.translate, key, args)
+        translate(self.english, key, args)
     }
 
     fn label(&self, zh: &str, en: &str) -> String {
@@ -198,9 +200,7 @@ impl Page {
     }
 
     fn prose(&self, node: &HtmlElement, text: &str) -> Result<(), JsValue> {
-        self.render_rich
-            .call2(&JsValue::UNDEFINED, node, &text.into())?;
-        Ok(())
+        self.prose.render_route(node, text, false)
     }
 
     fn show_code(&self, share: &Share) -> Result<(), JsValue> {
@@ -287,7 +287,7 @@ impl Page {
             let row = self.tagged("div", "", "");
             self.append(
                 &row,
-                &self.tagged("dt", "", &translated(&self.localize_text, &fact.label, &[])),
+                &self.tagged("dt", "", &localize_text(self.english, &fact.label)),
             );
             self.append(&row, &self.tagged("dd", "mono", &fact.value));
             self.append(&identity, &row);
@@ -343,7 +343,7 @@ impl Page {
 
     fn show_checks(&self, share: &Share) {
         let list = self.el("share-checks");
-        let localize = |text: &str| translated(&self.localize_text, text, &[]);
+        let localize = |text: &str| localize_text(self.english, text).into_owned();
         for check in &share.checks {
             let row = self.tagged("li", "", "");
             let heading = self.tagged("div", "share-check-heading", "");
@@ -431,7 +431,7 @@ impl Page {
                 if !(200..300).contains(&status) || body["share"].is_null() {
                     let text = body["error"]
                         .as_str()
-                        .map(|error| translated(&self.localize_error, error, &[]))
+                        .map(|error| localize(self.english, error).into_owned())
                         .unwrap_or_else(|| self.t("暂时无法读取分享内容，请稍后重试。", &[]));
                     return Err(LoadError::Missing(Some(text)));
                 }
@@ -472,7 +472,7 @@ impl Page {
                     return Err(LoadError::Missing(
                         body["error"]
                             .as_str()
-                            .map(|error| translated(&self.localize_error, error, &[])),
+                            .map(|error| localize(self.english, error).into_owned()),
                     ));
                 }
                 body["item"]["share"].take()
@@ -598,22 +598,38 @@ impl Page {
 }
 
 #[wasm_bindgen]
-pub fn mount_share(english: bool, adapters: JsValue) -> Result<SharePage, JsValue> {
-    let window = web_sys::window().ok_or(JsValue::UNDEFINED)?;
+pub fn mount_share() -> Result<SharePage, JsValue> {
+    let window = web_sys::window().ok_or("Missing share window")?;
     let _ = share_continuation::finish(&window);
-    let doc = window.document().ok_or(JsValue::UNDEFINED)?;
-    let function =
-        |name: &str| js_sys::Reflect::get(&adapters, &name.into())?.dyn_into::<Function>();
+    let doc = window.document().ok_or("Missing share document")?;
+    let query = UrlSearchParams::new_with_str(&window.location().search()?)?;
+    let locale = Locale::detect(&window, &query);
+    let in_english = locale == Locale::English;
+
+    let html = doc.document_element().ok_or("Missing document root")?;
+    html.set_attribute("lang", locale.html_lang())?;
+    if in_english {
+        localize_document(&doc, english)?;
+    }
+    locale.localize_site_links(&doc)?;
+    render_archive_icons()?;
+    let button: HtmlElement = doc
+        .get_element_by_id("locale-switch")
+        .ok_or("Missing locale switch")?
+        .unchecked_into();
+    locale.prepare_switch(&button)?;
+    let locale_switch = Listener::new(button.into(), "click", {
+        let window = window.clone();
+        move |_| {
+            let _ = locale.switch(&window);
+        }
+    })?;
+    let prose = Prose::workbench(window.clone(), doc.clone())?;
     let page = Rc::new(Page {
         window: window.clone(),
-        doc: doc.clone(),
-        english,
-        translate: function("translate")?,
-        localize_error: function("localizeError")?,
-        localize_text: function("localizeText")?,
-        render_rich: function("renderRich")?,
-        labels_zh: function("labelsZh")?,
-        labels_en: function("labelsEn")?,
+        doc,
+        english: in_english,
+        prose,
         snapshot: RefCell::default(),
         reading: RefCell::default(),
         receiver: RefCell::default(),
@@ -671,5 +687,6 @@ pub fn mount_share(english: bool, adapters: JsValue) -> Result<SharePage, JsValu
     Ok(SharePage {
         _click: click,
         _hash: hash,
+        _locale: locale_switch,
     })
 }

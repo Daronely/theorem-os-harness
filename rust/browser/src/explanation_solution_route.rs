@@ -108,27 +108,39 @@ struct Goals {
     after_count: usize,
 }
 
-struct Labels<'a>(&'a Function);
+enum Labels<'a> {
+    Callback(&'a Function),
+    Workbench(bool),
+}
 
 impl Labels<'_> {
     fn text(&self, key: &str) -> String {
-        self.0
-            .call1(&JsValue::UNDEFINED, &JsValue::from_str(key))
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| key.to_owned())
+        match self {
+            Self::Callback(callback) => crate::browser::translated(callback, key, &[]),
+            Self::Workbench(english) => crate::workbench_messages::translate(*english, key, &[]),
+        }
     }
 
-    fn arg(&self, key: &str, value: impl Into<JsValue>) -> String {
-        self.0
-            .call2(&JsValue::UNDEFINED, &JsValue::from_str(key), &value.into())
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| key.to_owned())
+    fn arg(&self, key: &str, value: String) -> String {
+        match self {
+            Self::Callback(callback) => crate::browser::translated(callback, key, &[&value]),
+            Self::Workbench(english) => {
+                crate::workbench_messages::translate(*english, key, &[&value])
+            }
+        }
     }
 
     fn count(&self, key: &str, count: usize) -> String {
-        self.arg(key, count as f64)
+        match self {
+            Self::Callback(callback) => callback
+                .call2(&JsValue::UNDEFINED, &key.into(), &(count as f64).into())
+                .ok()
+                .and_then(|value| value.as_string())
+                .unwrap_or_else(|| key.to_owned()),
+            Self::Workbench(english) => {
+                crate::workbench_messages::translate(*english, key, &[&count.to_string()])
+            }
+        }
     }
 }
 
@@ -781,7 +793,13 @@ fn model(document: &Document, proof: &str, id: &str, labels: &Labels<'_>) -> Val
 /// The caller binds an approved explanation to its frozen proof and supplies a translator for that document.
 pub(crate) fn build(document: &Value, proof: &str, id: &str, labels: &Function) -> Value {
     Document::deserialize(document).map_or(Value::Null, |document| {
-        model(&document, proof, id, &Labels(labels))
+        model(&document, proof, id, &Labels::Callback(labels))
+    })
+}
+
+pub(crate) fn build_native(document: &Value, proof: &str, id: &str, english: bool) -> Value {
+    Document::deserialize(document).map_or(Value::Null, |document| {
+        model(&document, proof, id, &Labels::Workbench(english))
     })
 }
 

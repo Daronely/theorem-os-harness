@@ -639,6 +639,13 @@ fn hosted_page_entries(output: &Path) -> io::Result<()> {
             "暂时无法打开研究演练。",
             "Could not open the research exercise.",
         ),
+        (
+            "share.js",
+            "mount_share",
+            "share-missing-text",
+            "暂时无法连接服务，请稍后重试。",
+            "Could not connect. Please try again.",
+        ),
     ] {
         fs::write(
             output.join(asset),
@@ -664,6 +671,8 @@ fn hosted_page_entries(output: &Path) -> io::Result<()> {
         const lang = linked ?? saved ?? ((navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en");
         root.setAttribute("role", "alert");
         root.textContent = lang === "en" ? {en} : {zh};
+        root.closest("[data-wasm-error]")?.removeAttribute("hidden");
+        document.querySelector("[data-wasm-loading]")?.setAttribute("hidden", "");
     }}
 }}
 "#,
@@ -726,13 +735,7 @@ try {
     )?;
     hosted_page_entries(&output)?;
     // Each page has its own entry so the English dictionary stays an on-demand import.
-    for entry in [
-        "app.ts",
-        "share.ts",
-        "formalize.ts",
-        "research.ts",
-        "invite.ts",
-    ] {
+    for entry in ["app.ts", "formalize.ts", "research.ts", "invite.ts"] {
         bundle(&repo, "out/web", &[entry], Some(&english))?;
     }
     bundle(

@@ -188,15 +188,16 @@ impl Prose {
         if self.ready() || Date::now() < self.next_attempt.get() {
             return Promise::resolve(&JsValue::UNDEFINED);
         }
-        self.pending.borrow_mut().retain(|formula| {
-            let connected = formula.host.is_connected();
-            if connected {
-                let _ = formula.host.set_attribute("data-math-state", "loading");
-            }
-            connected
-        });
         let prose = self.clone();
         let request = future_to_promise(async move {
+            // Some callers assemble the rich DOM before attaching it in the same turn.
+            prose.pending.borrow_mut().retain(|formula| {
+                let connected = formula.host.is_connected();
+                if connected {
+                    let _ = formula.host.set_attribute("data-math-state", "loading");
+                }
+                connected
+            });
             let mut renderer = prose.load_assets().await;
             if renderer.is_none() && prose.can_retry() {
                 let delay = Promise::new(&mut |resolve, _reject| {
@@ -290,7 +291,7 @@ impl Prose {
         Ok(self.settle())
     }
 
-    pub(super) fn render_route(
+    pub(crate) fn render_route(
         self: &Rc<Self>,
         root: &Element,
         text: &str,

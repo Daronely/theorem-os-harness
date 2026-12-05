@@ -4,7 +4,8 @@ mod route;
 
 use super::{Address, Page, Share};
 use crate::{
-    archive_markup::escape_html as esc, browser::Listener, solution_route_ui::SolutionRouteView,
+    archive_markup::escape_html as esc, archive_page::prose::Prose, browser::Listener,
+    solution_route_ui::SolutionRouteView,
 };
 use data::Explanation;
 pub(super) use data::Reading;
@@ -31,10 +32,7 @@ struct View {
     share: Rc<Share>,
     share_id: String,
     english: bool,
-    rich: Function,
-    translate: Function,
-    labels_zh: Function,
-    labels_en: Function,
+    prose: Rc<Prose>,
     doc: Document,
     body: HtmlElement,
     selected: Cell<usize>,
@@ -74,7 +72,7 @@ impl View {
                 .and_then(|value| value.parse::<usize>().ok())
                 .and_then(|index| values.get(index))
             {
-                self.rich.call2(&JsValue::UNDEFINED, &node, &text.into())?;
+                self.prose.render_route(&node, text, false)?;
             }
         }
         Ok(())
@@ -118,19 +116,18 @@ impl View {
             let language = document["language"].as_str().unwrap_or("zh");
             let target = document["target"].as_str().unwrap_or_default();
             let id = format!("share:{}:{language}:{target}", self.share_id);
-            let labels = if language == "en" {
-                &self.labels_en
-            } else {
-                &self.labels_zh
-            };
-            crate::explanation_solution_route::build(document, &self.share.proof, &id, labels)
-                .to_string()
+            crate::explanation_solution_route::build_native(
+                document,
+                &self.share.proof,
+                &id,
+                language == "en",
+            )
+            .to_string()
         } else {
             route::recorded(
                 &self.share,
                 self.language(),
                 format!("share:{}:recorded", self.share_id),
-                &self.translate,
             )
             .to_string()
         };
@@ -138,13 +135,16 @@ impl View {
         host.set_class_name("solution-route-host");
         self.body.append_child(&host)?;
         let callback: Function = self.open.as_ref().unchecked_ref::<Function>().clone();
-        let graph = SolutionRouteView::new(
+        let prose = self.prose.clone();
+        let graph = SolutionRouteView::with_rich_renderer(
             host,
             &model,
             false,
             None,
             Some(callback),
-            Some(self.rich.clone()),
+            Some(Box::new(move |host, text, block| {
+                let _ = prose.render_route(host, text, block);
+            })),
         )?;
         *self.graph.borrow_mut() = Some(graph);
         Ok(())
@@ -271,10 +271,7 @@ pub(super) fn mount(
             share,
             share_id,
             english: page.english,
-            rich: page.render_rich.clone(),
-            translate: page.translate.clone(),
-            labels_zh: page.labels_zh.clone(),
-            labels_en: page.labels_en.clone(),
+            prose: page.prose.clone(),
             doc: page.doc.clone(),
             body,
             selected: Cell::new(selected),

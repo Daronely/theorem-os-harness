@@ -1,5 +1,50 @@
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, HtmlAnchorElement, Url, UrlSearchParams, Window};
+use web_sys::{Document, Element, HtmlAnchorElement, HtmlElement, Url, UrlSearchParams, Window};
+
+pub(crate) fn localize_document<'a>(
+    document: &Document,
+    translate: impl Fn(&str) -> Option<&'a str>,
+) -> Result<(), JsValue> {
+    const ATTRIBUTES: [&str; 7] = [
+        "aria-label",
+        "title",
+        "placeholder",
+        "alt",
+        "content",
+        "aria-description",
+        "data-label",
+    ];
+    let walker = document.create_tree_walker_with_what_to_show(document, 4)?;
+    while let Some(node) = walker.next_node()? {
+        let value = node.node_value().unwrap_or_default();
+        let key = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        if let Some(text) = translate(&key) {
+            let leading = value.len() - value.trim_start().len();
+            node.set_node_value(Some(&format!(
+                "{}{}{}",
+                &value[..leading],
+                text,
+                &value[value.trim_end().len()..]
+            )));
+        }
+    }
+    let nodes = document.query_selector_all(
+        "[aria-label],[title],[placeholder],[alt],[content],[aria-description],[data-label]",
+    )?;
+    for index in 0..nodes.length() {
+        if let Some(node) = nodes.item(index) {
+            let element: Element = node.unchecked_into();
+            for attribute in ATTRIBUTES {
+                if let Some(value) = element.get_attribute(attribute)
+                    && let Some(text) = translate(&value)
+                {
+                    element.set_attribute(attribute, text)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 const LOCALE_KEY: &str = "theorem-os.web-locale.v1";
 
@@ -74,6 +119,35 @@ impl Locale {
             Self::Chinese => Self::English,
             Self::English => Self::Chinese,
         }
+    }
+
+    pub(crate) fn prepare_switch(self, button: &HtmlElement) -> Result<(), JsValue> {
+        let (label, lang, title) = if self == Self::English {
+            ("中文", "zh-CN", "Switch the interface to Chinese")
+        } else {
+            ("English", "en", "将界面切换为英文")
+        };
+        button.set_text_content(Some(label));
+        button.set_lang(lang);
+        button.set_title(title);
+        button.set_attribute("translate", "no")?;
+        button.set_hidden(false);
+        Ok(())
+    }
+
+    pub(crate) fn switch(self, window: &Window) -> Result<(), JsValue> {
+        let next = self.other();
+        let saved = next.store(window);
+        let location = window.location();
+        let url = Url::new(&location.href()?)?;
+        let params = url.search_params();
+        if params.has("lang") || !saved {
+            params.set("lang", next.code());
+            window
+                .history()?
+                .replace_state_with_url(&JsValue::NULL, "", Some(&url.href()))?;
+        }
+        location.reload()
     }
 
     fn site(self, page: &str) -> String {

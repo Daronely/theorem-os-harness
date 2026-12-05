@@ -1,20 +1,20 @@
-import { admin } from './admin';
-import { app } from './app';
-import { collaboration } from './collaboration';
-import { common } from './common';
+import admin from './admin.json';
+import app from './app.json';
+import collaboration from './collaboration.json';
+import common from './common.json';
 import content from './content.json';
-import { editor } from './editor';
+import editor from './editor.json';
 import errors from './errors.json';
-import { explain } from './explain';
-import { formalize } from './formalize';
-import { guide } from './guide';
+import explain from './explain.json';
+import formalize from './formalize.json';
+import guide from './guide.json';
 import libraryTrials from './libraryTrials.json';
 import login from './login.json';
-import { modules } from './modules';
-import { pages } from './pages';
-import { process } from './process';
+import modules from './modules.json';
+import pages from './pages.json';
+import process from './process.json';
 import referencePages from './reference-pages.json';
-import { release } from './release';
+import release from './release.json';
 import { server } from './server';
 
 /** English for every Chinese interface string, keyed by the Chinese text. tests/webI18n.test.ts checks coverage. */
