@@ -13,6 +13,7 @@ import type { WebRunner } from '../../apps/web/runner';
 import type { WebConversation } from '../../apps/web/conversationTypes';
 import type { WebFormalization } from '../../apps/web/formalizationTypes';
 import type { ResearchCollaborationInbox } from '../../apps/web/researchCollaborationTypes';
+import type { ResearchBrief } from '../../apps/web/researchWorkspaceTypes';
 import { localeStorageKey } from '../../apps/web/i18n';
 import { statementConfirmation } from '../../apps/web/presentation';
 import { freePort, startBrowser } from './web-scenario';
@@ -484,6 +485,55 @@ try {
       selected.formalization = savedBinding;
       service.storage.saveRun(owner, selected);
 
+      if (width === 390) {
+        phase = `brief-export-review-${language}`;
+        for (const confirmation of ['pending', 'rejected', 'interrupted', 'superseded', 'automatic'] as const) {
+          const direct = confirmation === 'automatic';
+          await page.route(
+            `**/api/research/workspace/brief/${selected.id}`,
+            async route => {
+              const response = await route.fetch();
+              const body = (await response.json()) as { item: ResearchBrief };
+              const report = body.item;
+              report.formalization = {
+                id: formalizationId,
+                confirmation,
+                ...(direct ? { reviewMode: 'direct' as const, evidenceDigest: 'd'.repeat(64) } : {}),
+              };
+              report.decisions.push({
+                id: 'fixture-plan-edit',
+                kind: 'plan-edit',
+                text: 'Untranslated plan edit fixture',
+                delivery: 'recorded',
+                decision: 'applied',
+                evidenceRefs: [],
+              });
+              report.acceptance.checks.push({
+                id: 'fixture-prior-failed-check',
+                taskId: 'fixture-target',
+                version: 'fixture-version',
+                passed: false,
+              });
+              await route.fulfill({ response, json: body });
+            },
+            { times: 1 },
+          );
+          await page.goto(`${origin}/workspace.html?tab=brief&run=${selected.id}`);
+          const downloaded = page.waitForEvent('download');
+          await brief.getByRole('button', { name: 'Markdown', exact: true }).click();
+          const reportPath = path.join(output, `brief-review-${language}-${confirmation}.md`);
+          await (await downloaded).saveAs(reportPath);
+          const markdown = await fs.readFile(reportPath, 'utf8');
+          const label = statementConfirmation(confirmation, false, direct ? 'direct' : undefined, language);
+          assert.ok(markdown.includes(label));
+          assert.ok(markdown.includes('fixture-prior-failed-check'));
+          assert.ok(markdown.includes(language === 'en' ? 'Lean statement acceptance:' : 'Lean 陈述验收:'));
+          assert.ok(markdown.includes(language === 'en' ? 'Plan edit' : '计划修改'));
+          assert.doesNotMatch(markdown, /undefined|Untranslated plan edit fixture|模型审核通过|model review passed/);
+          assert.equal(markdown.includes(language === 'en' ? 'Formalization evidence:' : '形式化证据:'), direct);
+        }
+      }
+
       if (language === 'zh' && width === 390) {
         phase = 'brief-without-optional-records';
         await page.route(
@@ -516,6 +566,33 @@ try {
         assert.equal(await brief.locator('details').filter({ hasText: '全部任务检查' }).count(), 0);
         assert.equal(await brief.getByText('这次研究没有保存任务路线。', { exact: true }).count(), 0);
         await page.screenshot({ path: path.join(output, 'brief-no-empty-sections-390.png'), fullPage: true });
+      }
+
+      if (language === 'en' && width === 390) {
+        phase = 'problem-brief-bookmark-refresh';
+        let replies = 0;
+        await page.route(`**/api/research/workspace/problem/${selected.id}`, async route => {
+          const response = await route.fetch();
+          const body = (await response.json()) as { item: { brief: ResearchBrief } };
+          if (++replies > 1) {
+            body.item.brief.generatedAt = new Date('2026-01-02T03:04:05Z').toISOString();
+            body.item.brief.statement += ' Updated saved brief fixture.';
+          }
+          await route.fulfill({ response, json: body });
+        });
+        await page.clock.install();
+        await page.goto(`${origin}/problem.html?tab=brief&run=${selected.id}`);
+        const bookmark = brief.locator('[data-bookmark-control]');
+        await bookmark.locator('summary').click();
+        const privateNote = bookmark.getByRole('textbox', { name: 'Private note (optional)' });
+        await privateNote.fill('Unsaved bookmark note');
+        await privateNote.focus();
+        const before = await brief.locator('[data-brief-generated]').textContent();
+        await page.clock.fastForward(16_000);
+        await brief.getByText('Updated saved brief fixture.', { exact: false }).waitFor();
+        assert.notEqual(await brief.locator('[data-brief-generated]').textContent(), before);
+        assert.equal(await privateNote.inputValue(), 'Unsaved bookmark note');
+        assert.equal(await privateNote.evaluate(node => node === document.activeElement), true);
       }
       await context.close();
       checks.push({

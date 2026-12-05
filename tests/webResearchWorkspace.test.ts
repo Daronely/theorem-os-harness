@@ -15,7 +15,6 @@ import type { WebRunner } from '../apps/web/runner';
 import type { WebConversation } from '../apps/web/conversationTypes';
 import type { WebFormalization } from '../apps/web/formalizationTypes';
 import { workbenchDestination, workbenchReturn, type WebRun } from '../apps/web/shared';
-import { researchBriefMarkdown } from '../apps/web/client/researchBriefExport';
 
 const alice = 'account:workspace-alice',
   bob = 'account:workspace-bob',
@@ -310,7 +309,7 @@ describe('evidence-based research brief', () => {
   });
 
   it.each(['pending', 'rejected', 'interrupted', 'superseded'] as const)(
-    'exports %s candidate review without approved evidence',
+    'projects %s candidate review without approved evidence',
     confirmation => {
       const f = fixture(),
         value = run();
@@ -324,18 +323,10 @@ describe('evidence-based research brief', () => {
       const brief = f.workspace.brief(alice, value.id);
       expect(brief.formalization).toMatchObject({ confirmation });
       expect(brief.formalization?.evidenceDigest).toBeUndefined();
-      for (const language of ['zh', 'en'] as const) {
-        const markdown = researchBriefMarkdown(brief, language, 'http://localhost');
-        expect(markdown).not.toContain('undefined');
-        expect(markdown).not.toContain('Formalization evidence:');
-        expect(markdown).not.toContain('形式化证据:');
-        expect(markdown).not.toContain('model review passed');
-        expect(markdown).not.toContain('模型审核通过');
-      }
     },
   );
 
-  it('keeps direct statement compilation separate from semantic review in the brief and each export language', () => {
+  it('keeps direct statement compilation separate from semantic review in the brief', () => {
     const f = fixture(),
       value = run('Direct statement');
     value.formalization = {
@@ -349,13 +340,6 @@ describe('evidence-based research brief', () => {
     f.save(alice, value);
     const brief = f.workspace.brief(alice, value.id);
     expect(brief.formalization).toMatchObject({ reviewMode: 'direct', confirmation: 'automatic' });
-    const zh = researchBriefMarkdown(brief, 'zh', 'http://localhost');
-    const en = researchBriefMarkdown(brief, 'en', 'http://localhost');
-    expect(zh).toContain('Lean 陈述编译通过');
-    expect(zh).not.toContain('模型审核通过');
-    expect(en).toContain('compiled');
-    expect(en).not.toContain('模型审核通过');
-    expect(en).not.toContain('model review passed');
   });
 
   it('keeps passing partial checks distinct from full acceptance and preserves prior failed checks', () => {
@@ -408,26 +392,6 @@ describe('evidence-based research brief', () => {
     expect(new URL(brief.tasks[0].href, 'http://localhost/').searchParams.get('commit')).toBe(
       task.proof.commit ?? null,
     );
-    const markdown = researchBriefMarkdown(brief, 'en', 'http://localhost');
-    expect(markdown).toContain('Full problem acceptance');
-    expect(markdown).toContain('limit_reached');
-    expect(markdown).toContain('early-failed-check');
-    expect(markdown).toContain(value.source);
-    expect(markdown).not.toContain('sk-');
-    expect(markdown).not.toContain(alice);
-    brief.formalization = { id: crypto.randomUUID(), confirmation: 'manual', evidenceDigest: 'e'.repeat(64) };
-    brief.decisions.push({
-      id: 'plan-edit',
-      kind: 'plan-edit',
-      text: 'Plan edit',
-      delivery: 'recorded',
-      decision: 'applied',
-      evidenceRefs: [],
-    });
-    const localized = researchBriefMarkdown(brief, 'zh', 'http://localhost');
-    expect(localized).toContain('Lean 陈述验收');
-    expect(localized).toContain('计划修改');
-    expect(localized).not.toContain('Plan edit');
   });
   it('resolves a task source by its exact commit even when a newer source has the same task version', () => {
     const f = fixture(),

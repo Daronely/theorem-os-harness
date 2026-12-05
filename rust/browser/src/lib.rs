@@ -264,6 +264,8 @@ mod reference_page;
 ))]
 mod replay;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_brief;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_discussion;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_draft_store;
@@ -377,6 +379,8 @@ mod workbench_trajectory_reader;
 mod workbench_trajectory_summary;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_timeline;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workspace_records;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workspace_search;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]

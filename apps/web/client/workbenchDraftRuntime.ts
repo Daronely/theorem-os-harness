@@ -1,3 +1,5 @@
+import { setResearchBriefRuntime } from './researchBriefPreview';
+import { setWorkspaceRecordsRuntime } from './workspaceRecords';
 import { setWorkspaceUsageRuntime } from './workspaceUsage';
 import { setWorkspaceSearchRuntime } from './workspaceSearch';
 import { setCollaborationInboxRuntime } from './collaborationInbox';
@@ -47,7 +49,9 @@ export type DraftAutosave = {
   restore(apply: (draft: TaskDraft) => void): boolean;
   reset(): void;
 };
-export type DraftRuntime = Parameters<typeof setWorkspaceUsageRuntime>[0] &
+export type DraftRuntime = Parameters<typeof setResearchBriefRuntime>[0] &
+  Parameters<typeof setWorkspaceRecordsRuntime>[0] &
+  Parameters<typeof setWorkspaceUsageRuntime>[0] &
   Parameters<typeof setWorkspaceSearchRuntime>[0] &
   Parameters<typeof setCollaborationInboxRuntime>[0] &
   Parameters<typeof setTaskDraftRuntime>[0] &
@@ -97,6 +101,8 @@ export async function loadWorkbenchDrafts() {
   if (!runtime) return;
   setCollaborationInboxRuntime(runtime);
   setWorkspaceSearchRuntime(runtime);
+  setWorkspaceRecordsRuntime(runtime);
+  setResearchBriefRuntime(runtime);
   setWorkspaceUsageRuntime(runtime);
   setTaskDraftRuntime(runtime);
   setBackgroundReviewRuntime(runtime);

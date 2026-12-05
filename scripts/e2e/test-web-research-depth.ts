@@ -174,8 +174,28 @@ try {
     await page.locator('[data-history-source]').waitFor();
     await page.screenshot({ path: path.join(output, `historical-source-${language}.png`), fullPage: true });
     await page.goto(origin + '/workspace.html?tab=search&kind=history&q=depth-diagnostic-1');
+    const historyRequests: string[] = [];
+    const historyRoute = (url: URL) => url.pathname.startsWith('/api/research/workspace/history/');
+    await page.route(historyRoute, async route => {
+      historyRequests.push(route.request().url());
+      if (historyRequests.length === 1) {
+        await route.fulfill({ status: 503, json: { error: 'Fixture could not read the receipt' } });
+      } else {
+        await route.continue();
+      }
+    });
     await page.locator('.workspace-result h3 a').first().click();
+    const reader = page.locator('.research-panel').filter({
+      has: page.getByRole('heading', {
+        name: language === 'zh' ? '保存的历史证据' : 'Saved historical evidence',
+        exact: true,
+      }),
+    });
+    await reader.getByRole('alert').waitFor();
+    await reader.getByRole('button', { name: language === 'zh' ? '重新读取' : 'Try again' }).click();
     await page.locator('[data-history-check]').waitFor();
+    assert.deepEqual(historyRequests, [historyRequests[0], historyRequests[0]]);
+    await page.unroute(historyRoute);
     assert.match(await page.locator('[data-history-check]').innerText(), /depth-diagnostic-1/);
 
     phase = `budget-${language}`;
