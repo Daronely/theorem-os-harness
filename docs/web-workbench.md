@@ -590,7 +590,7 @@ Web 容器是 Docker supervisor，挂载 Docker socket，有权限创建和删�
 | [apps/web/client/glossary.ts](../apps/web/client/glossary.ts)、[apps/web/client/termHints.ts](../apps/web/client/termHints.ts) | 术语白话解释、`?` 说明与术语表 |
 | [apps/web/client/guide.html](../apps/web/client/guide.html)、[rust/browser/src/status.rs](../rust/browser/src/status.rs) | 使用说明页、语言切换和实时状态入口 |
 | [Rust 讲解队列](../rust/web/src/bin/theoremos-web/explanation_queue.rs)、[Rust 讲解 Worker](../rust/cli/src/informalize/web_worker.rs) | 证明讲解的队列和容器内的生成入口 |
-| [apps/web/client/explain.html](../apps/web/client/explain.html)、[apps/web/client/explain.ts](../apps/web/client/explain.ts)、[apps/web/client/explainView.tsx](../apps/web/client/explainView.tsx)、[apps/web/client/explainText.ts](../apps/web/client/explainText.ts) | 证明讲解页：Lean 与自然语言左右对照、互相定位、同步滚动、TeX 读取 |
+| [apps/web/client/explain.html](../apps/web/client/explain.html)、[Rust 阅读器](../rust/browser/src/explanation_reader.rs)、[Rust 正文](../rust/browser/src/explanation_view.rs) | 证明讲解页：Lean 与自然语言左右对照、互相定位、同步滚动、TeX 读取 |
 | [apps/web/client/ui/AdminPanel.tsx](../apps/web/client/ui/AdminPanel.tsx)、[apps/web/funnel.ts](../apps/web/funnel.ts) | 管理窗口（漏斗、白名单、账号）与漏斗统计 |
 | [apps/web/i18n.ts](../apps/web/i18n.ts)、[apps/web/i18n/](../apps/web/i18n/)、[scripts/web-i18n.ts](../scripts/web-i18n.ts) | 界面语言选择与切换、英文词典、词典覆盖扫描 |
 | [apps/web/client/activityReader.tsx](../apps/web/client/activityReader.tsx) | 活动筛选、跟随、阅读位置与本地导出 |

@@ -1,6 +1,3 @@
-import type { ExplanationChromeRuntime } from './explainView';
-import { setEvidenceRuntime, type EvidenceRuntime } from './evidenceRuntime';
-
 export type StepRef = { section: number; step?: number; statement?: true };
 
 export type ExplanationLean = {
@@ -37,14 +34,3 @@ export type ExplanationLeanConstructor = {
   new (host: Element): ExplanationLean;
   mount(host: Element, source: string, offline: boolean): ExplanationLean;
 };
-
-export function embeddedExplanationRuntime() {
-  const runtime = (
-    globalThis as typeof globalThis & {
-      theoremosExplanationRuntime?: EvidenceRuntime &
-        ExplanationChromeRuntime & { ExplanationLean: ExplanationLeanConstructor };
-    }
-  ).theoremosExplanationRuntime;
-  if (runtime) setEvidenceRuntime(runtime);
-  return runtime;
-}

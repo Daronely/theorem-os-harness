@@ -188,7 +188,7 @@ fn write_page(
     if output.try_exists().map_err(|e| e.to_string())? {
         return Err("static_report_output_exists".into());
     }
-    let template = checkout.then(|| interactive_template(root, page));
+    let template = checkout.then(|| root.join("out/web-report").join(format!("{page}.html")));
     let html = if let Some(template) = template.filter(|template| template.is_file()) {
         web_page(root, &template, data, page)?
     } else if page == "explain" {
@@ -200,20 +200,9 @@ fn write_page(
     Ok((output, html.len()))
 }
 
-fn interactive_template(root: &Path, page: &str) -> PathBuf {
-    let template = format!("{page}.html");
-    let report = root.join("out/web-report").join(&template);
-    if page == "explain" && !report.exists() {
-        root.join("out/web").join(template)
-    } else {
-        report
-    }
-}
-
 fn web_page(root: &Path, template: &Path, data: &Value, page: &str) -> Result<String> {
     let web = root.join("out/web");
     let pages = root.join("out/web-report");
-    let bundles = if page == "explain" { &web } else { &pages };
     let mut html = read(template)?;
     if html.contains('\0') {
         return Err("static_report_template_changed".into());
@@ -257,10 +246,7 @@ fn web_page(root: &Path, template: &Path, data: &Value, page: &str) -> Result<St
     let theme = script(&web, "theme.js")?;
     let styles = style(&web)?;
     let mut bundle = script(&web, "math.js")?;
-    if page == "explain" {
-        bundle.push_str(&script(&pages, "explanation-runtime.js")?);
-    }
-    bundle.push_str(&script(bundles, &format!("{page}.js"))?);
+    bundle.push_str(&script(&pages, &format!("{page}.js"))?);
     let payload = serde_json::to_string(data)
         .map_err(|e| e.to_string())?
         .replace('<', "\\u003c")

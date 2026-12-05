@@ -205,8 +205,21 @@ mod explanation_chrome;
     any(feature = "workbench", feature = "formalization-report")
 ))]
 mod explanation_lean;
-#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod explanation_reader;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
 mod explanation_solution_route;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
+mod explanation_view;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod first_research_budget;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
@@ -345,7 +358,11 @@ mod share_continuation;
 mod solution_route_model;
 #[cfg(all(
     target_arch = "wasm32",
-    any(feature = "public-site", feature = "workbench")
+    any(
+        feature = "public-site",
+        feature = "workbench",
+        feature = "formalization-report"
+    )
 ))]
 mod solution_route_ui;
 #[cfg(all(

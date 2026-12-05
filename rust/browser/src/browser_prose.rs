@@ -26,6 +26,7 @@ pub(crate) struct Prose {
     request: RefCell<Option<Promise>>,
     next_attempt: Cell<f64>,
     pending: RefCell<Vec<Formula>>,
+    preserve_detached: Cell<bool>,
     options: [JsValue; 2],
 }
 
@@ -123,6 +124,7 @@ impl Prose {
             request: RefCell::new(None),
             next_attempt: Cell::new(0.0),
             pending: RefCell::new(Vec::new()),
+            preserve_detached: Cell::new(false),
             options: [options(false)?, options(true)?],
         }))
     }
@@ -130,6 +132,16 @@ impl Prose {
     fn script_renderer(&self) -> Option<Function> {
         let math = Reflect::get(self.window.as_ref(), &self.renderer_global.into()).ok()?;
         Reflect::get(&math, &"render".into()).ok()?.dyn_into().ok()
+    }
+
+    #[cfg(any(feature = "workbench", feature = "formalization-report"))]
+    pub(crate) fn preserve_detached(&self) {
+        self.preserve_detached.set(true);
+    }
+
+    #[cfg(any(feature = "workbench", feature = "formalization-report"))]
+    pub(crate) fn clear_pending(&self) {
+        self.pending.borrow_mut().clear();
     }
 
     async fn stylesheet(&self) -> Result<(), JsValue> {
@@ -196,10 +208,11 @@ impl Prose {
             // Some callers assemble the rich DOM before attaching it in the same turn.
             prose.pending.borrow_mut().retain(|formula| {
                 let connected = formula.host.is_connected();
-                if connected {
+                let retained = connected || prose.preserve_detached.get();
+                if retained {
                     let _ = formula.host.set_attribute("data-math-state", "loading");
                 }
-                connected
+                retained
             });
             let mut renderer = prose.load_assets().await;
             if renderer.is_none() && prose.can_retry() {
@@ -218,7 +231,9 @@ impl Prose {
                 }
             }
             let mut pending = prose.pending.borrow_mut();
-            pending.retain(|formula| formula.host.is_connected());
+            if !prose.preserve_detached.get() {
+                pending.retain(|formula| formula.host.is_connected());
+            }
             if let Some(renderer) = renderer {
                 for formula in pending.drain(..) {
                     if formula.render(&renderer, &prose.options).is_err() {

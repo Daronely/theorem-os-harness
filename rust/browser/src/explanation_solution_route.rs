@@ -116,14 +116,16 @@ enum Labels<'a> {
 impl Labels<'_> {
     fn text(&self, key: &str) -> String {
         match self {
-            Self::Callback(callback) => crate::browser::translated(callback, key, &[]),
+            Self::Callback(callback) => crate::browser_translate::translated(callback, key, &[]),
             Self::Workbench(english) => crate::workbench_messages::translate(*english, key, &[]),
         }
     }
 
     fn arg(&self, key: &str, value: String) -> String {
         match self {
-            Self::Callback(callback) => crate::browser::translated(callback, key, &[&value]),
+            Self::Callback(callback) => {
+                crate::browser_translate::translated(callback, key, &[&value])
+            }
             Self::Workbench(english) => {
                 crate::workbench_messages::translate(*english, key, &[&value])
             }

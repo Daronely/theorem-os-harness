@@ -220,6 +220,7 @@ COPY scripts/install-wasm-bindgen.sh /build/install-wasm-bindgen.sh
 COPY docs/assets/replay.json docs/assets/replay.json
 COPY docs/web/archive-workflow-notes.json docs/web/archive-workflow-notes.json
 COPY apps/web/i18n/*.json apps/web/i18n/
+COPY apps/web/formalizationStopReasons.json apps/web/problemExamples.json apps/web/
 RUN rustup target add wasm32-unknown-unknown \
     && sh /build/install-wasm-bindgen.sh /usr/local/bin
 RUN --mount=type=cache,id=theoremos-crates-registry,target=/usr/local/cargo/registry,sharing=locked \

@@ -25,7 +25,7 @@ import { printedPages, printLayout } from './web-print';
 // The offline report pages (formalize/informalize --phase report) opened from disk: a preset-approved formalization and
 // a preset aligned explanation bound to it, no model, Lean or server. Screenshots go to out/web-report-check.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-for (const file of ['out/web/explain.js', 'out/web-report/formalization.js'])
+for (const file of ['out/web-report/explain.js', 'out/web-report/formalization.js'])
   if (!fs.existsSync(path.join(root, file))) throw new Error('Run bun run build:web before the report check.');
 const shots = path.resolve(process.env.THEOREMOS_TEST_OUTPUT || path.join(root, 'out/web-report-check'));
 fs.mkdirSync(shots, { recursive: true });

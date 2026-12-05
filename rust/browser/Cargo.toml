@@ -36,7 +36,7 @@ web-sys = { version = "0.3.107", features = [
     "Crypto", "History", "HtmlCollection", "HtmlDetailsElement", "HtmlDialogElement", "HtmlFormElement", "HtmlOptionElement", "HtmlOptionsCollection",
     "HtmlSelectElement", "HtmlTemplateElement", "InputEvent", "HtmlTextAreaElement", "IntersectionObserver", "IntersectionObserverEntry",
     "IntersectionObserverInit", "KeyboardEvent", "MediaQueryList", "PageTransitionEvent",
-    "Performance", "ResizeObserver", "ResizeObserverEntry",
+    "Performance", "PopStateEvent", "console", "ResizeObserver", "ResizeObserverEntry",
     "Blob", "BlobPropertyBag", "Clipboard", "Document", "DocumentFragment", "Element", "Event", "EventTarget", "FocusOptions", "Headers",
     "HtmlAnchorElement", "HtmlButtonElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement",
     "Location", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions", "PointerEvent", "Range", "RequestCache", "RequestCredentials", "RequestInit", "Response",

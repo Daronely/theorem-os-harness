@@ -58,8 +58,9 @@ function build(edit: Record<string, string | null> = {}) {
     'out/web/assets/fonts/JetBrainsMono.woff2': 'mono',
     'out/web/assets/fonts/NotoSansSC-ui.woff2': 'noto',
     'out/web/explain.html': page('explain'),
-    'out/web/explain.js': 'window.explainBundle = 1;',
-    'out/web-report/explanation-runtime.js': 'window.theoremosExplanationLean = class {};',
+    'out/web/explain.js': 'window.hostedExplanationBundle = 1;',
+    'out/web-report/explain.html': page('explain'),
+    'out/web-report/explain.js': 'window.offlineExplanationBundle = 1;',
     'out/web-report/formalization.html': page('formalization'),
     'out/web-report/formalization.js': 'window.formalizationBundle = 1;',
     ...edit,
@@ -114,13 +115,12 @@ describe('static report pages', () => {
     expect(payloadOf(html)).toEqual(PAYLOAD);
   });
 
-  it('builds the explanation page from out/web and the formalization page from out/web-report', () => {
+  it('uses the offline reader bundle when exporting an explanation', () => {
     const root = build();
     const html = staticReportHtml(root, { page: 'explain', data: { title: 'x' } } as unknown as StaticReportPage);
-    expect(html).toContain(
-      '<script>window.theoremosExplanationLean = class {};</script><script>window.explainBundle = 1;</script>',
-    );
-    expect(staticReportHtml(root, formalization)).not.toContain('window.explainBundle');
+    expect(html).toContain('<script>window.offlineExplanationBundle = 1;</script>');
+    expect(html).not.toContain('window.hostedExplanationBundle');
+    expect(staticReportHtml(root, formalization)).not.toContain('window.offlineExplanationBundle');
   });
 
   it('escapes what would end the data element or a script string', () => {

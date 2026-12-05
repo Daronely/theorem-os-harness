@@ -4,7 +4,7 @@ import { MathFormula, inlineMathPunctuation } from './ui/MathFormula';
 
 /**
  * A linked phrase of model prose: UTF-16 offsets into its text and what the page needs to find its Lean again. The
- * attributes go on a focusable span; explain.ts and formalization.ts handle its data-action.
+ * attributes go on a focusable span so its action remains keyboard accessible.
  */
 export type RichLink = {
   start: number;

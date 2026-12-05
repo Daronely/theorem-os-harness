@@ -8,12 +8,11 @@ import type { WebExplanationReport, WebFormalizationReport } from './shared';
  * Offline report pages: one HTML file that opens from disk with nothing to fetch. The page's template, its bundle, the
  * theme script, the stylesheet, the mark and the Latin fonts are inlined; the payload is embedded as JSON that the
  * bundle reads. Chinese text uses system fonts, since the Noto subsets would add about 1.7 MB.
- * The workbench serves out/web; the formalization page is built to out/web-report, which nothing serves.
+ * The workbench serves out/web. Both offline reader bundles and their templates are built to out/web-report.
  */
 export type StaticReportPage =
   { page: 'explain'; data: WebExplanationReport } | { page: 'formalization'; data: WebFormalizationReport };
 
-const templates = { explain: 'out/web', formalization: 'out/web-report' } as const;
 const fonts = ['Geist-latin.woff2', 'TheoremOSSerif-latin.woff2', 'JetBrainsMono.woff2'] as const;
 /** Nothing loads from outside the file; the Markdown download of the explanation page is a blob: link. */
 const policy =
@@ -77,22 +76,17 @@ function mathStylesheet(web: string): string {
 /** The report page as one self-contained HTML document. `root` is the repository, whose out/ holds the built pages. */
 export function staticReportHtml(root: string, report: StaticReportPage): string {
   const web = path.join(root, 'out/web'),
-    pages = path.join(root, templates[report.page]);
+    pages = path.join(root, 'out/web-report');
   const mark = dataUri('image/svg+xml', bytes(path.join(web, 'assets/mark.svg')));
   const favicon = dataUri('image/svg+xml', bytes(path.join(web, 'assets/favicon.svg')));
-  const runtime =
-    report.page === 'explain'
-      ? `<script>${scriptText(read(path.join(root, 'out/web-report/explanation-runtime.js')))}</script>`
-      : '';
   // The template's tags are swapped for placeholders and checked first, so nothing inlined is read as markup.
   const inlined: Record<string, string> = {
     theme: `<script>${scriptText(read(path.join(web, 'theme.js')))}</script>`,
     style: `<style>${stylesheet(web)}</style><style data-theoremos-math-style>${mathStylesheet(web)}</style>`,
     data: `<script type="application/json" id="report-data">${embeddedJson(report.data)}</script>`,
-    bundle: `<script>${scriptText(read(path.join(web, 'math.js')))}</script>${runtime}<script>${scriptText(read(path.join(pages, `${report.page}.js`)))}</script>`,
+    bundle: `<script>${scriptText(read(path.join(web, 'math.js')))}</script><script>${scriptText(read(path.join(pages, `${report.page}.js`)))}</script>`,
   };
-  const reportTemplate = path.join(root, 'out/web-report', `${report.page}.html`);
-  let html = read(fs.existsSync(reportTemplate) ? reportTemplate : path.join(pages, `${report.page}.html`));
+  let html = read(path.join(pages, `${report.page}.html`));
   if (html.includes('\0')) throw new Error('static_report_template_changed');
   html = once(
     html,

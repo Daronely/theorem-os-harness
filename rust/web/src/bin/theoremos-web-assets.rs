@@ -553,6 +553,31 @@ fn bundle_embedded_browser(repo: &Path, output: &Path, source: String) -> io::Re
     )
 }
 
+fn explanation_entry(loader: &str) -> String {
+    format!(
+        r#"void (async () => {{
+    try {{
+        {loader}
+        await start_proof_explanation();
+    }} catch {{
+        const linked = new URLSearchParams(location.search).get("lang");
+        let saved;
+        try {{ saved = localStorage.getItem("theorem-os.web-locale.v1"); }} catch {{}}
+        const lang = [linked, saved].find(value => value === "zh" || value === "en")
+            ?? ((navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en");
+        const heading = document.getElementById("explain-missing-heading");
+        heading.textContent = lang === "en" ? "Cannot open the proof explanation" : "无法打开证明讲解";
+        const message = document.getElementById("explain-missing-text");
+        message.textContent = lang === "en" ? "Request failed. Please try again." : "请求失败，请稍后重试。";
+        document.getElementById("explain-page-heading").hidden = true;
+        document.getElementById("explain-loading").hidden = true;
+        document.getElementById("explain-missing").hidden = false;
+    }}
+}})();
+"#
+    )
+}
+
 fn bundle_reports(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()> {
     let assets = compile_browser_assets(
         repo,
@@ -563,46 +588,32 @@ fn bundle_reports(repo: &Path, output: &Path, temporary: &Path) -> io::Result<()
     )?;
     let glue = json!(assets.join("formalization-report.js"));
     let wasm = json!(assets.join("formalization-report_bg.wasm"));
-    for (name, entry) in [
-        (
-            "formalization",
-            format!(
-                "import {{ initSync, mount_formalization_report }} from {glue};
-                 import bytes from {wasm};
-                 initSync({{ module: bytes }});
-                 mount_formalization_report();",
-            ),
-        ),
-        (
-            "explanation-runtime",
-            format!(
-                "import * as runtime from {glue};
-\
-             import bytes from {wasm};
-\
-             runtime.initSync({{ module: bytes }});
-\
-             globalThis.theoremosExplanationRuntime = runtime;",
-            ),
-        ),
-    ] {
-        let entry_path = temporary.join(format!("{name}-entry.ts"));
-        fs::write(&entry_path, entry)?;
-        let status = esbuild(repo)
-            .arg(entry_path)
-            .args([
-                "--format=iife",
-                "--loader:.wasm=binary",
-                "--log-override:empty-import-meta=silent",
-            ])
-            .arg(format!(
-                "--outfile={}",
-                output.join(format!("{name}.js")).display()
-            ))
-            .status()?;
-        check_status(status, &format!("Bundle offline {name}"))?;
+    fs::create_dir_all(output)?;
+    match fs::remove_file(output.join("explanation-runtime.js")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
-    Ok(())
+    bundle_embedded_browser(
+        repo,
+        &output.join("formalization.js"),
+        format!(
+            "import {{ initSync, mount_formalization_report }} from {glue};\n\
+             import bytes from {wasm};\n\
+             initSync({{ module: bytes }});\n\
+             mount_formalization_report();",
+        ),
+    )?;
+    bundle_embedded_browser(
+        repo,
+        &output.join("explain.js"),
+        format!(
+            "import {{ initSync, start_proof_explanation }} from {glue};\n\
+             import bytes from {wasm};\n\
+             {}",
+            explanation_entry("initSync({ module: bytes });"),
+        ),
+    )
 }
 
 fn hosted_page_entries(output: &Path) -> io::Result<()> {
@@ -765,16 +776,18 @@ try {
 "##,
     )?;
     hosted_page_entries(&output)?;
+    fs::write(
+        output.join("explain.js"),
+        explanation_entry(
+            r#"const { default: init, start_proof_explanation } = await import("./browser/workbench.js");
+        await init();"#,
+        ),
+    )?;
     // Each page has its own entry so the English dictionary stays an on-demand import.
     for entry in ["app.ts", "research.ts"] {
         bundle(&repo, "out/web", &[entry], Some(&english))?;
     }
-    bundle(
-        &repo,
-        "out/web",
-        &["theme.ts", "explain.ts", "math.ts"],
-        None,
-    )?;
+    bundle(&repo, "out/web", &["theme.ts", "math.ts"], None)?;
     bundle_reports(&repo, &reports, temporary.path())?;
     stage(&output, &repo, &reports)?;
     reference_pages::build(&repo, &output)?;

@@ -2,7 +2,7 @@ use super::{
     Memory,
     model::{Layout, Model, Node, Section},
 };
-use crate::archive_markup::{escape_html as html, text};
+use crate::markup_text::{escape_html as html, text};
 use std::{collections::HashSet, fmt::Write};
 
 const EDGES: [&str; 6] = [
