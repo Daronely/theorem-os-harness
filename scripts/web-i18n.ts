@@ -512,6 +512,7 @@ function nativeBrowserKeys() {
     'chat_history_view/view',
     'chat_message_content',
     'chat_original',
+    'chat_plan_decision',
     'chat_statement_decision',
     'chat_thread',
     'correspondence_view',

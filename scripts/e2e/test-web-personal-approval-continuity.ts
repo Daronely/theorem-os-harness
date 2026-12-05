@@ -252,6 +252,24 @@ try {
     await page.locator('[data-chat-check-plan-approval]').click();
     await enabled(page);
     await page.unroute(ownerPath, ownerRead);
+    const planSummary = page.locator('[data-chat-plan-decision] [data-decision-summary]');
+    assert.equal(await planSummary.getAttribute('data-plan-version'), 'decision-plan-1');
+    const reviewPlan = page.locator('[data-chat-review-plan]');
+    await reviewPlan.focus();
+    try {
+      await context.setOffline(true);
+      await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await page.locator('[data-chat-approve-plan]:disabled').waitFor();
+      assert.equal(
+        await reviewPlan.evaluate(button => document.activeElement === button),
+        true,
+        'Connection updates preserve focus on the review action',
+      );
+    } finally {
+      await context.setOffline(false);
+      await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    }
+    await enabled(page);
     await page.locator('[data-chat-approve-plan]').click();
     await page.waitForFunction(() =>
       document.querySelector('[data-chat-original-plan-approval]')?.textContent?.includes('unknown'),

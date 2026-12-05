@@ -40,6 +40,17 @@ export const formalize: Record<string, string> = {
   调整研究方向: 'Guide the research',
   等待修改完成: 'Waiting for revisions',
   '批准计划，开始证明': 'Approve plan and start proving',
+  '请核对 Lead 的初始路线，批准后团队开始证明。': 'Review the Lead’s initial route, then approve it to start proving.',
+  '初始路线已批准，团队将继续证明。': 'The initial route is approved. The team will continue proving.',
+  '原批准版本：': 'Original approval version: ',
+  '当前计划已有变化，先核对原决定；这不会批准新版本。':
+    'The current plan has changed. Check the original decision first; this does not approve the new version.',
+  '原提交回执：': 'Original receipt: ',
+  原批准待核对: 'Original approval awaiting confirmation',
+  先重新核对计划: 'Review the current plan first',
+  '正在核对…': 'Checking…',
+  重新读取批准记录: 'Reload approval record',
+  已重新核对当前计划: 'I reviewed the current plan again',
   '确认题意后，团队会拟定路线，等你批准再开始证明。':
     'After you confirm the statement, the team drafts the route and waits for your approval.',
   研究方式: 'Research mode',

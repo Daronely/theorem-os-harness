@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import type { WebPlan } from '../apps/web/collaboration';
 import { hasPlanSummaryContent, summarizePlanDecision } from '../apps/web/client/decisionSummaryModel';
@@ -60,13 +61,36 @@ describe('a plan decision grounded in tasks and preview receipts', () => {
     expect(plan.tasks[2].dependsOn).toEqual(['bound']);
   });
 
-  it('does not report AND dependency ordering or task revision counters as a changed plan', () => {
-    const before = { ...plan, tasks: [{ ...plan.tasks[0], dependsOn: ['bound', 'close'] }, ...plan.tasks.slice(1)] };
-    const after = {
-      ...before,
-      tasks: [{ ...before.tasks[0], dependsOn: ['close', 'bound'], revision: 9 }, ...before.tasks.slice(1)],
+  it('ignores dependency, consumer and route order in a comparison and retains their display order', () => {
+    const before: WebPlan = {
+      ...plan,
+      tasks: [
+        { ...plan.tasks[0], dependsOn: ['bound', 'close', 'bound'], consumerGoalIds: ['g1', 'g2'] },
+        ...plan.tasks.slice(1),
+      ],
+      proofRoutes: [
+        { ...plan.proofRoutes![0], prerequisiteTaskIds: ['bound', 'close'] },
+        { ...plan.proofRoutes![0], id: 'alternate' },
+      ],
     };
-    expect(summarizePlanDecision(after, before).comparison?.changes).toEqual([]);
+    const after: WebPlan = {
+      ...before,
+      tasks: [
+        { ...before.tasks[0], dependsOn: ['close', 'bound', 'bound'], consumerGoalIds: ['g2', 'g1'], revision: 9 },
+        ...before.tasks.slice(1),
+      ],
+      proofRoutes: [before.proofRoutes![1], { ...before.proofRoutes![0], prerequisiteTaskIds: ['close', 'bound'] }],
+    };
+    const summary = summarizePlanDecision(after, before);
+    expect(summary.comparison).toEqual({
+      version: before.baseVersion,
+      changes: [],
+      routesChanged: false,
+      groupsChanged: false,
+    });
+    expect(summary.dependencies).toBe(3);
+    expect(summary.goals[0].dependsOn).toEqual(['close', 'bound', 'bound']);
+    expect(summary.routes).toEqual(after.proofRoutes);
   });
 
   it('reports scheduling and Engineer changes even when the mathematical tasks remain the same', () => {

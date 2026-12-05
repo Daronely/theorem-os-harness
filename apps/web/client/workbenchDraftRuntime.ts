@@ -21,8 +21,10 @@ import { setChatDraftRuntime } from './chatDraft';
 import { setChatReferenceRuntime } from './chatReference';
 import { setSubmissionIdentityRuntime } from './submissionIdentity';
 import { setChatMessageRuntime } from './ui/ChatMessageContent';
+import { setChatPlanDecisionRuntime } from './ui/ChatPlanDecision';
 import { setChatStatementDecisionRuntime } from './ui/ChatStatementDecision';
 import { setChatThreadRuntime } from './ui/ChatWorkspace';
+import { setPlanDecisionSummaryRuntime } from './decisionSummaryModel';
 import { loadLeanSource } from './sourceText';
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -45,6 +47,8 @@ export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatHistoryViewRuntime>[0] &
   Parameters<typeof setChatOriginalRuntime>[0] &
   Parameters<typeof setChatMessageRuntime>[0] &
+  Parameters<typeof setChatPlanDecisionRuntime>[0] &
+  Parameters<typeof setPlanDecisionSummaryRuntime>[0] &
   Parameters<typeof setChatStatementDecisionRuntime>[0] &
   Parameters<typeof setChatThreadRuntime>[0] &
   Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
@@ -80,6 +84,8 @@ export async function loadWorkbenchDrafts() {
   setChatHistoryViewRuntime(runtime);
   setChatOriginalRuntime(runtime);
   setChatMessageRuntime(runtime);
+  setChatPlanDecisionRuntime(runtime);
+  setPlanDecisionSummaryRuntime(runtime);
   setChatStatementDecisionRuntime(runtime);
   setChatThreadRuntime(runtime);
   setProblemDraftLifecycleRuntime(runtime);

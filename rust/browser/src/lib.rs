@@ -137,6 +137,8 @@ mod chat_message_content;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_original;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_plan_decision;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reading_position;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reference;
@@ -208,6 +210,8 @@ mod owned_drafts;
 mod paper_page;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod personal_approval;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod plan_decision_summary;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod practice_page;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
