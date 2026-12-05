@@ -296,6 +296,17 @@ try {
         true,
       );
 
+      await page.goBack();
+      const restored = page
+        .locator('.workspace-result')
+        .filter({ hasText: conversation.title })
+        .getByRole('link')
+        .first();
+      await restored.waitFor();
+      await page.waitForFunction(() => document.activeElement?.id.startsWith('workspace-search-'));
+      assert.equal(await restored.evaluate(element => document.activeElement === element), true);
+      assert.equal(await page.locator('#workspace-query').inputValue(), 'Searchable telescoping');
+
       phase = `usage-${language}-${width}`;
       await page.goto(`${origin}/workspace.html?tab=usage`);
       await page.locator('.workspace-usage-group').waitFor();

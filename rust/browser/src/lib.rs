@@ -377,6 +377,10 @@ mod workbench_trajectory_reader;
 mod workbench_trajectory_summary;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_timeline;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workspace_search;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workspace_usage;
 
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 #[wasm_bindgen::prelude::wasm_bindgen]

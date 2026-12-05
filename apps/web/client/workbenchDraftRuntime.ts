@@ -1,3 +1,5 @@
+import { setWorkspaceUsageRuntime } from './workspaceUsage';
+import { setWorkspaceSearchRuntime } from './workspaceSearch';
 import { setCollaborationInboxRuntime } from './collaborationInbox';
 import { setBackgroundReviewRuntime } from './backgroundReview';
 import type { TaskDraft } from './draft';
@@ -45,7 +47,9 @@ export type DraftAutosave = {
   restore(apply: (draft: TaskDraft) => void): boolean;
   reset(): void;
 };
-export type DraftRuntime = Parameters<typeof setCollaborationInboxRuntime>[0] &
+export type DraftRuntime = Parameters<typeof setWorkspaceUsageRuntime>[0] &
+  Parameters<typeof setWorkspaceSearchRuntime>[0] &
+  Parameters<typeof setCollaborationInboxRuntime>[0] &
   Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setDraftRecoveryRuntime>[0] &
   Parameters<typeof setOwnedDraftsRuntime>[0] &
@@ -92,6 +96,8 @@ export async function loadWorkbenchDrafts() {
   const runtime = await loadLeanSource();
   if (!runtime) return;
   setCollaborationInboxRuntime(runtime);
+  setWorkspaceSearchRuntime(runtime);
+  setWorkspaceUsageRuntime(runtime);
   setTaskDraftRuntime(runtime);
   setBackgroundReviewRuntime(runtime);
   setDraftRecoveryRuntime(runtime);
