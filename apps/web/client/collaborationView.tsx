@@ -36,7 +36,7 @@ import {
   type GraphEdge,
   type GraphLayout,
 } from './taskGraphLayout';
-import { renderTaskGraph, renderTaskList, type TaskCard } from './ui/TaskBoard';
+import { createTaskBoard, type TaskCard } from './ui/TaskBoard';
 import { revealGraph } from './motion';
 import { renderAgentCards } from './ui/AgentCards';
 import { renderCollaborationNow } from './ui/CollaborationNow';
@@ -79,6 +79,8 @@ type ViewState = {
   sourceComparison?: TaskSourceComparison;
   inspector?: ReturnType<typeof createTaskInspector>;
   taskBrowser?: ReturnType<typeof createTaskBrowser>;
+  taskGraph?: ReturnType<typeof createTaskBoard>;
+  taskList?: ReturnType<typeof createTaskBoard>;
   scrollTop: number;
   scrollLeft: number;
   viewport?: HTMLElement;
@@ -197,6 +199,8 @@ export class CollaborationView {
       this.clearSourceComparison(view);
       view.inspector?.free();
       view.taskBrowser?.free();
+      view.taskGraph?.free();
+      view.taskList?.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       view.element.remove();
     }
@@ -273,6 +277,8 @@ export class CollaborationView {
       this.clearSourceComparison(view);
       view.inspector?.free();
       view.taskBrowser?.free();
+      view.taskGraph?.free();
+      view.taskList?.free();
       view.navigation.disconnect();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
@@ -1129,8 +1135,11 @@ export class CollaborationView {
     const observation = view.observation!;
     if (mode === 'list') {
       const theorems = taskNames(observation.inspection.tasks);
-      renderTaskList(
+      const list = (view.taskList ??= createTaskBoard(
         view.element.querySelector<HTMLElement>('[data-collab-task-list]')!,
+        false,
+      ));
+      list.updateList(
         tasks.map(task => ({
           ...this.taskCard(view, task, this.peakTokens(observation)),
           dependencies: task.plannedDependencies.length
@@ -1183,7 +1192,7 @@ export class CollaborationView {
     this.applyGraphZoom(view);
     const peak = this.peakTokens(observation);
     this.renderUsageLegend(view, observation);
-    renderTaskGraph(graph, {
+    (view.taskGraph ??= createTaskBoard(graph, true)).updateGraph({
       cards: tasks.map(task => this.taskCard(view, task, peak)),
       edges,
       positions,

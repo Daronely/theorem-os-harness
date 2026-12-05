@@ -466,3 +466,5 @@ The collaboration task inspector and its component preview use the same Rust Web
 The inspector resolves the selected contract in Rust and prepares its facts, token usage and saved evidence. It matches proof consumers and blockers to the exact task version. Historical contracts omit scheduling facts and show only the sources and receipts recorded for that version.
 
 Rust WebAssembly filters the collaboration task graph and list by route, state and search text. It follows each route's transitive prerequisites and keeps a removed route selected until the reader changes or clears it. Rust renders route names, recorded progress and task counts for both views.
+
+Rust WebAssembly draws the task graph and list cards in the workbench and component preview. The graph follows prerequisite and consumer edges when a card is hovered or focused. Card buttons stay mounted through observation updates, preserving keyboard focus and selection.

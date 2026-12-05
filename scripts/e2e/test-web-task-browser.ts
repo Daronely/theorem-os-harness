@@ -604,6 +604,15 @@ try {
         await page.locator('.collab-graph-scroll').evaluate(node => [node.scrollLeft, node.scrollTop]),
         inner,
       );
+      const edges = page.locator('.collab-edges');
+      assert.ok((await edges.getAttribute('class'))?.includes('tracing'));
+      assert.equal(await edges.locator('path.related[data-from="a1"][data-to="a2"]').count(), 1);
+      assert.equal(await edges.locator('path.related[data-from="a8"][data-to="original"]').count(), 1);
+      assert.equal(await edges.locator('path.related[data-from="b8"][data-to="original"]').count(), 0);
+      assert.equal(await page.locator(`${graphCard('note1')}.dimmed`).count(), 1);
+      await page.locator(graphCard('a2')).blur();
+      assert.equal(await page.locator('.collab-edges.tracing').count(), 0);
+      assert.equal(await edges.locator('path.related').count(), 2);
     },
   );
 

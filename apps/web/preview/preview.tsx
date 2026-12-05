@@ -16,7 +16,7 @@ import { renderProgressSummary } from '../client/ui/ProgressSummary';
 import { renderRunHeader, type RunHeaderProps } from '../client/ui/RunHeader';
 import { renderRunMonitor } from '../client/ui/RunMonitor';
 import { Code, Detail, DiffRows, Empty, Facts } from '../client/ui/Section';
-import { renderTaskGraph, renderTaskList, type TaskCard } from '../client/ui/TaskBoard';
+import { createTaskBoard, type TaskCard } from '../client/ui/TaskBoard';
 import { createTaskInspector } from '../client/ui/TaskInspector';
 import { TermHint } from '../client/ui/TermHint';
 import { renderTopbar } from '../client/ui/Topbar';
@@ -288,7 +288,8 @@ function drawCollaboration(root: HTMLElement) {
   graph.style.width = `${layout.width}px`;
   graph.style.height = `${layout.height}px`;
   graph.dataset.density = 'comfortable';
-  renderTaskGraph(graph, {
+  const taskGraph = createTaskBoard(graph, true);
+  taskGraph.updateGraph({
     cards,
     edges: layout.paths.map(({ edge, d }) => ({ ...edge, d })),
     positions: layout.positions,
@@ -296,10 +297,8 @@ function drawCollaboration(root: HTMLElement) {
     height: layout.height,
     selected: 'T2',
   });
-  renderTaskList(
-    part('[data-collab-task-list]'),
-    cards.map(item => ({ ...item, dependencies: item.id === 'G' ? 'T1, T2' : '—' })),
-  );
+  const taskList = createTaskBoard(part('[data-collab-task-list]'), false);
+  taskList.updateList(cards.map(item => ({ ...item, dependencies: item.id === 'G' ? 'T1, T2' : '—' })));
   part('[data-collab-task-count]').textContent = t('显示 {0} / {1} 个任务', cards.length, cards.length);
   const inspector = createTaskInspector(part('[data-collab-inspector]'));
   inspector.update({
@@ -330,7 +329,11 @@ function drawCollaboration(root: HTMLElement) {
     },
   });
   addEventListener('pagehide', event => {
-    if (!event.persisted) inspector.free();
+    if (!event.persisted) {
+      inspector.free();
+      taskGraph.free();
+      taskList.free();
+    }
   });
   renderAgentCards(part('[data-collab-agents]'), [
     {
