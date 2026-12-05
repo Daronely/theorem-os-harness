@@ -185,6 +185,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/codex" @openai/codex@0.172.0
           "$RUNNER_TEMP/codex/node_modules/.bin/codex" --version
           echo "THEOREMOS_TEST_STOCK_CODEX=$RUNNER_TEMP/codex/node_modules/.bin/codex" >> "$GITHUB_ENV"
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Verify sealed roles, native team sessions and historical inspection without models
         if: matrix.lean == '4.36.0'
         run: bunx vitest run --maxWorkers=1 tests/formalizationSandbox.test.ts tests/formalizationAudit.test.ts tests/agentSessionPlan.test.ts tests/codexSession.test.ts tests/skillRunInspection.test.ts tests/workflowHarness.test.ts tests/agentTeamTransportFallback.test.ts tests/agentTeamSolver.test.ts tests/codexSessionCheckpoint.test.ts
