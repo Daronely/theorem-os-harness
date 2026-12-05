@@ -8,12 +8,19 @@ crate-type = ["cdylib"]
 
 [features]
 default = ["workbench"]
-workbench = ["dep:form_urlencoded", "dep:pulldown-cmark", "dep:theoremos-lean-source", "web-sys/EventSource", "web-sys/FocusEvent", "web-sys/MessageEvent", "web-sys/Selection"]
+workbench = ["dep:base64", "dep:regex-lite", "web-sys/DomImplementation", "web-sys/HtmlHeadElement", "dep:form_urlencoded", "dep:pulldown-cmark", "dep:theoremos-lean-source", "web-sys/EventSource", "web-sys/FocusEvent", "web-sys/MessageEvent", "web-sys/Selection"]
 public-site = []
 proof-figures = ["web-sys/DomMatrix", "web-sys/HtmlOutputElement", "web-sys/SvgGraphicsElement", "web-sys/SvgMatrix"]
 formalization-report = ["web-sys/Selection"]
 
+[dependencies]
+regex-lite = { version = "0.1", optional = true }
+
+[dev-dependencies]
+url = "2"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+base64 = { version = "0.22", optional = true }
 form_urlencoded = { version = "1", optional = true }
 pulldown-cmark = { version = "0.10.3", default-features = false, optional = true }
 theoremos-lean-source = { path = "../lean-source", optional = true }

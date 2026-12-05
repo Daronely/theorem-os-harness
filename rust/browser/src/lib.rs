@@ -108,6 +108,9 @@ mod archive_steps;
     any(feature = "workbench", feature = "formalization-report")
 ))]
 mod background_review;
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "workbench"))]
+#[path = "research_brief/fonts.rs"]
+mod brief_fonts;
 #[cfg(all(
     target_arch = "wasm32",
     any(feature = "public-site", feature = "workbench")

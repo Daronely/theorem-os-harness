@@ -1,12 +1,14 @@
 mod display;
+mod fonts;
 mod markdown;
 mod model;
+mod offline;
 
 use crate::{
     archive_export::download_archive_text, browser::Listener, markup_text::text as translate,
 };
 use display::{Labels, markup, project};
-use js_sys::{Array, Function, JSON, Promise};
+use js_sys::{Array, Function, JSON};
 use model::Brief;
 use std::{
     cell::{Cell, RefCell},
@@ -14,7 +16,7 @@ use std::{
     rc::Rc,
 };
 use wasm_bindgen::{JsCast, prelude::*};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
+use wasm_bindgen_futures::spawn_local;
 use web_sys::{
     Element, Event, FocusOptions, HtmlButtonElement, HtmlDetailsElement, HtmlElement, Window,
 };
@@ -24,7 +26,7 @@ struct View {
     window: Window,
     labels: Labels,
     mount: Function,
-    export: Function,
+    load_math: Function,
     brief: RefCell<Option<Brief>>,
     markup: RefCell<String>,
     rich: RefCell<Vec<Element>>,
@@ -47,7 +49,7 @@ impl ResearchBriefView {
         english: bool,
         format: Function,
         mount: Function,
-        export: Function,
+        load_math: Function,
     ) -> Result<Self, JsValue> {
         let window = root
             .owner_document()
@@ -58,7 +60,7 @@ impl ResearchBriefView {
             window,
             labels: Labels { english, format },
             mount,
-            export,
+            load_math,
             brief: RefCell::new(None),
             markup: RefCell::new(String::new()),
             rich: RefCell::new(Vec::new()),
@@ -302,17 +304,19 @@ fn action(view: &Rc<View>, event: &Event) -> Result<(), JsValue> {
         }
         "html" if !view.downloading.get() => {
             view.error.borrow_mut().clear();
-            let result = view.export.call3(
-                &JsValue::UNDEFINED,
+            let export = offline::Export::capture(
                 &view.root,
-                &brief.title.as_str().into(),
-                &brief.selected_run_id.as_str().into(),
+                &view.window,
+                &brief.title,
+                &brief.selected_run_id,
+                view.labels.english,
             )?;
+            let load_math = view.load_math.clone();
             view.downloading.set(true);
             view.update_export_state()?;
             let weak = Rc::downgrade(view);
             spawn_local(async move {
-                let result = JsFuture::from(Promise::resolve(&result)).await;
+                let result = export.download(load_math).await;
                 if let Some(view) = weak.upgrade() {
                     view.downloading.set(false);
                     if let Err(error) = result {

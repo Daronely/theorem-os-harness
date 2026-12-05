@@ -1355,6 +1355,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
+
+[[package]]
 name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1793,13 +1799,16 @@ dependencies = [
 name = "theoremos-browser"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "form_urlencoded",
  "js-sys",
  "pulldown-cmark",
+ "regex-lite",
  "serde",
  "serde_json",
  "theoremos-lean-source",
  "unicode-general-category",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

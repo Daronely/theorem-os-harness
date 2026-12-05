@@ -199,6 +199,15 @@ try {
         await page.getByRole('button', { name: 'HTML', exact: true }).click();
         await page.locator('[data-research-brief] [role=alert]').waitFor();
         await page.unroute('**/research.css', failedStyle);
+
+        const failedFont = async (route: Route) =>
+          route.request().resourceType() === 'fetch'
+            ? await route.fulfill({ status: 503, body: 'Disposable export font failure' })
+            : await route.continue();
+        await page.route('**/*.woff2', failedFont);
+        await page.getByRole('button', { name: 'HTML', exact: true }).click();
+        await page.locator('[data-research-brief] [role=alert]').getByText('导出字体未能读取，请重试。').waitFor();
+        await page.unroute('**/*.woff2', failedFont);
       }
       const normal = page.waitForEvent('download');
       await page.getByRole('button', { name: 'HTML', exact: true }).click();
