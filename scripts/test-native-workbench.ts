@@ -1217,6 +1217,7 @@ assert sys.stdin.readline().strip() == "cancel"
     assert.equal(peer.runs[0].permissions.approve, true);
 
     const runRecord = ['owners', digest(owner), 'runs', runId];
+    const environmentDigest = digest('standard fixture environment');
     const setFrame = (sequence: number, stateDigest: string, taskVersion: string, commit: string) => {
       storage.saveRecord([...runRecord, 'observations', sequence + '.json'], {
         webRunId: runId,
@@ -1225,7 +1226,15 @@ assert sys.stdin.readline().strip() == "cancel"
         inspection: { tasks: [{ id: 'target', version: taskVersion, theorem: 'fixture', premises: [] }] },
         checks: [],
         sources: [
-          { taskId: 'target', taskVersion, commit, source, sourceDigest: digest(source), file: 'Submission.lean' },
+          {
+            taskId: 'target',
+            taskVersion,
+            commit,
+            source,
+            environmentDigest,
+            sourceDigest: digest(source),
+            file: 'Submission.lean',
+          },
         ],
       });
       storage.saveRecord([...runRecord, 'run.json'], {
@@ -1261,6 +1270,26 @@ assert sys.stdin.readline().strip() == "cancel"
     assert.equal(claim.author.id, colleagueId);
     assert.deepEqual(legacyProjects.assignTask(colleagueOwner, projectId, claimInput), collaboration);
     setFrame(2, 'b'.repeat(64), 'v2', secondCommit);
+    const journeySource =
+      base +
+      '/api/research/workspace/problem/' +
+      runId +
+      '/journey/source?' +
+      new URLSearchParams({
+        project: projectId,
+        task: 'target',
+        taskVersion: 'v1',
+        commit: firstCommit,
+        sourceDigest: digest(source),
+        environmentDigest,
+        file: 'Submission.lean',
+      });
+    const historical = await assetJson<{
+      item: { ref: { commit: string; observation: { sequence: number } }; source: { source: string } };
+    }>(await fetch(journeySource, { headers: colleagueHeaders }));
+    assert.equal(historical.item.ref.commit, firstCommit);
+    assert.equal(historical.item.ref.observation.sequence, 1);
+    assert.equal(historical.item.source.source, source);
     const beforeRelease = storage.getRecord([...runRecord, 'run.json']);
     const laterInput = { ...claimInput, expectedRevision: collaboration.revision };
     assert.equal((await assign({ ...laterInput, requestId: 'stale-task' })).status, 409);
@@ -1422,6 +1451,7 @@ assert sys.stdin.readline().strip() == "cancel"
     collaboration = (await remove.json()).item;
     assert.equal((await fetch(projects + target, { headers: colleagueHeaders })).status, 404);
     assert.equal((await fetch(sharedNotesUrl, { headers: colleagueHeaders })).status, 404);
+    assert.equal((await fetch(journeySource, { headers: colleagueHeaders })).status, 404);
     const { item: inaccessible } = await assetJson<{ item: ResearchCollection }>(
       await fetch(folderUrl, { headers: colleagueHeaders }),
     );
@@ -1538,6 +1568,12 @@ assert sys.stdin.readline().strip() == "cancel"
       const projects = base + '/api/research/theorems';
       const write = (url: string, method: string, input: unknown) =>
         fetch(url, { headers, method, body: JSON.stringify(input) });
+      for (const route of ['personal/drafts', 'library-trials']) {
+        const { items } = await assetJson<{ items: unknown[] }>(
+          await fetch(base + '/api/research/' + route, { headers: browser }),
+        );
+        assert(Array.isArray(items), route);
+      }
       const publish = async (url: string, version: string, visibility: 'public' | 'private') => {
         const { item: preview } = await assetJson<{ item: ResearchAssetPreview }>(
           await fetch(url + '/preview', { headers: browser }),
@@ -1665,6 +1701,26 @@ assert sys.stdin.readline().strip() == "cancel"
           items: legacyProjects.detail(colleagueOwner, compatibilityProjectId).feedback,
         });
         assert.equal((await write(ownedProject + '/feedback', 'POST', { ...feedback, text: 'Changed' })).status, 409);
+        const personalProblems = base + '/api/research/personal/problems';
+        const personalProblem = personalProblems + '?projectId=' + compatibilityProjectId;
+        const organize = {
+          requestId: 'compatibility-personal-problem',
+          expectedRevision: 0,
+          pinned: true,
+          status: 'parked',
+          tags: [' proof ', 'proof'],
+          nextNote: 'Return to the first version.',
+        };
+        const savedProblem = await assetJson<{ item: { revision: number; tags: string[] } }>(
+          await write(personalProblem, 'PUT', organize),
+        );
+        assert.equal(savedProblem.item.revision, 1);
+        assert.deepEqual(savedProblem.item.tags, ['proof']);
+        assert.deepEqual(await assetJson(await write(personalProblem, 'PUT', organize)), savedProblem);
+        assert.deepEqual(await assetJson(await fetch(personalProblems, { headers: browser })), {
+          items: [savedProblem.item],
+        });
+        assert.equal((await fetch(personalProblem)).status, 401);
         const { item: draft } = await assetJson<{ item: ResearchAsset }>(
           await write(libraryUrl, 'POST', {
             requestId: 'default-create-skill',

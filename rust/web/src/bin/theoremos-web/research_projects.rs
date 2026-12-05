@@ -14,11 +14,13 @@ mod feedback_observation;
 mod history;
 mod inbox;
 mod invitations;
+mod journey_evidence;
 mod library_proposal;
 mod notifications;
 mod overview;
 mod participants;
 mod people;
+mod personal_problems;
 mod plan_approval;
 mod release_compare;
 mod reviews;
@@ -70,6 +72,8 @@ pub(super) enum Route {
     Brief(String),
     Budget(String, budget::Route),
     Problem(String),
+    PersonalProblems { write: bool },
+    JourneyEvidence(String, journey_evidence::Route),
     StartProject(String),
     SaveStage(String),
     ReferenceStage(String, String),
@@ -144,6 +148,7 @@ impl Route {
             Self::Collections(route) => route.writes(),
             Self::SharedProofs(route) => route.writes(),
             Self::Invitations(route) => route.writes(),
+            Self::PersonalProblems { write } => *write,
             _ => false,
         }
     }
@@ -181,6 +186,19 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
     if let Some(tail) = path.strip_prefix("/api/research/") {
         let parts: Vec<_> = tail.split('/').collect();
         match (method, parts.as_slice()) {
+            ("GET" | "PUT", ["personal", "problems"]) => {
+                return Some(Route::PersonalProblems {
+                    write: method == "PUT",
+                });
+            }
+            ("GET", ["workspace", "problem", run, "journey", evidence]) => {
+                let evidence = match *evidence {
+                    "source" => journey_evidence::Route::Source,
+                    "check" => journey_evidence::Route::Check,
+                    _ => return None,
+                };
+                return Some(Route::JourneyEvidence((*run).into(), evidence));
+            }
             ("POST", ["workspace", "problem", run, "project"]) if !run.is_empty() => {
                 return Some(Route::StartProject((*run).into()));
             }
@@ -660,6 +678,9 @@ pub(super) async fn handle(
                 Route::Budget(run, route) => {
                     budget::handle(&viewer, &state.conversations, &url, &run, route, input)
                 }
+                Route::PersonalProblems { .. } => {
+                    personal_problems::handle(&viewer, &state.conversations, &url, Some(input))
+                }
                 Route::StartProject(run) => write::start_from_run(&viewer, &run, &input),
                 Route::SaveStage(id) => {
                     let item = brief::save_stage(&viewer, &state.conversations, &url, &id, input)?;
@@ -761,6 +782,12 @@ pub(super) async fn handle(
                     return budget::handle(&viewer, &state.conversations, &url, &run, route, Value::Null);
                 }
                 Route::Problem(id) => json!({"item":brief::read(&viewer, &state.conversations, &url, &id, true)?}),
+                Route::PersonalProblems { .. } => {
+                    return personal_problems::handle(&viewer, &state.conversations, &url, None);
+                }
+                Route::JourneyEvidence(run, route) => {
+                    json!({"item":journey_evidence::read(&viewer, &url, &run, route)?})
+                }
                 Route::Knowledge(id) => json!({
                     "item":crate::knowledge_reads::workspace_record(viewer.root, viewer.owner, &id)?,
                 }),

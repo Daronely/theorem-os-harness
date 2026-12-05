@@ -22,6 +22,8 @@ use url::{Url, form_urlencoded};
 
 const BINDING_MISSING: ReadError = ReadError::Http(404, "运行关联不存在。");
 const RUN_MISSING: ReadError = ReadError::Http(404, "运行不存在或不属于当前会话。");
+pub(super) const PERSONAL_MEMBER_REQUIRED: ReadError =
+    ReadError::Http(403, "只有当前项目成员可以保存个人题目整理。");
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
@@ -109,6 +111,28 @@ fn attempt(run: &Run) -> Value {
     });
     optional(&mut result, "failure", value["failure"].get("kind"));
     result
+}
+
+pub(super) fn proof_group<'a>(ledger: &'a Value, run_id: &str) -> Option<&'a Value> {
+    let proof_entry = format!("proof:{run_id}");
+    rows(&ledger["groups"]).iter().find(|group| {
+        rows(&group["entries"])
+            .iter()
+            .any(|entry| entry["id"] == proof_entry)
+    })
+}
+
+pub(super) fn attempt_ids<'a>(group: Option<&'a Value>, run_id: &'a str) -> HashSet<&'a str> {
+    group.map_or_else(
+        || HashSet::from([run_id]),
+        |group| {
+            rows(&group["entries"])
+                .iter()
+                .filter(|entry| entry["stage"] == "proof")
+                .filter_map(|entry| text(&entry["id"]).strip_prefix("proof:"))
+                .collect()
+        },
+    )
 }
 
 fn outcomes(
@@ -199,22 +223,8 @@ fn make_brief(
         }
     }
     let ledger = usage::read(viewer, conversations)?;
-    let proof_entry = format!("proof:{run_id}");
-    let group = rows(&ledger["groups"]).iter().find(|group| {
-        rows(&group["entries"])
-            .iter()
-            .any(|entry| entry["id"] == proof_entry)
-    });
-    let run_ids = group.map_or_else(
-        || HashSet::from([run_id]),
-        |group| {
-            rows(&group["entries"])
-                .iter()
-                .filter(|entry| entry["stage"] == "proof")
-                .filter_map(|entry| text(&entry["id"]).strip_prefix("proof:"))
-                .collect()
-        },
-    );
+    let group = proof_group(&ledger, run_id);
+    let run_ids = attempt_ids(group, run_id);
     let mut attempts = workspace
         .runs
         .iter()
@@ -454,11 +464,11 @@ struct Located<'a> {
 
 fn locate<'a>(
     workspace: &'a Workspace,
-    url: &Url,
+    explicit: Option<&str>,
     id: &str,
     problem_page: bool,
 ) -> Result<Located<'a>, ReadError> {
-    let explicit = query_param(url, "project").filter(|id| !id.is_empty());
+    let explicit = explicit.filter(|id| !id.is_empty());
     let bound = workspace.projects.iter().find(|(_, detail)| {
         detail["permissions"]["member"] == true
             && rows(&detail["runs"])
@@ -487,6 +497,23 @@ fn locate<'a>(
     })
 }
 
+pub(super) fn personal_problem_identity(
+    viewer: &Viewer,
+    workspace: &Workspace,
+    run_id: &str,
+    project_id: Option<&str>,
+) -> Result<(String, Option<String>), ReadError> {
+    let Located { project, detail } = locate(workspace, project_id, run_id, true)?;
+    let run = resolve(viewer, run_id, project.map(|(project, _)| project))?;
+    if project.is_some() && detail["permissions"]["member"] != true {
+        return Err(PERSONAL_MEMBER_REQUIRED);
+    }
+    Ok((
+        stage_key(&run, project),
+        project.map(|(_, detail)| text(&detail["id"]).to_owned()),
+    ))
+}
+
 pub(super) fn read(
     viewer: &Viewer,
     conversations: &conversations::Store,
@@ -501,7 +528,12 @@ pub(super) fn read(
     let Located {
         project: selected,
         detail,
-    } = locate(&workspace, url, id, problem_page)?;
+    } = locate(
+        &workspace,
+        query_param(url, "project").as_deref(),
+        id,
+        problem_page,
+    )?;
     let run = resolve(viewer, id, selected.map(|(project, _)| project))?;
     let brief = make_brief(viewer, conversations, url, &workspace, &run, detail)?;
     if problem_page {
@@ -521,7 +553,8 @@ pub(super) fn budget_context(
         return Err(ReadError::Http(401, "请先登录。"));
     }
     let workspace = Workspace::read(viewer)?;
-    let Located { project, detail } = locate(&workspace, url, id, true)?;
+    let Located { project, detail } =
+        locate(&workspace, query_param(url, "project").as_deref(), id, true)?;
     let run = resolve(viewer, id, project.map(|(project, _)| project))?;
     let key = stage_key(&run, project);
     let brief = make_brief(viewer, conversations, url, &workspace, &run, detail)?;
@@ -618,7 +651,7 @@ pub(super) fn save_stage(
     let Located {
         project: selected,
         detail,
-    } = locate(&workspace, url, id, true)?;
+    } = locate(&workspace, query_param(url, "project").as_deref(), id, true)?;
     let run = resolve(viewer, id, selected.map(|(project, _)| project))?;
     let key = stage_key(&run, selected);
     let brief = make_brief(viewer, conversations, url, &workspace, &run, detail)?;
@@ -716,7 +749,7 @@ pub(super) fn reference_stage(
         .clear()
         .append_pair("project", project_id);
     let workspace = Workspace::read(viewer)?;
-    let Located { project, detail } = locate(&workspace, &url, run_id, true)?;
+    let Located { project, detail } = locate(&workspace, Some(project_id), run_id, true)?;
     let run = resolve(viewer, run_id, project.map(|(project, _)| project))?;
     if detail["permissions"]["edit"] != true {
         return Err(ReadError::Http(403, "没有修改权限。"));
