@@ -3,6 +3,7 @@ import { setSourceDiffRuntime, type SourceDiffRuntime } from './sourceDiff';
 import type { EvidenceRuntime } from './evidenceRuntime';
 import { setRichProseRuntime } from './explainText';
 import { setTrajectoryRuntime, type TrajectoryRuntime } from './trajectory';
+import { setTaskSourceRuntime, type TaskSourceRuntime } from './taskSourceComparison';
 import type { DraftRuntime } from './workbenchDraftRuntime';
 
 export type SourceSelection = { start: number; end: number };
@@ -77,6 +78,7 @@ type WorkbenchBrowser = SourceDiffRuntime &
   SourceSearchRuntime &
   EvidenceRuntime &
   TrajectoryRuntime &
+  TaskSourceRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
     lean_token_offsets: RustTokens;
@@ -101,6 +103,7 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       setSourceSearchRuntime(module);
       setRichProseRuntime(module);
       setTrajectoryRuntime(module);
+      setTaskSourceRuntime(module);
       return module;
     })
     .catch(() => {

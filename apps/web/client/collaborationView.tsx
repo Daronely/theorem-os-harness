@@ -19,7 +19,7 @@ import {
 } from './collaborationUi';
 import { TaskPlanEditor } from './taskPlanEditor';
 import { KnowledgeView } from './knowledgeView';
-import { TaskSourceComparison, taskSourceKey } from './taskSourceComparison';
+import { createTaskSourceComparison, taskSourceKey, type TaskSourceComparison } from './taskSourceComparison';
 import { GuidanceComposer } from './guidanceComposer';
 import { recordedTask, ResearchProgressView, taskCheckKey } from './researchProgressView';
 import { MathematicalChangesView } from './mathematicalChangesView';
@@ -209,6 +209,7 @@ export class CollaborationView {
     for (const view of this.views.values()) {
       view.navigation.disconnect();
       view.artifactRequest++;
+      this.clearSourceComparison(view);
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       view.element.remove();
     }
@@ -282,6 +283,7 @@ export class CollaborationView {
       // Sources, reviews and pending editor responses belong to the old frozen problem. Dispose only
       // this run's surface; callbacks on its detached view cannot replace the next round's content.
       view.artifactRequest++;
+      this.clearSourceComparison(view);
       view.navigation.disconnect();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
@@ -569,12 +571,12 @@ export class CollaborationView {
         '';
       view.selectedVersion = undefined;
       view.artifactRequest++;
-      view.sourceComparison = undefined;
+      this.clearSourceComparison(view);
       this.renderArtifact(view, null);
     }
     if (view.sourceComparison)
       view.sourceComparison.update(
-        observation.sources,
+        JSON.stringify(observation.sources),
         observation.inspection.tasks.find(task => task.id === view.selectedTask)?.version ?? t('当前计划已无此任务'),
       );
     if (this.run?.id === observation.webRunId) {
@@ -745,7 +747,7 @@ export class CollaborationView {
     const changed = view.selectedTask !== id || view.selectedVersion !== version;
     if (changed) {
       view.artifactRequest++;
-      view.sourceComparison = undefined;
+      this.clearSourceComparison(view);
       this.renderArtifact(view, null);
     }
     view.selectedTask = id;
@@ -1797,6 +1799,10 @@ export class CollaborationView {
     }
     return (body: VNode) => this.renderArtifact(view, { title, body });
   }
+  private clearSourceComparison(view: ViewState) {
+    view.sourceComparison?.free();
+    view.sourceComparison = undefined;
+  }
   private async readSource(
     runId: string,
     view: ViewState,
@@ -1806,7 +1812,7 @@ export class CollaborationView {
     commit?: string,
   ) {
     const request = ++view.artifactRequest;
-    view.sourceComparison = undefined;
+    this.clearSourceComparison(view);
     const show = this.beginArtifact(view, t('源码 · {0}', taskId), t('正在读取版本固定的源码'));
     try {
       const recorded = view.observation?.sources.find(
@@ -1830,10 +1836,11 @@ export class CollaborationView {
         (commit && source.commit !== commit)
       )
         throw new Error(t('读取结果与所选源码快照身份不同，未展示替代材料。'));
-      view.sourceComparison = new TaskSourceComparison(
+      view.sourceComparison = createTaskSourceComparison(
         source,
         view.observation?.sources ?? [],
         view.observation?.inspection.tasks.find(task => task.id === taskId)?.version ?? t('当前计划已无此任务'),
+        t,
       );
       // A reader who moved on while the source loaded keeps their place.
       const waiting = document.activeElement === view.element.querySelector('[data-collab-artifact-heading]');
@@ -1851,7 +1858,7 @@ export class CollaborationView {
   }
   private async readCheck(runId: string, view: ViewState, id: string, identity?: string) {
     const request = ++view.artifactRequest;
-    view.sourceComparison = undefined;
+    this.clearSourceComparison(view);
     const show = this.beginArtifact(view, t('检查回执 · {0}', id), t('正在读取检查回执'));
     try {
       const { check } = await this.api<{ check: WebCheckReceipt }>(

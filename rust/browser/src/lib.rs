@@ -370,6 +370,8 @@ mod solution_route_ui;
     any(feature = "public-site", feature = "workbench")
 ))]
 mod source_diff;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod source_diff_markup;
 #[cfg(any(
     test,
     all(
@@ -426,6 +428,8 @@ mod workbench_solution_route;
 mod workbench_source_indent;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_source_search;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_task_source;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_trajectory_axis;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]

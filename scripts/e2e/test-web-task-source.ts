@@ -126,7 +126,7 @@ function observation(id: string): WebObservation {
       runId: snapshot.runId,
       snapshot,
       evidence: 'recorded-not-replayed',
-      phase: 'cooperative',
+      phase: 'independent',
       problem: {
         id: 'source-browser-fixture',
         statement: 'Inspect source history',
@@ -138,7 +138,8 @@ function observation(id: string): WebObservation {
         model: 'fixture',
         effort: 'low',
         workers: 1,
-        coordination: 'cooperative',
+        coordination: 'independent',
+        researchMode: 'legacy',
         buildDigest: mathDigest('source-fixture'),
         environmentDigest,
       },
@@ -265,7 +266,8 @@ const input: WebRunInput = {
   maxTurns: 1,
   maxRunSeconds: 60,
   workers: 1,
-  coordination: 'cooperative',
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const key = (source: WebTaskSource) =>
   JSON.stringify([

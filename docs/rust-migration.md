@@ -447,6 +447,8 @@ Rust builds the archive's recorded, source and explanation routes and the workbe
 
 The Rust trajectory reader also fetches and caches saved source and Lean receipts for each run. It uses the task version, check time and receipt ID to distinguish separate checks of the same commit. The code, comparison and Lean feedback panels share those reads. A failed read can be retried from the panel, and reopening a successful check reuses the saved response until its revision advances.
 
+The collaboration and project views share a Rust WebAssembly panel for comparing two saved sources from the same task. It displays the task version, commit, source digest, environment digest and file for both selections. A new observation adds snapshots to the selectors while the current comparison keeps its focus and scroll position. Run `bun run test:web-task-source` after building the Web assets to check snapshot identity, delayed reads and small screens.
+
 Rust WebAssembly renders the initial plan, plan revisions and the completed run's totals. Plan details retain the task names, dependency changes and folded rows. The summary reflects retained Lean checks and attempts, with per-agent counts in the detailed view. Answers to questions about a failed step use the same Rust Lean highlighter as the source reader and display any HTML in the answer as text.
 
 The workbench uses Rust to give each trajectory step a stable key, filter by task and time, and select the latest matching Lean check. Continuing from a checked version requires saved source. The compact view groups the reading around recent attempts, while the detailed view keeps the full recorded sequence.
