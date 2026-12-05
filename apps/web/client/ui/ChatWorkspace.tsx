@@ -4,7 +4,7 @@ import type { WebConversation, WebConversationMessage } from '../../conversation
 import type { WebFormalization } from '../../formalizationTypes';
 import type { WebEffort, WebProvider, WebQuotaView, WebRun } from '../../shared';
 import { researchExamples } from '../../problemExamples';
-import { effortLabels, formatTokens } from '../../presentation';
+import { effortLabels } from '../../presentation';
 import type { NextStep } from '../../report';
 import { locale, localizeText, t } from '../../i18n';
 import { detailLevel, onDetailLevel } from '../detailLevel';
@@ -16,7 +16,8 @@ import { Icon } from './Icon';
 import { ChatMessageContent } from './ChatMessageContent';
 import { FormalizationFailure, hasStatementDecision, StatementDecision } from './ChatStatementDecision';
 import { RichProse } from '../richText';
-import { Elapsed, SolveProcessView } from './SolveProcess';
+import { SolveProcessView } from './SolveProcess';
+import { ProofActions, ProofMetadata, ProofStatusCard, liveProofWorkspace } from './ChatProofStatusCard';
 import type { PlanApprovalProps } from './RunHeader';
 import type { ChatArtifactKind } from '../chatArtifactNavigation';
 import { RecoveryChoices } from '../productFlowView';
@@ -123,18 +124,7 @@ function TaskMessage(props: ChatThreadProps) {
     formalProgress: item && formalizationProgress(item, props.solve?.process),
   });
   if (!status) return null;
-  const {
-    active,
-    proofActive,
-    accepted,
-    reviewed,
-    failed,
-    confirmation,
-    failureCode,
-    originalInFailure,
-    detailedAcceptance,
-    description,
-  } = status;
+  const { active, accepted, reviewed, confirmation, failureCode, detailedAcceptance, description } = status;
   const compactMathematics = simple && !accepted ? props.mathematics : undefined;
   const explanationStatus = props.answer?.explanation?.status;
   const showAnswer = accepted && (reviewed || Boolean(explanationStatus && explanationStatus !== 'approved'));
@@ -146,88 +136,15 @@ function TaskMessage(props: ChatThreadProps) {
     ...(statementDecision && item?.report ? [item.report.backtranslation?.mathematics ?? item.report.original] : []),
   ]);
   const backgroundReview = item?.backgroundReview ?? item?.report?.backgroundReview;
-  const proof = run?.result?.proof || run?.artifact?.source;
   const solve = props.solve;
-  const planTasks = solve?.process.tasks ?? [];
-  const showPlanProgress = proofActive && planTasks.length > 0 && !props.planDecision?.approval && props.onOpenLivePlan;
-  const hasSource =
-    solve?.process.current !== undefined || solve?.process.checks.some(check => check.source !== undefined);
-  const liveAvailable = Boolean(solve && (solve.process.active || hasSource));
+  const liveAvailable = liveProofWorkspace(solve?.process);
   const metadata = solve && (
-    <p class="research-conversation-meta" data-chat-run-meta>
-      {solve.process.startedAt && <Elapsed from={solve.process.startedAt} to={solve.process.endedAt} />}
-      {solve.process.tokens !== undefined && <span>{t('Token {0}', formatTokens(solve.process.tokens))}</span>}
-      {liveAvailable && active && (
-        <button
-          type="button"
-          class="text-button"
-          data-research-artifact="live"
-          onClick={() => props.onArtifact('live')}
-        >
-          <Icon name="panel-right" />
-          {t('实时工作区')}
-        </button>
-      )}
-      {!simple && active && props.onCancelTask && (
-        <button type="button" class="text-button" data-research-stop onClick={props.onCancelTask}>
-          {t('停止解题')}
-        </button>
-      )}
-    </p>
-  );
-  const resultActions = run && !proofActive && (
-    <>
-      {accepted && (
-        <button
-          type="button"
-          class="text-button"
-          data-research-artifact="roadmap"
-          onClick={() => props.onArtifact('roadmap')}
-        >
-          <Icon name="network" />
-          {t('路线图')}
-        </button>
-      )}
-      <button type="button" class="button" data-research-artifact="result" onClick={() => props.onArtifact('result')}>
-        <Icon name="shield-check" />
-        {accepted ? t('查看验收报告') : t('查看原因与报告')}
-      </button>
-      {accepted && (
-        <>
-          <a
-            class="button"
-            data-chat-download-kit
-            href={`/api/runs/${encodeURIComponent(run.id)}/verification-kit`}
-            download
-          >
-            {t('下载本地复核包')}
-          </a>
-          {reviewed && props.onShare && (
-            <button type="button" class="button" data-chat-share onClick={props.onShare}>
-              <Icon name="share-2" />
-              {t('分享研究成果')}
-            </button>
-          )}
-          {!props.sample && (
-            <a
-              class="button"
-              data-save-library
-              href={`library.html?${new URLSearchParams({ create: '1', fromRun: run.id })}`}
-            >
-              {t('保存到我的 Library')}
-            </a>
-          )}
-        </>
-      )}
-      <a class="text-button" href={`/api/runs/${encodeURIComponent(run.id)}/download`} download>
-        {t('下载完整研究归档')}
-      </a>
-      {accepted && props.onEditProblem && (
-        <button type="button" class="text-button" onClick={props.onEditProblem}>
-          {t('修改题目')}
-        </button>
-      )}
-    </>
+    <ProofMetadata
+      process={solve.process}
+      live={liveAvailable && active}
+      onArtifact={props.onArtifact}
+      onStop={!simple && active ? props.onCancelTask : undefined}
+    />
   );
   return (
     <div class="chat-task">
@@ -236,39 +153,17 @@ function TaskMessage(props: ChatThreadProps) {
           {t('附 Lean 验收记录')}
         </p>
       )}
-      <div class="research-conversation-status" data-active={active} data-accepted={accepted} data-failed={failed}>
-        <div class="chat-task-status-line">
-          <p class="research-conversation-state" role="status" aria-atomic="true">
-            <Icon name={status.icon} />
-            <strong>{status.title}</strong>
-          </p>
-          {simple && solve && active && props.onCancelTask && (
-            <button type="button" class="text-button" data-research-stop onClick={props.onCancelTask}>
-              {t('停止解题')}
-            </button>
-          )}
-        </div>
-        {!simple && metadata}
-        {status.showDescription && <p class="research-conversation-description">{description}</p>}
-        {item && failureCode && (
-          <FormalizationFailure item={item} code={failureCode} onOriginal={() => props.onArtifact('original')} />
-        )}
-        {status.queue && (
-          <p class="research-conversation-latest" data-formalization-queue>
-            {status.queue}
-          </p>
-        )}
-        {status.background && (
-          <p class="chat-statement-verdict" data-chat-background-review role="status">
-            {status.background}
-          </p>
-        )}
-        {status.verdict && (
-          <p class="chat-statement-verdict" data-statement-verdict>
-            {status.verdict}
-          </p>
-        )}
-      </div>
+      <ProofStatusCard
+        status={status}
+        onStop={simple && solve && active ? props.onCancelTask : undefined}
+        metadata={!simple && metadata}
+        failure={
+          item &&
+          failureCode && (
+            <FormalizationFailure item={item} code={failureCode} onOriginal={() => props.onArtifact('original')} />
+          )
+        }
+      />
       {backgroundReview && <BackgroundReview review={backgroundReview} compact />}
       {statementDecision && item && <StatementDecision {...props} item={item} />}
       <PlanDecision {...props} simple={simple} />
@@ -290,46 +185,8 @@ function TaskMessage(props: ChatThreadProps) {
       {!accepted && props.mathematics && !compactMathematics && (
         <ChatMathematicalProgress work={props.mathematics} onTask={taskId => props.onArtifact('roadmap', { taskId })} />
       )}
-      {accepted && run && (
-        <div class="research-conversation-artifacts">
-          <button
-            type="button"
-            class="chat-result-primary"
-            data-research-artifact="source"
-            disabled={!proof}
-            onClick={() => props.onArtifact('source')}
-          >
-            <Icon name="file-code-2" />
-            <span>{t('查看验收证明')}</span>
-            <Icon name="arrow-up-right" />
-          </button>
-          {!props.sample && run.result?.proof && (
-            <a
-              class="chat-result-primary"
-              data-chat-paper
-              href={`paper.html?${new URLSearchParams({
-                run: run.id,
-                ...(props.conversation ? { chat: props.conversation.id } : {}),
-                ...(new URLSearchParams(location.search).has('lang') ? { lang: locale } : {}),
-              })}`}
-            >
-              <Icon name="file-pen" />
-              <span>{tx('论文初稿', 'Paper draft')}</span>
-              <Icon name="arrow-up-right" />
-            </a>
-          )}
-        </div>
-      )}
-      {showPlanProgress && (
-        <div class="chat-plan-progress" data-chat-plan-progress>
-          <span>{t('已完成 {0}/{1}', planTasks.filter(task => task.tone === 'done').length, planTasks.length)}</span>
-          <button type="button" class="text-button" data-chat-open-live-plan onClick={props.onOpenLivePlan}>
-            <Icon name="network" />
-            {tx('打开进展地图', 'Open progress map')}
-            <Icon name="arrow-up-right" />
-          </button>
-        </div>
-      )}
+      <ProofActions kind="accepted" status={status} props={props} />
+      <ProofActions kind="plan" status={status} props={props} />
       {(solve || run || item) && (
         <details
           class="chat-result-more"
@@ -396,37 +253,8 @@ function TaskMessage(props: ChatThreadProps) {
                 {tx('查看工作区', 'View workspace')}
               </button>
             )}
-            {((run && !accepted) || (!originalInFailure && (run || item?.report || item?.compiled))) && (
-              <div class="research-conversation-artifacts" role="group" aria-label={t('结果')}>
-                {run && !accepted && (
-                  <button type="button" data-research-artifact="roadmap" onClick={() => props.onArtifact('roadmap')}>
-                    <Icon name="network" />
-                    <span>{t('路线图')}</span>
-                    <Icon name="arrow-up-right" />
-                  </button>
-                )}
-                {!originalInFailure && (
-                  <button type="button" data-research-artifact="original" onClick={() => props.onArtifact('original')}>
-                    <Icon name="languages" />
-                    <span>{t('原题')} / Lean</span>
-                    <Icon name="arrow-up-right" />
-                  </button>
-                )}
-                {run && !accepted && (
-                  <button
-                    type="button"
-                    data-research-artifact="source"
-                    disabled={!proof}
-                    onClick={() => props.onArtifact('source')}
-                  >
-                    <Icon name="file-code-2" />
-                    <span>{t('候选源码')}</span>
-                    <Icon name="arrow-up-right" />
-                  </button>
-                )}
-              </div>
-            )}
-            <div class="chat-result-more-actions">{resultActions}</div>
+            <ProofActions kind="details" status={status} props={props} />
+            <ProofActions kind="reports" status={status} props={props} />
             {simple && run && props.recovery && props.recovery.steps.length > 1 && (
               <RecoveryChoices run={run} {...props.recovery} steps={props.recovery.steps.slice(1)} />
             )}

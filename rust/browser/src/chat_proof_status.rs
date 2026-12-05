@@ -1,3 +1,4 @@
+mod view;
 use crate::browser_translate::translated;
 use js_sys::{Function, Object, Reflect};
 use wasm_bindgen::prelude::*;

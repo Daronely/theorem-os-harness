@@ -1,6 +1,8 @@
 use js_sys::{Array, JsString, Map, Object, Reflect, Set};
 use wasm_bindgen::{JsCast, prelude::*};
 
+mod view;
+
 fn field(value: &JsValue, key: &str) -> JsValue {
     Reflect::get(value, &key.into()).unwrap_or(JsValue::UNDEFINED)
 }

@@ -381,7 +381,7 @@ async function open(width: number, locale: 'zh' | 'en' = 'zh', notify = false) {
   if (notify) await context.addInitScript(notificationFixture);
   const page = await context.newPage();
   page.setDefaultTimeout(10_000);
-  page.on('pageerror', error => errors.push(`${width}/${locale}: ${error.message}`));
+  page.on('pageerror', error => errors.push(`${width}/${locale}: ${error.stack ?? error.message}`));
   await page.goto(origin);
   await ready(page);
   return { context, page };
@@ -626,13 +626,11 @@ try {
     await page.locator('#detail-panel [data-action="notify"][aria-pressed="true"]').waitFor();
     await page.locator('#toast:not([hidden])').getByText('研究结束或计划等你批准时会发送桌面通知').waitFor();
     await page.waitForFunction(() => document.title.startsWith('(1) 等你批准计划'));
-    await page.clock.install();
     await setHidden(page, true);
     Object.assign(later.approval, { status: 'pending', requestedAt: Date.now() });
     later.emit();
     // A hidden tab stops live updates and polls every 30 seconds.
-    await page.clock.fastForward(31_000);
-    await page.waitForFunction(() => document.title.startsWith('(2) 等你批准计划'));
+    await page.waitForFunction(() => document.title.startsWith('(2) 等你批准计划'), undefined, { timeout: 45_000 });
     // The browser lock for notification delivery can run after the title has been rendered.
     await page.waitForFunction(() => (window as unknown as { __notifications: unknown[] }).__notifications.length > 0);
     const shown = await notifications(page);

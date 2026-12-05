@@ -255,6 +255,15 @@ try {
     await page.unroute(ownerPath, ownerRead);
     const planSummary = page.locator('[data-chat-plan-decision] [data-decision-summary]');
     assert.equal(await planSummary.getAttribute('data-plan-version'), 'decision-plan-1');
+    await planSummary.locator('[data-decision-summary-details] > summary').click();
+    const planTask = planSummary.locator('.decision-summary-tasks [data-plan-summary-task]').first();
+    const taskId = await planTask.getAttribute('data-plan-summary-task');
+    assert.ok(taskId);
+    await planTask.focus();
+    await planTask.press('Enter');
+    await page.locator(`[data-roadmap-node="task:${taskId}"][aria-pressed="true"]`).waitFor();
+    await workbench(page, run.id);
+    await enabled(page);
     const reviewPlan = page.locator('[data-chat-review-plan]');
     await reviewPlan.focus();
     try {
@@ -421,7 +430,7 @@ try {
           guidanceId: delivered.guidance!.input.id,
           workerId: 'lead',
           status: 'accepted',
-          reason: decisionReason,
+          reason: decisionReason + '\n\nThe supporting identity is $n + 0 = n$.',
           decidedAt: delivered.createdAt,
           evidenceRefs: [{ kind: 'task', id: task.id, version: task.version }],
         },
@@ -442,9 +451,12 @@ try {
       assert.match(await outcome.locator('.guidance-outcome-stages li').last().innerText(), /Not recorded/u);
       await outcome.locator('summary').click();
       await outcome.getByText(decisionReason, { exact: true }).waitFor();
+      await outcome.locator('.guidance-outcome-reason .katex').waitFor();
       await outcome.locator('.guidance-outcome-tasks code').getByText(task.version, { exact: true }).waitFor();
       await receipt('withdrawn').getByText('No agent will receive this guidance.', { exact: true }).waitFor();
       assert.equal(await receipt('withdrawn').locator('[data-guidance-outcome]').count(), 0);
+      await outcome.getByRole('button', { name: `View a node referenced by the decision · ${task.id}` }).press('Enter');
+      await page.locator(`[data-roadmap-node="task:${task.id}"][aria-pressed="true"]`).waitFor();
       await page.unroute(archivePath, serveArchived);
       checks.push({ archivedGuidanceReceipts: true });
     }

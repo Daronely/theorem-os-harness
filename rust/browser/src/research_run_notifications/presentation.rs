@@ -3,6 +3,19 @@ use super::{Kind, approval, field, string};
 use crate::workbench_messages::{localize, translate};
 use wasm_bindgen::JsValue;
 
+pub(super) fn open_title(name: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    let name = if name.chars().count() > 30 {
+        format!("{}…", name.chars().take(29).collect::<String>())
+    } else {
+        name.to_owned()
+    };
+    format!("{name} · TheoremOS")
+}
+
 pub(super) fn message(english: bool, kind: Kind, run: &JsValue) -> (String, String) {
     let t = |key| translate(english, key, &[]);
     if matches!(kind, Kind::Waiting) {

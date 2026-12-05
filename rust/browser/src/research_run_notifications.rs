@@ -1,7 +1,7 @@
 use crate::{
     browser::Listener, research_transport::ResearchTransport, workbench_messages::translate,
 };
-use js_sys::{Array, Date, Function, Promise, Reflect, encode_uri_component};
+use js_sys::{Array, Date, Function, Object, Promise, Reflect, encode_uri_component};
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
@@ -41,6 +41,7 @@ struct RunState {
 }
 
 struct Reminder {
+    owner: String,
     id: String,
     key: String,
     revision: String,
@@ -48,12 +49,24 @@ struct Reminder {
     body: String,
 }
 
+enum Destination {
+    Research(ResearchTransport),
+    Workbench {
+        activate: Function,
+        toast: Function,
+        describe: Function,
+    },
+}
+
 struct Page {
     window: Window,
     document: Document,
-    transport: ResearchTransport,
-    owner: String,
+    destination: Destination,
+    owner: RefCell<String>,
     title: String,
+    open: RefCell<String>,
+    selected: RefCell<String>,
+    active: Cell<bool>,
     english: bool,
     controller: AbortController,
     previous: RefCell<HashMap<String, RunState>>,
@@ -81,11 +94,42 @@ fn approval(run: &JsValue) -> JsValue {
 }
 
 impl Page {
+    fn new(
+        destination: Destination,
+        owner: String,
+        title: String,
+        english: bool,
+    ) -> Result<Rc<Self>, JsValue> {
+        let window = web_sys::window().ok_or("Missing window")?;
+        let document = window.document().ok_or("Missing document")?;
+        Ok(Rc::new(Self {
+            window,
+            document,
+            destination,
+            owner: RefCell::new(owner),
+            title,
+            open: RefCell::default(),
+            selected: RefCell::default(),
+            active: Cell::new(true),
+            english,
+            controller: AbortController::new()?,
+            previous: RefCell::default(),
+            unseen: RefCell::default(),
+            shown: RefCell::default(),
+            pending: Cell::default(),
+            retry_at: Cell::default(),
+            timer: Cell::default(),
+            wake: OnceCell::new(),
+        }))
+    }
+
     fn draw_title(&self) {
         let runs = self.previous.borrow();
         let waiting = runs.values().filter(|state| state.waiting).count();
         let unseen = self.unseen.borrow().len();
         let active = runs.values().filter(|state| state.active).count();
+        let open = self.open.borrow();
+        let title = if open.is_empty() { &self.title } else { &open };
         let (key, count) = if waiting > 0 {
             ("({0}) 等你批准计划 · {1}", waiting)
         } else if unseen > 0 {
@@ -93,14 +137,11 @@ impl Page {
         } else if active > 0 {
             ("{0} 项进行中 · {1}", active)
         } else {
-            self.document.set_title(&self.title);
+            self.document.set_title(title);
             return;
         };
-        self.document.set_title(&translate(
-            self.english,
-            key,
-            &[&count.to_string(), &self.title],
-        ));
+        self.document
+            .set_title(&translate(self.english, key, &[&count.to_string(), title]));
     }
 
     fn update(self: &Rc<Self>, runs: &Array) {
@@ -140,7 +181,19 @@ impl Page {
                 if self.document.hidden() && matches!(kind, Kind::Finished) {
                     self.unseen.borrow_mut().insert(id.clone());
                 }
-                self.notify(kind, id, &run);
+                if self.document.hidden() {
+                    self.notify(kind, id, &run);
+                } else if matches!(kind, Kind::Waiting)
+                    && *self.selected.borrow() != id
+                    && let Destination::Workbench { toast, .. } = &self.destination
+                {
+                    let message = translate(
+                        self.english,
+                        "「{0}」的研究计划等你批准",
+                        &[&string(&run, "title")],
+                    );
+                    let _ = toast.call1(&JsValue::UNDEFINED, &message.into());
+                }
             }
         }
         self.draw_title();
@@ -167,6 +220,9 @@ impl Page {
     }
 
     fn poll(self: &Rc<Self>) {
+        let Destination::Research(transport) = &self.destination else {
+            return;
+        };
         if self.controller.signal().aborted() || self.pending.get() {
             return;
         }
@@ -178,8 +234,10 @@ impl Page {
         self.clear_timer();
         self.pending.set(true);
         let page = Rc::clone(self);
+        let transport = transport.clone();
+        let owner = self.owner.borrow().clone();
         spawn_local(async move {
-            let mut result = page.read().await;
+            let mut result = page.read(&transport, &owner).await;
             // A renewed binding for this owner can restore a read interrupted by its old session.
             if let Err(error) = &result
                 && matches!(
@@ -187,9 +245,9 @@ impl Page {
                     "AbortError" | "ResearchSessionChangedError"
                 )
                 && !page.controller.signal().aborted()
-                && page.transport.is_bound_for(&page.owner)
+                && transport.is_bound_for(&owner)
             {
-                result = page.read().await;
+                result = page.read(&transport, &owner).await;
             }
             page.pending.set(false);
             if page.controller.signal().aborted() {
@@ -198,7 +256,7 @@ impl Page {
             match result {
                 Ok(payload) => {
                     page.retry_at.set(0.0);
-                    if page.transport.is_bound_for(&page.owner)
+                    if transport.is_bound_for(&owner)
                         && let Ok(runs) = field(&payload, "runs").dyn_into::<Array>()
                     {
                         page.update(&runs);
@@ -226,39 +284,40 @@ impl Page {
         });
     }
 
-    async fn read(&self) -> Result<JsValue, JsValue> {
-        if !self.transport.is_bound_for(&self.owner) {
+    async fn read(&self, transport: &ResearchTransport, owner: &str) -> Result<JsValue, JsValue> {
+        if !transport.is_bound_for(owner) {
             return Ok(JsValue::UNDEFINED);
         }
         let init = RequestInit::new();
         init.set_signal(Some(&self.controller.signal()));
-        self.transport
+        transport
             .request("/api/runs".into(), init.unchecked_into())
             .await
     }
 
-    fn can_notify(&self) -> bool {
-        !self.controller.signal().aborted()
-            && self.transport.is_bound_for(&self.owner)
-            && self.document.hidden()
-            && field(&field(self.window.as_ref(), "Notification"), "permission") == "granted"
-            && self
-                .window
-                .local_storage()
-                .ok()
-                .flatten()
-                .and_then(|storage| storage.get_item(PREFERENCE).ok().flatten())
-                .as_deref()
-                == Some("on")
+    fn current_owner(&self, owner: &str) -> bool {
+        self.active.get()
+            && !self.controller.signal().aborted()
+            && !owner.is_empty()
+            && self.owner.borrow().as_str() == owner
+            && match &self.destination {
+                Destination::Research(transport) => transport.is_bound_for(owner),
+                Destination::Workbench { .. } => true,
+            }
+    }
+
+    fn can_notify(&self, owner: &str) -> bool {
+        self.current_owner(owner) && self.document.hidden() && self.preference() == "on"
     }
 
     fn notify(self: &Rc<Self>, kind: Kind, id: String, run: &JsValue) {
-        if !self.can_notify() {
+        let owner = self.owner.borrow().clone();
+        if !self.can_notify(&owner) {
             return;
         }
         let key = format!(
             "theorem-os.web-run-notice.v1:{}:{id}:{}",
-            String::from(encode_uri_component(&self.owner)),
+            String::from(encode_uri_component(&owner)),
             kind.key()
         );
         let revision = match kind {
@@ -273,8 +332,17 @@ impl Page {
                 .as_string()
                 .unwrap_or_else(|| string(run, "updatedAt")),
         };
-        let (title, description) = presentation::message(self.english, kind, run);
+        let (title, description) = match &self.destination {
+            Destination::Workbench { describe, .. } if matches!(kind, Kind::Finished) => describe
+                .call1(&JsValue::UNDEFINED, run)
+                .ok()
+                .and_then(|value| value.dyn_into::<Array>().ok())
+                .and_then(|value| Some((value.get(0).as_string()?, value.get(1).as_string()?)))
+                .unwrap_or_else(|| presentation::message(self.english, kind, run)),
+            _ => presentation::message(self.english, kind, run),
+        };
         let reminder = Reminder {
+            owner,
             id,
             key,
             revision,
@@ -302,7 +370,8 @@ impl Page {
     }
 
     fn deliver(self: &Rc<Self>, reminder: &Reminder) {
-        if !self.can_notify() || self.shown.borrow().get(&reminder.key) == Some(&reminder.revision)
+        if !self.can_notify(&reminder.owner)
+            || self.shown.borrow().get(&reminder.key) == Some(&reminder.revision)
         {
             return;
         }
@@ -323,6 +392,7 @@ impl Page {
         };
         let page = Rc::downgrade(self);
         let id = reminder.id.clone();
+        let owner = reminder.owner.clone();
         let click = Closure::<dyn Fn(JsValue)>::new(move |event: JsValue| {
             if let Ok(event) = event.dyn_into::<Event>()
                 && let Some(target) = event.current_target()
@@ -330,18 +400,25 @@ impl Page {
                 target.unchecked_into::<Notification>().close();
             }
             if let Some(page) = page.upgrade()
-                && !page.controller.signal().aborted()
-                && page.transport.is_bound_for(&page.owner)
-                && let Ok(query) = UrlSearchParams::new()
+                && page.current_owner(&owner)
             {
-                query.set("run", &id);
-                query.set("tab", "overview");
-                query.set("lang", if page.english { "en" } else { "zh" });
                 let _ = page.window.focus();
-                let _ = page
-                    .window
-                    .location()
-                    .assign(&format!("problem.html?{}", String::from(query.to_string())));
+                match &page.destination {
+                    Destination::Research(_) => {
+                        if let Ok(query) = UrlSearchParams::new() {
+                            query.set("run", &id);
+                            query.set("tab", "overview");
+                            query.set("lang", if page.english { "en" } else { "zh" });
+                            let _ = page.window.location().assign(&format!(
+                                "problem.html?{}",
+                                String::from(query.to_string())
+                            ));
+                        }
+                    }
+                    Destination::Workbench { activate, .. } => {
+                        let _ = activate.call1(&JsValue::UNDEFINED, &id.clone().into());
+                    }
+                }
             }
         });
         notice.set_onclick(Some(click.into_js_value().unchecked_ref()));
@@ -350,6 +427,37 @@ impl Page {
             .insert(reminder.key.clone(), reminder.revision.clone());
         if let Some(storage) = storage {
             let _ = storage.set_item(&reminder.key, &reminder.revision);
+        }
+    }
+
+    fn permission(&self) -> Option<String> {
+        let api = field(self.window.as_ref(), "Notification");
+        api.is_function().then(|| string(&api, "permission"))
+    }
+
+    fn preference(&self) -> &'static str {
+        match self.permission().as_deref() {
+            None => "unsupported",
+            Some("denied") => "blocked",
+            Some("granted")
+                if self
+                    .window
+                    .local_storage()
+                    .ok()
+                    .flatten()
+                    .and_then(|storage| storage.get_item(PREFERENCE).ok().flatten())
+                    .as_deref()
+                    == Some("on") =>
+            {
+                "on"
+            }
+            _ => "off",
+        }
+    }
+
+    fn remember(&self, preference: &str) {
+        if let Ok(Some(storage)) = self.window.local_storage() {
+            let _ = storage.set_item(PREFERENCE, preference);
         }
     }
 }
@@ -377,24 +485,12 @@ impl ResearchRunNotifications {
         title: String,
         english: bool,
     ) -> Result<ResearchRunNotifications, JsValue> {
-        let window = web_sys::window().ok_or("Missing window")?;
-        let document = window.document().ok_or("Missing document")?;
-        let page = Rc::new(Page {
-            window,
-            document,
-            transport: transport.clone(),
+        let page = Page::new(
+            Destination::Research(transport.clone()),
             owner,
             title,
             english,
-            controller: AbortController::new()?,
-            previous: RefCell::default(),
-            unseen: RefCell::default(),
-            shown: RefCell::default(),
-            pending: Cell::default(),
-            retry_at: Cell::default(),
-            timer: Cell::default(),
-            wake: OnceCell::new(),
-        });
+        )?;
         let weak = Rc::downgrade(&page);
         let _ = page.wake.set(Closure::new(move || {
             if let Some(page) = weak.upgrade() {
@@ -420,6 +516,110 @@ impl ResearchRunNotifications {
         Ok(ResearchRunNotifications {
             page,
             _visible: visible,
+        })
+    }
+}
+
+/// The standard workbench supplies its own run list, so reminders share its reads.
+#[wasm_bindgen]
+pub struct WorkbenchRunNotifications {
+    page: Rc<Page>,
+    last_runs: JsValue,
+}
+
+#[wasm_bindgen]
+impl WorkbenchRunNotifications {
+    #[wasm_bindgen(constructor)]
+    pub fn mount(
+        title: String,
+        english: bool,
+        activate: Function,
+        toast: Function,
+        describe: Function,
+    ) -> Result<Self, JsValue> {
+        Ok(Self {
+            page: Page::new(
+                Destination::Workbench {
+                    activate,
+                    toast,
+                    describe,
+                },
+                String::new(),
+                title,
+                english,
+            )?,
+            last_runs: JsValue::UNDEFINED,
+        })
+    }
+
+    pub fn sync(&mut self, owner: String, runs: Array, selected: String, open: String) {
+        if *self.page.owner.borrow() != owner {
+            self.page.owner.replace(owner);
+            self.page.previous.borrow_mut().clear();
+            self.page.unseen.borrow_mut().clear();
+            self.page.shown.borrow_mut().clear();
+            self.last_runs = JsValue::UNDEFINED;
+        }
+        self.page.selected.replace(selected);
+        self.page.open.replace(presentation::open_title(&open));
+        if !Object::is(&self.last_runs, runs.as_ref()) {
+            self.page.update(&runs);
+            self.last_runs = runs.into();
+        } else {
+            self.page.draw_title();
+        }
+    }
+
+    pub fn mark_seen(&self) {
+        self.page.unseen.borrow_mut().clear();
+    }
+
+    pub fn set_active(&self, active: bool) {
+        self.page.active.set(active);
+    }
+
+    pub fn preference(&self) -> String {
+        self.page.preference().into()
+    }
+
+    pub fn toggle(&self) -> Promise {
+        let page = self.page.clone();
+        // Open the browser permission dialog inside the button's activation handler.
+        let text = match page.preference() {
+            "unsupported" => Some("这个浏览器不支持桌面通知"),
+            "blocked" => Some("浏览器已阻止本站通知，请在地址栏的网站设置中允许"),
+            "on" => {
+                page.remember("off");
+                Some("已关闭完成通知")
+            }
+            _ => None,
+        };
+        if let Some(text) = text {
+            return Promise::resolve(&JsValue::from_str(&translate(page.english, text, &[])));
+        }
+        let request = if page.permission().as_deref() == Some("granted") {
+            Ok(Promise::resolve(&JsValue::from_str("granted")))
+        } else {
+            Notification::request_permission()
+        };
+        wasm_bindgen_futures::future_to_promise(async move {
+            let granted = if let Ok(request) = request {
+                JsFuture::from(request)
+                    .await
+                    .ok()
+                    .and_then(|value| value.as_string())
+                    .as_deref()
+                    == Some("granted")
+            } else {
+                false
+            };
+            let text = if granted {
+                page.remember("on");
+                "研究结束或计划等你批准时会发送桌面通知"
+            } else {
+                "没有获得通知权限，结束时只会在标签页标题上提示"
+            };
+            Ok(translate(page.english, text, &[]).into())
         })
     }
 }

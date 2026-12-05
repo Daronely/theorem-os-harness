@@ -1,3 +1,6 @@
+.decision-summary-mount {
+  display: contents;
+}
 .decision-summary {
   margin: 14px 0;
   min-width: 0;

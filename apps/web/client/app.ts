@@ -196,17 +196,7 @@ import { agentRoutes, taskNames } from './agentRoute';
 import { AgentActivity } from './agentActivity';
 import { FormalizationActivityStore } from './formalizationActivityStore';
 import { clockTime, commandId, workerNames } from './collaborationUi';
-import {
-  documentTitle,
-  finishedSince,
-  newlyFinished,
-  newlyWaiting,
-  notifyStorageKey,
-  readResume,
-  saveResume,
-  waitsForOwner,
-} from './runAwareness';
-import { browserNotificationState, notifyRunEvent } from './browserRunNotifications';
+import { finishedSince, readResume, saveResume } from './runAwareness';
 import { forgetKey, hasRememberedKey, rememberKey, rememberedKey } from './keyMemory';
 import {
   applyTheme,
@@ -393,8 +383,6 @@ const state = {
   composing: false,
   conversationSignature: '',
   finishedRuns: new Set<string>(),
-  /** Runs that ended while the tab was hidden; shown in the tab title until the tab is visible again. */
-  unseenRuns: new Set<string>(),
   resumed: false,
   /** The read-only sample run, fetched when first opened; it is never part of runs. */
   sample: undefined as WebRun | undefined,
@@ -814,69 +802,21 @@ if (linkedRun !== null && runIdPattern.test(linkedRun))
     selectedId: linkedRun,
     seenAt: readResume(() => localStorage)?.seenAt ?? new Date().toISOString(),
   });
-const notifyState = browserNotificationState;
-function announceRun(run: WebRun, kind: 'finished' | 'waiting', label: string) {
-  if (!state.session) return;
-  const owner = ownerOfSession(state.session);
-  void notifyRunEvent({
-    owner,
-    run,
-    kind,
-    title: `TheoremOS · ${label}`,
-    body: `${run.title}\n${resultDescription(run)}`,
-    current: () => Boolean(state.session && ownerOfSession(state.session) === owner),
-    activate: () => {
-      selectRun(run.id);
-      setMobileView('runs');
-    },
-  });
-}
-function announceFinished(run: WebRun) {
-  if (!document.hidden) return;
-  state.unseenRuns.add(run.id);
-  announceRun(run, 'finished', status(run).label);
-}
-/** Nothing in a run with 先审计划 starts until its owner approves the plan, so its owner hears about it at once. */
-function announceWaiting(run: WebRun) {
-  if (!document.hidden) {
-    if (run.id !== state.selectedId) toast(t('「{0}」的研究计划等你批准', run.title));
-    return;
-  }
-  announceRun(run, 'waiting', t('研究计划等你批准'));
-}
+type RunNotifications = {
+  sync(owner: string, runs: WebRun[], selected: string, open: string): void;
+  mark_seen(): void;
+  set_active(active: boolean): void;
+  preference(): 'on' | 'off' | 'blocked' | 'unsupported';
+  toggle(): Promise<string>;
+};
+let runNotifications: RunNotifications | undefined;
+const notifyState = () => runNotifications?.preference() ?? 'unsupported';
 async function toggleNotifications() {
-  const current = notifyState();
-  if (current === 'unsupported') {
-    toast(t('这个浏览器不支持桌面通知'));
-    return;
-  }
-  if (current === 'blocked') {
-    toast(t('浏览器已阻止本站通知，请在地址栏的网站设置中允许'));
-    return;
-  }
-  const remember = (value: string) => {
-    try {
-      localStorage.setItem(notifyStorageKey, value);
-    } catch {
-      /* Preference lasts for this page only. */
-    }
-  };
-  if (current === 'on') {
-    remember('off');
-    toast(t('已关闭完成通知'));
-    renderPanel(true);
-    return;
-  }
-  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-  if (permission !== 'granted') {
-    toast(t('没有获得通知权限，结束时只会在标签页标题上提示'));
-    renderPanel(true);
-    return;
-  }
-  remember('on');
-  toast(t('研究结束或计划等你批准时会发送桌面通知'));
+  if (!runNotifications) return;
+  toast(await runNotifications.toggle());
   renderPanel(true);
 }
+
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let clockTimer: ReturnType<typeof setInterval> | undefined;
@@ -4980,8 +4920,6 @@ function receiveRunObservation(observation: WebObservation) {
   };
   state.runs = state.runs.map(item => (item.id === run.id ? run : item));
   if (state.selectedId === run.id) state.selectedRun = run;
-  // This observation may be the first to show the plan waiting; the next list read compares against it.
-  for (const waiting of newlyWaiting([previous], [run])) announceWaiting(waiting);
   renderRunList();
   renderDetail();
 }
@@ -5042,8 +4980,6 @@ async function refreshRuns(epoch: number, force = false, listed?: WebSession['ru
   // A run deleted elsewhere, or whose DELETE response was lost, leaves the list here.
   if (chatWorkspace?.runId && byId.has(chatWorkspace.runId)) leaveDeletedChat(chatWorkspace.runId);
   rememberFinishedRuns(previous);
-  for (const run of newlyFinished(previous, state.runs)) announceFinished(run);
-  for (const run of newlyWaiting(previous, state.runs)) announceWaiting(run);
   if (!state.resumed) {
     state.resumed = true;
     const away = resume ? finishedSince(state.runs, resume.seenAt) : [];
@@ -5430,14 +5366,7 @@ function renderShell() {
   const run = currentRun(),
     running = state.runs.filter(activeRun);
   const named = run?.title ?? (researchEntry === 'natural' ? chatWorkspace?.selected?.title : undefined);
-  const title = documentTitle(
-    baseTitle,
-    running.length,
-    state.unseenRuns.size,
-    running.filter(waitsForOwner).length,
-    named,
-  );
-  if (document.title !== title) document.title = title;
+  runNotifications?.sync(state.session ? ownerOfSession(state.session) : '', state.runs, state.selectedId, named ?? '');
   // The open run already says where it is in its own status line; the pill points at research running elsewhere.
   const elsewhere = running.filter(item => item.id !== run?.id);
   const live = elsewhere.length
@@ -6127,6 +6056,32 @@ function paletteCommands(): PaletteCommand[] {
   return commands;
 }
 const palette = createCommandPalette(paletteCommands);
+void loadLeanSource().then(runtime => {
+  if (!runtime) return;
+  const { WorkbenchRunNotifications } = runtime as typeof runtime & {
+    WorkbenchRunNotifications: new (
+      title: string,
+      english: boolean,
+      activate: (id: string) => void,
+      toast: (text: string) => void,
+      describe: (run: WebRun) => [string, string],
+    ) => RunNotifications;
+  };
+  runNotifications = new WorkbenchRunNotifications(
+    baseTitle,
+    locale === 'en',
+    id => {
+      selectRun(id);
+      setMobileView('runs');
+    },
+    toast,
+    run => [status(run).label, resultDescription(run)],
+  );
+  runNotifications.set_active(pageActive);
+  renderShell();
+  renderPanel();
+});
+
 renderShell();
 document.addEventListener(
   'keydown',
@@ -7703,7 +7658,7 @@ historyQuery.addEventListener('change', () => {
 document.addEventListener('visibilitychange', () => {
   schedulePoll();
   if (!document.hidden) {
-    state.unseenRuns.clear();
+    runNotifications?.mark_seen();
     renderShell();
     if (pageActive && state.connected) runUpdates?.start();
     void poll();
@@ -7770,6 +7725,7 @@ window.addEventListener('storage', event => {
 window.addEventListener('pagehide', () => {
   saveDraft();
   pageActive = false;
+  runNotifications?.set_active(false);
   invalidateReads();
   state.connected = false;
   clearTimeout(pollTimer);
@@ -7782,6 +7738,7 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', event => {
   if (event.persisted) {
     pageActive = true;
+    runNotifications?.set_active(true);
     field('api-key').value = '';
     restoredKey = '';
     restoreKey();

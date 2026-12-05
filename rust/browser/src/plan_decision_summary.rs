@@ -1,3 +1,5 @@
+mod view;
+
 use js_sys::{Array, JSON, JsString, Object, Reflect, Set};
 use std::collections::HashMap;
 use wasm_bindgen::{JsCast, prelude::*};
@@ -309,4 +311,45 @@ pub fn summarize_plan_decision(
         Reflect::set(&result, &"reason".into(), reason)?;
     }
     Ok(result.into())
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = structuredClone)]
+    fn clone_plan(plan: &JsValue) -> JsValue;
+}
+
+/// Retain a copy of the last plan actually viewed in the same context.
+#[wasm_bindgen]
+pub struct ViewedDecisionPlans {
+    scope: String,
+    current: JsValue,
+    previous: JsValue,
+}
+
+#[wasm_bindgen]
+impl ViewedDecisionPlans {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self {
+            scope: String::new(),
+            current: JsValue::UNDEFINED,
+            previous: JsValue::UNDEFINED,
+        }
+    }
+
+    pub fn view(&mut self, plan: &JsValue, scope: &str) -> JsValue {
+        if self.scope != scope {
+            self.scope = scope.into();
+            self.current = JsValue::UNDEFINED;
+            self.previous = JsValue::UNDEFINED;
+        }
+        if plan.is_truthy()
+            && (!self.current.is_truthy()
+                || field(&self.current, "baseVersion") != field(plan, "baseVersion"))
+        {
+            self.previous = std::mem::replace(&mut self.current, clone_plan(plan));
+        }
+        self.previous.clone()
+    }
 }

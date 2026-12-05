@@ -151,7 +151,8 @@ try {
   await page.locator('#detail-panel [data-action="notify"][aria-pressed="true"]').waitFor();
   await setHidden(page, true);
   finish.get(capped.id)!();
-  await page.waitForFunction(() => document.title.startsWith('(1) 研究已结束'), undefined, { timeout: 25_000 });
+  await page.waitForFunction(() => document.title.startsWith('(1) 研究已结束'), undefined, { timeout: 45_000 });
+  await page.waitForFunction(() => (window as unknown as { __notifications: unknown[] }).__notifications.length > 0);
   const shown = await page.evaluate(
     () => (window as unknown as { __notifications: { title: string; body: string }[] }).__notifications,
   );

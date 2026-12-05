@@ -2,10 +2,7 @@ import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import { decodeTaskDraft, encodeTaskDraft, type TaskDraft } from '../apps/web/client/draft';
 import {
-  documentTitle,
   finishedSince,
-  newlyFinished,
-  newlyWaiting,
   readResume,
   resumeStorageKey,
   saveResume,
@@ -189,34 +186,14 @@ describe('returning to long runs', () => {
     expect(() => saveResume(blocked, { selectedId: id, seenAt: '2026-10-26T00:00:00.000Z' })).not.toThrow();
   });
 
-  it('finds runs that ended while away and runs that just ended', () => {
+  it('finds runs that ended while away', () => {
     const early = run('early', { finishedAt: '2026-10-26T00:01:00.000Z' }),
       late = run('late', { finishedAt: '2026-10-26T00:09:00.000Z' });
     const active = run('active', { status: 'running', finishedAt: undefined });
     expect(finishedSince([late, early, active], '2026-10-26T00:02:00.000Z').map(item => item.id)).toEqual(['late']);
-    expect(newlyFinished([{ ...late, status: 'running' }, active], [late, active]).map(item => item.id)).toEqual([
-      'late',
-    ]);
   });
 
-  it('puts finished and active counts in the tab title', () => {
-    expect(documentTitle('TheoremOS', 0, 0)).toBe('TheoremOS');
-    expect(documentTitle('TheoremOS', 2, 0)).toBe('2 项进行中 · TheoremOS');
-    expect(documentTitle('TheoremOS', 2, 1)).toBe('(1) 研究已结束 · TheoremOS');
-    expect(documentTitle('TheoremOS', 2, 1, 1)).toBe('(1) 等你批准计划 · TheoremOS');
-  });
-
-  it('names the tab after the open run, shortened, with the counts still first', () => {
-    expect(documentTitle('TheoremOS · 研究工作台', 0, 0, 0, '证明费马小定理')).toBe('证明费马小定理 · TheoremOS');
-    expect(documentTitle('TheoremOS · 研究工作台', 1, 0, 0, '证明费马小定理')).toBe(
-      '1 项进行中 · 证明费马小定理 · TheoremOS',
-    );
-    expect(documentTitle('TheoremOS · 研究工作台', 0, 0, 0, '  ')).toBe('TheoremOS · 研究工作台');
-    const long = '证明：对任意正整数 n，前 n 个奇数之和等于 n 的平方；先用数学归纳法';
-    expect(documentTitle('TheoremOS', 0, 0, 0, long)).toBe(`${[...long].slice(0, 29).join('')}… · TheoremOS`);
-  });
-
-  it('finds plans that just started waiting for the owner, not ones being revised or already waiting', () => {
+  it('groups only plans that currently need approval', () => {
     const plan = (id: string, status: string, leadRevising = false) =>
       run(id, {
         status: 'running',
@@ -237,20 +214,5 @@ describe('returning to long runs', () => {
       ].map(waitsForOwner),
     ).toEqual([true, false, false, false, false]);
     expect(waitsForOwner({ ...plan('f', 'pending'), status: 'completed' })).toBe(false);
-    const before = [
-      plan('drafted', 'awaiting-plan'),
-      plan('revised', 'pending', true),
-      plan('waiting', 'pending'),
-      plan('approved', 'pending'),
-    ];
-    const after = [
-      plan('drafted', 'pending'),
-      plan('revised', 'pending'),
-      plan('waiting', 'pending'),
-      plan('approved', 'approved'),
-      plan('new', 'pending'),
-    ];
-    expect(newlyWaiting(before, after).map(item => item.id)).toEqual(['drafted', 'revised']);
-    expect(newlyWaiting([], after)).toEqual([]);
   });
 });

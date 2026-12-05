@@ -15,18 +15,33 @@ export type GuidanceOutcomeModel = {
 };
 
 type RunGuidanceFeedbackKey = Omit<GuidanceFeedbackKey, 'projectId'>;
+type GuidanceOutcomeView = {
+  update(
+    feedback: ResearchFeedback | undefined,
+    guidance: WebGuidanceRecord | undefined,
+    english: boolean,
+    canOpenRunTask: boolean,
+  ): void;
+  free(): void;
+};
+
 type GuidanceOutcomeRuntime = {
   find_guidance_feedback(
     records: readonly ResearchFeedback[],
     key: RunGuidanceFeedbackKey & { projectId?: string },
   ): ResearchFeedback | undefined;
   guidance_outcome(feedback?: ResearchFeedback, guidance?: WebGuidanceRecord): GuidanceOutcomeModel;
+  GuidanceOutcomeView: new (root: HTMLElement) => GuidanceOutcomeView;
 };
 
 let runtime: GuidanceOutcomeRuntime | undefined;
 
 export function setGuidanceOutcomeRuntime(module: GuidanceOutcomeRuntime) {
   runtime = module;
+}
+
+export function mountGuidanceOutcome(root: HTMLElement) {
+  return runtime ? new runtime.GuidanceOutcomeView(root) : undefined;
 }
 
 export function findGuidanceFeedback(

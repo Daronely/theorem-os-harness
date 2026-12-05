@@ -25,7 +25,28 @@ export type PlanDecisionSummary = {
   reason?: DecisionReason;
 };
 
+export type DecisionSummaryProps = {
+  plan: WebPlan | null | undefined;
+  previousPlan?: WebPlan | null;
+  expectedVersion?: string;
+  impact?: DecisionImpact;
+  reason?: DecisionReason;
+  mode?: 'approval' | 'edit';
+  onOpenTask?: (taskId: string) => void;
+};
+
+export type PlanSummaryView = {
+  update(props: Omit<DecisionSummaryProps, 'onOpenTask'>, canOpen: boolean): void;
+  free(): void;
+};
+export type ViewedDecisionPlans = {
+  view(plan: WebPlan | null | undefined, scope: string): WebPlan | undefined;
+  free(): void;
+};
+
 type PlanDecisionSummaryRuntime = {
+  PlanDecisionSummaryView: new (root: HTMLElement, english: boolean, openTask: (id: string) => void) => PlanSummaryView;
+  ViewedDecisionPlans: new () => ViewedDecisionPlans;
   has_plan_summary_content(plan: WebPlan): boolean;
   summarize_plan_decision(
     plan: WebPlan,
@@ -39,6 +60,10 @@ let runtime: PlanDecisionSummaryRuntime | undefined;
 
 export function setPlanDecisionSummaryRuntime(module: PlanDecisionSummaryRuntime) {
   runtime = module;
+}
+
+export function planDecisionSummaryRuntime() {
+  return runtime;
 }
 
 export function hasPlanSummaryContent(plan: WebPlan): boolean {
