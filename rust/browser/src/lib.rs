@@ -127,6 +127,8 @@ mod chat_conversations;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_draft;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_guidance_receipt;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_history;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_history_view;

@@ -9,6 +9,7 @@ import { createWebService } from '../../apps/web/server';
 import { readWebConfig } from '../../apps/web/config';
 import type { WebRunner } from '../../apps/web/runner';
 import type { WebObservation } from '../../apps/web/collaboration';
+import type { WebConversation, WebConversationMessage } from '../../apps/web/conversationTypes';
 import { readingRun, readingEnvironment } from '../../tests/helpers/shareReadingFixture';
 import { mathDigest } from '../../src/math/mathRuntimeIo';
 import { freePort, preferFullCollaboration, startBrowser } from './web-scenario';
@@ -378,6 +379,52 @@ try {
     assert.equal(delivered(run.id).length, 2);
     assert.notEqual(delivered(run.id)[1].id, first.id);
     assert.equal(delivered(run.id)[1].planVersion, 'decision-plan-2');
+
+    if (language === 'en' && width === 390) {
+      phase = 'archived-guidance-receipts';
+      const { conversation }: { conversation: WebConversation } = await http(page, 'POST', '/api/conversations', {
+        runId: run.id,
+      });
+      const messages = ['unknown', 'queued', 'delivered', 'failed'].map((status): WebConversationMessage => {
+        const id = crypto.randomUUID();
+        return {
+          id,
+          kind: 'guidance',
+          role: 'user',
+          text: 'Archived guidance fixture',
+          status: 'complete',
+          createdAt: new Date().toISOString(),
+          guidance: {
+            runId: run.id,
+            input: {
+              id,
+              recipient: { kind: 'lead' },
+              text: 'Archived guidance fixture',
+              observationRef: {
+                sequence: control.observation.sequence,
+                stateDigest: control.observation.snapshot.stateDigest,
+              },
+            },
+            receipt: { id, status, ...(status === 'failed' ? { reason: 'math_guidance_withdrawn' } : {}) },
+          },
+        };
+      });
+      const archived = { ...conversation, messages: [...conversation.messages, ...messages] };
+      const archivePath = origin + '/api/conversations/' + conversation.id;
+      const serveArchived = (route: import('playwright').Route) => route.fulfill({ json: { conversation: archived } });
+      await page.route(archivePath, serveArchived);
+      await page.goto(origin + '/?chat=' + conversation.id);
+      const receipt = (status: string) =>
+        page.locator(`[data-chat-guidance-receipt][data-guidance-status="${status}"]`);
+      await receipt('unknown').locator('[data-chat-guidance-recover]').waitFor();
+      await receipt('queued').locator('[data-chat-guidance-withdraw]').waitFor();
+      await receipt('delivered').getByText('Delivered', { exact: true }).waitFor();
+      assert.equal(await receipt('delivered').locator('[data-chat-guidance-withdraw]').isVisible(), false);
+      await receipt('withdrawn').getByText('No agent will receive this guidance.', { exact: true }).waitFor();
+      assert.equal(await receipt('withdrawn').locator('[data-guidance-outcome]').count(), 0);
+      await page.unroute(archivePath, serveArchived);
+      checks.push({ archivedGuidanceReceipts: true });
+    }
 
     phase = `network-result-and-reverse-transfer-${language}-${width}`;
     const network = await create();

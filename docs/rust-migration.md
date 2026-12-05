@@ -372,9 +372,11 @@ Rust WebAssembly renders the conversation history and manages title search, pend
 
 Rust also renders the chat's original problem, Lean statement, independent back-translation, correspondence excerpts and background review. It handles Lean source copying and downloads. The shared rich text component renders the prose and formulas.
 
-Rust WebAssembly renders the chat thread, reconciles messages by their saved IDs and handles reply status, retry controls and links to recorded tasks. It renders Markdown and Lean code blocks, including folding and copying code, and passes math spans to the shared KaTeX renderer. Rust also renders the statement confirmation card and the formalization failure details. The composer, proof status card and guidance receipt still use TypeScript components.
+Rust WebAssembly renders the chat thread, reconciles messages by their saved IDs and handles reply status, retry controls and links to recorded tasks. It renders Markdown and Lean code blocks, including folding and copying code, and passes math spans to the shared KaTeX renderer. Rust also renders the statement confirmation card and the formalization failure details. The composer and proof status card still use TypeScript components.
 
 Rust WebAssembly renders the chat plan approval card and controls which actions are available while the Lead drafts or revises the plan. A pending approval shows its original version and receipt. The reader can check that approval before reviewing a newer plan. Rust compares saved plans for the summaries in chat, personal research and the plan editor. Those views still use TypeScript to lay out the summary and mount rich text.
+
+Rust WebAssembly renders archived chat guidance receipts, including delivered, withdrawn and unconfirmed submissions. The workbench's shared guidance outcome panel still uses TypeScript to display recorded adoption decisions and follow-up evidence.
 
 The research workspace saves its owner-scoped drafts with the existing storage format. Rust captures the exact problem draft submitted for Lean, formalization or proof research and retries account archival with the same request ID. A late archival reply preserves the binding of a newer tab draft.
 

@@ -20,6 +20,7 @@ import { setRunSnapshotRuntime } from './runSnapshot';
 import { setChatDraftRuntime } from './chatDraft';
 import { setChatReferenceRuntime } from './chatReference';
 import { setSubmissionIdentityRuntime } from './submissionIdentity';
+import { setChatGuidanceReceiptRuntime } from './ui/ChatGuidanceReceipt';
 import { setChatMessageRuntime } from './ui/ChatMessageContent';
 import { setChatPlanDecisionRuntime } from './ui/ChatPlanDecision';
 import { setChatStatementDecisionRuntime } from './ui/ChatStatementDecision';
@@ -46,6 +47,7 @@ export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatHistoryRuntime>[0] &
   Parameters<typeof setChatHistoryViewRuntime>[0] &
   Parameters<typeof setChatOriginalRuntime>[0] &
+  Parameters<typeof setChatGuidanceReceiptRuntime>[0] &
   Parameters<typeof setChatMessageRuntime>[0] &
   Parameters<typeof setChatPlanDecisionRuntime>[0] &
   Parameters<typeof setPlanDecisionSummaryRuntime>[0] &
@@ -83,6 +85,7 @@ export async function loadWorkbenchDrafts() {
   setChatHistoryRuntime(runtime);
   setChatHistoryViewRuntime(runtime);
   setChatOriginalRuntime(runtime);
+  setChatGuidanceReceiptRuntime(runtime);
   setChatMessageRuntime(runtime);
   setChatPlanDecisionRuntime(runtime);
   setPlanDecisionSummaryRuntime(runtime);

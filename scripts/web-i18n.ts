@@ -508,6 +508,7 @@ function nativeBrowserKeys() {
   ];
   const modelModules = [
     'background_review',
+    'chat_guidance_receipt',
     'chat_history_view',
     'chat_history_view/view',
     'chat_message_content',

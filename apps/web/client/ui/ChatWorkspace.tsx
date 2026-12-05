@@ -31,9 +31,8 @@ import type { ChatArtifactKind } from '../chatArtifactNavigation';
 import { RecoveryChoices } from '../productFlowView';
 import { ResearchOverview, type ResearchOverviewProps } from '../researchOverview';
 import { PlanDecision } from './ChatPlanDecision';
-import { GuidanceOutcome } from '../guidanceOutcome';
+import { GuidanceReceipt } from './ChatGuidanceReceipt';
 import type { ResearchFeedback } from '../../researchProjectTypes';
-import type { WebGuidanceRecord } from '../../collaboration';
 import { FormalizationProgress, formalizationProgress } from './FormalizationProgress';
 import { ThinkingProcess } from './ThinkingProcess';
 import { BackgroundReview } from '../backgroundReview';
@@ -536,98 +535,6 @@ function TaskMessage(props: ChatThreadProps) {
           {...props.recovery}
           steps={simple ? props.recovery.steps.slice(0, 1) : props.recovery.steps}
         />
-      )}
-    </div>
-  );
-}
-
-function GuidanceReceipt({
-  message,
-  onGuidanceReceipt,
-  onWithdraw,
-  withdrawing,
-  withdrawalNote,
-  feedback,
-  record,
-  onOpenRunTask,
-}: {
-  message: WebConversationMessage;
-  onGuidanceReceipt?: ChatThreadProps['onGuidanceReceipt'];
-  onWithdraw?: ChatThreadProps['onWithdrawGuidance'];
-  withdrawing?: boolean;
-  withdrawalNote?: string;
-  feedback?: ChatThreadProps['guidanceFeedback'];
-  record?: WebGuidanceRecord;
-  onOpenRunTask?: (task: { id: string; version: string }) => void;
-}) {
-  const guidance = message.guidance!;
-  const labels: Record<string, string> = {
-    queued: t('排队中'),
-    deferred: t('暂缓'),
-    delivered: t('已送达'),
-    failed: t('失败'),
-    rejected: t('已拒绝'),
-    unknown: t('结果尚未确认'),
-  };
-  const receipt = guidance.receipt,
-    withdrawn = receipt?.status === 'failed' && receipt.reason === 'math_guidance_withdrawn';
-  const waiting = receipt && ['queued', 'deferred'].includes(receipt.status);
-  return (
-    <div
-      class="chat-guidance-receipt"
-      data-chat-guidance-receipt={guidance.input.id}
-      data-guidance-status={withdrawn ? 'withdrawn' : (receipt?.status ?? 'pending')}
-      role="status"
-    >
-      <p>
-        <strong>{t('研究指导')}</strong> ·{' '}
-        {guidance.input.recipient.kind === 'lead' ? t('证明任务负责人') : guidance.input.recipient.id} ·{' '}
-        {withdrawn ? t('已撤回') : receipt ? (labels[receipt.status] ?? receipt.status) : t('正在核对回执…')}
-      </p>
-      {withdrawn ? <p>{t('Agent 不会收到这条指导。')}</p> : receipt?.reason && <p>{localizeText(receipt.reason)}</p>}
-      {waiting && onWithdraw && (
-        <button
-          class="text-button"
-          type="button"
-          data-chat-guidance-withdraw
-          disabled={withdrawing}
-          title={t('还没有 Agent 收到时可以撤回')}
-          onClick={() => onWithdraw(message)}
-        >
-          {withdrawing ? t('正在撤回…') : t('撤回')}
-        </button>
-      )}
-      {withdrawalNote && (
-        <p class="chat-guidance-withdrawal-note" data-chat-withdrawal-note>
-          {withdrawalNote}
-        </p>
-      )}
-      {(!receipt || receipt.status === 'unknown') && onGuidanceReceipt && (
-        <button class="text-button" type="button" data-chat-guidance-recover onClick={() => onGuidanceReceipt(message)}>
-          {t('核对并重试原提交')}
-        </button>
-      )}
-      {!withdrawn && (
-        <GuidanceOutcome
-          guidance={record}
-          onOpenRunTask={onOpenRunTask}
-          feedback={feedback?.records.find(
-            item =>
-              item.target?.runId === guidance.runId &&
-              (item.id === guidance.input.id || item.requestId === guidance.input.id),
-          )}
-        />
-      )}
-      {feedback?.error && (
-        <details>
-          <summary>{t('后续记录读取失败')}</summary>
-          <p role="alert">
-            {feedback.error}{' '}
-            <button type="button" class="text-button" onClick={feedback.onRetry}>
-              {t('重新读取')}
-            </button>
-          </p>
-        </details>
       )}
     </div>
   );
