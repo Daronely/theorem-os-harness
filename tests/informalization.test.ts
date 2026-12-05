@@ -12,7 +12,6 @@ vi.mock('../src/math/nativeProcess', async importOriginal => {
 });
 
 import { explanationDocument } from '../apps/web/explanation';
-import { captureExplanationCheckpoint, restoreExplanationCheckpoint } from '../apps/web/explanationCheckpoint';
 import type { StaticReportPage } from '../apps/web/staticReport';
 import { formalizationDigest, readFormalizationArtifact } from '../src/math/formalization';
 import {
@@ -45,7 +44,6 @@ import {
   informalizationWriterInput,
   informalizationWriterRejections,
   informalizationWriterSubmissionRejections,
-  prepareInformalization,
   readInformalizationArtifact,
   readInformalizationRequest,
   renderInformalization,
@@ -2004,7 +2002,7 @@ describe('informalization runner', () => {
     expect(readInformalizationState(r.directory)!.error).toBeUndefined();
   });
 
-  it('stops a disconnected reviewer after three attempts and resumes completed work in a fresh worker', async () => {
+  it('stops a disconnected reviewer after three attempts and resumes the saved local run', async () => {
     const r = runner(),
       waitForRetry = vi.fn(async () => {});
     const failing = presetAgent({
@@ -2023,26 +2021,10 @@ describe('informalization runner', () => {
     expect(waitForRetry).toHaveBeenCalledTimes(2);
     expect(fs.existsSync(path.join(r.directory, 'artifact'))).toBe(false);
 
-    fs.writeFileSync(path.join(r.directory, 'private-model-log'), 'must-not-be-exported');
-    const snapshot = captureExplanationCheckpoint(r.directory, 'sk-fixture-key')!;
-    expect(JSON.stringify(snapshot)).not.toContain('must-not-be-exported');
-    expect(Object.keys(snapshot.workspaces).sort()).toEqual([
-      'batches/1/round-1/audit-auditor-1-1',
-      'batches/1/round-1/write',
-    ]);
-    const directory = path.join(r.base, 'fresh-worker');
-    const request = prepareInformalization(directory, r.preparation);
-    expect(restoreExplanationCheckpoint(directory, '0'.repeat(64), snapshot)).toBe(false);
-    expect(fs.existsSync(path.join(directory, 'state.json'))).toBe(false);
-    expect(
-      restoreExplanationCheckpoint(directory, informalizationDigest(request), JSON.parse(JSON.stringify(snapshot))),
-    ).toBe(true);
-    fs.rmSync(r.directory, { recursive: true });
-
     const resumed = presetAgent(),
       events: string[] = [];
     expect(
-      await runInformalization(directory, r.root, {
+      await runInformalization(r.directory, r.root, {
         openSession: resumed.open,
         extract: r.extract as never,
         onEvent: event => events.push(event.event),

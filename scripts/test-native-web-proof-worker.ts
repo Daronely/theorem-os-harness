@@ -419,6 +419,13 @@ try {
       assert.equal(terminal.result.report.completion_signal_valid, false);
       assert(!messages.some(message => message.type === 'catalog'));
     } else {
+      if (terminal.result.status !== 'evaluated_passed') {
+        const active = JSON.parse(fs.readFileSync(path.join(work, 'active-run.json'), 'utf8'));
+        const saved = JSON.parse(fs.readFileSync(active.output + '.runtime/state.json', 'utf8'));
+        assert.fail(
+          JSON.stringify({ mode, report: terminal.result.report, check: saved.check?.verification?.results }),
+        );
+      }
       const actions = messages.flatMap(message => (message.type === 'action' ? [message.action] : []));
       assert(!stdout.includes('private fixture reasoning') && !stdout.includes('stale fixture turn'));
       const commentary = actions.filter(action => action.textSource === 'commentary');
@@ -444,11 +451,6 @@ try {
         assert.equal(plan?.textClipped, true);
         assert.equal(plan.text?.length, 32_768);
         assert(plan.text?.endsWith(' abc [R…'), JSON.stringify(plan.text?.slice(-10)));
-      }
-      if (terminal.result.status !== 'evaluated_passed') {
-        const active = JSON.parse(fs.readFileSync(path.join(work, 'active-run.json'), 'utf8'));
-        const saved = JSON.parse(fs.readFileSync(active.output + '.runtime/state.json', 'utf8'));
-        assert.fail(JSON.stringify({ report: terminal.result.report, check: saved.check?.verification?.results }));
       }
       assert(
         messages.some(message => message.type === 'progress' && message.event === 'evaluation_finished'),
