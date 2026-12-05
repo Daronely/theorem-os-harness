@@ -6,6 +6,9 @@ use std::{collections::HashMap, fmt::Write};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{Element, FocusOptions, HtmlElement, ResizeObserver};
 
+mod observation;
+use observation::Observation;
+
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 enum Inspector {
@@ -319,6 +322,7 @@ struct Row {
 pub struct WorkbenchTaskInspector {
     root: HtmlElement,
     translator: Function,
+    observation: Observation,
     key: Option<(String, String, String)>,
     rows: HashMap<String, Row>,
     resize_observer: ResizeObserver,
@@ -367,6 +371,7 @@ impl WorkbenchTaskInspector {
         Ok(Self {
             root,
             translator,
+            observation: Observation::default(),
             key: None,
             rows: HashMap::new(),
             resize_observer,
@@ -378,6 +383,34 @@ impl WorkbenchTaskInspector {
     pub fn update(&mut self, props: &str) -> Result<(), JsValue> {
         let inspector: Inspector =
             serde_json::from_str(props).map_err(|error| js_sys::Error::new(&error.to_string()))?;
+        self.draw(inspector)
+    }
+
+    pub fn set_observation(&mut self, observation: &str) -> Result<(), JsValue> {
+        self.observation = serde_json::from_str(observation)
+            .map_err(|error| js_sys::Error::new(&error.to_string()))?;
+        Ok(())
+    }
+
+    pub fn select_task(
+        &mut self,
+        task_id: &str,
+        version: Option<String>,
+        localize: &Function,
+        token_text: &Function,
+    ) -> Result<(), JsValue> {
+        self.draw(self.observation.select(
+            task_id,
+            version.as_deref(),
+            &self.translator,
+            localize,
+            token_text,
+        ))
+    }
+}
+
+impl WorkbenchTaskInspector {
+    fn draw(&mut self, inspector: Inspector) -> Result<(), JsValue> {
         let (mode, task, version) = inspector.key();
         let key = (mode.to_owned(), task.to_owned(), version.to_owned());
         let document = self

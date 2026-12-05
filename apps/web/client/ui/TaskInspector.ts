@@ -1,4 +1,5 @@
-import { t } from '../../i18n';
+import type { WebObservation } from '../../collaboration';
+import { localizeText, t } from '../../i18n';
 
 export type TaskInspectorProps =
   | { mode: 'empty' }
@@ -25,6 +26,13 @@ export type TaskInspectorProps =
 
 export type TaskInspector = {
   update(props: string): void;
+  set_observation(observation: string): void;
+  select_task(
+    id: string,
+    version: string | undefined,
+    localize: typeof localizeText,
+    tokenText: (count: number) => string,
+  ): void;
   free(): void;
 };
 
@@ -40,8 +48,31 @@ export function setTaskInspectorRuntime(module: TaskInspectorRuntime) {
 
 export function createTaskInspector(root: HTMLElement) {
   const inspector = new runtime.WorkbenchTaskInspector(root, t);
+  let lastObservation: WebObservation | undefined;
   return {
     update: (props: TaskInspectorProps) => inspector.update(JSON.stringify(props)),
+    observe(
+      observation: WebObservation | undefined,
+      id: string,
+      version: string | undefined,
+      tokenText: (count: number) => string,
+    ) {
+      if (observation !== lastObservation) {
+        inspector.set_observation(
+          observation
+            ? JSON.stringify({
+                tasks: observation.inspection.tasks,
+                history: observation.history,
+                blockers: observation.inspection.mathematics.snapshot.blockers,
+                sources: observation.sources.map(({ source, dependencySources, ...identity }) => identity),
+                checks: observation.checks.map(({ record, ...identity }) => identity),
+              })
+            : '{}',
+        );
+        lastObservation = observation;
+      }
+      inspector.select_task(id, version, localizeText, tokenText);
+    },
     free: () => inspector.free(),
   };
 }

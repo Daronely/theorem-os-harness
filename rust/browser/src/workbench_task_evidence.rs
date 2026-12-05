@@ -10,30 +10,44 @@ use wasm_bindgen::prelude::*;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SnapshotIdentity {
-    task_id: String,
-    task_version: String,
-    commit: String,
+pub(super) struct SnapshotIdentity {
+    pub(super) task_id: String,
+    pub(super) task_version: String,
+    pub(super) commit: String,
     source_digest: String,
     environment_digest: String,
 }
 
 #[derive(Deserialize)]
-struct Source {
+pub(super) struct Source {
     #[serde(flatten)]
-    identity: SnapshotIdentity,
-    file: String,
+    pub(super) identity: SnapshotIdentity,
+    pub(super) file: String,
+}
+
+impl Source {
+    pub(super) fn key(&self) -> String {
+        let identity = &self.identity;
+        workbench_task_source_key(
+            &identity.task_id,
+            &identity.task_version,
+            &identity.commit,
+            &identity.source_digest,
+            &identity.environment_digest,
+            &self.file,
+        )
+    }
 }
 
 #[derive(Deserialize)]
-struct Check {
+pub(super) struct Check {
     #[serde(flatten)]
-    identity: SnapshotIdentity,
-    id: String,
+    pub(super) identity: SnapshotIdentity,
+    pub(super) id: String,
 }
 
 impl Check {
-    fn key(&self) -> String {
+    pub(super) fn key(&self) -> String {
         let identity = &self.identity;
         workbench_task_check_key(
             &self.id,
@@ -164,14 +178,7 @@ fn delivery_links(
         .iter()
         .filter(|source| matches(&source.identity))
     {
-        let key = workbench_task_source_key(
-            task,
-            version,
-            commit,
-            source_digest,
-            environment,
-            &source.file,
-        );
+        let key = source.key();
         let short_commit: String = commit.chars().take(8).collect();
         let label = translated(
             translator,

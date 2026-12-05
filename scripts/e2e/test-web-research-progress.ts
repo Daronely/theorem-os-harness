@@ -840,6 +840,17 @@ try {
     currentTask.version = 'base-v2';
     currentTask.type = 'True ∧ True';
     currentTask.objective = 'Revised premise contract';
+    const consumer = control.observation.inspection.tasks.find(task => task.id === 'route_a')!;
+    consumer.proof.actualReferences = {
+      sourceCommit: current.commit,
+      environmentDigest,
+      contextDigest: mathDigest('route-a-check-context'),
+      root: { name: 'route_a', file: 'route_a.lean' },
+      inputs: [],
+      tasks: [{ taskId: old.id, taskDigest: old.version }],
+      statement: [],
+      proof: [{ name: 'base', file: 'base.lean' }],
+    };
     control.observation.plan!.baseVersion = 'plan-v2';
     control.emit();
     await poll(page);
@@ -848,6 +859,9 @@ try {
     await page.locator('[data-task-history-notice]').waitFor();
     assert.equal(await page.locator('[data-inspected-task-version]').innerText(), 'base-v1');
     assert.ok((await page.locator(inspector).innerText()).includes('Current reusable premise contract'));
+    assert.deepEqual(JSON.parse((await (await openDetail(page, inspector, '实际消费者')).textContent())!), [
+      { taskId: consumer.id, taskVersion: consumer.version, references: consumer.proof.actualReferences },
+    ]);
     assert.equal((await page.locator(inspector).innerText()).includes('Revised premise contract'), false);
     assert.equal(await page.locator('[data-collab-guide-task]').isDisabled(), true);
     assert.deepEqual(await linkedSources(page), [sourceKey(current)]);
@@ -856,6 +870,7 @@ try {
     assert.equal(await page.locator('[data-task-source-code]').textContent(), current.source);
     await page.locator('[data-task-current]').click();
     assert.equal(await page.locator('[data-inspected-task-version]').innerText(), 'base-v2');
+    assert.deepEqual(JSON.parse((await (await openDetail(page, inspector, '实际消费者')).textContent())!), []);
   });
 
   for (const width of [375, 320])
