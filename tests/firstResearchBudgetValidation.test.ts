@@ -1,3 +1,4 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it } from 'vitest';
 import { firstResearchBudgetIssues } from '../apps/web/client/firstResearchBudgetValidation';
 import type { FirstResearchBudget } from '../apps/web/client/firstResearchModel';
@@ -39,7 +40,7 @@ describe('first research budget corrections', () => {
     value.maxRunSeconds = 90;
     value.research.maxRunSeconds = 960;
     value.research.maxTurns = 1.5;
-    expect(firstResearchBudgetIssues(value, limits).map(issue => issue.field)).toEqual([
+    expect(firstResearchBudgetIssues(value, limits)?.map(issue => issue.field)).toEqual([
       'formalize-minutes',
       'research-minutes',
       'research-turns',
@@ -52,7 +53,7 @@ describe('first research budget corrections', () => {
   it.each([-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('rejects non-budget values (%s)', invalid => {
     const value = empty();
     value.research.maxTotalTokens = invalid;
-    expect(firstResearchBudgetIssues(value, limits).map(issue => issue.field)).toEqual(['research-tokens']);
+    expect(firstResearchBudgetIssues(value, limits)?.map(issue => issue.field)).toEqual(['research-tokens']);
   });
   it('treats a zero deployment cap as no maximum while retaining integer and minimum-token rules', () => {
     const uncapped = empty(),

@@ -11,6 +11,7 @@ import { detailLevel, onDetailLevel } from '../detailLevel';
 import type { SolveProcess } from '../solveProcess';
 import type { ThinkingStep } from '../thinkingProcess';
 import { chatProofStatus } from '../chatProofStatus';
+import { canSendComposer, hasComposerText, mountChatComposerInput } from '../chatComposerInput';
 import { Icon } from './Icon';
 import { ChatMessageContent } from './ChatMessageContent';
 import { FormalizationFailure, hasStatementDecision, StatementDecision } from './ChatStatementDecision';
@@ -604,20 +605,19 @@ export type ChatComposerProps = {
 function ChatComposer(props: ChatComposerProps) {
   const textarea = useRef<HTMLTextAreaElement>(null);
   const settings = useRef<HTMLDetailsElement>(null);
-  const keyInput = useRef<HTMLInputElement>(null);
+  const controller = useRef<ReturnType<typeof mountChatComposerInput>>();
+  const current = useRef(props);
+  current.current = props;
   const [preview, setPreview] = useState(false);
   const [showResearch, setShowResearch] = useState(false);
-  const composing = useRef(false);
-  const previewable = props.newProblem && Boolean(props.input.trim());
+  const hasInput = hasComposerText(props.input);
+  const previewable = props.newProblem && hasInput;
   const previewing = previewable && preview;
   const compactInput = props.hasConversation && !props.newProblem;
   const modelLocked = !props.newProblem || props.submitting;
   const missingKey = props.keyRequired && !props.apiKey.trim();
-  const needsKey = !!props.input.trim() && missingKey;
-  const configureKey = () => {
-    if (settings.current) settings.current.open = true;
-    keyInput.current?.focus();
-  };
+  const needsKey = hasInput && missingKey;
+  const configureKey = () => controller.current?.configure_key();
   const provider = props.providers.find(item => item.id === props.providerId);
   const tx = (zh: string, en: string) => (locale === 'en' ? en : zh);
   const modelLabel = props.model.trim() || t('配置模型');
@@ -641,8 +641,9 @@ function ChatComposer(props: ChatComposerProps) {
       return;
     details.querySelector('.chat-settings-fields')?.scrollIntoView({ block: 'nearest' });
   };
-  const budgetIssues = firstResearchBudgetIssues(props.budgets, props.budgetLimits),
-    validBudget = budgetIssues.length === 0;
+  const issues = firstResearchBudgetIssues(props.budgets, props.budgetLimits),
+    budgetIssues = issues ?? [],
+    validBudget = issues?.length === 0;
   const budgetLabel = (field: FirstResearchBudgetField) =>
     ({
       'formalize-minutes': tx('形式化时间', 'Statement time'),
@@ -694,14 +695,15 @@ function ChatComposer(props: ChatComposerProps) {
       settings.current.querySelector<HTMLInputElement>(`#${field}`)?.focus();
     }
   };
-  const canSend =
-    !!props.input.trim() &&
-    !!props.model.trim() &&
-    (props.hasConversation || (!!provider && validBudget)) &&
-    !props.pending &&
-    !props.submitting &&
-    !props.disabled &&
-    (!props.keyRequired || !!props.apiKey.trim());
+  const canSend = canSendComposer(
+    hasInput,
+    props.model,
+    props.hasConversation,
+    Boolean(provider) && validBudget,
+    !props.pending && !props.submitting && !props.disabled,
+    missingKey,
+  );
+  const promptForKey = needsKey && !props.disabled && !props.submitting;
   const previewLabel = previewing ? tx('继续编辑', 'Continue editing') : tx('预览公式', 'Preview formulas');
   const switchPreview = () => {
     setPreview(!previewing);
@@ -722,14 +724,28 @@ function ChatComposer(props: ChatComposerProps) {
     if (!previewable) setPreview(false);
   }, [previewable]);
   useLayoutEffect(() => {
-    const node = textarea.current;
-    if (!node || previewing) return;
-    node.style.height = 'auto';
-    node.style.height = `${Math.min(Math.max(node.scrollHeight, compactInput ? 56 : 92), 260)}px`;
+    if (!textarea.current) return;
+    const input = mountChatComposerInput(
+      textarea.current,
+      text => current.current.onInput(text),
+      () => current.current.onSubmit(),
+      () => current.current.onStop(),
+    );
+    controller.current = input;
+    return () => {
+      input?.free();
+      controller.current = undefined;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    controller.current?.update(props.newProblem, canSend, promptForKey);
+  }, [props.newProblem, canSend, promptForKey]);
+  useLayoutEffect(() => {
+    if (!previewing) controller.current?.resize(compactInput);
   }, [props.input, compactInput, previewing]);
   return (
     <div class="chat-composer" data-chat-followup={compactInput || undefined}>
-      <form id="formalize-form" onSubmit={event => event.preventDefault()}>
+      <form id="formalize-form">
         {props.editedProblem && (
           <div class="chat-editing-problem" data-chat-editing-problem>
             <span>
@@ -899,29 +915,6 @@ function ChatComposer(props: ChatComposerProps) {
                   ? t('继续提问…')
                   : tx('自然语言或 TeX…', 'Natural language or TeX…')
           }
-          onInput={event => props.onInput(event.currentTarget.value)}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onKeyDown={event => {
-            if (
-              event.key !== 'Enter' ||
-              event.shiftKey ||
-              event.altKey ||
-              event.isComposing ||
-              composing.current ||
-              event.keyCode === 229 ||
-              matchMedia('(pointer: coarse)').matches
-            )
-              return;
-            if (props.newProblem ? !event.ctrlKey && !event.metaKey : event.ctrlKey || event.metaKey) return;
-            event.preventDefault();
-            if (canSend) props.onSubmit();
-            else if (missingKey && props.input.trim() && !props.disabled && !props.submitting) configureKey();
-          }}
         />
         {previewing && (
           <section
@@ -1092,7 +1085,6 @@ function ChatComposer(props: ChatComposerProps) {
               <div class="chat-connection-fields">
                 <label for="formalize-key">API Key {props.keyRequired && <span>{t('（必填）')}</span>}</label>
                 <input
-                  ref={keyInput}
                   id="formalize-key"
                   type="password"
                   autocomplete="off"
@@ -1412,14 +1404,7 @@ function ChatComposer(props: ChatComposerProps) {
           )}
           <div class="chat-composer-submit">
             {props.pending ? (
-              <button
-                id="chat-stop"
-                type="button"
-                class="chat-send"
-                onClick={props.onStop}
-                aria-label={t('停止回答')}
-                title={t('停止回答')}
-              >
+              <button id="chat-stop" type="button" class="chat-send" aria-label={t('停止回答')} title={t('停止回答')}>
                 <Icon name="square" />
               </button>
             ) : (
@@ -1428,9 +1413,6 @@ function ChatComposer(props: ChatComposerProps) {
                 type="button"
                 class={`chat-send${props.newProblem ? ' chat-send-start' : ''}`}
                 disabled={!canSend}
-                onClick={event => {
-                  if (event.currentTarget.form?.reportValidity()) props.onSubmit();
-                }}
                 aria-label={sendLabel}
                 aria-keyshortcuts={shortcut}
                 title={`${sendLabel} (${props.newProblem ? 'Ctrl / ⌘ + Enter' : 'Enter'})`}

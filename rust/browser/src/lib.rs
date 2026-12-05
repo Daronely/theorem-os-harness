@@ -123,6 +123,8 @@ mod chat_answer;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_artifact;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_composer_input;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_conversations;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_draft;
@@ -168,6 +170,8 @@ mod draft_recovery;
 mod explanation_lean;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod explanation_solution_route;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod first_research_budget;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod formalization_draft;
 #[cfg(all(

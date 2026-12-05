@@ -8,7 +8,7 @@ import { createWebService } from '../../apps/web/server';
 import { readWebConfig } from '../../apps/web/config';
 import { localeStorageKey } from '../../apps/web/i18n';
 import { freePort, startBrowser } from './web-scenario';
-import { openAdvancedChatSettings } from './web-ui-controls';
+import { openAdvancedChatSettings, openChatModelSettings } from './web-ui-controls';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const output = process.env.THEOREMOS_TEST_OUTPUT ?? path.join(root, 'out/product-four/onboarding');
@@ -32,7 +32,7 @@ const service = createWebService(
     ]),
   }),
   {
-    readiness: async () => ({ ready: true, message: 'Disposable budget correction fixture' }),
+    readiness: async () => ({ ready: true, nativeTeam: true, message: 'Disposable budget correction fixture' }),
     run: deny,
     formalize: deny,
     explain: deny,
@@ -77,13 +77,14 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     phase = `${language}-unlimited-normal-control`;
     await page.goto(`${origin}/?lang=${language}`);
+    await page.locator('#refresh-runs:enabled').waitFor({ state: 'attached' });
     const original = 'For every natural number n, prove that n + 0 = n.';
     await page.locator('#formalize-original').fill(original);
-    await page.locator('#formalize-settings > summary').click();
+    await openChatModelSettings(page);
     await page.locator('#formalize-model').fill('fixture-model');
+    await openAdvancedChatSettings(page);
     await page.locator('#formalize-key').fill('sk-disposable-unused');
     assert.equal(await page.locator('#formalize-start').isEnabled(), true);
-    await openAdvancedChatSettings(page);
     const samples = [
       {
         field: 'research-tokens',

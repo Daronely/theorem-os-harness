@@ -10,6 +10,7 @@ import { setChatConversationRuntime } from '../../apps/web/client/chatConversati
 import { setChatHistoryRuntime } from '../../apps/web/client/chatHistory';
 import { setPlanDecisionSummaryRuntime } from '../../apps/web/client/decisionSummaryModel';
 import { setGuidanceOutcomeRuntime } from '../../apps/web/client/guidanceOutcomeModel';
+import { setFirstResearchBudgetRuntime } from '../../apps/web/client/firstResearchBudgetValidation';
 import { setProblemDraftLifecycleRuntime } from '../../apps/web/client/problemDraftLifecycle';
 import { setPersonalApprovalRuntime } from '../../apps/web/client/personalApprovalStore';
 import { setResearchDiscussionRuntime } from '../../apps/web/client/researchDiscussionDraft';
@@ -32,6 +33,7 @@ type Runtime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatHistoryRuntime>[0] &
   Parameters<typeof setPlanDecisionSummaryRuntime>[0] &
   Parameters<typeof setGuidanceOutcomeRuntime>[0] &
+  Parameters<typeof setFirstResearchBudgetRuntime>[0] &
   Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
   Parameters<typeof setPersonalApprovalRuntime>[0] &
   Parameters<typeof setResearchDiscussionRuntime>[0] &
@@ -60,6 +62,7 @@ setChatConversationRuntime(runtime);
 setChatHistoryRuntime(runtime);
 setPlanDecisionSummaryRuntime(runtime);
 setGuidanceOutcomeRuntime(runtime);
+setFirstResearchBudgetRuntime(runtime);
 setProblemDraftLifecycleRuntime(runtime);
 setPersonalApprovalRuntime(runtime);
 setResearchDiscussionRuntime(runtime);
