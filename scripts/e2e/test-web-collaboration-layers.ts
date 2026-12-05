@@ -336,6 +336,16 @@ try {
         assert.ok(now.includes(value), `now shows ${value}`);
       assert.ok(!now.includes('Researcher'), 'idle Agents are counted, not listed');
       assert.ok(!now.includes('prover-1'), 'working Agents are named by role');
+      const summary = page.locator(`${surface} [data-collab-summary]`);
+      assert.equal(await summary.locator('[data-meter="proof"] .collab-meter-checked').getAttribute('data-count'), '1');
+      assert.equal(await summary.locator('[data-meter="proof"] .collab-meter-running').getAttribute('data-count'), '1');
+      assert.equal(await summary.locator('[data-meter="agents"] .collab-meter-idle').getAttribute('data-count'), '2');
+      assert.match(await summary.innerText(), /尚未验收通过/u);
+      assert.ok(
+        (await page.locator(`${surface} [data-collab-focus]`).innerText()).includes(
+          `Need a new idea for the bridge ${raw}`,
+        ),
+      );
       for (const selector of expert)
         assert.equal(await hidden(page, selector), true, `${selector} is hidden in the simple layer`);
       for (const selector of [

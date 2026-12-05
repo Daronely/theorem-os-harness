@@ -1,7 +1,7 @@
 import { webSkillWithoutCooperation } from '../researchMode';
 import type { WebRun } from '../shared';
 import type { WebObservation, WebTaskSource, WebCheckReceipt, WebArchive } from '../collaboration';
-import { endedSummary, formatTokens, isAcceptedRun, isRejectedRun } from '../presentation';
+import { endedSummary, formatTokens, isAcceptedRun } from '../presentation';
 import { Fragment, render, type ComponentChildren, type VNode } from 'preact';
 import {
   clockTime,
@@ -38,11 +38,11 @@ import { createAgentPanels } from './agentPanels';
 import { taskNames } from './agentRoute';
 import { AgentActivity } from './agentActivity';
 import { renderAgentRoute } from './ui/AgentRoute';
-import { renderProgressSummary, type Meter } from './ui/ProgressSummary';
+import { createCollaborationProgress } from './collaborationProgress';
 import { createTaskInspector } from './ui/TaskInspector';
 import { CollaborationSurface } from './ui/CollaborationSurface';
 import { Detail, Facts, Host, renderSection } from './ui/Section';
-import { locale, localizeText, t } from '../i18n';
+import { locale, t } from '../i18n';
 
 type Task = WebObservation['inspection']['tasks'][number];
 export type CollaborationTaskSelection = Readonly<{ runId: string; taskId: string; taskVersion: string }>;
@@ -64,6 +64,7 @@ type ViewState = {
   reviews: ReviewView;
   navigation: ReturnType<typeof createCollaborationNavigation>;
   agentPanels: ReturnType<typeof createAgentPanels>;
+  progressSummary: ReturnType<typeof createCollaborationProgress>;
   disposed?: boolean;
   guidanceReturnTask?: { id: string; version: string };
   taskPositions: Record<TaskView, ScrollPosition>;
@@ -87,14 +88,6 @@ type ViewState = {
   graphViewport: ReturnType<typeof createTaskGraphViewport>;
   graphLayout?: { key: string; layout: GraphLayout };
 };
-/** One status line for a run without a collaboration observation; the sections below need one to show anything. */
-function unobservedText(run: WebRun) {
-  if (run.status === 'queued') return t('任务排队中。开始运行后，这里显示 Agent 的任务计划和进展。');
-  if (run.status === 'running') return t('正在等待运行时任务计划。已有运行产物仍可从 Lean 源码和报告查看。');
-  return isAcceptedRun(run)
-    ? t('这次运行没有留下协作观察记录。完整原题已通过独立 Lean 验收，证明和验收记录见 Lean 源码与报告。')
-    : t('这次运行没有留下协作观察记录。已有的源码、报告和活动可在 Lean 源码、报告与活动中查看。');
-}
 const statusLabel: Record<string, string> = {
   pending: t('待调度'),
   running: t('进行中'),
@@ -116,7 +109,6 @@ const statusLabel: Record<string, string> = {
   failed: t('失败'),
 };
 const label = (value: string) => statusLabel[value] ?? value;
-const taskState = (task: Task) => (task.control === 'active' ? task.status : task.control);
 const usageCount = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 // Same rule as the runtime budget: cached input and reasoning output are subsets of input and output.
@@ -175,6 +167,9 @@ export class CollaborationView {
       view.disposed = true;
       view.navigation.free();
       view.agentPanels.free();
+      view.progressSummary.free();
+      view.reviews.free();
+      view.changes.free();
       view.artifactRequest++;
       this.clearSourceComparison(view);
       view.inspector?.free();
@@ -264,6 +259,9 @@ export class CollaborationView {
       view.graphViewport.free();
       view.navigation.free();
       view.agentPanels.free();
+      view.progressSummary.free();
+      view.reviews.free();
+      view.changes.free();
       if (view.taskRenderFrame !== undefined) cancelAnimationFrame(view.taskRenderFrame);
       this.planEditor.retireRun(run.id);
       this.views.delete(run.id);
@@ -396,6 +394,7 @@ export class CollaborationView {
       taskSearchComposing: false,
       graphViewport: createTaskGraphViewport(element),
       agentPanels: createAgentPanels(element),
+      progressSummary: createCollaborationProgress(element),
       navigation: createCollaborationNavigation(
         element,
         runId,
@@ -834,66 +833,13 @@ export class CollaborationView {
   }
   private render(view: ViewState, run: WebRun) {
     const observation = view.observation;
-    const summary = view.element.querySelector<HTMLElement>('[data-collab-summary]')!;
     view.element.dataset.observed = String(Boolean(observation));
     view.element.dataset.tasks = String(Boolean(observation?.inspection.tasks.length));
     this.renderRoute(view, run);
-    if (!observation) {
-      renderProgressSummary(summary, { empty: unobservedText(run) });
-      this.renderFocus(view, run);
-      return;
-    }
+    view.progressSummary.update(run, observation?.inspection);
+    if (!observation) return;
     const inspection = observation.inspection;
-    // Proof tasks split by recorded proof status first, then by scheduling state; checked uses the server's count.
-    const proofTasks = inspection.tasks.filter(task => task.kind === 'lemma' || task.kind === 'goal');
-    const proofState = (task: Task) =>
-      task.proof.status === 'checked'
-        ? 'checked'
-        : task.proof.status === 'conditional'
-          ? 'conditional'
-          : ['running', 'delivered', 'integrated'].includes(taskState(task))
-            ? 'running'
-            : ['blocked', 'paused', 'stopped'].includes(taskState(task))
-              ? 'blocked'
-              : 'pending';
-    const proofCount = (state: string) => proofTasks.filter(task => proofState(task) === state).length;
-    const scheduling = inspection.scheduling;
-    const meter = (name: string, segments: [string, string, number][]): Meter => ({
-      name,
-      segments: segments.map(([key, label, count]) => ({ key, label, count })),
-    });
-    renderProgressSummary(summary, {
-      proof: {
-        checked: inspection.progress.checkedProofTasks,
-        total: proofTasks.length,
-        meter: meter('proof', [
-          ['checked', t('已检查'), inspection.progress.checkedProofTasks],
-          ['conditional', t('有条件'), inspection.progress.conditionalProofTasks],
-          ['running', t('进行中'), proofCount('running')],
-          ['blocked', t('受阻或暂停'), proofCount('blocked')],
-          ['pending', t('待调度'), proofCount('pending')],
-        ]),
-      },
-      // Same aggregate as the headline; workers outside the recorded dispatch state are shown separately.
-      agents: {
-        working: scheduling.working,
-        total: inspection.workers.length,
-        meter: meter('agents', [
-          ['working', t('工作中'), scheduling.working],
-          ['preparing', t('准备中'), scheduling.preparing],
-          ['idle', t('空闲'), scheduling.idle],
-          ['stopping', t('停止中'), scheduling.stopping],
-          ['stopped', t('已停止'), scheduling.stopped],
-          ['unscheduled', t('未记录调度'), Math.max(0, inspection.workers.length - scheduling.observedWorkers)],
-        ]),
-      },
-      accepted: isAcceptedRun(run),
-      rejected: isRejectedRun(run),
-      completedResearch: inspection.progress.completedResearchTasks,
-      ended: run.status !== 'queued' && run.status !== 'running',
-    });
     view.agentPanels.update(inspection, run.status !== 'queued' && run.status !== 'running');
-    this.renderFocus(view, run);
     this.renderTasks(view);
     this.renderInspector(view);
     view.progress.update(observation);
@@ -929,96 +875,6 @@ export class CollaborationView {
     );
     this.updateKnowledge(view, run);
     this.updateCommands(view);
-  }
-  /**
-   * The simple layer's lead: the statement being proved, how far the proof is, and the one thing it is stuck on.
-   * The full layer keeps the same facts in the goal and progress sections, so this block only exists there.
-   */
-  private renderFocus(view: ViewState, run: WebRun) {
-    const root = view.element.querySelector<HTMLElement>('[data-collab-focus]')!;
-    const observation = view.observation;
-    root.hidden = !observation;
-    if (!observation) {
-      renderSection(root, null);
-      return;
-    }
-    const inspection = observation.inspection,
-      ended = run.status !== 'queued' && run.status !== 'running';
-    // The cards above already count the proof tasks; this block answers only what a reader still asks: where it is stuck.
-    const stuck = inspection.tasks.filter(
-      task =>
-        (task.kind === 'goal' || task.kind === 'lemma') && ['blocked', 'paused', 'stopped'].includes(taskState(task)),
-    );
-    const waiting = inspection.waiting?.reason && localizeText(inspection.waiting.reason).trim();
-    const blocker = inspection.mathematics.snapshot.blockers.find(
-      item => !['parked', 'superseded'].includes(item.status),
-    );
-    const stuckBlock = waiting || blocker || stuck.length;
-    root.hidden = !stuckBlock && !ended;
-    if (!stuckBlock && !ended) {
-      renderSection(root, null);
-      return;
-    }
-    renderSection(
-      root,
-      <>
-        {stuckBlock ? (
-          <div class="collab-focus-stuck" role="group" aria-label={t('卡在哪里')}>
-            <strong>{t('卡在哪里')}</strong>
-            {waiting && <p>{waiting}</p>}
-            {!waiting && blocker && (
-              <p>
-                <code>{blocker.mechanism}</code>
-                {inspection.tasks.some(task => task.id === blocker.taskId) && (
-                  <>
-                    {' '}
-                    ·{' '}
-                    <button
-                      type="button"
-                      class="text-button"
-                      data-collab-task={blocker.taskId}
-                      data-task-version={blocker.taskDigest}
-                    >
-                      {taskNames(inspection.tasks).get(blocker.taskId) ?? blocker.taskId}
-                    </button>
-                  </>
-                )}
-              </p>
-            )}
-            {!waiting && !blocker && stuck.length > 0 && (
-              <ul class="collab-focus-blocked">
-                {stuck.slice(0, 4).map(task => (
-                  <li key={task.id}>
-                    <button
-                      type="button"
-                      class="text-button"
-                      data-collab-task={task.id}
-                      data-task-version={task.version}
-                    >
-                      {taskNames(inspection.tasks).get(task.id) ?? task.id}
-                    </button>
-                    <span>
-                      {(task.finding && localizeText(task.finding)) ||
-                        (task.feedback && localizeText(task.feedback)) ||
-                        label(taskState(task))}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : null}
-        {ended && (
-          <p class="collab-focus-next">
-            {isAcceptedRun(run)
-              ? t('原题已通过；可以归档这次的知识，或在此基础上继续新的题目。')
-              : t(
-                  '这次运行结束时还没有通过验收的完整证明；证据保留在报告与源码中，可以在下方指导、提高预算后重跑，或从已有结果继续。',
-                )}
-          </p>
-        )}
-      </>,
-    );
   }
   private updateKnowledge(view: ViewState, run: WebRun) {
     const inspection = view.observation?.inspection;

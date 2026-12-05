@@ -368,8 +368,9 @@ const input: WebRunInput = {
   task: 'Inspect mathematical changes and precise historical contracts',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 3,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const section = '.collab-math-changes',
   select = '[data-math-category]',

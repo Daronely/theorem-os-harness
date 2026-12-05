@@ -384,8 +384,9 @@ const input: WebRunInput = {
   task: 'Inspect blind statement reviews and fixed candidate review',
   maxTurns: 2,
   maxRunSeconds: 60,
-  workers: 3,
-  coordination: 'cooperative',
+  workers: 1,
+  coordination: 'independent',
+  researchMode: 'legacy',
 };
 const section = '.collab-reviews',
   taskFilter = '[data-review-task]',

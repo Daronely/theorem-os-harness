@@ -10,6 +10,9 @@ import { setTaskInspectorRuntime, type TaskInspectorRuntime } from './ui/TaskIns
 import { setTaskBoardRuntime, type TaskBoardRuntime } from './ui/TaskBoard';
 import { setAgentPanelsRuntime, type AgentPanelsRuntime } from './agentPanels';
 import { setCollaborationNavigationRuntime, type CollaborationNavigationRuntime } from './collaborationNavigation';
+import { setCollaborationProgressRuntime, type CollaborationProgressRuntime } from './collaborationProgress';
+import { setReviewViewRuntime, type ReviewViewRuntime } from './reviewView';
+import { setMathematicalChangesRuntime, type MathematicalChangesRuntime } from './mathematicalChangesView';
 import type { DraftRuntime } from './workbenchDraftRuntime';
 
 export type SourceSelection = { start: number; end: number };
@@ -91,6 +94,9 @@ type WorkbenchBrowser = SourceDiffRuntime &
   TaskInspectorRuntime &
   AgentPanelsRuntime &
   CollaborationNavigationRuntime &
+  CollaborationProgressRuntime &
+  ReviewViewRuntime &
+  MathematicalChangesRuntime &
   DraftRuntime & {
     default(): Promise<unknown>;
     lean_token_offsets: RustTokens;
@@ -122,6 +128,9 @@ export function loadLeanSource(): Promise<WorkbenchBrowser | undefined> {
       setTaskInspectorRuntime(module);
       setAgentPanelsRuntime(module);
       setCollaborationNavigationRuntime(module);
+      setCollaborationProgressRuntime(module);
+      setReviewViewRuntime(module);
+      setMathematicalChangesRuntime(module);
       return module;
     })
     .catch(() => {

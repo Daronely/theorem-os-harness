@@ -396,6 +396,8 @@ mod workbench_agent_panels;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_collaboration_navigation;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_collaboration_progress;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_diagnostic_location;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_editor;
@@ -411,6 +413,8 @@ mod workbench_formalization;
 mod workbench_graph_viewport;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_lean_feedback;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_mathematical_changes;
 #[cfg(all(
     any(test, target_arch = "wasm32"),
     any(feature = "workbench", feature = "formalization-report")
@@ -426,6 +430,8 @@ mod workbench_presentation;
     any(feature = "public-site", feature = "workbench")
 ))]
 mod workbench_research_roadmap;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod workbench_review_view;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod workbench_side_viewer;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]

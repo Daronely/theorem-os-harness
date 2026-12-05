@@ -12,7 +12,7 @@ import { renderAgentRoute } from '../client/ui/AgentRoute';
 import { renderConversation } from '../client/ui/Conversation';
 import { renderDetailPanel, type ResultPanelProps } from '../client/ui/DetailPanel';
 import { Icon, iconNames, Spinner } from '../client/ui/Icon';
-import { renderProgressSummary } from '../client/ui/ProgressSummary';
+import { createCollaborationProgress } from '../client/collaborationProgress';
 import { renderRunHeader, type RunHeaderProps } from '../client/ui/RunHeader';
 import { renderRunMonitor } from '../client/ui/RunMonitor';
 import { Code, Detail, DiffRows, Empty, Facts } from '../client/ui/Section';
@@ -256,34 +256,25 @@ function drawCollaboration(root: HTMLElement) {
   );
   const part = (selector: string) => root.querySelector<HTMLElement>(selector)!;
   part('[data-collab-observation]').textContent = '09:41:07';
-  renderProgressSummary(part('[data-collab-summary]'), {
-    proof: {
-      checked: 1,
-      total: 3,
-      meter: {
-        name: 'proof',
-        segments: [
-          { key: 'checked', label: t('已检查'), count: 1 },
-          { key: 'running', label: t('进行中'), count: 1 },
-          { key: 'pending', label: t('待调度'), count: 1 },
-        ],
-      },
+  const progress = createCollaborationProgress(root);
+  progress.update(
+    { status: 'running' },
+    {
+      tasks: cards.map(({ id, version, kind, name, state, proof }) => ({
+        id,
+        version,
+        kind,
+        theorem: name,
+        status: state,
+        control: 'active',
+        proof: { status: proof },
+      })),
+      mathematics: { snapshot: { blockers: [] } },
+      workers: ['lead', 'prover-1', 'prover-2'],
+      progress: { checkedProofTasks: 1, conditionalProofTasks: 0, completedResearchTasks: 0 },
+      scheduling: { working: 1, idle: 2, preparing: 0, stopping: 0, stopped: 0, observedWorkers: 3 },
     },
-    agents: {
-      working: 1,
-      total: 3,
-      meter: {
-        name: 'agents',
-        segments: [
-          { key: 'working', label: t('工作中'), count: 1 },
-          { key: 'idle', label: t('空闲'), count: 2 },
-        ],
-      },
-    },
-    accepted: false,
-    completedResearch: 0,
-    ended: false,
-  });
+  );
   const graph = part('[data-collab-graph]');
   graph.style.width = `${layout.width}px`;
   graph.style.height = `${layout.height}px`;
@@ -366,6 +357,7 @@ function drawCollaboration(root: HTMLElement) {
       graphViewport.free();
       taskList.free();
       agentPanels.free();
+      progress.free();
     }
   });
 }
