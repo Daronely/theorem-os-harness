@@ -1,8 +1,13 @@
+import './helpers/workbenchDraftRuntime';
 import { describe, expect, it, vi } from 'vitest';
 import type { WebGuidanceRecord } from '../apps/web/collaboration';
 import type { ResearchFeedback } from '../apps/web/researchProjectTypes';
 import type { ResearchOverviewData } from '../apps/web/researchOverviewTypes';
-import { findGuidanceFeedback, guidanceOutcome } from '../apps/web/client/guidanceOutcomeModel';
+import {
+  findGuidanceFeedback,
+  findRunGuidanceFeedback,
+  guidanceOutcome,
+} from '../apps/web/client/guidanceOutcomeModel';
 import { loadRunGuidanceFeedback } from '../apps/web/client/runGuidanceFeedback';
 
 const feedback: ResearchFeedback = {
@@ -160,6 +165,8 @@ describe('reading guidance for a chat run', () => {
     );
     const results = await loadRunGuidanceFeedback('run-a', request as never);
     expect(results).toEqual([feedback]);
+    expect(findRunGuidanceFeedback(results, { runId: 'run-a', requestId: feedback.id })).toBe(feedback);
+    expect(findRunGuidanceFeedback(results, { runId: 'run-b', requestId: feedback.id })).toBeUndefined();
     expect(request.mock.calls.map(call => call[0])).toEqual([
       '/api/research/overview',
       '/api/research/theorems/project-a/feedback',

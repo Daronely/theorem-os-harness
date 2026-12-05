@@ -51,6 +51,8 @@ export const formalize: Record<string, string> = {
   '正在核对…': 'Checking…',
   重新读取批准记录: 'Reload approval record',
   已重新核对当前计划: 'I reviewed the current plan again',
+  '冻结的 Lean 陈述已通过独立验收。': 'The frozen Lean statement passed independent acceptance.',
+  '原题含义：请查看形式化记录。': 'Original meaning: see the formalization record.',
   '确认题意后，团队会拟定路线，等你批准再开始证明。':
     'After you confirm the statement, the team drafts the route and waits for your approval.',
   研究方式: 'Research mode',

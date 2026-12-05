@@ -4,23 +4,13 @@ import type { WebConversation, WebConversationMessage } from '../../conversation
 import type { WebFormalization } from '../../formalizationTypes';
 import type { WebEffort, WebProvider, WebQuotaView, WebRun } from '../../shared';
 import { researchExamples } from '../../problemExamples';
-import {
-  effortLabels,
-  formatTokens,
-  isAcceptedRun,
-  isFaultedRun,
-  isRejectedRun,
-  resultDescription,
-  runProgress,
-  stoppedLabel,
-} from '../../presentation';
-import { acceptedTitle, acceptedVerdict, isStatementReviewed, statementConfirmation } from '../../presentation';
+import { effortLabels, formatTokens } from '../../presentation';
 import type { NextStep } from '../../report';
 import { locale, localizeText, t } from '../../i18n';
 import { detailLevel, onDetailLevel } from '../detailLevel';
 import type { SolveProcess } from '../solveProcess';
 import type { ThinkingStep } from '../thinkingProcess';
-import { formalizationPhaseText } from '../../formalizationReasons';
+import { chatProofStatus } from '../chatProofStatus';
 import { Icon } from './Icon';
 import { ChatMessageContent } from './ChatMessageContent';
 import { FormalizationFailure, hasStatementDecision, StatementDecision } from './ChatStatementDecision';
@@ -123,17 +113,29 @@ function TaskMessage(props: ChatThreadProps) {
   useEffect(() => onDetailLevel(() => relevel(value => value + 1)), []);
   // Keep decisions and the mathematical answer in the conversation; open the process and artifacts on demand.
   const simple = detailLevel() === 'simple';
-  const proofActive = !!run && ['queued', 'running'].includes(run.status);
-  const reviewActive = !!item && ['queued', 'running'].includes(item.status);
-  const active = proofActive || reviewActive;
-  const accepted = !!run && isAcceptedRun(run);
+  const statementDecision = hasStatementDecision(item, !!run);
+  const status = chatProofStatus(run, item, {
+    simple,
+    missingTask: props.missingTask,
+    statementDecision,
+    formalProgress: item && formalizationProgress(item, props.solve?.process),
+  });
+  if (!status) return null;
+  const {
+    active,
+    proofActive,
+    accepted,
+    reviewed,
+    failed,
+    confirmation,
+    failureCode,
+    originalInFailure,
+    detailedAcceptance,
+    description,
+  } = status;
   const compactMathematics = simple && !accepted ? props.mathematics : undefined;
-  const acceptance = accepted && run ? acceptedVerdict(run) : undefined;
-  const reviewed = !!run && isStatementReviewed(run);
   const explanationStatus = props.answer?.explanation?.status;
   const showAnswer = accepted && (reviewed || Boolean(explanationStatus && explanationStatus !== 'approved'));
-  const natural = !!(item || run?.formalization);
-  const statementDecision = hasStatementDecision(item, !!run);
   const openingStatement = props.conversation?.messages.find(
     message => message.role === 'user' && message.kind === 'text',
   )?.text;
@@ -141,61 +143,7 @@ function TaskMessage(props: ChatThreadProps) {
     ...(openingStatement === undefined ? [] : [openingStatement]),
     ...(statementDecision && item?.report ? [item.report.backtranslation?.mathematics ?? item.report.original] : []),
   ]);
-  const confirmation =
-    run?.formalization?.confirmation ?? item?.confirmation ?? (item?.compiled && reviewActive ? 'pending' : undefined);
-  const reviewMode = item?.reviewMode ?? run?.formalization?.reviewMode;
-  const direct = reviewMode === 'direct' || item?.report?.semanticReview === 'not-performed';
-  const formalProgress = item && formalizationProgress(item, props.solve?.process);
   const backgroundReview = item?.backgroundReview ?? item?.report?.backgroundReview;
-  const formalizationFailed = !!item && (['error', 'exhausted'].includes(item.status) || !!item.researchError);
-  const failed = run ? isFaultedRun(run) || isRejectedRun(run) : formalizationFailed;
-  const failureCode = formalizationFailed ? item.researchError || item.reason : undefined;
-  const originalInFailure = !!failureCode && !!(item?.report || item?.compiled);
-  const formalizationPhase = formalizationPhaseText(item?.progress?.phase ?? 'queued');
-  const title = run
-    ? accepted
-      ? acceptedTitle(run)
-      : proofActive
-        ? runProgress(run).phaseLabel
-        : reviewActive
-          ? formalizationPhase
-          : run.status === 'cancelled'
-            ? t('已取消')
-            : failed
-              ? t('运行失败')
-              : stoppedLabel(run)
-    : failed
-      ? item?.researchError
-        ? t('证明研究未能启动')
-        : t('形式化未完成')
-      : item?.status === 'cancelled'
-        ? t('已取消')
-        : active
-          ? formalProgress?.revising
-            ? t('根据 Lean 报错修改陈述')
-            : formalizationPhase
-          : item?.status === 'review'
-            ? direct
-              ? t('Lean 代码已就绪')
-              : t('陈述待核对')
-            : item?.status === 'confirmed'
-              ? direct
-                ? t('Lean 代码已就绪')
-                : t('陈述已确认')
-              : props.missingTask
-                ? t('关联任务记录已删除')
-                : t('正在读取任务');
-  const description = props.missingTask
-    ? t('原题和对话仍保留，可以修改题目后重新发送。')
-    : run
-      ? (acceptance?.description ?? resultDescription(run))
-      : failed
-        ? t('本次生成未完成。')
-        : item?.status === 'cancelled'
-          ? t('任务已停止，已保存的消息仍可查看。')
-          : active && item?.compiled
-            ? t('Lean 陈述已编译，可以查看和下载；原题含义正在后台审核。')
-            : (formalProgress?.description ?? t('陈述检查不代表证明通过，最终结果以 Lean 独立验收为准。'));
   const proof = run?.result?.proof || run?.artifact?.source;
   const solve = props.solve;
   const planTasks = solve?.process.tasks ?? [];
@@ -203,7 +151,6 @@ function TaskMessage(props: ChatThreadProps) {
   const hasSource =
     solve?.process.current !== undefined || solve?.process.checks.some(check => check.source !== undefined);
   const liveAvailable = Boolean(solve && (solve.process.active || hasSource));
-  const detailedAcceptance = simple && accepted && !props.missingTask;
   const metadata = solve && (
     <p class="research-conversation-meta" data-chat-run-meta>
       {solve.process.startedAt && <Elapsed from={solve.process.startedAt} to={solve.process.endedAt} />}
@@ -290,20 +237,8 @@ function TaskMessage(props: ChatThreadProps) {
       <div class="research-conversation-status" data-active={active} data-accepted={accepted} data-failed={failed}>
         <div class="chat-task-status-line">
           <p class="research-conversation-state" role="status" aria-atomic="true">
-            <Icon
-              name={
-                accepted
-                  ? 'circle-check'
-                  : failed
-                    ? 'circle-alert'
-                    : active
-                      ? 'clock-3'
-                      : !run && formalProgress?.ready
-                        ? 'file-code-2'
-                        : 'square'
-              }
-            />
-            <strong>{title}</strong>
+            <Icon name={status.icon} />
+            <strong>{status.title}</strong>
           </p>
           {simple && solve && active && props.onCancelTask && (
             <button type="button" class="text-button" data-research-stop onClick={props.onCancelTask}>
@@ -312,38 +247,23 @@ function TaskMessage(props: ChatThreadProps) {
           )}
         </div>
         {!simple && metadata}
-        {(run || !failureCode) && (!statementDecision || failed) && !detailedAcceptance && (
-          <p class="research-conversation-description">{description}</p>
-        )}
+        {status.showDescription && <p class="research-conversation-description">{description}</p>}
         {item && failureCode && (
           <FormalizationFailure item={item} code={failureCode} onOriginal={() => props.onArtifact('original')} />
         )}
-        {!run && item?.status === 'queued' && item.queue && (
+        {status.queue && (
           <p class="research-conversation-latest" data-formalization-queue>
-            {t(
-              '排队第 {0} 位 · 前方 {1} 项等待 · {2} 项执行中',
-              item.queue.position,
-              item.queue.ahead,
-              item.queue.running,
-            )}
+            {status.queue}
           </p>
         )}
-        {item?.compiled && reviewActive && (
+        {status.background && (
           <p class="chat-statement-verdict" data-chat-background-review role="status">
-            {accepted
-              ? t('候选 Lean 陈述已证明，原题含义仍在后台审核。')
-              : proofActive
-                ? t('证明与原题含义审核同时进行，已有代码可以立即使用。')
-                : t('Lean 陈述已编译，可以查看和下载；原题含义正在后台审核。')}
+            {status.background}
           </p>
         )}
-        {!statementDecision && natural && (item?.report || item?.compiled || run?.formalization) && (
+        {status.verdict && (
           <p class="chat-statement-verdict" data-statement-verdict>
-            {acceptance?.meaning ??
-              (direct && (!confirmation || confirmation === 'automatic')
-                ? t('Lean 编译通过')
-                : statementConfirmation(confirmation, false, reviewMode))}{' '}
-            {t('Lean 验收证明的是这份陈述，不能替代对自然语言原意的核对。')}
+            {status.verdict}
           </p>
         )}
       </div>

@@ -409,6 +409,24 @@ try {
           },
         };
       });
+      const delivered = messages[2]!;
+      const task = control.observation.inspection.tasks[0]!;
+      const decisionReason = 'The accepted direction refers to the saved task version.';
+      control.observation.guidance.push({
+        ...delivered.guidance!.input,
+        status: 'delivered',
+        createdAt: delivered.createdAt,
+        updatedAt: delivered.createdAt,
+        decision: {
+          guidanceId: delivered.guidance!.input.id,
+          workerId: 'lead',
+          status: 'accepted',
+          reason: decisionReason,
+          decidedAt: delivered.createdAt,
+          evidenceRefs: [{ kind: 'task', id: task.id, version: task.version }],
+        },
+      });
+      control.emit();
       const archived = { ...conversation, messages: [...conversation.messages, ...messages] };
       const archivePath = origin + '/api/conversations/' + conversation.id;
       const serveArchived = (route: import('playwright').Route) => route.fulfill({ json: { conversation: archived } });
@@ -418,8 +436,13 @@ try {
         page.locator(`[data-chat-guidance-receipt][data-guidance-status="${status}"]`);
       await receipt('unknown').locator('[data-chat-guidance-recover]').waitFor();
       await receipt('queued').locator('[data-chat-guidance-withdraw]').waitFor();
-      await receipt('delivered').getByText('Delivered', { exact: true }).waitFor();
+      await receipt('delivered').locator('[data-guidance-outcome="accepted"]').waitFor();
       assert.equal(await receipt('delivered').locator('[data-chat-guidance-withdraw]').isVisible(), false);
+      const outcome = receipt('delivered').locator('[data-guidance-outcome="accepted"]');
+      assert.match(await outcome.locator('.guidance-outcome-stages li').last().innerText(), /Not recorded/u);
+      await outcome.locator('summary').click();
+      await outcome.getByText(decisionReason, { exact: true }).waitFor();
+      await outcome.locator('.guidance-outcome-tasks code').getByText(task.version, { exact: true }).waitFor();
       await receipt('withdrawn').getByText('No agent will receive this guidance.', { exact: true }).waitFor();
       assert.equal(await receipt('withdrawn').locator('[data-guidance-outcome]').count(), 0);
       await page.unroute(archivePath, serveArchived);

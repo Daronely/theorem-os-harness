@@ -514,6 +514,7 @@ function nativeBrowserKeys() {
     'chat_message_content',
     'chat_original',
     'chat_plan_decision',
+    'chat_proof_status',
     'chat_statement_decision',
     'chat_thread',
     'correspondence_view',

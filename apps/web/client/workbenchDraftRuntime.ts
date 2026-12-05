@@ -6,6 +6,7 @@ import { setOwnedDraftsRuntime } from './ownedDrafts';
 import { setChatAnswerRuntime } from './chatAnswer';
 import { setChatArtifactRuntime } from './chatArtifactNavigation';
 import { setChatMathematicsRuntime } from './chatMathematics';
+import { setChatProofStatusRuntime } from './chatProofStatus';
 import { setChatReadingPositionRuntime } from './chatReadingPosition';
 import { setChatConversationRuntime } from './chatConversations';
 import { setChatHistoryRuntime } from './chatHistory';
@@ -26,6 +27,7 @@ import { setChatPlanDecisionRuntime } from './ui/ChatPlanDecision';
 import { setChatStatementDecisionRuntime } from './ui/ChatStatementDecision';
 import { setChatThreadRuntime } from './ui/ChatWorkspace';
 import { setPlanDecisionSummaryRuntime } from './decisionSummaryModel';
+import { setGuidanceOutcomeRuntime } from './guidanceOutcomeModel';
 import { loadLeanSource } from './sourceText';
 
 type DraftStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -42,6 +44,7 @@ export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatAnswerRuntime>[0] &
   Parameters<typeof setChatArtifactRuntime>[0] &
   Parameters<typeof setChatMathematicsRuntime>[0] &
+  Parameters<typeof setChatProofStatusRuntime>[0] &
   Parameters<typeof setChatReadingPositionRuntime>[0] &
   Parameters<typeof setChatConversationRuntime>[0] &
   Parameters<typeof setChatHistoryRuntime>[0] &
@@ -51,6 +54,7 @@ export type DraftRuntime = Parameters<typeof setTaskDraftRuntime>[0] &
   Parameters<typeof setChatMessageRuntime>[0] &
   Parameters<typeof setChatPlanDecisionRuntime>[0] &
   Parameters<typeof setPlanDecisionSummaryRuntime>[0] &
+  Parameters<typeof setGuidanceOutcomeRuntime>[0] &
   Parameters<typeof setChatStatementDecisionRuntime>[0] &
   Parameters<typeof setChatThreadRuntime>[0] &
   Parameters<typeof setProblemDraftLifecycleRuntime>[0] &
@@ -80,6 +84,7 @@ export async function loadWorkbenchDrafts() {
   setChatAnswerRuntime(runtime);
   setChatArtifactRuntime(runtime);
   setChatMathematicsRuntime(runtime);
+  setChatProofStatusRuntime(runtime);
   setChatReadingPositionRuntime(runtime);
   setChatConversationRuntime(runtime);
   setChatHistoryRuntime(runtime);
@@ -89,6 +94,7 @@ export async function loadWorkbenchDrafts() {
   setChatMessageRuntime(runtime);
   setChatPlanDecisionRuntime(runtime);
   setPlanDecisionSummaryRuntime(runtime);
+  setGuidanceOutcomeRuntime(runtime);
   setChatStatementDecisionRuntime(runtime);
   setChatThreadRuntime(runtime);
   setProblemDraftLifecycleRuntime(runtime);

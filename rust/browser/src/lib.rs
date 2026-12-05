@@ -141,6 +141,8 @@ mod chat_original;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_plan_decision;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod chat_proof_status;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reading_position;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod chat_reference;
@@ -193,6 +195,8 @@ mod generated_proof_explanation;
     any(feature = "public-site", feature = "workbench")
 ))]
 mod global_trajectory;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod guidance_outcome;
 #[cfg(all(target_arch = "wasm32", feature = "public-site"))]
 mod landing;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]

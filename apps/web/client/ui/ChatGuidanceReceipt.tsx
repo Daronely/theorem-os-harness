@@ -4,6 +4,7 @@ import type { WebGuidanceRecord } from '../../collaboration';
 import type { WebConversationMessage } from '../../conversationTypes';
 import { localizeText, t } from '../../i18n';
 import { GuidanceOutcome } from '../guidanceOutcome';
+import { findRunGuidanceFeedback } from '../guidanceOutcomeModel';
 import type { ChatThreadProps } from './ChatWorkspace';
 
 type View = {
@@ -77,11 +78,10 @@ export function GuidanceReceipt({
         <GuidanceOutcome
           guidance={record}
           onOpenRunTask={onOpenRunTask}
-          feedback={feedback?.records.find(
-            item =>
-              item.target?.runId === guidance.runId &&
-              (item.id === guidance.input.id || item.requestId === guidance.input.id),
-          )}
+          feedback={findRunGuidanceFeedback(feedback?.records ?? [], {
+            runId: guidance.runId,
+            requestId: guidance.input.id,
+          })}
         />
       ) : null,
       outcome.current,
