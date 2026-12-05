@@ -629,6 +629,13 @@ fn hosted_page_entries(output: &Path) -> io::Result<()> {
             "Could not open the research exercise.",
         ),
         (
+            "invite.js",
+            "mount_research_invite",
+            "main",
+            "暂时无法打开研究邀请。",
+            "Could not open the invitation.",
+        ),
+        (
             "share.js",
             "mount_share",
             "share-missing-text",
@@ -659,6 +666,7 @@ fn hosted_page_entries(output: &Path) -> io::Result<()> {
         const linked = supported(new URLSearchParams(location.search).get("lang"));
         const lang = linked ?? saved ?? ((navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase().startsWith("zh") ? "zh" : "en");
         root.setAttribute("role", "alert");
+        root.setAttribute("aria-busy", "false");
         root.textContent = lang === "en" ? {en} : {zh};
         root.closest("[data-wasm-error]")?.removeAttribute("hidden");
         document.querySelector("[data-wasm-loading]")?.setAttribute("hidden", "");
@@ -758,7 +766,7 @@ try {
     )?;
     hosted_page_entries(&output)?;
     // Each page has its own entry so the English dictionary stays an on-demand import.
-    for entry in ["app.ts", "research.ts", "invite.ts"] {
+    for entry in ["app.ts", "research.ts"] {
         bundle(&repo, "out/web", &[entry], Some(&english))?;
     }
     bundle(

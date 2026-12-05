@@ -199,6 +199,11 @@ mod draft_recovery;
     target_arch = "wasm32",
     any(feature = "workbench", feature = "formalization-report")
 ))]
+mod explanation_chrome;
+#[cfg(all(
+    target_arch = "wasm32",
+    any(feature = "workbench", feature = "formalization-report")
+))]
 mod explanation_lean;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod explanation_solution_route;
@@ -244,7 +249,8 @@ mod login;
     any(
         feature = "public-site",
         feature = "workbench",
-        feature = "proof-figures"
+        feature = "proof-figures",
+        feature = "formalization-report"
     )
 ))]
 mod markup_text;
@@ -309,6 +315,8 @@ mod research_overview_markup;
 mod research_overview_model;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_overview_view;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_run_notifications;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_start_cost;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]

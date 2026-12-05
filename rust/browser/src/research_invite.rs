@@ -1,5 +1,12 @@
 use crate::{
-    browser::Listener, research_mutation::ResearchMutation, research_transport::ResearchTransport,
+    archive_chrome::render_archive_icons,
+    browser::Listener,
+    browser_prose::Prose,
+    research_mutation::ResearchMutation,
+    research_run_notifications::ResearchRunNotifications,
+    research_transport::ResearchTransport,
+    workbench_messages::english,
+    workbench_presentation::{Locale, localize_document},
 };
 use js_sys::{Error, Function, JSON, Object, Reflect, encode_uri_component};
 use serde::Deserialize;
@@ -42,7 +49,7 @@ struct Author {
 
 struct Session {
     owner: String,
-    research: JsValue,
+    authenticated: bool,
 }
 
 #[derive(Default)]
@@ -65,8 +72,8 @@ struct Page {
     login: String,
     transport: ResearchTransport,
     mutation: RefCell<ResearchMutation>,
-    rich: Function,
-    notifications: Function,
+    prose: Rc<Prose>,
+    notifications: RefCell<Option<ResearchRunNotifications>>,
     changed: OnceCell<Closure<dyn Fn()>>,
     controller: AbortController,
     state: RefCell<State>,
@@ -130,7 +137,7 @@ impl Page {
     }
 
     fn clear_notifications(&self) {
-        let _ = self.notifications.call0(&JsValue::UNDEFINED);
+        self.notifications.take();
     }
 
     fn draw_session_notice(&self, error: Option<&str>) {
@@ -232,9 +239,10 @@ impl Page {
             let state = self.state.borrow();
             (
                 state.preview.clone(),
-                state.session.as_ref().is_some_and(|session| {
-                    field(&session.research, "authenticated") == JsValue::TRUE
-                }),
+                state
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.authenticated),
             )
         };
         let root = element(&self.root, "[data-invite-preview]")?;
@@ -268,12 +276,7 @@ impl Page {
         if let Some(project) = &preview.project {
             let title = element(&root, "[data-invite-title]")?;
             title.unchecked_ref::<HtmlElement>().set_hidden(false);
-            self.rich.call3(
-                &JsValue::UNDEFINED,
-                &title,
-                &project.title.as_str().into(),
-                &JsValue::FALSE,
-            )?;
+            self.prose.render_route(&title, &project.title, false)?;
         }
         let inviter = self.text("邀请人：", "Invited by: ");
         let author = preview
@@ -297,8 +300,7 @@ impl Page {
         if let Some(note) = preview.note.as_deref().filter(|note| !note.is_empty()) {
             let target = element(&root, "[data-invite-note]")?;
             target.unchecked_ref::<HtmlElement>().set_hidden(false);
-            self.rich
-                .call3(&JsValue::UNDEFINED, &target, &note.into(), &JsValue::TRUE)?;
+            self.prose.render_route(&target, note, true)?;
         }
         let actions = element(&root, "[data-invite-actions]")?;
         if preview.member {
@@ -459,13 +461,21 @@ impl Page {
                 return Ok(());
             }
             self.bind(&web)?;
+            let authenticated = field(&research, "authenticated") == JsValue::TRUE;
             self.state.borrow_mut().session = Some(Session {
-                owner,
-                research: research.clone(),
+                owner: owner.clone(),
+                authenticated,
             });
             self.mount_panel()?;
-            self.notifications
-                .call3(&JsValue::UNDEFINED, &web, &research, &self.title().into())?;
+            if authenticated {
+                let notifications = ResearchRunNotifications::mount(
+                    &self.transport,
+                    owner,
+                    self.title().to_owned(),
+                    self.english,
+                )?;
+                self.notifications.replace(Some(notifications));
+            }
             break;
         }
         Ok(())
@@ -605,9 +615,10 @@ impl Page {
                 || state.saved
                 || self.reading.get()
                 || self.writing.get()
-                || !state.session.as_ref().is_some_and(|session| {
-                    field(&session.research, "authenticated") == JsValue::TRUE
-                })
+                || !state
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.authenticated)
             {
                 return;
             }
@@ -711,33 +722,33 @@ impl Drop for ResearchInvitePage {
 }
 
 #[wasm_bindgen]
-pub fn mount_research_invite(
-    root: HtmlElement,
-    english: bool,
-    transport: &ResearchTransport,
-    rich: Function,
-    notifications: Function,
-) -> Result<ResearchInvitePage, JsValue> {
+pub fn mount_research_invite() -> Result<ResearchInvitePage, JsValue> {
     let window = web_sys::window().ok_or("Missing window")?;
     let document = window.document().ok_or("Missing document")?;
+    let root = document
+        .get_element_by_id("main")
+        .ok_or("Missing invitation page")?;
     let search = UrlSearchParams::new_with_str(&window.location().search()?)?;
+    let locale = Locale::detect(&window, &search);
+    let english = locale == Locale::English;
+    let mut listeners = prepare_chrome(&window, &document, &search, locale)?;
     let token = search.get("invite").unwrap_or_default();
     let endpoint = valid_token(&token).then(|| format!("/api/research/invitation-links/{token}"));
     let login = UrlSearchParams::new()?;
     login.set("returnTo", "invite");
     login.set("invite", &token);
-    login.set("lang", if english { "en" } else { "zh" });
+    login.set("lang", locale.code());
     let page = Rc::new(Page {
+        prose: Prose::workbench(window.clone(), document.clone())?,
         window,
         document,
-        root,
+        root: root.unchecked_into(),
         english,
         endpoint,
         login: format!("login.html?{}", String::from(login.to_string())),
-        transport: transport.clone(),
+        transport: ResearchTransport::rust(english),
         mutation: RefCell::new(ResearchMutation::new()),
-        rich,
-        notifications,
+        notifications: RefCell::default(),
         changed: OnceCell::new(),
         controller: AbortController::new()?,
         state: RefCell::default(),
@@ -755,7 +766,6 @@ pub fn mount_research_invite(
     }));
     page.document.set_title(page.title());
     page.draw_session_notice(None);
-    let mut listeners = Vec::new();
     let target = page.clone();
     listeners.push(Listener::new(
         page.root.clone().into(),
@@ -865,6 +875,113 @@ pub fn mount_research_invite(
 
 fn event_target(event: &Event) -> Option<Element> {
     event.target()?.dyn_into().ok()
+}
+
+fn prepare_chrome(
+    window: &Window,
+    document: &Document,
+    search: &UrlSearchParams,
+    locale: Locale,
+) -> Result<Vec<Listener>, JsValue> {
+    document
+        .document_element()
+        .ok_or("Missing document root")?
+        .set_attribute("lang", locale.html_lang())?;
+    if locale == Locale::English {
+        localize_document(document, english)?;
+        let labels = document.query_selector_all("[data-invite-en], [data-invite-label-en]")?;
+        for index in 0..labels.length() {
+            let Some(element) = labels
+                .item(index)
+                .and_then(|node| node.dyn_into::<Element>().ok())
+            else {
+                continue;
+            };
+            if let Some(text) = element.get_attribute("data-invite-en") {
+                element.set_text_content(Some(&text));
+            }
+            if let Some(label) = element.get_attribute("data-invite-label-en") {
+                element.set_attribute("aria-label", &label)?;
+            }
+        }
+    }
+    navigation_links(document, search)?;
+    render_archive_icons()?;
+    let button: HtmlElement = document
+        .get_element_by_id("invite-locale")
+        .ok_or("Missing invitation locale switch")?
+        .unchecked_into();
+    locale.prepare_switch(&button)?;
+    let window = window.clone();
+    Ok(vec![Listener::new(button.into(), "click", move |_| {
+        let _ = locale.switch(&window);
+    })?])
+}
+
+fn navigation_links(document: &Document, search: &UrlSearchParams) -> Result<(), JsValue> {
+    let hex_id = |byte: u8| matches!(byte, b'a'..=b'f' | b'0'..=b'9' | b'-');
+    let chat = search
+        .get("workbenchChat")
+        .filter(|value| value.len() == 36 && value.bytes().all(hex_id));
+    let run = search
+        .get("workbenchRun")
+        .filter(|value| (1..=36).contains(&value.len()) && value.bytes().all(hex_id));
+    let edit = search.get("workbenchEdit").filter(|value| {
+        (1..=128).contains(&value.len())
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    });
+    for (name, page) in [
+        ("workbench", "./"),
+        ("workspace", "workspace.html"),
+        ("theorems", "theorems.html"),
+        ("people", "people.html"),
+        ("library", "library.html"),
+        ("help", "workspace.html"),
+    ] {
+        let params = UrlSearchParams::new()?;
+        if name == "workbench" {
+            // A chat is the most specific return, followed by an edited problem and a run.
+            if let Some((key, value)) = chat
+                .as_ref()
+                .map(|value| ("chat", value))
+                .or_else(|| edit.as_ref().map(|value| ("editProblem", value)))
+                .or_else(|| run.as_ref().map(|value| ("run", value)))
+            {
+                params.set(key, value);
+            }
+        } else {
+            if name == "help" {
+                params.set("tab", "help");
+            }
+            for (key, value) in [
+                ("workbenchChat", &chat),
+                ("workbenchRun", &run),
+                ("workbenchEdit", &edit),
+            ] {
+                if let Some(value) = value {
+                    params.set(key, value);
+                }
+            }
+        }
+        let query = String::from(params.to_string());
+        let href = if query.is_empty() {
+            page.to_owned()
+        } else {
+            format!("{page}?{query}")
+        };
+        let links = document.query_selector_all(&format!(r#"[data-invite-nav="{name}"]"#))?;
+        for index in 0..links.length() {
+            if let Some(link) = links
+                .item(index)
+                .and_then(|node| node.dyn_into::<Element>().ok())
+            {
+                link.set_attribute("href", &href)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn navigation(document: &Document) -> Result<Vec<Listener>, JsValue> {

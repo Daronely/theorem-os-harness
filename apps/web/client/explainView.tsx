@@ -12,7 +12,7 @@ import type {
   WebExplanationUse,
 } from '../shared';
 import { effortLabels, formatDuration, formatTokens } from '../presentation';
-import { t } from '../i18n';
+import { locale, t } from '../i18n';
 import { explanationEstimate } from './explainText';
 import type { StepRef } from './explainLeanRuntime';
 import {
@@ -91,149 +91,6 @@ const Fact = (props: { label: string; value: string; mono?: boolean; wide?: bool
     <dd class={props.mono ? 'mono' : undefined}>{props.value}</dd>
   </div>
 );
-
-/** The target, explanation language, and reading layout. */
-function Toolbar(view: ExplainView) {
-  const { targets } = view.overview;
-  const language = (value: 'zh' | 'en', label: string) => (
-    <button type="button" data-action="language" data-language={value} aria-pressed={view.language === value}>
-      {label}
-    </button>
-  );
-  const pane = (value: 'lean' | 'prose', label: string) => (
-    <button type="button" data-action="pane" data-pane={value} aria-pressed={view.pane === value}>
-      {label}
-    </button>
-  );
-  return (
-    <>
-      {(targets.length > 1 || !view.document) && (
-        <div class="explain-target">
-          {targets.length > 1 ? (
-            <>
-              <label for="explain-target-select">{t('目标定理')}</label>
-              <select id="explain-target-select" translate={false} value={view.target}>
-                {targets.map(item => (
-                  <option key={item.name} value={item.name}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </>
-          ) : (
-            <>
-              <span class="explain-target-label">{t('目标定理')}</span>
-              <code translate={false}>
-                <LeanName name={view.target} />
-              </code>
-            </>
-          )}
-        </div>
-      )}
-      {!view.report && (
-        <div class="source-switch explain-language-switch" role="group" aria-label={t('讲解语言')}>
-          {language('zh', t('中文'))}
-          {language('en', t('英文'))}
-        </div>
-      )}
-      {view.document && (
-        <div class="source-switch explain-layout-switch" role="group" aria-label={t('阅读布局')}>
-          <button type="button" data-action="layout" data-layout="read" aria-pressed={!view.compare}>
-            {t('单栏阅读')}
-          </button>
-          <button type="button" data-action="layout" data-layout="compare" aria-pressed={view.compare}>
-            {t('Lean 对照')}
-          </button>
-        </div>
-      )}
-      <div class="source-switch explain-pane-switch" role="group" aria-label={t('显示的一侧')}>
-        {pane('lean', 'Lean')}
-        {pane('prose', t('讲解'))}
-      </div>
-    </>
-  );
-}
-
-/** The saved document's reading controls and actions. */
-function ProseHead(view: ExplainView) {
-  const approved = view.explanation?.status === 'approved';
-  const canDelete = view.explanation && !view.report && !['queued', 'running'].includes(view.explanation.status);
-  if (!view.document && !approved && !canDelete) return null;
-  const query = new URLSearchParams({ target: view.target, language: view.language }).toString();
-  return (
-    <div class="explain-head-actions">
-      {view.canReturn && (
-        <button
-          type="button"
-          class="text-button explain-return"
-          data-action="return"
-          aria-label={t('返回阅读位置')}
-          title={t('回到跳转前的位置，和浏览器的后退一样')}
-        >
-          <Icon name="arrow-left" />
-          <span>{t('返回阅读位置')}</span>
-        </button>
-      )}
-      {view.document && (
-        <div class="source-switch explain-detail-switch" role="group" aria-label={t('讲解详略')}>
-          <button type="button" data-action="detail" data-detail="outline" aria-pressed={view.detail === 'outline'}>
-            {t('概要')}
-          </button>
-          <button type="button" data-action="detail" data-detail="steps" aria-pressed={view.detail !== 'outline'}>
-            {t('逐步')}
-          </button>
-        </div>
-      )}
-      {view.document && (
-        <label class="explain-sync">
-          <input type="checkbox" id="explain-sync" checked={view.sync} />
-          <span>{t('同步滚动')}</span>
-        </label>
-      )}
-      {view.document && view.document.sections.length > 1 && (
-        <button
-          type="button"
-          class="icon-button explain-contents-button"
-          data-action="contents"
-          aria-haspopup="dialog"
-          aria-label={t('证明目录')}
-          title={t('证明目录')}
-        >
-          <Icon name="list" />
-          <span>{t('证明目录')}</span>
-        </button>
-      )}
-      {view.report ? (
-        <a
-          class="icon-button"
-          href={view.report.href}
-          download={view.report.filename}
-          aria-label={t('下载 Markdown')}
-          title={t('下载 Markdown')}
-        >
-          <Icon name="download" />
-        </a>
-      ) : (
-        approved && (
-          <a
-            class="icon-button"
-            href={`/api/runs/${encodeURIComponent(view.overview.run.id)}/explanations/markdown?${query}`}
-            download
-            aria-label={t('下载 Markdown')}
-            title={t('下载 Markdown')}
-          >
-            <Icon name="download" />
-          </a>
-        )
-      )}
-      {canDelete && (
-        <button type="button" class="icon-button" data-action="delete" aria-label={t('删除讲解')} title={t('删除讲解')}>
-          <Icon name="trash-2" />
-        </button>
-      )}
-    </div>
-  );
-}
 
 /** The right pane: what can be generated, the progress of a generation, why it stopped, or the explanation itself. */
 function Prose(view: ExplainView) {
@@ -963,270 +820,29 @@ function DocumentFacts({ document }: { document: WebExplanationDocument }) {
   );
 }
 
-/** The side list follows the order of the proof. The search dialog puts the main theorem first. */
-export function renderContentsRail(host: HTMLElement, document?: WebExplanationDocument) {
-  const show = document && document.sections.length > 1;
-  host.hidden = !show;
-  render(
-    show ? (
-      <>
-        <p id="explain-rail-heading" class="explain-rail-heading">
-          {t('证明章节')}
-        </p>
-        <ol class="explain-rail-list" role="list">
-          {document.sections.map((section, index) => (
-            <li key={section.name}>
-              <button type="button" data-action="contents-rail-jump" data-target={index}>
-                <span class="explain-rail-number" aria-hidden="true">
-                  {index + 1}
-                </span>
-                <span class="explain-rail-title" lang={document.language === 'zh' ? 'zh-CN' : 'en'}>
-                  <Rich text={section.title || section.name} />
-                </span>
-                {section.target && <span class="explain-rail-target">{t('主定理')}</span>}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </>
-    ) : null,
-    host,
-  );
+type ExplanationChrome = {
+  free(): void;
+  draw(view: ExplainView): void;
+  draw_contents(document?: WebExplanationDocument): void;
+};
+
+export type ExplanationChromeRuntime = {
+  ExplanationChrome: new (english: boolean) => ExplanationChrome;
+};
+
+let chrome: ExplanationChrome | undefined;
+
+export function setExplanationChromeRuntime(runtime: ExplanationChromeRuntime) {
+  chrome = new runtime.ExplanationChrome(locale === 'en');
 }
 
-function ProofContents({ document, selected }: { document: WebExplanationDocument; selected?: number }) {
-  const [search, setSearch] = useState('');
-  const query = search.trim().toLowerCase();
-  const searchLabel = t('标题或 Lean 名称');
-  const entries = document.sections
-    .map((section, index) => ({ section, index }))
-    .filter(({ section }) => section.title.toLowerCase().includes(query) || section.name.toLowerCase().includes(query));
-  const groups = [
-    { label: t('主定理'), entries: entries.filter(({ section }) => section.target) },
-    { label: t('辅助声明'), entries: entries.filter(({ section }) => !section.target) },
-  ];
-  return (
-    <div class="explain-contents">
-      <header class="confirm-heading">
-        <h2 id="explain-dialog-heading">{t('证明目录')}</h2>
-        <button type="button" class="icon-button" data-action="close-dialog" aria-label={t('关闭')} title={t('关闭')}>
-          <Icon name="x" />
-        </button>
-      </header>
-      <label class="explain-contents-search">
-        <Icon name="search" />
-        <span class="sr-only">{searchLabel}</span>
-        <input
-          type="search"
-          value={search}
-          placeholder={searchLabel}
-          onInput={event => setSearch(event.currentTarget.value)}
-        />
-      </label>
-      <div class="explain-contents-list">
-        {!entries.length && (
-          <p class="explain-contents-empty" role="status">
-            {t('没有匹配的声明')}
-          </p>
-        )}
-        {groups.map(
-          group =>
-            group.entries.length > 0 && (
-              <section key={group.label}>
-                <h3>{group.label}</h3>
-                <ul>
-                  {group.entries.map(({ section, index }) => (
-                    <li key={section.name}>
-                      <button
-                        type="button"
-                        data-action="contents-jump"
-                        data-target={index}
-                        aria-current={index === selected ? 'location' : undefined}
-                      >
-                        <span class="explain-contents-number" aria-hidden="true">
-                          {index + 1}
-                        </span>
-                        <span class="explain-contents-entry" lang={document.language === 'zh' ? 'zh-CN' : 'en'}>
-                          <span>
-                            <Rich text={section.title || section.name} />
-                          </span>
-                          {section.title && section.title !== section.name && (
-                            <code translate={false}>
-                              <LeanName name={section.name} />
-                            </code>
-                          )}
-                        </span>
-                        {index === selected ? (
-                          <span class="explain-contents-current">{t('正在读')}</span>
-                        ) : (
-                          <Icon name="chevron-right" />
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ),
-        )}
-      </div>
-    </div>
-  );
+export function clearExplanationChromeRuntime() {
+  chrome?.free();
+  chrome = undefined;
 }
 
-/** Reading navigation and the generate, stop and delete confirmations. */
-function Dialog(view: ExplainView) {
-  if (view.dialog === 'contents' && view.document)
-    return <ProofContents document={view.document} selected={view.readingSection} />;
-  const { generation } = view.overview;
-  const header = (title: string) => (
-    <header class="confirm-heading">
-      <h2 id="explain-dialog-heading">{title}</h2>
-      <button type="button" class="icon-button" data-action="close-dialog" aria-label={t('关闭')} title={t('关闭')}>
-        <Icon name="x" />
-      </button>
-    </header>
-  );
-  const error = view.error && (
-    <div class="inline-error" role="alert">
-      {view.error}
-    </div>
-  );
-  if (view.dialog === 'generate' && !('reason' in generation)) {
-    const declarations = view.overview.targets.find(item => item.name === view.target)?.declarations ?? 1;
-    const estimate = explanationEstimate(declarations, generation.reference, generation),
-      { reference } = generation;
-    return (
-      <form id="explain-generate-form" method="dialog">
-        {header(t('生成证明讲解'))}
-        <div class="confirm-content">
-          <p class="confirm-title" translate={false}>
-            {view.target}
-          </p>
-          <dl class="facts explain-dialog-facts">
-            <Fact label={t('讲解语言')} value={view.language === 'zh' ? t('中文') : t('英文')} />
-            <Fact label={t('模型')} value={`${generation.model} · ${effortLabels[generation.effort]}`} mono />
-            <Fact label={t('预计时间')} value={hours(estimate.seconds)} />
-            <Fact label={t('预计 Token')} value={formatTokens(estimate.tokens)} mono />
-            <Fact
-              label={t('上限')}
-              value={t(
-                '{0} · {1} Token',
-                hours(generation.maxRunSeconds),
-                generation.maxTotalTokens ? formatTokens(generation.maxTotalTokens) : t('不限'),
-              )}
-            />
-          </dl>
-          <p class="field-note explain-dialog-note">
-            {t(
-              '按 {0} 个声明估算：参考运行 {1} 个声明用了{2}和 {3} Token。实际用量取决于证明长度和审核轮数。',
-              declarations,
-              reference.declarations,
-              hours(reference.seconds),
-              formatTokens(reference.tokens),
-            )}
-          </p>
-          {generation.key === 'required' ? (
-            <>
-              <label for="explain-api-key">API Key</label>
-              <input
-                id="explain-api-key"
-                name="apiKey"
-                type="password"
-                autoComplete="off"
-                spellcheck={false}
-                required
-                minLength={8}
-                maxLength={4096}
-              />
-              <p class="field-note">{t('只用于这次生成，不会保存。')}</p>
-            </>
-          ) : (
-            <p class="field-note">
-              {generation.key === 'saved' ? t('使用账号里保存的 API Key。') : t('使用服务提供的 API Key。')}
-            </p>
-          )}
-          <p class="confirmation-notice">
-            {t('生成在服务器上进行，可以关闭页面。达到上限或中途停止时，已用的 Token 不会退回。')}
-          </p>
-          {error}
-        </div>
-        <footer class="confirm-footer">
-          <button type="button" class="button" data-action="close-dialog">
-            {t('取消')}
-          </button>
-          <button type="submit" class="button button-primary" disabled={view.busy}>
-            {view.busy ? <Spinner /> : <Icon name="play" />}
-            <span>{t('开始生成')}</span>
-          </button>
-        </footer>
-      </form>
-    );
-  }
-  if (view.dialog === 'cancel')
-    return (
-      <>
-        {header(t('停止生成讲解？'))}
-        <div class="confirm-content">
-          <p class="confirmation-notice">{t('已用的 Token 不会退回；之后重新生成会从头开始。')}</p>
-          {error}
-        </div>
-        <footer class="confirm-footer">
-          <button type="button" class="button" data-action="close-dialog">
-            {t('继续生成')}
-          </button>
-          <button type="button" class="button button-destructive" data-action="confirm-cancel" disabled={view.busy}>
-            <Icon name="square" />
-            <span>{t('停止生成')}</span>
-          </button>
-        </footer>
-      </>
-    );
-  if (view.dialog === 'delete')
-    return (
-      <>
-        {header(t('删除这份讲解？'))}
-        <div class="confirm-content">
-          <p class="confirmation-notice">{t('删除后无法恢复，需要重新生成。需要保留的话，请先下载 Markdown。')}</p>
-          {error}
-        </div>
-        <footer class="confirm-footer">
-          <button type="button" class="button" data-action="close-dialog">
-            {t('取消')}
-          </button>
-          <button type="button" class="button button-destructive" data-action="confirm-delete" disabled={view.busy}>
-            <Icon name="trash-2" />
-            <span>{t('删除讲解')}</span>
-          </button>
-        </footer>
-      </>
-    );
-  return null;
-}
-
-/** What the marks beside the Lean line numbers mean; shown once an explanation is open. */
-function LeanLegend({ document }: { document?: WebExplanationDocument }) {
-  if (!document) return null;
-  const unexplained = document.sections.reduce((sum, section) => sum + section.unexplained.length, 0);
-  return (
-    <>
-      <span class="explain-legend-item">
-        <span class="lean-mark-sample is-step" aria-hidden="true">
-          1
-        </span>
-        {t('讲解步骤')}
-      </span>
-      <span class="explain-legend-item">
-        <span class="lean-mark-sample is-statement" aria-hidden="true" />
-        {t('由陈述讲解')}
-      </span>
-      {unexplained > 0 && (
-        <span class="explain-legend-item">
-          <span class="lean-mark-sample is-unexplained" aria-hidden="true" />
-          {t('没有单独讲解 ({0} 行)', unexplained)}
-        </span>
-      )}
-    </>
-  );
+export function renderContentsRail(_host: HTMLElement, document?: WebExplanationDocument) {
+  chrome?.draw_contents(document);
 }
 
 export function renderExplain(
@@ -1240,8 +856,7 @@ export function renderExplain(
   },
   view: ExplainView,
 ) {
-  render(<LeanLegend document={view.document} />, hosts.legend);
-  hosts.legend.hidden = !view.document;
+  chrome?.draw(view);
   const problem = view.document?.problem;
   render(
     problem && view.step ? (
@@ -1249,8 +864,5 @@ export function renderExplain(
     ) : null,
     hosts.chosen,
   );
-  render(<Toolbar {...view} />, hosts.toolbar);
-  render(<ProseHead {...view} />, hosts.head);
   render(<Prose {...view} />, hosts.prose);
-  render(<Dialog {...view} />, hosts.dialog);
 }

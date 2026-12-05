@@ -126,14 +126,7 @@ impl Reader {
             }
             Some("correspondence") => {
                 let mut fragment = Fragment::from_element(action.as_ref().expect("action element"));
-                selection.active = if let Some(previous) = &selection.fragment
-                    && fragment.key == previous.key
-                {
-                    fragment.level = previous.level;
-                    fragment.advance()
-                } else {
-                    fragment.levels[0].clone()
-                };
+                selection.active = fragment.choose(selection.fragment.as_ref());
                 if self.narrow() && !self.spans(&selection.active).is_empty() {
                     selection.pane = Pane::Lean;
                 }

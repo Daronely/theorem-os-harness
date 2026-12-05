@@ -5,7 +5,7 @@ use crate::{
     workbench_presentation::{Locale, localize_document},
 };
 use js_sys::JSON;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, collections::HashSet, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::{
@@ -54,20 +54,21 @@ struct Evidence {
 
 const FRAGMENT: &str = r#"[data-action="correspondence"]"#;
 
-struct Fragment {
+pub(crate) struct Fragment {
     key: (Option<String>, Option<String>),
     levels: Vec<Vec<usize>>,
     level: usize,
 }
 
-struct Step<'a> {
-    indices: &'a [usize],
+#[derive(Serialize)]
+pub(crate) struct Step<'a> {
+    pub(crate) indices: &'a [usize],
     level: usize,
     levels: usize,
 }
 
 impl Fragment {
-    fn from_element(element: &Element) -> Self {
+    pub(crate) fn from_element(element: &Element) -> Self {
         let parse = |encoded: &str| {
             encoded
                 .split_whitespace()
@@ -92,7 +93,24 @@ impl Fragment {
         }
     }
 
-    fn step(&self) -> Step<'_> {
+    pub(crate) fn choose(&mut self, previous: Option<&Self>) -> Vec<usize> {
+        if let Some(previous) = previous.filter(|last| self.key == last.key) {
+            self.level = previous.level;
+            self.advance()
+        } else {
+            self.levels[0].clone()
+        }
+    }
+
+    pub(crate) fn shown<'a>(&'a self, previous: Option<&'a Self>) -> &'a [usize] {
+        previous
+            .filter(|last| self.key == last.key)
+            .unwrap_or(self)
+            .step()
+            .indices
+    }
+
+    pub(crate) fn step(&self) -> Step<'_> {
         Step {
             indices: &self.levels[self.level],
             level: self.level,
@@ -100,7 +118,7 @@ impl Fragment {
         }
     }
 
-    fn advance(&mut self) -> Vec<usize> {
+    pub(crate) fn advance(&mut self) -> Vec<usize> {
         self.level = (self.level + 1) % self.levels.len();
         self.levels[self.level].clone()
     }
@@ -347,14 +365,7 @@ impl Report {
                 let mut fragment = Fragment::from_element(&action);
                 let indices = {
                     let mut selection = self.selection.borrow_mut();
-                    let indices = if let Some(last) = &selection.fragment
-                        && fragment.key == last.key
-                    {
-                        fragment.level = last.level;
-                        fragment.advance()
-                    } else {
-                        fragment.levels[0].clone()
-                    };
+                    let indices = fragment.choose(selection.fragment.as_ref());
                     selection.fragment = Some(fragment);
                     indices
                 };
@@ -395,13 +406,9 @@ impl Report {
         };
         let fragment = Fragment::from_element(&element);
         let selection = self.selection.borrow();
-        let step = selection
-            .fragment
-            .as_ref()
-            .filter(|last| last.key == fragment.key)
-            .unwrap_or(&fragment)
-            .step();
-        Ok(Some(self.fragment_spans(step.indices)))
+        Ok(Some(self.fragment_spans(
+            fragment.shown(selection.fragment.as_ref()),
+        )))
     }
 
     fn paint(&self) -> Result<(), JsValue> {

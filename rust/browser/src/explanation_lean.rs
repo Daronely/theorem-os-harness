@@ -1,8 +1,18 @@
-use crate::formalization_report::source::{highlight_ranges, span_range, span_scroll_left};
+use crate::formalization_report::Fragment;
+use crate::formalization_report::source::{
+    build_lean_rows, highlight_ranges, report_lean_rows, span_range, span_scroll_left,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 use wasm_bindgen::prelude::*;
-use web_sys::{Element, HtmlElement};
+use web_sys::Element;
+
+mod scroll;
+
+use scroll::Scroll;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 struct Lines {
@@ -20,7 +30,7 @@ impl Lines {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Hash)]
 struct Span {
     line: usize,
     start: u32,
@@ -30,6 +40,12 @@ struct Span {
 #[derive(Default, Deserialize)]
 struct Document {
     sections: Vec<Section>,
+    problem: Option<Problem>,
+}
+
+#[derive(Deserialize)]
+struct Problem {
+    correspondences: Vec<Link>,
 }
 
 #[derive(Deserialize)]
@@ -232,7 +248,9 @@ impl Section {
 #[wasm_bindgen]
 pub struct ExplanationLean {
     rows: Vec<Element>,
-    document: Document,
+    document: Rc<Document>,
+    scroll: Option<Scroll>,
+    fragment: Option<Fragment>,
     marked: HashMap<&'static str, Vec<usize>>,
 }
 
@@ -245,17 +263,109 @@ impl ExplanationLean {
             rows: (0..children.length())
                 .filter_map(|index| children.item(index))
                 .collect(),
-            document: Document::default(),
+            document: Rc::default(),
+            scroll: None,
+            fragment: None,
             marked: HashMap::new(),
         }
     }
 
+    pub fn mount(host: &Element, proof: &str, offline: bool) -> Result<Self, JsValue> {
+        let rows = if offline {
+            report_lean_rows(host, proof)?
+        } else {
+            build_lean_rows(host, Some(proof))?
+        };
+        let document = Rc::new(Document::default());
+        let scroll = Scroll::mount(host, rows.first().cloned(), document.clone())?;
+        Ok(Self {
+            rows,
+            document,
+            scroll: Some(scroll),
+            fragment: None,
+            marked: HashMap::new(),
+        })
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn refresh_contents(&self) -> Result<(), JsValue> {
+        if let Some(scroll) = &self.scroll {
+            scroll.refresh_contents()?;
+        }
+        Ok(())
+    }
+
+    pub fn section_at_reading_position(&self) -> Option<u32> {
+        self.scroll.as_ref()?.section_at_reading_position()
+    }
+
+    pub fn contents_visible(&self) -> bool {
+        self.scroll.as_ref().is_some_and(Scroll::contents_visible)
+    }
+
+    pub fn queue_contents_position(&self) {
+        if let Some(scroll) = &self.scroll {
+            scroll.queue_contents_position();
+        }
+    }
+
+    pub fn reveal_contents_item(&self, list: &Element, item: &Element) {
+        scroll::reveal_contents_item(list, item);
+    }
+
+    pub fn set_scroll_sync(&self, enabled: bool) {
+        if let Some(scroll) = &self.scroll {
+            scroll.set_sync(enabled);
+        }
+    }
+
+    pub fn reset_scroll_driver(&self) {
+        if let Some(scroll) = &self.scroll {
+            scroll.reset_driver();
+        }
+    }
+
+    pub fn hold_scroll_sync(&self) {
+        if let Some(scroll) = &self.scroll {
+            scroll.hold();
+        }
+    }
+
+    pub fn align_lean(&self) {
+        if let Some(scroll) = &self.scroll {
+            scroll.align_lean();
+        }
+    }
+
+    pub fn reveal_line(
+        &self,
+        line: usize,
+        start: Option<u32>,
+        end: Option<u32>,
+    ) -> Result<(), JsValue> {
+        if let Some(scroll) = &self.scroll
+            && let Some(row) = line.checked_sub(1).and_then(|index| self.rows.get(index))
+        {
+            let left = start.zip(end).map_or(0.0, |(start, end)| {
+                span_scroll_left(scroll.lean(), &self.rows, line, start, end)
+            });
+            scroll.reveal(row, left);
+        }
+        Ok(())
+    }
+
     pub fn set_document(&mut self, document: &str) -> Result<(), JsValue> {
-        self.document = if document.is_empty() {
+        self.document = Rc::new(if document.is_empty() {
             Document::default()
         } else {
             serde_json::from_str(document).map_err(|error| JsValue::from_str(&error.to_string()))?
-        };
+        });
+        if let Some(scroll) = &self.scroll {
+            scroll.set_document(self.document.clone());
+        }
         self.paint_gutter();
         let quoted: Vec<_> = self
             .document
@@ -330,6 +440,41 @@ impl ExplanationLean {
         self.mark("is-hover", &lines);
     }
 
+    pub fn select_fragment(&mut self, element: &Element) -> Vec<u32> {
+        let mut fragment = Fragment::from_element(element);
+        let indices = fragment.choose(self.fragment.as_ref());
+        self.fragment = Some(fragment);
+        indices.into_iter().map(|index| index as u32).collect()
+    }
+
+    pub fn wider_fragment(&mut self) -> Option<Vec<u32>> {
+        Some(
+            self.fragment
+                .as_mut()?
+                .advance()
+                .into_iter()
+                .map(|index| index as u32)
+                .collect(),
+        )
+    }
+
+    pub fn fragment_step(&self) -> Option<String> {
+        serde_json::to_string(&self.fragment.as_ref()?.step()).ok()
+    }
+
+    pub fn reset_fragment(&mut self) {
+        self.fragment = None;
+    }
+
+    pub fn original_spans(&self, indices: Vec<u32>) -> String {
+        self.correspondence_spans(indices.into_iter().map(|index| index as usize))
+    }
+
+    pub fn fragment_spans(&self, element: &Element) -> String {
+        let fragment = Fragment::from_element(element);
+        self.correspondence_spans(fragment.shown(self.fragment.as_ref()).iter().copied())
+    }
+
     pub fn highlight(&mut self, spans: &str) -> Result<(), JsValue> {
         let spans: Vec<Span> =
             serde_json::from_str(spans).map_err(|error| JsValue::from_str(&error.to_string()))?;
@@ -354,13 +499,23 @@ impl ExplanationLean {
         let spans = self.spans(element, citation);
         serde_json::to_string(spans).expect("spans have numeric offsets")
     }
-
-    pub fn span_scroll_left(&self, scroll: &HtmlElement, line: u32, start: u32, end: u32) -> f64 {
-        span_scroll_left(scroll, &self.rows, line as usize, start, end)
-    }
 }
 
 impl ExplanationLean {
+    fn correspondence_spans(&self, indices: impl Iterator<Item = usize>) -> String {
+        let Some(problem) = &self.document.problem else {
+            return String::from("[]");
+        };
+        let mut seen = HashSet::new();
+        let mut spans: Vec<_> = indices
+            .filter_map(|index| problem.correspondences.get(index))
+            .flat_map(|pair| pair.lean.iter().copied())
+            .filter(|span| seen.insert(*span))
+            .collect();
+        spans.sort_by_key(|span| (span.line, span.start));
+        serde_json::to_string(&spans).expect("spans have numeric offsets")
+    }
+
     fn paint_gutter(&self) {
         let mut marks = vec![None; self.rows.len()];
         for section in &self.document.sections {

@@ -1,9 +1,9 @@
 use super::Span;
 use js_sys::{Array, Function, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Element, HtmlTemplateElement, Range};
+use web_sys::{Element, HtmlElement, HtmlTemplateElement, Range};
 
-pub(super) fn build_lean_rows(
+pub(crate) fn build_lean_rows(
     host: &Element,
     source: Option<&str>,
 ) -> Result<Vec<Element>, JsValue> {
@@ -27,7 +27,9 @@ pub(super) fn build_lean_rows(
         let row = document.create_element("div")?;
         row.set_class_name("lean-row");
         row.set_attribute("data-line", &number)?;
-        row.set_attribute("style", &format!("--indent:{indent}"))?;
+        row.unchecked_ref::<HtmlElement>()
+            .style()
+            .set_property("--indent", &indent.to_string())?;
         let line_number = document.create_element("span")?;
         line_number.set_class_name("lean-line-number");
         line_number.set_attribute("aria-hidden", "true")?;
@@ -57,7 +59,7 @@ pub(super) fn build_lean_rows(
     Ok(rows)
 }
 
-pub(super) fn report_lean_rows(host: &Element, source: &str) -> Result<Vec<Element>, JsValue> {
+pub(crate) fn report_lean_rows(host: &Element, source: &str) -> Result<Vec<Element>, JsValue> {
     let document = host.owner_document().ok_or("Missing source document")?;
     if let Some(template) = document.query_selector("template#report-lean-rows")? {
         let template: HtmlTemplateElement = template.dyn_into()?;

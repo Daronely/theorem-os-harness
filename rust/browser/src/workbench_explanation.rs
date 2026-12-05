@@ -1,4 +1,4 @@
-use crate::browser::{Listener, translated};
+use crate::{browser::Listener, workbench_messages::translate};
 use js_sys::{Array, Error, Function, JSON, Object, Reflect};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -92,7 +92,6 @@ struct Page {
     locale: String,
     has_language: bool,
     csrf: RefCell<String>,
-    translate: Function,
     render: Function,
     selection: RefCell<Selection>,
     records: RefCell<HashMap<Selection, JsValue>>,
@@ -115,7 +114,7 @@ fn active(value: &JsValue) -> bool {
 
 impl Page {
     fn t(&self, key: &str) -> String {
-        translated(&self.translate, key, &[])
+        translate(self.locale == "en", key, &[])
     }
 
     async fn request(
@@ -164,7 +163,11 @@ impl Page {
         }
         let status = response.status();
         let message = field(&payload, "error").as_string().unwrap_or_else(|| {
-            translated(&self.translate, "请求失败 ({0})", &[&status.to_string()])
+            translate(
+                self.locale == "en",
+                "请求失败 ({0})",
+                &[&status.to_string()],
+            )
         });
         Err(RequestError { status, message })
     }
@@ -430,7 +433,7 @@ pub struct HostedExplanation {
 #[wasm_bindgen]
 impl HostedExplanation {
     #[wasm_bindgen(constructor)]
-    pub fn new(locale: String, translate: Function, render: Function) -> Result<Self, JsValue> {
+    pub fn new(locale: String, render: Function) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or("Missing browser window")?;
         let document = window.document().ok_or("Missing document")?;
         let params = UrlSearchParams::new_with_str(&window.location().search()?)?;
@@ -440,8 +443,8 @@ impl HostedExplanation {
                 .bytes()
                 .all(|byte| matches!(byte, b'a'..=b'f' | b'0'..=b'9' | b'-'))
         {
-            return Err(Error::new(&translated(
-                &translate,
+            return Err(Error::new(&translate(
+                locale == "en",
                 "链接不完整，请从工作台的验收报告重新打开证明讲解。",
                 &[],
             ))
@@ -459,7 +462,6 @@ impl HostedExplanation {
             locale,
             has_language: params.has("language"),
             csrf: RefCell::default(),
-            translate,
             render,
             selection: RefCell::new(Selection {
                 target: params.get("target").unwrap_or_default(),

@@ -1,3 +1,4 @@
+use crate::workbench_messages::localize;
 use js_sys::{Array, Date, Error, Function, Object, Reflect};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use wasm_bindgen::{JsCast, prelude::*};
@@ -34,14 +35,19 @@ struct Cooldowns {
     routes: HashMap<String, Cooldown>,
 }
 
-#[wasm_bindgen]
 #[derive(Clone)]
-pub struct ResearchTransport {
-    english: bool,
+struct PresentationCallbacks {
     owner_of: Function,
     localize: Function,
     http_error: Function,
     changed_error: Function,
+}
+
+#[wasm_bindgen]
+#[derive(Clone)]
+pub struct ResearchTransport {
+    english: bool,
+    presentation: Option<PresentationCallbacks>,
     binding: Rc<RefCell<Option<Rc<Binding>>>>,
     cooldowns: Rc<RefCell<Cooldowns>>,
 }
@@ -56,15 +62,15 @@ impl ResearchTransport {
         http_error: Function,
         changed_error: Function,
     ) -> Self {
-        Self {
+        Self::with_presentation(
             english,
-            owner_of,
-            localize,
-            http_error,
-            changed_error,
-            binding: Rc::default(),
-            cooldowns: Rc::default(),
-        }
+            Some(PresentationCallbacks {
+                owner_of,
+                localize,
+                http_error,
+                changed_error,
+            }),
+        )
     }
 
     pub fn bind(&self, web: &JsValue, changed: Function) -> Result<(), JsValue> {
@@ -180,15 +186,50 @@ impl ResearchTransport {
 }
 
 impl ResearchTransport {
+    pub(crate) fn rust(english: bool) -> Self {
+        Self::with_presentation(english, None)
+    }
+
+    fn with_presentation(english: bool, presentation: Option<PresentationCallbacks>) -> Self {
+        Self {
+            english,
+            presentation,
+            binding: Rc::default(),
+            cooldowns: Rc::default(),
+        }
+    }
+
     fn text<'a>(&self, labels: (&'a str, &'a str)) -> &'a str {
         if self.english { labels.1 } else { labels.0 }
     }
 
     pub(crate) fn owner(&self, web: &JsValue) -> Result<String, JsValue> {
-        self.owner_of
-            .call1(&JsValue::UNDEFINED, web)?
-            .as_string()
-            .ok_or_else(|| self.session_error())
+        let owner = if let Some(presentation) = &self.presentation {
+            presentation
+                .owner_of
+                .call1(&JsValue::UNDEFINED, web)?
+                .as_string()
+        } else if let Some(owner) = field(web, "draftOwner").as_string() {
+            Some(owner)
+        } else {
+            let account = field(web, "account");
+            if account.is_null() || account.is_undefined() {
+                field(web, "csrfToken").as_string()
+            } else {
+                field(&account, "username")
+                    .as_string()
+                    .or_else(|| field(&account, "email").as_string())
+                    .map(|login| format!("account:{login}"))
+            }
+        };
+        owner.ok_or_else(|| self.session_error())
+    }
+
+    pub(crate) fn is_bound_for(&self, owner: &str) -> bool {
+        self.binding
+            .borrow()
+            .as_ref()
+            .is_some_and(|binding| binding.owner == owner)
     }
 
     fn bind_owner(&self, owner: String, csrf: String, changed: Function) -> Result<(), JsValue> {
@@ -230,9 +271,19 @@ impl ResearchTransport {
     }
 
     fn session_error(&self) -> JsValue {
-        self.changed_error
-            .call0(&JsValue::UNDEFINED)
-            .unwrap_or_else(|error| error)
+        if let Some(presentation) = &self.presentation {
+            return presentation
+                .changed_error
+                .call0(&JsValue::UNDEFINED)
+                .unwrap_or_else(|error| error);
+        }
+        let message = self.text((
+            "会话已更新，正在重新读取研究空间。",
+            "Your session changed. Reloading the research space.",
+        ));
+        let error = native_error(message, 401, 0.0);
+        error.set_name("ResearchSessionChangedError");
+        error.into()
     }
 
     fn notify_changed(&self, binding: &Rc<Binding>) -> JsValue {
@@ -295,14 +346,19 @@ impl ResearchTransport {
     }
 
     fn make_error(&self, message: &str, status: u16, until: f64) -> JsValue {
-        self.http_error
-            .call3(
-                &JsValue::UNDEFINED,
-                &message.into(),
-                &status.into(),
-                &until.into(),
-            )
-            .unwrap_or_else(|error| error)
+        if let Some(presentation) = &self.presentation {
+            presentation
+                .http_error
+                .call3(
+                    &JsValue::UNDEFINED,
+                    &message.into(),
+                    &status.into(),
+                    &until.into(),
+                )
+                .unwrap_or_else(|error| error)
+        } else {
+            native_error(message, status, until).into()
+        }
     }
 
     async fn response_body(&self, response: Response, route: &str) -> Result<JsValue, JsValue> {
@@ -356,12 +412,16 @@ impl ResearchTransport {
                 self.text(("请求失败", "Request failed"))
             })
         };
-        let localized = self
-            .localize
-            .call1(&JsValue::UNDEFINED, &message.into())
-            .ok()
-            .and_then(|value| value.as_string())
-            .unwrap_or_else(|| message.to_owned());
+        let localized = if let Some(presentation) = &self.presentation {
+            presentation
+                .localize
+                .call1(&JsValue::UNDEFINED, &message.into())
+                .ok()
+                .and_then(|value| value.as_string())
+                .unwrap_or_else(|| message.to_owned())
+        } else {
+            localize(self.english, message).into_owned()
+        };
         let error = self.make_error(
             &localized,
             if limited && !challenge { 429 } else { status },
@@ -404,6 +464,13 @@ impl ResearchTransport {
         }
         Err(error)
     }
+}
+
+fn native_error(message: &str, status: u16, retry_at: f64) -> Error {
+    let error = Error::new(message);
+    let _ = Reflect::set(&error, &"status".into(), &status.into());
+    let _ = Reflect::set(&error, &"retryAt".into(), &retry_at.into());
+    error
 }
 
 fn field(value: &JsValue, name: &str) -> JsValue {

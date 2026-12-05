@@ -7,7 +7,7 @@ import type { WebExplanationReport, WebFormalizationReport } from './shared';
 /**
  * Offline report pages: one HTML file that opens from disk with nothing to fetch. The page's template, its bundle, the
  * theme script, the stylesheet, the mark and the Latin fonts are inlined; the payload is embedded as JSON that the
- * bundle reads (leanPane.reportData). Chinese text uses system fonts, since the Noto subsets would add about 1.7 MB.
+ * bundle reads. Chinese text uses system fonts, since the Noto subsets would add about 1.7 MB.
  * The workbench serves out/web; the formalization page is built to out/web-report, which nothing serves.
  */
 export type StaticReportPage =

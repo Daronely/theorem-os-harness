@@ -4,16 +4,26 @@ import {
   type WebEffort,
   type WebExplanation,
   type WebExplanationDocument,
-  type WebExplanationLines,
   type WebExplanationOverview,
   type WebExplanationReport,
   type WebExplanationSpan,
 } from '../shared';
 import { locale, mountLocaleSwitch, t } from '../i18n';
-import { renderContentsRail, renderExplain, type ExplainView } from './explainView';
-import { embeddedExplanationLean, type ExplanationLean, type StepRef } from './explainLeanRuntime';
-import { correspondenceSpans, fragmentLadder } from './correspondence';
-import { buildLeanRows, reportData, reportLeanRows } from './leanPane';
+import {
+  clearExplanationChromeRuntime,
+  renderContentsRail,
+  renderExplain,
+  setExplanationChromeRuntime,
+  type ExplanationChromeRuntime,
+  type ExplainView,
+} from './explainView';
+import {
+  embeddedExplanationRuntime,
+  type ExplanationLean,
+  type ExplanationLeanConstructor,
+  type StepRef,
+} from './explainLeanRuntime';
+import type { FragmentStep } from './correspondence';
 import { loadLeanSource } from './sourceText';
 import { setEvidenceRuntime } from './evidenceRuntime';
 
@@ -26,7 +36,8 @@ createIcons({ icons: { ArrowLeft }, attrs: { 'aria-hidden': 'true' } });
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 mountLocaleSwitch($<HTMLButtonElement>('#locale-switch'));
 $('#explain-prose-heading').textContent = t('自然语言证明');
-const report = reportData<WebExplanationReport>();
+const embedded = document.getElementById('report-data')?.textContent;
+const report = embedded ? (JSON.parse(embedded) as WebExplanationReport) : undefined;
 const hosts = {
   toolbar: $('#explain-toolbar'),
   head: $('#explain-prose-head'),
@@ -93,14 +104,11 @@ type HostedExplanation = {
   remove(): void;
   free(): void;
 };
-type ExplanationRuntime = NonNullable<Awaited<ReturnType<typeof loadLeanSource>>> & {
-  HostedExplanation: new (
-    language: typeof locale,
-    translate: typeof t,
-    update: (snapshot: HostedSnapshot) => void,
-  ) => HostedExplanation;
-  ExplanationLean: NonNullable<ReturnType<typeof embeddedExplanationLean>>;
-};
+type ExplanationRuntime = NonNullable<Awaited<ReturnType<typeof loadLeanSource>>> &
+  ExplanationChromeRuntime & {
+    HostedExplanation: new (language: typeof locale, update: (snapshot: HostedSnapshot) => void) => HostedExplanation;
+    ExplanationLean: ExplanationLeanConstructor;
+  };
 let hosted: HostedExplanation | undefined;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : t('请求失败，请稍后重试。'));
@@ -115,22 +123,14 @@ function toast(text: string) {
 }
 const currentDocument = () => state.document;
 // The Lean pane is drawn once per proof and only its row classes change, so a long proof is never re-rendered.
-let leanRows: HTMLElement[] = [],
-  drawnProof: string | undefined;
-let NativeLean: ReturnType<typeof embeddedExplanationLean> | undefined;
+let NativeLean: ExplanationLeanConstructor | undefined;
 let nativeLean: ExplanationLean | undefined;
 const refStart = (ref: StepRef) => nativeLean?.ref_start(ref.section, ref.step, ref.statement ?? false);
 function drawLean(proof: string) {
-  if (drawnProof === proof) return;
-  drawnProof = proof;
-  const fragment = document.createDocumentFragment();
-  leanRows = report ? reportLeanRows(proof) : buildLeanRows(proof);
-  fragment.append(...leanRows);
-  const code = $('#explain-lean-code');
-  code.replaceChildren(fragment);
+  if (!NativeLean) throw new Error(t('请求失败，请稍后重试。'));
   nativeLean?.free();
-  nativeLean = NativeLean ? new NativeLean(code) : undefined;
-  $('#explain-lean-count').textContent = t('{0} 行', leanRows.length);
+  nativeLean = NativeLean.mount($('#explain-lean-code'), proof, Boolean(report));
+  $('#explain-lean-count').textContent = t('{0} 行', nativeLean.row_count());
   painted = undefined;
 }
 let painted: WebExplanationDocument | undefined;
@@ -148,8 +148,6 @@ function markLean(explained?: WebExplanationDocument) {
 // Where a cited name or a linked phrase's Lean is written: its row is marked, and the text itself where the browser can
 // highlight text ranges.
 let pinned: WebExplanationSpan[] = [];
-// How far out the last clicks on one 原题 fragment have stepped.
-const ladder = fragmentLadder();
 /** Marks the spans being pointed at; with none, the spans last clicked. */
 function markUse(spans: readonly WebExplanationSpan[] | undefined) {
   nativeLean?.highlight(JSON.stringify(spans ?? pinned));
@@ -159,8 +157,7 @@ const useSpans = (element: HTMLElement): WebExplanationSpan[] =>
 
 /** Where a linked phrase's Lean is written, or the Lean statement fragments of an original-problem fragment's pairs. */
 const linkSpans = (element: HTMLElement): WebExplanationSpan[] => {
-  if (element.dataset.correspondence !== undefined)
-    return correspondenceSpans(currentDocument()?.problem?.correspondences ?? [], ladder.shown(element));
+  if (element.dataset.correspondence !== undefined) return JSON.parse(nativeLean?.fragment_spans(element) ?? '[]');
   return nativeLean ? JSON.parse(nativeLean.linked_spans(element, false)) : [];
 };
 const pointed = (target: HTMLElement) => {
@@ -175,7 +172,8 @@ function draw() {
   if (!overview) return;
   const explanation = state.explanation,
     explained = currentDocument(),
-    step = ladder.step();
+    rawStep = nativeLean?.fragment_step(),
+    step = rawStep ? (JSON.parse(rawStep) as FragmentStep) : undefined;
   if (explained && linked) {
     openLinked(explained);
     return;
@@ -183,8 +181,8 @@ function draw() {
   const layout = state.compare || !explained ? 'compare' : 'read';
   const layoutChanged = split.dataset.layout !== layout && !narrow();
   const reading = layoutChanged ? readingPosition() : undefined;
-  const readingSection = state.dialog === 'contents' ? sectionAtReadingPosition() : undefined;
-  if (layoutChanged) driver = undefined;
+  const readingSection = state.dialog === 'contents' ? nativeLean?.section_at_reading_position() : undefined;
+  if (layoutChanged) nativeLean?.reset_scroll_driver();
   renderExplain(hosts, {
     overview,
     target: state.target,
@@ -239,13 +237,11 @@ function draw() {
   split.dataset.layout = layout;
   if (contentsDocument !== explained) {
     contentsDocument = explained;
-    currentContentsItem?.removeAttribute('aria-current');
-    currentContentsItem = undefined;
-    readingSections = proseScroll.querySelectorAll<HTMLElement>('[data-reading-section]');
     renderContentsRail(contentsRail, explained);
+    nativeLean?.refresh_contents();
   }
   if (reading?.anchor.isConnected) restoreReadingAnchor(reading.anchor, reading.offset);
-  queueContentsPosition();
+  nativeLean?.queue_contents_position();
   markLean(explained);
   // The heading exists only while a dialog is drawn, so the name points at it only then.
   if (state.dialog) dialog.setAttribute('aria-labelledby', 'explain-dialog-heading');
@@ -256,13 +252,12 @@ function draw() {
     if (state.dialog === 'contents') {
       const list = dialog.querySelector<HTMLElement>('.explain-contents-list');
       const current = list?.querySelector<HTMLElement>('[aria-current="location"]');
-      if (list && current) revealContentsItem(list, current);
+      if (list && current) nativeLean?.reveal_contents_item(list, current);
     }
   }
   if (!state.dialog && dialog.open) dialog.close();
 }
 const narrow = () => matchMedia('(max-width: 900px)').matches;
-const comparing = () => state.compare && !narrow();
 const smooth = () =>
   matchMedia('(prefers-reduced-motion: no-preference)').matches ? ('smooth' as const) : ('auto' as const);
 const offsetIn = (scroll: HTMLElement, element: HTMLElement) =>
@@ -290,82 +285,21 @@ function restoreReadingAnchor(anchor: HTMLElement, offset: number) {
   proseScroll.scrollTop = offsetIn(proseScroll, anchor) - visibleOffset;
 }
 let contentsDocument: WebExplanationDocument | undefined;
-let readingSections: NodeListOf<HTMLElement> | undefined;
-let currentContentsItem: HTMLElement | undefined,
-  contentsFrame = 0;
-const wideContents = matchMedia('screen and (min-width: 1160px)');
-const contentsRailVisible = () => wideContents.matches && split.dataset.layout === 'read' && !contentsRail.hidden;
 const contentsItem = (section: number) =>
   contentsRail.querySelector<HTMLElement>(`[data-target="${section}"]`) ?? undefined;
-
-/** Find the chapter at the top, leaving space for the scroll margin of a jump. The overview has no chapter. */
-function sectionAtReadingPosition() {
-  if (!readingSections?.length || !proseScroll.clientHeight) return;
-  const { clientHeight, scrollHeight, scrollTop } = proseScroll;
-  // A short final chapter cannot always reach the top of the pane.
-  if (scrollTop > 0 && scrollHeight - clientHeight - scrollTop <= 1) return readingSections.length - 1;
-  const top = proseScroll.getBoundingClientRect().top;
-  let low = 0,
-    high = readingSections.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (readingSections[mid]!.getBoundingClientRect().top <= top + 32) low = mid + 1;
-    else high = mid;
-  }
-  const section = readingSections[low - 1];
-  if (section && section.getBoundingClientRect().bottom > top) return low - 1;
-}
-
-function revealContentsItem(list: HTMLElement, item: HTMLElement) {
-  const row = item.getBoundingClientRect(),
-    area = list.getBoundingClientRect();
-  const start = row.top - area.top,
-    end = row.bottom - area.bottom + 6;
-  if (start < 0) list.scrollTop += start;
-  else if (end > 0) list.scrollTop += Math.min(start, end);
-}
-
-/** Scrolling moves the reading marker independently of the selected Lean declaration and the URL. */
-function queueContentsPosition() {
-  if (contentsFrame || !contentsRailVisible()) return;
-  contentsFrame = requestAnimationFrame(() => {
-    contentsFrame = 0;
-    if (!contentsRailVisible()) return;
-    const section = sectionAtReadingPosition();
-    const next = section === undefined ? undefined : contentsItem(section);
-    if (currentContentsItem === next) return;
-    currentContentsItem?.removeAttribute('aria-current');
-    currentContentsItem = next;
-    if (!next) return;
-    next.setAttribute('aria-current', 'location');
-    const list = contentsRail.querySelector<HTMLElement>('.explain-rail-list')!;
-    if (!contentsRail.contains(document.activeElement)) revealContentsItem(list, next);
-  });
-}
-wideContents.addEventListener('change', queueContentsPosition);
 
 function showLean() {
   if (narrow()) state.pane = 'lean';
   else state.compare = true;
 }
-// A programmatic reveal scrolls both panes itself; scroll sync stays out of the way until it settles.
-let holdUntil = 0;
-/** Brings a line into view, and across to `span` on it when given (else to the start of the lines). */
+/** Brings a line into view, including a quoted span when provided. */
 function revealLine(line: number, span?: WebExplanationSpan) {
-  if (narrow() ? state.pane !== 'lean' : !state.compare) return;
-  const row = leanRows[line - 1];
-  if (!row) return;
-  holdUntil = performance.now() + 700;
-  leanScroll.scrollTo({
-    top: Math.max(0, offsetIn(leanScroll, row) - leanScroll.clientHeight / 3),
-    left: span ? (nativeLean?.span_scroll_left(leanScroll, span.line, span.start, span.end) ?? 0) : 0,
-    behavior: smooth(),
-  });
+  nativeLean?.reveal_line(line, span?.start, span?.end);
 }
 function revealStep(ref: StepRef) {
   const anchor = anchorOf(ref);
   if (!anchor) return;
-  holdUntil = performance.now() + 700;
+  nativeLean?.hold_scroll_sync();
   proseScroll.scrollTo({ top: Math.max(0, offsetIn(proseScroll, anchor) - 16), behavior: smooth() });
 }
 /**
@@ -380,7 +314,7 @@ function select(ref: StepRef, show: 'lean' | 'prose', options: { gap?: number; s
   state.active = ref;
   state.gap = options.gap;
   state.chosen = new Set();
-  ladder.reset();
+  nativeLean?.reset_fragment();
   if (ref.step !== undefined) state.opened.add(ref.section);
   writeLink();
   pinned = options.spans ?? [];
@@ -543,7 +477,7 @@ function restore(place: Place) {
   state.gap = place.gap;
   state.chosen = new Set();
   pinned = [];
-  ladder.reset();
+  nativeLean?.reset_fragment();
   if (place.detail) state.detail = place.detail;
   state.opened = new Set(place.opened);
   if (narrow()) state.pane = place.pane;
@@ -552,9 +486,9 @@ function restore(place: Place) {
   markUse(undefined);
   const refocus = returning;
   requestAnimationFrame(() => {
-    holdUntil = performance.now() + 700;
+    nativeLean?.hold_scroll_sync();
     const fromContents = place.contents || place.rail;
-    const railOrigin = place.rail && contentsRailVisible() ? contentsItem(place.rail.target) : undefined;
+    const railOrigin = place.rail && nativeLean?.contents_visible() ? contentsItem(place.rail.target) : undefined;
     const origin = fromContents
       ? '[data-action="contents"]'
       : place.use
@@ -574,7 +508,8 @@ function restore(place: Place) {
     leanScroll.scrollTop = place.lean;
     const focused = document.activeElement;
     if (refocus || !focused || focused === document.body || proseScroll.contains(focused)) {
-      if (railOrigin) revealContentsItem(contentsRail.querySelector<HTMLElement>('.explain-rail-list')!, railOrigin);
+      if (railOrigin)
+        nativeLean?.reveal_contents_item(contentsRail.querySelector<HTMLElement>('.explain-rail-list')!, railOrigin);
       control?.focus({ preventScroll: true });
     }
   });
@@ -594,86 +529,6 @@ addEventListener('popstate', event => {
   returning = false;
 });
 
-// Scroll sync: the pane the reader is moving leads, the other follows; a programmatic scroll never leads.
-let driver: 'lean' | 'prose' | undefined,
-  frame = 0;
-for (const [pane, element] of [
-  ['lean', leanScroll],
-  ['prose', proseScroll],
-] as const)
-  for (const type of ['pointerdown', 'wheel', 'touchstart', 'keydown'])
-    element.addEventListener(
-      type,
-      () => {
-        driver = pane;
-      },
-      { passive: true },
-    );
-function follow(from: 'lean' | 'prose') {
-  if (from !== driver || !state.sync || !comparing() || performance.now() < holdUntil || frame) return;
-  frame = requestAnimationFrame(() => {
-    frame = 0;
-    // The reader may have switched layout or started a reveal after this sync frame was queued.
-    if (from !== driver || !state.sync || !comparing() || performance.now() < holdUntil) return;
-    if (!currentDocument() || !leanRows.length) return;
-    if (from === 'prose') alignLean();
-    else alignProse();
-  });
-}
-leanScroll.addEventListener('scroll', () => follow('lean'), { passive: true });
-proseScroll.addEventListener(
-  'scroll',
-  () => {
-    follow('prose');
-    queueContentsPosition();
-  },
-  { passive: true },
-);
-// Rows have one height, so a line's position is arithmetic; the margin keeps the followed line off the very top.
-const rowHeight = () => leanRows[0]?.offsetHeight || 20,
-  firstRow = () => (leanRows[0] ? offsetIn(leanScroll, leanRows[0]) : 0),
-  margin = 24;
-function alignLean() {
-  if (proseScroll.scrollTop <= 0) {
-    leanScroll.scrollTop = 0;
-    return;
-  }
-  const top = proseScroll.getBoundingClientRect().top;
-  const anchors = [...proseScroll.querySelectorAll<HTMLElement>('[data-anchor]')];
-  // Anchors stack in reading order, so the first one still below the top is found by halving, also in a long proof.
-  let low = 0,
-    high = anchors.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    if (anchors[middle]!.getBoundingClientRect().bottom > top + 8) high = middle;
-    else low = middle + 1;
-  }
-  const anchor = anchors[low] ?? anchors.at(-1);
-  if (!anchor) return;
-  const ref: StepRef = {
-    section: Number(anchor.dataset.anchor),
-    ...(anchor.dataset.step ? { step: Number(anchor.dataset.step) } : {}),
-  };
-  const raw = nativeLean?.anchor_span(ref.section, ref.step);
-  if (!raw) return;
-  const span = JSON.parse(raw) as WebExplanationLines,
-    box = anchor.getBoundingClientRect();
-  const fraction = Math.min(1, Math.max(0, (top - box.top) / Math.max(1, box.height)));
-  const line = span.start + fraction * (span.end - span.start + 1);
-  leanScroll.scrollTop = Math.max(0, firstRow() + (line - 1) * rowHeight() - margin);
-}
-function alignProse() {
-  if (leanScroll.scrollTop <= 0) {
-    proseScroll.scrollTop = 0;
-    return;
-  }
-  const raw = nativeLean?.prose_at((leanScroll.scrollTop + margin - firstRow()) / rowHeight() + 1);
-  if (!raw) return;
-  const place = JSON.parse(raw) as { ref: StepRef; fraction: number };
-  const anchor = anchorOf(place.ref) ?? anchorOf({ section: place.ref.section });
-  if (!anchor) return;
-  proseScroll.scrollTop = Math.max(0, offsetIn(proseScroll, anchor) + place.fraction * anchor.offsetHeight - 8);
-}
 const refOf = (element: HTMLElement): StepRef => ({
   section: Number(element.dataset.section ?? element.dataset.anchor),
   ...(element.dataset.step ? { step: Number(element.dataset.step) } : {}),
@@ -684,8 +539,8 @@ const selecting = () => !(getSelection()?.isCollapsed ?? true);
  * Pairs chosen by an original-problem fragment or pair (another click on the same fragment, or the phone's button above
  * the Lean, steps out to a longer one): their Lean statement fragments are marked and shown, the chosen step kept.
  */
-function point(chosen: readonly number[]) {
-  const spans = correspondenceSpans(currentDocument()?.problem?.correspondences ?? [], chosen);
+function point(chosen: Uint32Array) {
+  const spans = JSON.parse(nativeLean?.original_spans(chosen) ?? '[]') as WebExplanationSpan[];
   pinned = spans;
   state.chosen = new Set(chosen);
   if (spans.length) showLean();
@@ -710,11 +565,11 @@ document.addEventListener('click', event => {
   }
   const action = target.closest<HTMLElement>('[data-action]');
   if (action?.dataset.action === 'correspondence') {
-    if (!selecting()) point(ladder.climb(action));
+    if (!selecting() && nativeLean) point(nativeLean.select_fragment(action));
     return;
   }
   if (action?.dataset.action === 'wider') {
-    const next = ladder.next();
+    const next = nativeLean?.wider_fragment();
     if (next) point(next);
     return;
   }
@@ -774,7 +629,7 @@ document.addEventListener('click', event => {
     if (!explained || compare === state.compare) return;
     state.compare = compare;
     draw();
-    if (compare) alignLean();
+    if (compare) nativeLean?.align_lean();
   } else if (name === 'pane') {
     state.pane = action.dataset.pane === 'lean' ? 'lean' : 'prose';
     draw();
@@ -787,6 +642,7 @@ document.addEventListener('change', event => {
     choose(target.value, state.language);
   if (target instanceof HTMLInputElement && target.id === 'explain-sync') {
     state.sync = target.checked;
+    nativeLean?.set_scroll_sync(state.sync);
     draw();
   }
 });
@@ -852,7 +708,7 @@ function showHosted(snapshot: HostedSnapshot) {
       state.compare = false;
       state.chosen = new Set();
       pinned = [];
-      ladder.reset();
+      nativeLean?.reset_fragment();
     }
     toast(result.notice);
   } else if (result && 'error' in result) {
@@ -875,7 +731,7 @@ function openExplanation(target: string, language: 'zh' | 'en') {
   state.compare = false;
   state.chosen = new Set();
   pinned = [];
-  ladder.reset();
+  nativeLean?.reset_fragment();
   proseScroll.scrollTop = 0;
   if (hosted) hosted.select(target, language);
   else draw();
@@ -943,9 +799,24 @@ function openReport(data: WebExplanationReport) {
   $('#explain-content').hidden = false;
   choose(state.target, state.language);
 }
+function disposeReader(event: PageTransitionEvent) {
+  if (event.persisted) return;
+  removeEventListener('pagehide', disposeReader);
+  nativeLean?.free();
+  nativeLean = undefined;
+  clearExplanationChromeRuntime();
+}
+
 async function start() {
   if (report) {
-    NativeLean = embeddedExplanationLean();
+    const runtime = embeddedExplanationRuntime();
+    if (!runtime) {
+      missing(t('请求失败，请稍后重试。'));
+      return;
+    }
+    setExplanationChromeRuntime(runtime);
+    NativeLean = runtime.ExplanationLean;
+    addEventListener('pagehide', disposeReader);
     openReport(report);
     return;
   }
@@ -953,7 +824,8 @@ async function start() {
     const runtime = (await loadLeanSource()) as ExplanationRuntime | undefined;
     if (!runtime) throw new Error(t('请求失败，请稍后重试。'));
     setEvidenceRuntime(runtime);
-    const controller = new runtime.HostedExplanation(locale, t, showHosted);
+    setExplanationChromeRuntime(runtime);
+    const controller = new runtime.HostedExplanation(locale, showHosted);
     const saved = await controller.start();
     if (!saved) return;
     hosted = controller;
@@ -962,6 +834,7 @@ async function start() {
       window.removeEventListener('pagehide', dispose);
       hosted = undefined;
       controller.free();
+      disposeReader(event);
     };
     window.addEventListener('pagehide', dispose);
     const { overview, runId, target, language, back } = saved;

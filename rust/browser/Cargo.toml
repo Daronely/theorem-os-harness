@@ -39,6 +39,6 @@ web-sys = { version = "0.3.107", features = [
     "Performance", "ResizeObserver", "ResizeObserverEntry",
     "Blob", "BlobPropertyBag", "Clipboard", "Document", "DocumentFragment", "Element", "Event", "EventTarget", "FocusOptions", "Headers",
     "HtmlAnchorElement", "HtmlButtonElement", "HtmlElement", "HtmlImageElement", "HtmlInputElement",
-    "Location", "MouseEvent", "Navigator", "Node", "NodeList", "PointerEvent", "Range", "RequestCache", "RequestCredentials", "RequestInit", "Response",
+    "Location", "MouseEvent", "Navigator", "Node", "NodeList", "Notification", "NotificationOptions", "PointerEvent", "Range", "RequestCache", "RequestCredentials", "RequestInit", "Response",
     "TextDecoder", "TextDecoderOptions", "ScrollBehavior", "ScrollIntoViewOptions", "ScrollLogicalPosition", "ScrollToOptions", "Storage", "SubtleCrypto", "Text", "TreeWalker", "Url", "UrlSearchParams", "WheelEvent", "Window",
 ] }

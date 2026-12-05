@@ -325,6 +325,7 @@ try {
     const invitations = membership.locator('[data-invitation-links]'),
       create = invitations.locator('[data-create-invitation-link]');
     assert.equal(await create.isDisabled(), true);
+    await invitations.locator('textarea').fill('**Proof notes**\n\nRead `add_zero` and $n + 0 = n$.');
     await invitations.locator('[data-confirm-invitation-link]').check();
     await create.click();
     const address = invitations.locator('.research-invitation-address').first();
@@ -336,9 +337,40 @@ try {
     assert.match(token, /^[A-Za-z0-9_-]{43}$/u);
     phase = `invite-registration-${width}`;
     active = peer;
-    await peer.goto(href);
+    const invitationAddress = new URL(href);
+    const chat = '02eac2b2-2952-4e5a-a5ec-6ca87eb08b5a';
+    invitationAddress.searchParams.set('lang', language);
+    invitationAddress.searchParams.set('workbenchChat', chat);
+    invitationAddress.searchParams.set('workbenchEdit', 'saved_problem');
+    invitationAddress.searchParams.set('workbenchRun', 'invalid/run');
+    await peer.goto(invitationAddress.href);
     await peer.getByRole('heading', { name: project.title, exact: true }).waitFor();
     await peer.getByText(`Private owner ${width}`, { exact: false }).waitFor();
+    const note = peer.locator('[data-invite-note]');
+    assert.equal(await note.locator('strong').textContent(), 'Proof notes');
+    assert.equal(await note.locator('code').textContent(), 'add_zero');
+    await note.locator('.katex').waitFor();
+    assert.equal(await peer.locator('svg.lucide-arrow-left[aria-hidden=true]').count(), 1);
+    assert.equal(await peer.locator('.brand').getAttribute('href'), `./?chat=${chat}`);
+    const help = new URL((await peer.locator('[data-invite-nav=help]').getAttribute('href'))!, origin);
+    assert.deepEqual(Array.from(help.searchParams), [
+      ['tab', 'help'],
+      ['workbenchChat', chat],
+      ['workbenchEdit', 'saved_problem'],
+    ]);
+    if (width === 1440) {
+      const menu = peer.locator('[data-navigation-toggle]');
+      const switchLocale = async (next: 'zh' | 'en') => {
+        await menu.click();
+        await peer.locator('#invite-locale').click();
+        await peer.waitForURL(url => url.searchParams.get('lang') === next);
+        await peer.locator(`html[lang="${next === 'en' ? 'en-US' : 'zh-CN'}"]`).waitFor({ state: 'attached' });
+        await peer.getByRole('heading', { name: project.title, exact: true }).waitFor();
+        assert.equal(new URL(peer.url()).searchParams.get('invite'), token);
+      };
+      await switchLocale('en');
+      await switchLocale('zh');
+    }
     assert.equal(await peer.locator('[data-accept-invitation-link]').count(), 0);
     await noOverflow(peer, `Invitation preview ${width}`);
     await peer.screenshot({ path: path.join(output, `invite-preview-${width}-${language}.png`), fullPage: true });

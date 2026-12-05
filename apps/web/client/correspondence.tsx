@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { useLayoutEffect, useRef } from 'preact/hooks';
-import { webFormalizationRelationRank, type WebExplanationSpan, type WebFormalizationCorrespondence } from '../shared';
+import { webFormalizationRelationRank, type WebFormalizationCorrespondence } from '../shared';
 import { t } from '../i18n';
 import { quotePieces, quoteRange, wholeQuotes, type QuotePiece } from './explainText';
 import { Rich, type RichLink } from './richText';
@@ -10,7 +10,7 @@ import { Icon } from './ui/Icon';
  * How the original problem and a Lean statement correspond, as the formalization reviewers recorded it; shared by the
  * explanation page's 「原题」 card and the formalization comparison page. Every mark and item carries
  * data-action="correspondence" and data-correspondence, indices into the list separated by spaces (a pair carries its
- * own), which the page handles through fragmentLadder.
+ * own), which the Rust reader uses to locate the saved correspondences.
  */
 export const aspectLabels: Record<WebFormalizationCorrespondence['aspect'], string> = {
   domains: t('对象与取值范围'),
@@ -98,66 +98,8 @@ function OriginalProse(props: OriginalProps & { pieces?: readonly QuotePiece[] }
   });
   return <Rich text={props.original} links={links} marks={marks} />;
 }
-/** The correspondences a mark or pair stands for: a mark carries every pair quoting its text. */
-const correspondenceIndices = (element: HTMLElement) =>
-  (element.dataset.correspondence ?? '').split(' ').filter(Boolean).map(Number);
-/** What successive clicks on a mark or pair choose: its own pairs, then those of each longer fragment around it. */
-const fragmentLevels = (element: HTMLElement): number[][] => [
-  correspondenceIndices(element),
-  ...(element.dataset.wider ?? '')
-    .split(';')
-    .filter(Boolean)
-    .map(level => level.split(' ').map(Number)),
-];
-const levelKey = (element: HTMLElement) => `${element.dataset.correspondence ?? ''}|${element.dataset.wider ?? ''}`;
-/**
- * The steps a page has taken out from one fragment: a click on a fragment of the same text as the last click takes the
- * next longer fragment (wrapping round to its own pairs), any other click starts again.
- */
-export function fragmentLadder() {
-  let last: { key: string; level: number; levels: number[][] } | undefined;
-  return {
-    /** The pairs a click on `element` chooses. */
-    climb(element: HTMLElement): number[] {
-      const levels = fragmentLevels(element),
-        key = levelKey(element);
-      const level = last?.key === key ? (last.level + 1) % levels.length : 0;
-      last = { key, level, levels };
-      return levels[level]!;
-    },
-    /** The next step out from the fragment last clicked, as another click on it would take. */
-    next(): number[] | undefined {
-      if (!last) return undefined;
-      last = { ...last, level: (last.level + 1) % last.levels.length };
-      return last.levels[last.level]!;
-    },
-    /** The pairs `element` stands for now: the step last chosen from it, or its own pairs. */
-    shown(element: HTMLElement): number[] {
-      const levels = fragmentLevels(element);
-      return levels[last?.key === levelKey(element) ? last.level : 0] ?? levels[0]!;
-    },
-    /** Where the last click on a fragment or pair stands, until another kind of choice. */
-    step(): FragmentStep | undefined {
-      return last && { indices: last.levels[last.level]!, level: last.level, levels: last.levels.length };
-    },
-    reset() {
-      last = undefined;
-    },
-  };
-}
 /** The pairs a fragment click has reached, and how far out among the fragments around it. */
 export type FragmentStep = { indices: readonly number[]; level: number; levels: number };
-/** Where their Lean is written, each place once, in file order. */
-export function correspondenceSpans(
-  correspondences: readonly WebFormalizationCorrespondence[],
-  indices: readonly number[],
-): WebExplanationSpan[] {
-  const spans = new Map<string, WebExplanationSpan>();
-  for (const index of indices)
-    for (const span of correspondences[index]?.lean ?? []) spans.set(`${span.line}:${span.start}:${span.end}`, span);
-  return [...spans.values()].sort((a, b) => a.line - b.line || a.start - b.start);
-}
-
 type CorrespondenceMode = 'chosen' | 'pairs' | 'problem';
 type NativeCorrespondenceView = {
   original_host(): HTMLElement | undefined;

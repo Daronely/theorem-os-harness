@@ -180,12 +180,20 @@ try {
   };
 
   const first = create('Reading a problem while it finishes');
+  const second = create('Another run finishing in the background');
   await openProblem(first.id);
   await hidden(page, true);
   controls.get(first.id)!.finish();
-  await page.waitForFunction(() => document.title.includes('研究已结束'));
+  await page.waitForFunction(
+    () => document.title.includes('(1) 研究已结束') && (window as unknown as NoticeWindow).notices.length === 1,
+  );
   assert.equal((await notices(page)).length, 1);
   assert.match((await notices(page))[0].body, /Reading a problem/u);
+  controls.get(second.id)!.finish();
+  await page.waitForFunction(
+    () => document.title.includes('(2) 研究已结束') && (window as unknown as NoticeWindow).notices.length === 2,
+  );
+  assert.match((await notices(page))[1].body, /Another run finishing/u);
   await page.screenshot({ path: path.join(output, 'problem-finished.png'), fullPage: true });
   const navigated = page.waitForURL(
     url => url.searchParams.get('run') === first.id && url.searchParams.get('tab') === 'overview',
@@ -193,7 +201,7 @@ try {
   await page.evaluate(() => (window as unknown as NoticeWindow).notices[0].onclick!());
   await navigated;
   await page.locator('[data-problem-run-state="completed"]').waitFor();
-  mark('A background problem page sends completion and title reminders; clicking returns to the exact run overview');
+  mark('A background problem page reports two completions on successive polls and opens the exact run from its notice');
 
   const shared = create('Same completion in two open pages');
   await openProblem(shared.id);
