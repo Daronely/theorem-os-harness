@@ -268,6 +268,10 @@ mod research_invite;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_mutation;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_overview_card;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
+mod research_overview_markup;
+#[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_overview_model;
 #[cfg(all(target_arch = "wasm32", feature = "workbench"))]
 mod research_overview_view;

@@ -307,6 +307,27 @@ try {
   await desktop.locator('[data-overview-tag]').selectOption('next lemma');
   await card.waitFor();
   await desktop.locator('[data-overview-sort]').selectOption('organization');
+  const search = desktop.locator('[data-overview-search]');
+  await search.fill('My long-term');
+  const history = card.locator('[data-overview-details="history"]');
+  await history.locator(':scope > summary').click();
+  const cardOrganization = card.locator('[data-personal-problem]');
+  await cardOrganization.locator(':scope > summary').click();
+  const note = cardOrganization.locator('textarea');
+  await note.fill('Unsaved note during project refresh');
+  await note.focus();
+  project = service.research.projects.update(owner, project.id, {
+    requestId: 'rename-during-overview-refresh',
+    expectedRevision: project.revision,
+    title: 'My long-term theorem, revised',
+  });
+  await desktop.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await card.getByRole('heading', { name: 'My long-term theorem, revised' }).waitFor();
+  assert.equal(await search.inputValue(), 'My long-term');
+  assert.notEqual(await moreFilters.getAttribute('open'), null);
+  assert.notEqual(await history.getAttribute('open'), null);
+  assert.equal(await note.inputValue(), 'Unsaved note during project refresh');
+  assert.equal(await note.evaluate(node => node === document.activeElement), true);
   await noOverflow(desktop);
   await desktop.screenshot({ path: path.join(output, 'organized-overview.png'), fullPage: true });
   checks.push({
@@ -314,6 +335,7 @@ try {
     pinnedParkedTagsAndNotePersist: true,
     runStatusUnchanged: true,
     homepageFiltersAndSort: true,
+    refreshPreservesFiltersHistoryAndFocusedDraft: true,
   });
 
   phase = 'archived-problem-is-recoverable-and-not-run-acceptance';
