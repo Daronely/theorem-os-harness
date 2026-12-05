@@ -14,12 +14,14 @@ mod feedback_observation;
 mod history;
 mod inbox;
 mod invitations;
+mod journey;
 mod journey_evidence;
 mod library_proposal;
 mod notifications;
 mod overview;
 mod participants;
 mod people;
+mod personal_drafts;
 mod personal_problems;
 mod plan_approval;
 mod release_compare;
@@ -73,6 +75,7 @@ pub(super) enum Route {
     Budget(String, budget::Route),
     Problem(String),
     PersonalProblems { write: bool },
+    PersonalDrafts(Option<String>),
     JourneyEvidence(String, journey_evidence::Route),
     StartProject(String),
     SaveStage(String),
@@ -186,15 +189,26 @@ pub(super) fn route(method: &str, path: &str) -> Option<Route> {
     if let Some(tail) = path.strip_prefix("/api/research/") {
         let parts: Vec<_> = tail.split('/').collect();
         match (method, parts.as_slice()) {
+            ("GET", ["personal", "drafts"]) => return Some(Route::PersonalDrafts(None)),
+            ("GET", ["personal", "drafts", id]) => {
+                return Some(Route::PersonalDrafts(Some((*id).into())));
+            }
             ("GET" | "PUT", ["personal", "problems"]) => {
                 return Some(Route::PersonalProblems {
                     write: method == "PUT",
                 });
             }
+            ("GET", ["workspace", "problem", run, "journey"]) => {
+                return Some(Route::JourneyEvidence(
+                    (*run).into(),
+                    journey_evidence::Route::Overview,
+                ));
+            }
             ("GET", ["workspace", "problem", run, "journey", evidence]) => {
                 let evidence = match *evidence {
                     "source" => journey_evidence::Route::Source,
                     "check" => journey_evidence::Route::Check,
+                    "evolution" => journey_evidence::Route::Evolution,
                     _ => return None,
                 };
                 return Some(Route::JourneyEvidence((*run).into(), evidence));
@@ -786,7 +800,10 @@ pub(super) async fn handle(
                     return personal_problems::handle(&viewer, &state.conversations, &url, None);
                 }
                 Route::JourneyEvidence(run, route) => {
-                    json!({"item":journey_evidence::read(&viewer, &url, &run, route)?})
+                    json!({"item":journey_evidence::read(&viewer, &state.conversations, &url, &run, route)?})
+                }
+                Route::PersonalDrafts(id) => {
+                    personal_drafts::read(&viewer, &url, id.as_deref())?
                 }
                 Route::Knowledge(id) => json!({
                     "item":crate::knowledge_reads::workspace_record(viewer.root, viewer.owner, &id)?,

@@ -22,6 +22,8 @@ import type {
 import { WebResearchAssets } from '../apps/web/researchAssets';
 import { WebResearchCollections } from '../apps/web/researchCollections';
 import type { ResearchCollection } from '../apps/web/researchCollectionTypes';
+import type { ResearchJourney, ResearchJourneyEvolution } from '../apps/web/researchJourneyTypes';
+import type { ResearchAccountDraftResult } from '../apps/web/researchPersonalTypes';
 import { researchMathExampleSource } from '../apps/web/researchMathExamples';
 import { researchOverview } from '../apps/web/researchOverview';
 import type {
@@ -1223,8 +1225,32 @@ assert sys.stdin.readline().strip() == "cancel"
         webRunId: runId,
         sequence,
         snapshot: { stateDigest },
-        inspection: { tasks: [{ id: 'target', version: taskVersion, theorem: 'fixture', premises: [] }] },
-        checks: [],
+        inspection: {
+          configuration: { environmentDigest },
+          tasks: [
+            {
+              id: 'target',
+              version: taskVersion,
+              theorem: 'fixture',
+              premises: [],
+              proof: { commit, sourceDigest: digest(source), status: 'checked' },
+            },
+          ],
+        },
+        checks:
+          sequence === 1
+            ? []
+            : [
+                {
+                  id: 'later-check',
+                  taskId: 'target',
+                  taskVersion,
+                  commit,
+                  sourceDigest: digest(source),
+                  environmentDigest,
+                  record: { passed: true },
+                },
+              ],
         sources: [
           {
             taskId: 'target',
@@ -1270,6 +1296,33 @@ assert sys.stdin.readline().strip() == "cancel"
     assert.equal(claim.author.id, colleagueId);
     assert.deepEqual(legacyProjects.assignTask(colleagueOwner, projectId, claimInput), collaboration);
     setFrame(2, 'b'.repeat(64), 'v2', secondCommit);
+    const journeyRoute = base + '/api/research/workspace/problem/' + runId + '/journey';
+    const evolution =
+      journeyRoute +
+      '/evolution?' +
+      new URLSearchParams({
+        project: projectId,
+        at: '1',
+        atState: taskTarget.observationRef.stateDigest,
+      });
+    const { item: timeline } = await assetJson<{ item: ResearchJourneyEvolution }>(
+      await fetch(evolution, { headers: colleagueHeaders }),
+    );
+    assert.deepEqual(
+      timeline.moments.map(({ changes }) => changes),
+      [
+        { added: 1, removed: 0, changed: 0, checks: 0, human: 0 },
+        { added: 0, removed: 0, changed: 1, checks: 1, human: 0 },
+      ],
+    );
+    assert.equal(timeline.selected?.attempt.tasks[0]?.source?.commit, firstCommit);
+    assert.equal(timeline.selected?.brief.tasks[0]?.version, 'v1');
+    assert.equal(timeline.selected?.brief.accepted, false);
+    assert.deepEqual(timeline.selected?.attempt.checks, []);
+    assert.equal(
+      (await fetch(evolution.replace('a'.repeat(64), 'b'.repeat(64)), { headers: colleagueHeaders })).status,
+      404,
+    );
     const journeySource =
       base +
       '/api/research/workspace/problem/' +
@@ -1452,6 +1505,7 @@ assert sys.stdin.readline().strip() == "cancel"
     assert.equal((await fetch(projects + target, { headers: colleagueHeaders })).status, 404);
     assert.equal((await fetch(sharedNotesUrl, { headers: colleagueHeaders })).status, 404);
     assert.equal((await fetch(journeySource, { headers: colleagueHeaders })).status, 404);
+    assert.equal((await fetch(evolution, { headers: colleagueHeaders })).status, 404);
     const { item: inaccessible } = await assetJson<{ item: ResearchCollection }>(
       await fetch(folderUrl, { headers: colleagueHeaders }),
     );
@@ -1568,12 +1622,37 @@ assert sys.stdin.readline().strip() == "cancel"
       const projects = base + '/api/research/theorems';
       const write = (url: string, method: string, input: unknown) =>
         fetch(url, { headers, method, body: JSON.stringify(input) });
-      for (const route of ['personal/drafts', 'library-trials']) {
-        const { items } = await assetJson<{ items: unknown[] }>(
-          await fetch(base + '/api/research/' + route, { headers: browser }),
-        );
-        assert(Array.isArray(items), route);
-      }
+      const { items } = await assetJson<{ items: unknown[] }>(
+        await fetch(base + '/api/research/library-trials', { headers: browser }),
+      );
+      assert(Array.isArray(items));
+      const drafts = base + '/api/research/personal/drafts';
+      const { item: oldDraft } = await assetJson<{ item: ResearchAccountDraftResult }>(
+        await write(drafts, 'POST', {
+          requestId: 'compatibility-account-draft',
+          expectedRevision: 0,
+          scope: { kind: 'problem', draftKey: 'compatibility-workbench' },
+          value: {
+            mode: 'natural',
+            text: 'A personal draft from the compatibility writer.',
+            settings: {
+              providerId: 'sub2api',
+              model: 'deepseek-flash',
+              environment: 'standard',
+              effort: 'high',
+              participation: 'guided',
+              maxRunSeconds: 0,
+              maxTotalTokens: 0,
+              research: { maxRunSeconds: 0, maxTotalTokens: 0, maxTurns: 0 },
+            },
+          },
+          summary: 'Personal draft',
+          deviceId: 'fixture-browser',
+          deviceName: 'Fixture browser',
+          clientUpdatedAt: new Date().toISOString(),
+        }),
+        201,
+      );
       const publish = async (url: string, version: string, visibility: 'public' | 'private') => {
         const { item: preview } = await assetJson<{ item: ResearchAssetPreview }>(
           await fetch(url + '/preview', { headers: browser }),
@@ -1602,6 +1681,45 @@ assert sys.stdin.readline().strip() == "cancel"
       };
       let compatibilityProjectId = '';
       const { draft, published, privateRelease } = await withoutBackend(socketDir, async () => {
+        assert.deepEqual(await assetJson(await fetch(drafts, { headers: browser })), {
+          account: true,
+          items: [oldDraft.draft],
+        });
+        const savedDraft = drafts + '/' + oldDraft.draft.id + '?version=' + oldDraft.version.id;
+        assert.deepEqual(await assetJson(await fetch(savedDraft, { headers: browser })), { item: oldDraft });
+        assert.equal((await fetch(savedDraft, { headers: { cookie: signed } })).status, 404);
+        const journeyUrl = base + '/api/research/workspace/problem/' + runId + '/journey?project=' + projectId;
+        const parent = storage.getRun(owner, runId)!;
+        const followUpId = crypto.randomUUID();
+        storage.saveRun(owner, {
+          ...parent,
+          id: followUpId,
+          title: 'Follow-up from the frozen first version',
+          source: 'theorem followUp : True := by trivial',
+          observation: undefined,
+          continueFrom: {
+            runId,
+            taskId: 'target',
+            taskVersion: 'v1',
+            commit: '1'.repeat(40),
+            label: 'Frozen first version',
+          },
+        });
+        const { item: journey } = await assetJson<{ item: ResearchJourney }>(
+          await fetch(journeyUrl, { headers: { cookie: signed } }),
+        );
+        assert.equal(journey.selectedRunId, runId);
+        const selected = journey.attempts.find(item => item.id === runId);
+        assert.equal(selected?.projectId, projectId);
+        assert.equal(selected?.tasks[0]?.task.version, 'v2');
+        assert.equal(selected?.tasks[0]?.sourceStatus, 'available');
+        assert.equal(
+          journey.attempts.some(item => item.id === followUpId),
+          true,
+        );
+        const edge = journey.lineage.find(item => item.toRunId === followUpId);
+        assert.equal(edge?.status, 'recorded');
+        assert.equal(edge?.source?.taskVersion, 'v1');
         const ledger = await assetJson<ResearchUsageLedger>(await fetch(base + ledgerRoute, { headers: browser }));
         assert.equal(ledger.knownTokens, 2540);
         const saved = await assetJson<{ item: { name: string } }>(

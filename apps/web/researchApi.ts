@@ -475,12 +475,12 @@ export class WebResearchApi {
     if (
       this.rustHosted &&
       !(
-        (section === 'personal' && id === 'drafts') ||
+        (section === 'personal' && id === 'drafts' && method !== 'GET') ||
         section === 'library-discovery' ||
         section === 'library-trials' ||
         (section === 'workspace' &&
           id === 'problem' &&
-          (ref === 'changes' || (ref === 'journey' && subaction !== 'source' && subaction !== 'check'))) ||
+          (ref === 'changes' || (ref === 'journey' && subaction === 'record'))) ||
         (section === 'library' &&
           action === 'releases' &&
           parts.length === 5 &&

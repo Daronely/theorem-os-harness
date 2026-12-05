@@ -18,12 +18,14 @@ const NO_BINDING: ReadError = ReadError::Http(404, "运行关联不存在。");
 pub(crate) enum Route {
     Source,
     Check,
+    Overview,
+    Evolution,
 }
 
-struct Located<'a> {
-    run_id: &'a str,
-    project: Option<String>,
-    frames: Vec<Value>,
+pub(super) struct Located {
+    pub run: Value,
+    pub project: Option<String>,
+    pub frames: Vec<Value>,
 }
 
 fn binding<'a>(project: &'a Project, run_id: &str) -> Option<&'a Value> {
@@ -32,18 +34,22 @@ fn binding<'a>(project: &'a Project, run_id: &str) -> Option<&'a Value> {
         .find(|binding| binding["runId"] == run_id)
 }
 
-impl<'a> Located<'a> {
-    fn read(viewer: &Viewer, url: &Url, run_id: &'a str) -> Result<Self, ReadError> {
+impl Located {
+    pub(super) fn read(
+        viewer: &Viewer,
+        run_id: &str,
+        explicit: Option<&str>,
+    ) -> Result<Self, ReadError> {
         if viewer.owner == "public" {
             return Err(ReadError::Http(401, "请先登录。"));
         }
-        let explicit = query_param(url, "project").filter(|value| !value.is_empty());
+        let explicit = explicit.filter(|value| !value.is_empty());
         let key = |value: &str| id(value) && value.as_bytes()[0].is_ascii_alphanumeric();
-        if !key(run_id) || explicit.as_deref().is_some_and(|value| !key(value)) {
+        if !key(run_id) || explicit.is_some_and(|value| !key(value)) {
             return Err(BAD_QUERY);
         }
         let project = match explicit {
-            Some(id) => Some(Project::read(viewer, &id)?),
+            Some(id) => Some(Project::read(viewer, id)?),
             None => visible_projects(viewer)?
                 .into_iter()
                 .filter(|(_, access)| access.member)
@@ -76,18 +82,18 @@ impl<'a> Located<'a> {
             (viewer.owner, run)
         };
         Ok(Self {
-            run_id,
+            frames: history::observations(viewer.root, owner, &run)?,
+            run,
             project: project
                 .as_ref()
                 .and_then(|project| project.0["project"]["id"].as_str().map(str::to_owned)),
-            frames: history::observations(viewer.root, owner, &run)?,
         })
     }
 
-    fn source_view(&self, candidate: Source<'_>) -> Value {
+    pub fn source_ref(&self, candidate: Source<'_>) -> Value {
         let Source { frame, source } = candidate;
         let mut reference = json!({
-            "runId":self.run_id,"taskId":source["taskId"],"taskVersion":source["taskVersion"],
+            "runId":self.run["id"],"taskId":source["taskId"],"taskVersion":source["taskVersion"],
             "commit":source["commit"],"sourceDigest":source["sourceDigest"],
             "environmentDigest":source["environmentDigest"],"file":source["file"],
             "observation":{"sequence":frame["sequence"],"stateDigest":frame["snapshot"]["stateDigest"]},
@@ -95,7 +101,12 @@ impl<'a> Located<'a> {
         if let Some(project) = &self.project {
             reference["projectId"] = json!(project);
         }
-        let mut result = json!({"ref":reference,"source":source});
+        reference
+    }
+
+    pub fn source_view(&self, candidate: Source<'_>) -> Value {
+        let Source { frame, source } = candidate;
+        let mut result = json!({"ref":self.source_ref(candidate),"source":source});
         if let Some(task) = rows(&frame["inspection"]["tasks"])
             .iter()
             .chain(rows(&frame["history"]))
@@ -111,7 +122,7 @@ impl<'a> Located<'a> {
             result["task"] =
                 evidence::task_with_checks(&frozen, &environment, rows(&frame["checks"]), |_| {
                     let mut params = Serializer::new(String::new());
-                    params.append_pair("run", self.run_id);
+                    params.append_pair("run", text(&self.run["id"]));
                     if let Some(project) = &self.project {
                         params.append_pair("project", project);
                     }
@@ -138,8 +149,8 @@ const SOURCE_FIELDS: [&str; 6] = [
 ];
 
 #[derive(Clone, Copy)]
-struct Source<'a> {
-    source: &'a Value,
+pub(super) struct Source<'a> {
+    pub source: &'a Value,
     frame: &'a Value,
 }
 
@@ -147,7 +158,10 @@ fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
-fn sources<'a>(frames: &'a [Value], task: &'a Value) -> impl Iterator<Item = Source<'a>> + Clone {
+pub(super) fn sources<'a>(
+    frames: &'a [Value],
+    task: &'a Value,
+) -> impl Iterator<Item = Source<'a>> + Clone {
     let mut identities = HashSet::new();
     frames
         .iter()
@@ -197,7 +211,7 @@ fn source(viewer: &Viewer, url: &Url, run_id: &str) -> Result<Value, ReadError> 
     {
         return Err(BAD_QUERY);
     }
-    let located = Located::read(viewer, url, run_id)?;
+    let located = Located::read(viewer, run_id, query_param(url, "project").as_deref())?;
     let task_id = json!(task);
     // The saved digest identifies the owned source snapshot. Select the text
     // from the observation that holds the full snapshot and file identity.
@@ -212,22 +226,29 @@ fn source(viewer: &Viewer, url: &Url, run_id: &str) -> Result<Value, ReadError> 
     Ok(located.source_view(selected))
 }
 
+pub(super) fn observation_ref(url: &Url) -> Result<Option<(u64, String)>, ReadError> {
+    let at = query_param(url, "at");
+    let state = query_param(url, "atState");
+    if at.is_none() && state.is_none() {
+        return Ok(None);
+    }
+    let sequence = at
+        .as_deref()
+        .and_then(run_reads::number)
+        .filter(|value| *value > 0)
+        .ok_or(BAD_QUERY)?;
+    let state = state.filter(|value| hash(value)).ok_or(BAD_QUERY)?;
+    Ok(Some((sequence, state)))
+}
+
 fn check(viewer: &Viewer, url: &Url, run_id: &str) -> Result<Value, ReadError> {
     let check_id = query_param(url, "check")
         .filter(|id| nonempty(id))
         .ok_or(BAD_QUERY)?;
-    let located = Located::read(viewer, url, run_id)?;
+    let located = Located::read(viewer, run_id, query_param(url, "project").as_deref())?;
     let mut frames = located.frames.as_slice();
     let mut result = json!({});
-    let at = query_param(url, "at");
-    let state = query_param(url, "atState");
-    if at.is_some() || state.is_some() {
-        let sequence = at
-            .as_deref()
-            .and_then(run_reads::number)
-            .filter(|value| *value > 0)
-            .ok_or(BAD_QUERY)?;
-        let state = state.filter(|value| hash(value)).ok_or(BAD_QUERY)?;
+    if let Some((sequence, state)) = observation_ref(url)? {
         if !frames
             .iter()
             .any(|frame| frame["sequence"] == sequence && frame["snapshot"]["stateDigest"] == state)
@@ -278,6 +299,7 @@ fn check(viewer: &Viewer, url: &Url, run_id: &str) -> Result<Value, ReadError> {
 
 pub(super) fn read(
     viewer: &Viewer,
+    conversations: &crate::conversations::Store,
     url: &Url,
     run_id: &str,
     route: Route,
@@ -285,6 +307,8 @@ pub(super) fn read(
     match route {
         Route::Source => source(viewer, url, run_id),
         Route::Check => check(viewer, url, run_id),
+        Route::Overview => super::journey::overview(viewer, conversations, url, run_id),
+        Route::Evolution => super::journey::evolution(viewer, conversations, url, run_id),
     }
 }
 
@@ -313,19 +337,19 @@ mod tests {
         });
         write_record(&project_file, &project).unwrap();
         let environment = "f".repeat(64);
-        let source = |version: &str, digit: &str, lean: &str| {
+        let make_source = |version: &str, digit: &str, lean: &str| {
             json!({"taskId":"target","taskVersion":version,"commit":digit.repeat(40),
                 "sourceDigest":digit.repeat(64),"environmentDigest":environment,"file":"Fixture.lean","source":lean})
         };
-        let first_source = source("v1", "a", "first source");
-        let exact_source = source("v2", "b", "saved source");
-        let latest_source = source("v3", "c", "new source");
+        let first_source = make_source("v1", "a", "first source");
+        let exact_source = make_source("v2", "b", "saved source");
+        let latest_source = make_source("v3", "c", "new source");
         let receipt = |source: &Value| {
             json!({"id":"same-check","taskId":"target","taskVersion":source["taskVersion"],
                 "commit":source["commit"],"sourceDigest":source["sourceDigest"],"environmentDigest":environment,
                 "record":{"passed":true}})
         };
-        let check = receipt(&exact_source);
+        let saved_check = receipt(&exact_source);
         let frame = |sequence: u64, state: &str, source: &Value, checks: Vec<Value>| {
             json!({"webRunId":run_id,"sequence":sequence,"snapshot":{"stateDigest":state.repeat(64)},
                 "sources":[source],"checks":checks,"inspection":{"workers":[],"configuration":{"environmentDigest":"later configuration"},
@@ -333,7 +357,7 @@ mod tests {
         };
         for (sequence, value) in [
             (1, frame(1, "1", &first_source, vec![])),
-            (2, frame(2, "2", &exact_source, vec![check.clone()])),
+            (2, frame(2, "2", &exact_source, vec![saved_check.clone()])),
             (
                 3,
                 frame(3, "3", &latest_source, vec![receipt(&latest_source)]),
@@ -363,7 +387,7 @@ mod tests {
             ("environmentDigest", &environment),
             ("file", "Fixture.lean"),
         ]);
-        let saved = read(&member, &source_url, run_id, Route::Source).unwrap();
+        let saved = source(&member, &source_url, run_id).unwrap();
         assert_eq!(saved["source"], exact_source);
         assert_eq!(saved["ref"]["projectId"], "fixture-project");
         assert_eq!(saved["ref"]["observation"]["sequence"], 2);
@@ -375,7 +399,7 @@ mod tests {
 
         let check_url = base.join("?check=same-check").unwrap();
         assert!(matches!(
-            read(&member, &check_url, run_id, Route::Check),
+            check(&member, &check_url, run_id),
             Err(ReadError::Http(404, _))
         ));
         let mut frozen_url = check_url.clone();
@@ -383,8 +407,8 @@ mod tests {
             .query_pairs_mut()
             .append_pair("at", "2")
             .append_pair("atState", &"2".repeat(64));
-        let evidence = read(&member, &frozen_url, run_id, Route::Check).unwrap();
-        assert_eq!(evidence["receipt"], check);
+        let evidence = check(&member, &frozen_url, run_id).unwrap();
+        assert_eq!(evidence["receipt"], saved_check);
         assert_eq!(evidence["source"], saved);
         assert_eq!(evidence["previous"]["source"], first_source);
         assert_eq!(evidence["observation"], saved["ref"]["observation"]);
@@ -395,11 +419,11 @@ mod tests {
             .query_pairs_mut()
             .append_pair("project", "fixture-project");
         assert!(matches!(
-            read(&member, &frozen_url, run_id, Route::Check),
+            check(&member, &frozen_url, run_id),
             Err(ReadError::Http(403, _))
         ));
         assert!(matches!(
-            read(&member, &source_url, run_id, Route::Source),
+            source(&member, &source_url, run_id),
             Err(ReadError::Http(404, _))
         ));
     }

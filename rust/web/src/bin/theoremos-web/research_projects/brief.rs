@@ -191,6 +191,48 @@ fn outcomes(
     Ok(output)
 }
 
+pub(super) fn observation_details(
+    frame: &Value,
+    checks: &[Value],
+    task_href: impl Fn(&Value) -> String,
+) -> Map<String, Value> {
+    let inspection = &frame["inspection"];
+    let tasks = rows(&inspection["tasks"])
+        .iter()
+        .map(|task| evidence::task_with_checks(task, frame, checks, &task_href))
+        .collect::<Vec<_>>();
+    let routes = rows(&frame["plan"]["proofRoutes"])
+        .iter()
+        .map(|route| {
+            json!({
+                "id":route["id"],"prerequisites":rows(&route["prerequisiteTaskIds"]),
+                "closingTaskId":route["closingTaskId"],"targetTaskId":route["targetTaskId"],
+            })
+        })
+        .collect::<Vec<_>>();
+    let blockers = rows(&inspection["mathematics"]["snapshot"]["blockers"]).iter().filter(|blocker|
+        rows(&inspection["tasks"]).iter().any(|task| task["id"] == blocker["taskId"] && task["version"] == blocker["taskDigest"]))
+        .map(|blocker| json!({
+            "id":blocker["id"],"taskId":blocker["taskId"],"taskVersion":blocker["taskDigest"],
+            "mechanism":blocker["mechanism"],"status":blocker["status"],"evidenceRefs":rows(&blocker["evidenceRefs"]),
+        })).collect::<Vec<_>>();
+    let check_summary = checks
+        .iter()
+        .map(|check| {
+            let mut summary = json!({"id":check["id"],"passed":check["record"]["passed"] == true});
+            optional(&mut summary, "taskId", check.get("taskId"));
+            optional(&mut summary, "version", check.get("taskVersion"));
+            summary
+        })
+        .collect::<Vec<_>>();
+    Map::from_iter([
+        ("tasks".into(), tasks.into()),
+        ("routes".into(), routes.into()),
+        ("blockers".into(), blockers.into()),
+        ("acceptance".into(), json!({"checks":check_summary})),
+    ])
+}
+
 fn make_brief(
     viewer: &Viewer,
     conversations: &conversations::Store,
@@ -279,34 +321,7 @@ fn make_brief(
         evidence::brief_decisions(&ordered, &commands, project, &value["id"], task_href)
             .into_values()
             .collect::<Vec<_>>();
-    let tasks = rows(&inspection["tasks"])
-        .iter()
-        .map(|task| evidence::task_with_checks(task, frame, &checks, task_href))
-        .collect::<Vec<_>>();
-    let routes = rows(&frame["plan"]["proofRoutes"])
-        .iter()
-        .map(|route| {
-            json!({
-                "id":route["id"],"prerequisites":rows(&route["prerequisiteTaskIds"]),
-                "closingTaskId":route["closingTaskId"],"targetTaskId":route["targetTaskId"],
-            })
-        })
-        .collect::<Vec<_>>();
-    let blockers = rows(&inspection["mathematics"]["snapshot"]["blockers"]).iter().filter(|blocker|
-        rows(&inspection["tasks"]).iter().any(|task| task["id"] == blocker["taskId"] && task["version"] == blocker["taskDigest"]))
-        .map(|blocker| json!({
-            "id":blocker["id"],"taskId":blocker["taskId"],"taskVersion":blocker["taskDigest"],
-            "mechanism":blocker["mechanism"],"status":blocker["status"],"evidenceRefs":rows(&blocker["evidenceRefs"]),
-        })).collect::<Vec<_>>();
-    let check_summary = checks
-        .iter()
-        .map(|check| {
-            let mut summary = json!({"id":check["id"],"passed":check["record"]["passed"] == true});
-            optional(&mut summary, "taskId", check.get("taskId"));
-            optional(&mut summary, "version", check.get("taskVersion"));
-            summary
-        })
-        .collect::<Vec<_>>();
+    let observation = observation_details(frame, &checks, task_href);
     let frozen = &value["formalization"];
     let mut brief = json!({
         "schema":"theorem-os.research-brief.v1",
@@ -317,12 +332,19 @@ fn make_brief(
         "leanStatement":value["source"],"sourceDigest":digest(text(&value["source"])),
         "environment":value["environment"],"selectedRunId":run_id,"runHref":run_href(run,None),
         "accepted":accepted(value),"status":status(value),"attempts":attempts,
-        "tasks":tasks,"routes":routes,"decisions":decisions,"blockers":blockers,
-        "acceptance":{"status":value["result"].get("status").filter(|status| !status.is_null()).unwrap_or(&json!("not-assessed")),"checks":check_summary},
+        "decisions":decisions,
         "outcomes":outcomes(viewer,url,run,&run_ids,&run_dir)?,
         "usage":group.map_or_else(|| json!({"knownTokens":0,"missingEntries":1,"entries":[]}), |group|
             json!({"knownTokens":group["knownTokens"],"missingEntries":group["missingEntries"],"entries":group["entries"]})),
     });
+    for (field, value) in observation {
+        brief[field] = value;
+    }
+    brief["acceptance"]["status"] = value["result"]
+        .get("status")
+        .filter(|status| !status.is_null())
+        .cloned()
+        .unwrap_or_else(|| json!("not-assessed"));
     optional(
         &mut brief,
         "environmentDigest",

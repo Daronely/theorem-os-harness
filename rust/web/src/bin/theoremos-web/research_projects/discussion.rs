@@ -66,7 +66,7 @@ fn validate(input: &Value) -> Result<&str, ReadError> {
     Ok(request)
 }
 
-fn context(
+pub(super) fn context(
     viewer: &Viewer,
     project: &Project,
     context: &Value,
