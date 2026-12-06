@@ -15,11 +15,18 @@ import { materializeResearchToolHelp } from './researchToolHelp';
 import { buildResearchToolGuide, researchToolCommand } from './researchToolGuide';
 import { eligibleAgentTeamProfiles } from './agentTeamProfiles';
 
-/** Leave the last fifth of a bounded team turn for request settlement and handoff. */
-export function teamTurnTiming(maxTurnMs: number): Pick<MathAgentOptions, 'turnTimeoutMs' | 'turnCheckpointMs'> {
-  return Number.isFinite(maxTurnMs) && maxTurnMs > 0
-    ? { turnTimeoutMs: maxTurnMs, turnCheckpointMs: Math.max(1, Math.floor(maxTurnMs * 0.8)) }
-    : {};
+/** Leave the last fifth of the available team turn for request settlement and handoff. */
+export function teamTurnTiming(
+  maxTurnMs: number,
+  remainingRunMs?: number,
+): Pick<MathAgentOptions, 'turnTimeoutMs' | 'turnCheckpointMs'> {
+  const turnTimeoutMs = Number.isFinite(maxTurnMs) && maxTurnMs > 0 ? maxTurnMs : undefined;
+  const remaining =
+    remainingRunMs !== undefined && Number.isFinite(remainingRunMs) && remainingRunMs > 0 ? remainingRunMs : undefined;
+  const effectiveMs = Math.min(turnTimeoutMs ?? Infinity, remaining ?? Infinity);
+  if (!Number.isFinite(effectiveMs)) return {};
+  const turnCheckpointMs = Math.max(1, Math.floor(effectiveMs * 0.8));
+  return turnTimeoutMs === undefined ? { turnCheckpointMs } : { turnTimeoutMs, turnCheckpointMs };
 }
 
 export function executionLimitsSections(limits: ContextAccess['executionLimits']): ContextSection[] {
@@ -37,7 +44,7 @@ export function executionLimitsSections(limits: ContextAccess['executionLimits']
         JSON.stringify({ remainingRunMs, turnCheckpointMs, turnTimeoutMs }) +
         (turnCheckpointMs === undefined
           ? ''
-          : '\nSave sources and RESEARCH.md by the checkpoint. New requests stop after current work settles.'),
+          : '\nSave any verified edits to editable Lean files and RESEARCH.md by the checkpoint. New requests stop after current work settles.'),
     },
   ];
 }

@@ -138,9 +138,10 @@ describe.skipIf(process.platform !== 'linux')('Lean environment diagnostics in t
       arguments: [cli, '--workspace', workspace, '--health', '--timeout-seconds', '0'],
     },
   });
-  function runCli(arguments_: string[], location = ['--workspace', workspace]) {
+  function runCli(arguments_: string[], location = ['--workspace', workspace], cwd = root) {
     return new Promise<{ exitCode: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [cli, ...location, ...arguments_], {
+        cwd,
         env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
@@ -360,20 +361,46 @@ describe.skipIf(process.platform !== 'linux')('Lean environment diagnostics in t
     expect(result.stderr).not.toContain('lean_check_started');
   });
 
-  it('explains project-relative file paths when --file repeats the project prefix', async () => {
-    const worktree = path.join(root, 'worker'),
-      project = path.join(worktree, 'generated/problem');
-    fs.mkdirSync(project, { recursive: true });
-    fs.writeFileSync(path.join(project, 'Submission.lean'), 'theorem unfinished : False := by sorry\n');
-    writeWorkerProject(worktree, 'generated/problem');
-    const result = await runCli(['--file', 'generated/problem/Submission.lean'], ['--worktree', worktree]);
+  it.each([
+    { location: [], mode: 'cwd' },
+    { location: ['--worktree', '.'], mode: 'explicit worktree' },
+  ])('normalizes prefixed files in worktree mode ($mode)', async ({ location }) => {
+    writeWorkerProject(root, 'work');
+    fs.mkdirSync(path.join(workspace, '.scratch/tmp'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, '.scratch/tmp/Probe.lean'), 'example : True := by trivial\n');
+    fs.writeFileSync(path.join(tools, 'lean'), '#!/bin/sh\nprintf "%s\\n" "Lean (version 4.33.0, fixture)"\nexit 0\n');
+    const result = await runCli(['--file', 'work/Submission.lean', '--file', 'work/.scratch/tmp/Probe.lean'], location);
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ classification: 'success' });
+    expect(result.stderr).toContain('"file":"Submission.lean"');
+    expect(result.stderr).toContain('"file":".scratch/tmp/Probe.lean"');
+  });
+
+  it('requires a location outside a worker worktree', async () => {
+    const result = await runCli(['--file', 'Submission.lean'], [], workspace);
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({ status: 'usage-error', classification: 'usage', exitCode: 2 });
+    expect(requests).toBe(0);
+  });
+
+  it('explains project-relative file paths when --workspace is explicit', async () => {
+    const result = await runCli(['--file', 'work/Submission.lean']);
     expect(result.exitCode).toBe(1);
     const report = JSON.parse(result.stdout);
     expect(report).toMatchObject({ status: 'source-error', classification: 'source', leanStarted: false });
-    expect(report.error.recovery).toContain(`--workspace ${quote(project)} --file 'Submission.lean'`);
+    expect(report.error.recovery).toContain(`--workspace ${quote(workspace)} --file 'Submission.lean'`);
     expect(report.error.recovery).toContain('do not repeat the project directory prefix');
     expect(requests).toBe(0);
     expect(result.stderr).not.toContain('lean_check_started');
+  });
+
+  it('rejects traversal after stripping a worktree project prefix', async () => {
+    writeWorkerProject(root, 'work');
+    fs.writeFileSync(path.join(root, 'Outside.lean'), 'example : True := by trivial\n');
+    const result = await runCli(['--file', 'work/../Outside.lean'], ['--worktree', '.']);
+    expect(result.exitCode).toBe(1);
+    expect(JSON.parse(result.stdout)).toMatchObject({ classification: 'source', leanStarted: false });
+    expect(requests).toBe(0);
   });
 
   it.each(['missing', 'invalid'])(

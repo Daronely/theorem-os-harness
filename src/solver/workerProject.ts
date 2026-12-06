@@ -7,6 +7,18 @@ import { solverSourceConstraints, type SolverProblem } from './problem';
 
 const WORKER_PROJECT_FILE = '.scratch/worker-project.json';
 
+export function defaultWorkerWorktree(cwd = process.cwd()): string | undefined {
+  return fs.existsSync(path.join(cwd, WORKER_PROJECT_FILE)) ? cwd : undefined;
+}
+
+export function normalizeWorkerProjectFile(worktreeRoot: string, projectRoot: string, file: string): string {
+  const worktree = fs.realpathSync(worktreeRoot);
+  const project = fs.realpathSync(projectRoot);
+  if (worktree === project || !isMathPathWithin(worktree, project)) return file;
+  const prefix = path.relative(worktree, project).split(path.sep).join('/') + '/';
+  return file.startsWith(prefix) && !fs.existsSync(path.join(project, file)) ? file.slice(prefix.length) : file;
+}
+
 export class WorkerProjectArgumentError extends Error {
   readonly code = 'math_worktree_root_required';
   constructor(

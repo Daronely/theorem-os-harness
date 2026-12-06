@@ -96,7 +96,7 @@ export function buildResearchToolGuide(
       'Pass project-relative paths. Repeat --file to check multiple sources. Preserve the Lean exit status. ' +
       'Use --brief for positions and goals, or the default JSON output for firstBlocking and diagnosticArtifacts. ' +
       `On an infrastructure error, save your work and run ${command} check-lean --worktree ${quote(access.worktree)} --health.\n` +
-      `Look up local declarations with rg -F -- 'NAME' ${quote(path.join(access.worktree, DECLARATION_INDEX_FILE))}. Read the declaration in its source before using it.\n` +
+      `Look up local declarations with grep -F -- 'NAME' ${quote(path.join(access.worktree, DECLARATION_INDEX_FILE))}. Read the declaration in its source before using it.\n` +
       'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.',
     '',
   );

@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { currentWorkerProject, WorkerProjectArgumentError, writeWorkerProject } from '../src/solver/workerProject';
+import {
+  currentWorkerProject,
+  defaultWorkerWorktree,
+  normalizeWorkerProjectFile,
+  WorkerProjectArgumentError,
+  writeWorkerProject,
+} from '../src/solver/workerProject';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -34,6 +40,19 @@ describe('shared worker project location', () => {
       JSON.stringify({ researchDelivery: { projectRelative: 'generated/problem' } }),
     );
     expect(currentWorkerProject(root)).toBe(project);
+    expect(defaultWorkerWorktree(root)).toBeUndefined();
+    writeWorkerProject(root, 'generated/problem');
+    expect(defaultWorkerWorktree(root)).toBe(root);
+    expect(defaultWorkerWorktree(project)).toBeUndefined();
+  });
+
+  it('keeps an existing project-relative file when its path starts with the project prefix', () => {
+    const { root, project } = fixture();
+    const file = 'generated/problem/Submission.lean';
+    const existing = path.join(project, file);
+    fs.mkdirSync(path.dirname(existing), { recursive: true });
+    fs.writeFileSync(existing, 'example : True := by trivial');
+    expect(normalizeWorkerProjectFile(root, project, file)).toBe(file);
   });
 
   it.each(['common', 'legacy'])('identifies a nested Lean project argument from valid %s metadata', kind => {

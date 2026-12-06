@@ -106,7 +106,7 @@ it('resolves a nested worktree and reads branch JSON from a file', () => {
     '--worktree',
     '.',
     '--file',
-    'Probe.lean',
+    'project/Probe.lean',
     '--goal',
     '∀ n : Nat, n + 0 = n',
     '--context',
@@ -121,6 +121,23 @@ it('resolves a nested worktree and reads branch JSON from a file', () => {
     branches: [{ classification: 'progressed' }],
   });
   expect(fixture.requests()).toContainEqual({ cmd: 'goal.start', payload: { expr: '∀ n : Nat, n + 0 = n' } });
+});
+
+it('uses the current worktree and normalizes a prefixed scratch probe', () => {
+  writeWorkerProject(directory, 'project');
+  const scratch = path.join(fixture.project, '.scratch/tmp');
+  fs.mkdirSync(scratch, { recursive: true });
+  fs.copyFileSync(path.join(fixture.project, 'Probe.lean'), path.join(scratch, 'Probe.lean'));
+  const result = run([
+    '--file',
+    'project/.scratch/tmp/Probe.lean',
+    '--declaration',
+    'Fixture.target',
+    '--tactic',
+    'intro n',
+  ]);
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout)).toMatchObject({ classification: 'progressed' });
 });
 
 it('rejects path traversal and symlinks before starting Pantograph', () => {
@@ -148,6 +165,9 @@ it('requires worker metadata for --worktree', () => {
     error: { message: expect.stringContaining('.scratch/worker-project.json') },
   });
   expect(fs.existsSync(fixture.pidFile)).toBe(false);
+  const implicit = run(['--file', 'Probe.lean', '--goal', 'True', '--tactic', 'trivial']);
+  expect(implicit.status, implicit.stderr).toBe(2);
+  expect(JSON.parse(implicit.stdout)).toMatchObject({ classification: 'usage' });
 });
 
 it('distinguishes backend unavailability, an all-failed probe, and invalid usage', () => {

@@ -7,12 +7,18 @@ import { parseLeanDiagnosticOutput, renderLeanDiagnosticMessage } from '../../sr
 import { checkLeanType } from '../../src/math/leanTypeDiagnostics';
 import { readMathJson } from '../../src/math/mathRuntimeIo';
 import { assertSolverProjectSources, SolverSourceError, type SolverSourceConstraints } from '../../src/solver/problem';
-import { currentWorkerProject, WorkerProjectArgumentError } from '../../src/solver/workerProject';
+import {
+  currentWorkerProject,
+  defaultWorkerWorktree,
+  normalizeWorkerProjectFile,
+  WorkerProjectArgumentError,
+} from '../../src/solver/workerProject';
 import { checkLeanEnvironmentHealth, leanEnvironmentFailure } from '../../src/math/leanEnvironmentHealth';
 import { assertMathConstructionSources } from '../../src/math/mathConstructionSources';
 import { teamEvidenceRefSchema } from '../../src/solver/agentTeamEvidenceRef';
 
 let stage: 'usage' | 'project' | 'source' | 'diagnostics' = 'usage';
+let usageExitCode = 1;
 let project: string | undefined;
 let compilationAttempted = false;
 let brief = false;
@@ -61,9 +67,9 @@ async function main() {
   brief = Boolean(values.brief);
   if (values.help)
     console.log(
-      'Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--brief] [--file FILE --timeout-seconds N]\n' +
-        '--worktree is the run worktree containing .scratch/worker-project.json. --workspace is the Lean project directory.\n' +
-        '--file is relative to the Lean project, e.g. Submission.lean, without a generated/problem/ prefix.\n' +
+      'Usage: theorem-os check-lean [--workspace DIR | --worktree ROOT] --file FILE [--brief] [--file FILE --timeout-seconds N]\n' +
+        '--workspace is the Lean project directory. --worktree reads .scratch/worker-project.json and defaults to the current directory when that file is present.\n' +
+        '--file is relative to the Lean project, e.g. Submission.lean. Worktree mode also accepts the project prefix, e.g. generated/problem/Submission.lean.\n' +
         "Give each temporary Lean probe its own path under the Lean project's .scratch/tmp/ and pass that path to --file.\n" +
         'Use --brief for plain file diagnostics with positions, goals and the full diagnostic index.\n' +
         'Optional: --type TYPE --context DECLARATION elaborates one closed type in a proof-erased snapshot of the single --file context.\n' +
@@ -79,15 +85,19 @@ async function main() {
     )
       throw new Error('--brief applies only to ordinary --file checks');
     const timeout = Number(values['timeout-seconds']);
+    const omittedLocation = values.workspace === undefined && values.worktree === undefined;
+    const worktree = omittedLocation ? defaultWorkerWorktree() : values.worktree;
     if (
-      Boolean(values.workspace) === Boolean(values.worktree) ||
+      Boolean(values.workspace) === Boolean(worktree) ||
       (!values.health && !values.file?.length) ||
       !Number.isSafeInteger(timeout) ||
       timeout < 0
-    )
+    ) {
+      if (omittedLocation && !worktree) usageExitCode = 2;
       throw new Error(
         'Exactly one of --workspace/--worktree, --file (or --health) and a nonnegative --timeout-seconds are required',
       );
+    }
     if (
       values.health &&
       (values.file?.length ||
@@ -110,12 +120,16 @@ async function main() {
     )
       throw new Error('--candidate requires a team evidence reference and one saved --file probe');
     stage = 'project';
-    project = values.workspace ? fs.realpathSync(values.workspace) : currentWorkerProject(values.worktree!);
+    const projectRoot = values.workspace ? fs.realpathSync(values.workspace) : currentWorkerProject(worktree!);
+    project = projectRoot;
     stage = 'source';
+    const files = (values.file ?? []).map(file =>
+      worktree ? normalizeWorkerProjectFile(worktree, projectRoot, file) : file,
+    );
     const constraints = path.join(project, '.lake/source-constraints.json');
     if (!values.health && fs.existsSync(constraints))
       assertSolverProjectSources(readMathJson(constraints) as SolverSourceConstraints, project);
-    if (!values.health) assertMathConstructionSources(project, values.file!);
+    if (!values.health) assertMathConstructionSources(project, files);
     const controller = new AbortController();
     const abort = () => controller.abort();
     process.once('SIGINT', abort);
@@ -137,14 +151,14 @@ async function main() {
       result = values.type
         ? await checkLeanType({
             ...shared,
-            file: values.file![0],
+            file: files[0],
             type: values.type,
             context: values.context!,
             expression: values.expression,
           })
         : await runLeanDiagnostics({
             ...shared,
-            files: values.file!,
+            files,
             ...(brief && {
               onLockProgress: () => {},
               onCompilerOutput: (stdout: string, stderr: string) => {
@@ -173,7 +187,7 @@ async function main() {
       const startupDetail = startupFailed ? briefDetails.lastIndexOf(result.stderr.trimEnd()) : -1;
       if (startupDetail !== -1) briefDetails.splice(startupDetail, 1);
       if (result.stderr.startsWith('math_diagnostics_source_changed:')) briefDetails.push(result.stderr);
-      if (values.candidate) briefDetails.push(`candidate: ${values.candidate} (${values.file![0]})`);
+      if (values.candidate) briefDetails.push(`candidate: ${values.candidate} (${files[0]})`);
       if (result.diagnosticArtifacts.some(artifact => artifact.captureComplete === false))
         briefDetails.push('Compiler output capture was truncated.');
       briefDetails.push(`diagnostics: ${path.join(project, '.lake/lean-diagnostics-latest.json')}`);
@@ -190,7 +204,7 @@ async function main() {
               : startupFailed
                 ? 'infrastructure'
                 : 'lean',
-        ...(values.candidate && { candidate: { ref: values.candidate, file: values.file![0] } }),
+        ...(values.candidate && { candidate: { ref: values.candidate, file: files[0] } }),
         ...(startupFailed
           ? {
               status: 'infrastructure-error',
@@ -243,6 +257,7 @@ void main().catch(async error => {
       },
       1,
     );
+  const exitCode = stage === 'usage' ? usageExitCode : 1;
   publish(
     {
       status:
@@ -253,7 +268,7 @@ void main().catch(async error => {
             : 'diagnostics-error',
       classification:
         stage === 'usage' ? 'usage' : error instanceof SolverSourceError || stage === 'source' ? 'source' : 'tooling',
-      exitCode: 1,
+      exitCode,
       timedOut: false,
       leanStarted: compilationAttempted ? null : false,
       error: {
@@ -271,6 +286,6 @@ void main().catch(async error => {
         ...(error instanceof SolverSourceError ? { file: error.proofPath, recovery: error.recovery } : {}),
       },
     },
-    1,
+    exitCode,
   );
 });

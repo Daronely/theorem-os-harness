@@ -234,9 +234,10 @@ export async function runResearchLead(input: {
     aborted: signal.aborted,
   });
   let winner: { worktree: string; check: ProofCheck } | undefined;
-  const turnTiming = sharedTeam
-    ? teamTurnTiming(input.maxTurnMs)
-    : { turnTimeoutMs: Number.isFinite(input.maxTurnMs) ? input.maxTurnMs : undefined };
+  const currentTurnTiming = () =>
+    sharedTeam
+      ? teamTurnTiming(input.maxTurnMs, budget().remainingMs)
+      : { turnTimeoutMs: Number.isFinite(input.maxTurnMs) ? input.maxTurnMs : undefined };
   const updateUsage = () => {
     const previous = state.tokenBudget!.status;
     const next = (state.tokenBudget = buildTokenBudget(input.maxTotalTokens, [state], enforcement));
@@ -312,7 +313,9 @@ export async function runResearchLead(input: {
         previousCheck,
         previousFailures,
         maxOptionalContextBytes: state.contextOverflow?.maxOptionalContextBytes,
-        ...(skillMode ? { executionLimits: { ...turnTiming, remainingRunMs: () => budget().remainingMs } } : {}),
+        ...(skillMode
+          ? { executionLimits: { ...currentTurnTiming(), remainingRunMs: () => budget().remainingMs } }
+          : {}),
       };
       const currentContext =
         skillMode && !fullSkillWorkflow
@@ -471,7 +474,7 @@ export async function runResearchLead(input: {
             effort: state.effort,
             threadId: state.threadId,
             signal,
-            ...turnTiming,
+            ...currentTurnTiming(),
             instructions,
             onActivity: activity => {
               state.lastActivity = { ...activity, at: Date.now() };

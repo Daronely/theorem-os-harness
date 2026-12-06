@@ -905,13 +905,17 @@ async function openCodexMathSession(
                 options.workspace,
                 [
                   ...(options.hiddenRoots ?? []),
-                  ...(options.privateRunRoot
+                  ...(!options.isolateProcess && options.privateRunRoot
                     ? hostPrivateRoots([path.join(nativeProfile, 'tmp')], [], [nativeProfile])
                     : []),
                   ...(modelCatalog ? [modelCatalog] : []),
                 ],
-                // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH; they link to the launcher.
-                hostPrivateRoots([options.workspace, path.join(nativeProfile, 'tmp')], shellReadRoots),
+                // prepareHarnessProcess already masks host $HOME for the entire bwrap process tree.
+                // The inner profile still masks nativeProfile except its tmp helpers, the catalog,
+                // explicit hidden roots, and host socket paths under /run and /tmp.
+                options.isolateProcess
+                  ? hostPrivateRoots([path.join(nativeProfile, 'tmp')], [], [nativeProfile])
+                  : hostPrivateRoots([options.workspace, path.join(nativeProfile, 'tmp')], shellReadRoots),
                 [
                   ...shellReadRoots,
                   path.join(nativeProfile, 'tmp'),

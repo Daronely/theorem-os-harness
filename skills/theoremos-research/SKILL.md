@@ -5,7 +5,7 @@ description: Conduct sustained mathematical research in a TheoremOS workspace, u
 
 # TheoremOS research
 
-Work toward the frozen original statement. Read assigned sources and relevant definitions early. Use focused Lean probes to test claims or library applications before relying on them. Find available commands in `.scratch/theoremos-help.md`.
+Work toward the frozen original statement. Read assigned sources and relevant definitions early. Use focused Lean probes to test claims or library applications before relying on them. Find available commands in `.scratch/theoremos-help.md`. Prefer local `search-lean` and `loogle-search` when available over repeated `grep` scans, and use the warm `tactic-probe` when listed in place of throwaway `#check` files.
 
 Follow the host's role and file permissions. Preserve original declarations and add independent helpers only in editable Lean files. Keep experiments in the documented scratch paths. In `RESEARCH.md`, save established results, assumptions, evidence, and the first open step so another session can continue.
 
@@ -15,7 +15,7 @@ Lead and members share the run's isolated worktree. Lead assigns at most one wri
 
 Lead assembles the proof in the shared workspace, checks all editable Lean files with `check-lean`, and returns. The host stops all writers, freezes the shared sources and independently checks every original target for acceptance. Use the host's feedback to continue.
 
-Work without budgets by default and respect configured shared limits. Avoid fixed reporting intervals, task quotas and Lead reserves. Read the references relevant to the next step.
+Work without budgets by default and respect configured shared limits. Before any checkpoint or run deadline, integrate verified lemmas into editable Lean files and record them in `RESEARCH.md`. Avoid fixed reporting intervals, task quotas and Lead reserves. Read the references relevant to the next step.
 
 - [Lean work](references/lean.md) for formal interfaces and diagnostics.
 - [Route design](references/portfolio.md#design-the-route) for proof blueprints and tests of fragile steps.

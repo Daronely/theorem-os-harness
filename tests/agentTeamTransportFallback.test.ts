@@ -176,12 +176,16 @@ describe('shared team recovery', () => {
   it.each(['transport exit', 'context overflow'] as const)('continues in the same checkout after %s', async failure => {
     const threadId = 'native-lead';
     const sequence: string[] = [];
+    let remainingMs = 900_000;
     const f = fixture(
       async options => {
         const reopening = f.start.mock.calls.length > 1;
+        const turnCheckpointMs = reopening ? 480_000 : 720_000;
         expect(options.sharedProofTeam).toBeDefined();
         expect(options.threadId).toBeUndefined();
         expect(options.workspace).toBe(f.state.worktree);
+        expect(options.turnCheckpointMs).toBe(turnCheckpointMs);
+        expect(options.turnTimeoutMs).toBeUndefined();
         let lastError: string | undefined;
         return {
           threadId: reopening ? 'replacement-lead' : threadId,
@@ -193,10 +197,12 @@ describe('shared team recovery', () => {
           },
           interrupt: async () => {},
           stopForFreeze: async () => ({ status: 'stopped' }),
-          run: async (_message, _id, _workspace, started) => {
+          run: async (message, _id, _workspace, started) => {
             sequence.push(reopening ? 'retry' : 'first');
             started(reopening ? 'native-turn-2' : 'native-turn-1');
+            expect(message).toContain(JSON.stringify({ remainingRunMs: remainingMs, turnCheckpointMs }));
             if (reopening) return 'completed';
+            remainingMs = 600_000;
             lastError =
               failure === 'transport exit'
                 ? 'math_codex_transport_closed:process_exit:code=9:signal=none'
@@ -207,6 +213,7 @@ describe('shared team recovery', () => {
       },
       undefined,
       2,
+      { remainingMs: () => remainingMs, setWaiting: vi.fn() },
     );
     await f.run();
     expect(sequence).toEqual(['first', 'close', 'retry', 'close']);

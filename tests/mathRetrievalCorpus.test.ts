@@ -15,6 +15,7 @@ import * as verifier from '../src/math/leanSource';
 import * as installedPackageSearch from '../src/math/installedPackageSearch';
 import * as additiveIndex from '../src/math/mathlibAdditiveIndex';
 import { goalPremiseKeys, matchedGoalPremises } from '../src/math/leanGoalPremises';
+import { writeWorkerProject } from '../src/solver/workerProject';
 
 vi.mock('../src/math/nativeProcess', async importOriginal => {
   const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
@@ -1246,5 +1247,41 @@ describe('frozen Lean declaration lookup', () => {
     expect(changed.status).toBe(1);
     expect(changed.stdout).toBe('');
     expect(changed.stderr).toContain('math_corpus_identity_changed');
+  });
+
+  it('defaults to the nested worker project and its local corpus', async () => {
+    const project = path.join(root, 'generated/problem');
+    fs.mkdirSync(project, { recursive: true });
+    for (const file of ['.lake', 'lean-toolchain', 'lake-manifest.json'])
+      fs.renameSync(path.join(root, file), path.join(project, file));
+    writeWorkerProject(root, 'generated/problem');
+    const corpus = path.join(project, '.lake/retrieval-corpus.json');
+    fs.writeFileSync(corpus, JSON.stringify(await createMathRetrievalCorpus(project, ['mathlib'])));
+    const args = [path.resolve('scripts/mathematics/searchLean.ts'), '--query', 'exists_lt_nsmul'];
+    const env = {
+      ...process.env,
+      DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'absent.env'),
+      DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS: undefined,
+      DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS_SHA256: undefined,
+    };
+    const options = { cwd: root, env, encoding: 'utf8' as const, timeout: 10_000 };
+    const result = spawnSync('bun', args, options);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).results[0].qualifiedName).toBe('Order.exists_lt_nsmul');
+
+    const missing = path.join(root, 'missing-corpus.json');
+    const explicit = spawnSync('bun', [...args, '--corpus', missing], options);
+    expect(explicit.status).toBe(1);
+    expect(explicit.stderr).toContain('missing-corpus.json');
+    const configured = spawnSync('bun', args, {
+      ...options,
+      env: { ...env, DEEPSCIENTIST_MATH_RETRIEVAL_CORPUS: missing },
+    });
+    expect(configured.status).toBe(1);
+    expect(configured.stderr).toContain('missing-corpus.json');
+
+    const outside = spawnSync('bun', args, { ...options, cwd: project });
+    expect(outside.status).toBe(1);
+    expect(outside.stderr).toContain('--workspace, --corpus and at least one --query or --goal are required');
   });
 });

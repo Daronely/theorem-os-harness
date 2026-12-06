@@ -10,13 +10,19 @@ import {
 } from '../../src/math/leanTacticProbe';
 import { limitMathOutput } from '../../src/math/mathProcess';
 import { readMathText } from '../../src/math/mathRuntimeIo';
-import { currentWorkerProject, WorkerProjectArgumentError } from '../../src/solver/workerProject';
+import {
+  currentWorkerProject,
+  defaultWorkerWorktree,
+  normalizeWorkerProjectFile,
+  WorkerProjectArgumentError,
+} from '../../src/solver/workerProject';
 
-const help = `Usage: theorem-os tactic-probe (--workspace DIR | --worktree ROOT) --file FILE
+const help = `Usage: theorem-os tactic-probe [--workspace DIR | --worktree ROOT] --file FILE
   (--declaration NAME | --goal TYPE [--context DECLARATION])
   [--tactic TACTIC]... [--suggest] [--json JSON | --input FILE] [--brief] [--timeout-seconds N]
 
---file is a project-relative .lean path. --worktree reads .scratch/worker-project.json.
+--file is a project-relative .lean path. Worktree mode also accepts its project prefix.
+--worktree reads .scratch/worker-project.json and defaults to the current directory when that file is present.
 Use --declaration to probe the full type, including its binders. The script is for that full type.
 Use --goal with a closed Lean type. --context NAME loads the prefix before a declaration.
 Without --context, --goal loads the file's import header.
@@ -98,7 +104,8 @@ async function main() {
   });
   if (values.help) return console.log(help.trimEnd());
   brief = Boolean(values.brief);
-  if ((values.workspace === undefined) === (values.worktree === undefined) || !(values.workspace || values.worktree))
+  const worktree = values.workspace === undefined ? (values.worktree ?? defaultWorkerWorktree()) : values.worktree;
+  if ((values.workspace === undefined) === (worktree === undefined) || !(values.workspace || worktree))
     throw new Error('Supply exactly one of --workspace or --worktree.');
   if (!values.file) throw new Error('--file is required.');
   if (values.json !== undefined && values.input !== undefined) throw new Error('Use either --json or --input.');
@@ -120,7 +127,8 @@ async function main() {
   stage = 'source';
   const projectRoot = values.workspace
     ? fs.realpathSync(values.workspace)
-    : currentWorkerProject(values.worktree!, { allowLegacy: false });
+    : currentWorkerProject(worktree!, { allowLegacy: false });
+  const file = worktree ? normalizeWorkerProjectFile(worktree, projectRoot, values.file) : values.file;
   const controller = new AbortController();
   const abort = () => controller.abort();
   process.once('SIGINT', abort);
@@ -130,7 +138,7 @@ async function main() {
     publish(
       await runLeanTacticProbe({
         projectRoot,
-        file: values.file,
+        file,
         declaration: values.declaration,
         goal: values.goal,
         context: values.context,

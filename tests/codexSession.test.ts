@@ -347,6 +347,59 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     },
   );
 
+  it.each(hasBwrap ? [true, false] : [false])(
+    'keeps the inner profile private without repeating outer home masks (isolateProcess: %s)',
+    async isolateProcess => {
+      // A home under /tmp would also be covered by the independent socket masks.
+      const home = fs.mkdtempSync(path.join(fs.realpathSync('/var/tmp'), 'math-codex-home-'));
+      const profile = path.join(home, 'codex');
+      const nativeProfile = path.join(profile, 'runtime');
+      const helpers = path.join(nativeProfile, 'tmp');
+      const catalog = path.join(profile, 'models.json');
+      const hidden = path.join(home, 'host-only.json');
+      const unrelated = path.join(home, 'unrelated');
+      const workspace = path.join(root, 'work');
+      try {
+        for (const directory of [helpers, unrelated, workspace]) fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(path.join(profile, 'config.toml'), 'model_catalog_json = "models.json"\n');
+        fs.writeFileSync(catalog, '{"models":[]}');
+        fs.writeFileSync(hidden, '{}');
+        vi.stubEnv('HOME', home);
+
+        session = await createCodexMathSession({
+          ...options,
+          profile,
+          workspace,
+          isolateProcess,
+          hiddenRoots: [hidden],
+          environment: { PATH: process.env.PATH },
+        });
+
+        const calls = fs
+          .readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(line => JSON.parse(line));
+        const filesystem = calls.find(call => call.method === 'thread/start').params.config[
+          'permissions.math-worker.filesystem'
+        ];
+        expect(filesystem).toMatchObject({
+          [path.join(nativeProfile, 'config.toml')]: 'none',
+          [catalog]: 'none',
+          [hidden]: 'none',
+        });
+        expect(filesystem[helpers]).toBeUndefined();
+        expect(filesystem[nativeProfile]).toBeUndefined();
+        expect(filesystem[unrelated]).toBe(isolateProcess ? undefined : 'none');
+        if (isolateProcess) expect(session.isolationReceipt?.hiddenRoots).toContain(unrelated);
+      } finally {
+        await session?.close();
+        session = undefined;
+        fs.rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('does not expose the host library configuration path to the agent process', async () => {
     vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', '/host/private/library-config.json');
     session = await createCodexMathSession(options);

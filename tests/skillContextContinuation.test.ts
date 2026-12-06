@@ -82,6 +82,22 @@ it('shows standard-library tactic availability only for a solo solver with a sta
     );
 });
 
+describe('team turn timing', () => {
+  it.each([Infinity, 0])('sets the checkpoint from the run budget alone when the turn limit is %s', maxTurnMs => {
+    expect(teamTurnTiming(maxTurnMs, 900_000)).toEqual({ turnCheckpointMs: 720_000 });
+  });
+
+  it('uses the shorter available run budget while preserving the configured turn timeout', () => {
+    expect(teamTurnTiming(300_000, 100_003)).toEqual({ turnTimeoutMs: 300_000, turnCheckpointMs: 80_002 });
+    expect(teamTurnTiming(300_000, 1)).toEqual({ turnTimeoutMs: 300_000, turnCheckpointMs: 1 });
+  });
+
+  it.each([Infinity, 0, -1, NaN])('ignores an unavailable remaining run budget of %s', remainingRunMs => {
+    expect(teamTurnTiming(300_000, remainingRunMs)).toEqual(teamTurnTiming(300_000));
+    expect(teamTurnTiming(Infinity, remainingRunMs)).toEqual({});
+  });
+});
+
 describe('same-thread Skill context', () => {
   it('refreshes execution time on continuation and retains it as required context', () => {
     const f = fixture();
