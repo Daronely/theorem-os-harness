@@ -30,60 +30,6 @@ struct Section {
     count: Element,
 }
 
-#[derive(Clone)]
-struct Scroll {
-    top: f64,
-    left: f64,
-}
-
-impl Scroll {
-    fn read(element: &Element) -> Self {
-        // Browser scroll offsets may be fractional.
-        Self {
-            top: property(element.as_ref(), "scrollTop")
-                .as_f64()
-                .unwrap_or_default(),
-            left: property(element.as_ref(), "scrollLeft")
-                .as_f64()
-                .unwrap_or_default(),
-        }
-    }
-
-    fn write(&self, element: &Element) {
-        scroll_top(element, self.top);
-        let _ = Reflect::set(element.as_ref(), &"scrollLeft".into(), &self.left.into());
-    }
-}
-
-#[derive(Clone)]
-struct RetainedNode {
-    node: HtmlElement,
-    key: Option<String>,
-}
-
-impl RetainedNode {
-    fn new(node: HtmlElement) -> Self {
-        let key = node.get_attribute("data-focus-key");
-        Self { node, key }
-    }
-
-    fn resolve(self, surface: &HtmlElement) -> Option<HtmlElement> {
-        if surface.contains(Some(&self.node)) {
-            return Some(self.node);
-        }
-        let selector = format!(r#"[data-focus-key="{}"]"#, web_sys::css::escape(&self.key?));
-        surface.query_selector(&selector).ok()??.dyn_into().ok()
-    }
-}
-
-#[derive(Clone)]
-struct Origin {
-    section: usize,
-    scroll: Scroll,
-    positions: Vec<(RetainedNode, Scroll)>,
-    focus: Option<RetainedNode>,
-}
-
 struct Connection {
     viewport: HtmlElement,
     _scroll: Listener,
@@ -95,13 +41,10 @@ struct Navigation {
     element: HtmlElement,
     picker: HtmlSelectElement,
     sync: HtmlElement,
-    return_button: HtmlElement,
     sections: Vec<Section>,
     translate: Function,
     format_date: Function,
     expand: Function,
-    current: Cell<usize>,
-    origin: RefCell<Option<Origin>>,
     connection: RefCell<Option<Connection>>,
     frame: Cell<Option<i32>>,
     track_after_scroll: Closure<dyn FnMut()>,
@@ -119,7 +62,6 @@ impl WorkbenchCollaborationNavigation {
     pub fn new(
         surface: HtmlElement,
         run_id: &str,
-        guide: Function,
         expand: Function,
         translate: Function,
         locale: &str,
@@ -156,19 +98,11 @@ impl WorkbenchCollaborationNavigation {
             sections.push((id, title, section, heading));
         }
         element.set_inner_html(&format!(
-            r#"<div class="collab-nav-links">{buttons}</div><label class="collab-nav-picker"><span class="sr-only">{}</span><select data-collab-section-picker>{options}</select></label><span class="collab-sync" data-collab-sync></span><button type="button" class="button" data-collab-nav-guide>{}</button>"#,
+            r#"<div class="collab-nav-links">{buttons}</div><label class="collab-nav-picker"><span class="sr-only">{}</span><select data-collab-section-picker>{options}</select></label><span class="collab-sync" data-collab-sync></span>"#,
             escape(&t("跳转协作区域")),
-            escape(&t("提供指导")),
         ));
         let picker = child(&element, "[data-collab-section-picker]")?;
         let sync = child(&element, "[data-collab-sync]")?;
-        let return_button: HtmlElement = document.create_element("button")?.dyn_into()?;
-        return_button.set_class_name("text-button");
-        return_button.set_attribute("type", "button")?;
-        return_button.set_attribute("data-collab-return", "")?;
-        return_button.set_hidden(true);
-        let guide_heading: Element = child(&surface, ".collab-guidance .collab-section-heading")?;
-        guide_heading.append_child(&return_button)?;
         let sections = sections
             .into_iter()
             .map(|(id, title, section, heading)| {
@@ -192,13 +126,10 @@ impl WorkbenchCollaborationNavigation {
                 element,
                 picker,
                 sync,
-                return_button,
                 sections,
                 translate,
                 format_date,
                 expand,
-                current: Cell::new(0),
-                origin: RefCell::default(),
                 connection: RefCell::default(),
                 frame: Cell::default(),
                 track_after_scroll: Closure::new(move || {
@@ -227,14 +158,10 @@ impl WorkbenchCollaborationNavigation {
                 nav.go(&nav.picker.value());
             }
         })?;
-        let guide_button: HtmlElement = child(&nav.element, "[data-collab-nav-guide]")?;
-        let guide = Listener::new(guide_button.into(), "click", move |_| {
-            let _ = guide.call0(&JsValue::UNDEFINED);
-        })?;
         nav.activate(0);
         Ok(Self {
             nav,
-            _listeners: vec![jump, pick, guide],
+            _listeners: vec![jump, pick],
         })
     }
 
@@ -290,14 +217,6 @@ impl WorkbenchCollaborationNavigation {
     pub fn reveal(&self, target: HtmlElement) {
         self.nav.reveal(&target);
     }
-
-    pub fn remember(&self) -> bool {
-        self.nav.remember()
-    }
-
-    pub fn back(&self) {
-        self.nav.back();
-    }
 }
 
 impl Drop for WorkbenchCollaborationNavigation {
@@ -326,15 +245,6 @@ impl Navigation {
         self.sections.iter().position(|section| section.id == id)
     }
 
-    fn guidance_unavailable(&self, id: &str) -> bool {
-        id == "guidance"
-            && self
-                .surface
-                .get_attribute("data-without-cooperation")
-                .as_deref()
-                == Some("true")
-    }
-
     fn update(&self, observation: &JsValue, connected: bool, archives: u32) {
         let observed = !observation.is_undefined() && !observation.is_null();
         let t = |key| translated(&self.translate, key, &[]);
@@ -355,7 +265,7 @@ impl Navigation {
             } else {
                 0
             };
-            let unsupported = self.guidance_unavailable(section.id);
+            let unsupported = section.id == "guidance" && section.element.hidden();
             section.jump.set_hidden(unsupported);
             section.option.set_hidden(unsupported);
             section.option.set_disabled(unsupported);
@@ -404,10 +314,12 @@ impl Navigation {
     }
 
     fn go(&self, id: &str) {
-        if self.viewport().is_none() || self.guidance_unavailable(id) {
+        if self.viewport().is_none() {
             return;
         }
-        if let Some(index) = self.section_index(id) {
+        if let Some(index) = self.section_index(id)
+            && !self.sections[index].element.hidden()
+        {
             let heading = &self.sections[index].heading;
             self.reveal(heading);
             focus(heading);
@@ -456,7 +368,7 @@ impl Navigation {
                                 == Some("sticky")
                     })
                     .map_or(0, |heading| heading.offset_height());
-                let top = Scroll::read(&element).top + target.get_bounding_client_rect().top()
+                let top = read_scroll_top(&element) + target.get_bounding_client_rect().top()
                     - element.get_bounding_client_rect().top()
                     - f64::from(inset)
                     - 10.0;
@@ -465,86 +377,14 @@ impl Navigation {
             parent = element.parent_element();
         }
         let offset = self.element.get_bounding_client_rect().height() + 10.0;
-        let top = Scroll::read(&viewport).top + target.get_bounding_client_rect().top()
+        let top = read_scroll_top(&viewport) + target.get_bounding_client_rect().top()
             - viewport.get_bounding_client_rect().top()
             - offset;
         scroll_top(&viewport, top);
         self.track();
     }
 
-    fn remember(&self) -> bool {
-        let Some(viewport) = self.viewport() else {
-            return false;
-        };
-        let focused = self
-            .surface
-            .owner_document()
-            .and_then(|document| document.active_element())
-            .and_then(|element| element.dyn_into::<HtmlElement>().ok())
-            .filter(|element| self.surface.contains(Some(element)));
-        let index = focused
-            .as_ref()
-            .and_then(|element| element.closest("[data-collab-section]").ok().flatten())
-            .and_then(|element| element.get_attribute("data-collab-section"))
-            .and_then(|id| self.section_index(&id))
-            .unwrap_or(self.current.get());
-        let section = &self.sections[index];
-        if section.id == "guidance" || section.element.get_client_rects().length() == 0 {
-            return false;
-        }
-        let mut positions = Vec::new();
-        if let Ok(children) = section.element.query_selector_all("*") {
-            for i in 0..children.length() {
-                if let Some(node) = children
-                    .item(i)
-                    .and_then(|node| node.dyn_into::<HtmlElement>().ok())
-                    && (node.scroll_height() > node.client_height()
-                        || node.scroll_width() > node.client_width())
-                {
-                    let scroll = Scroll::read(&node);
-                    positions.push((RetainedNode::new(node), scroll));
-                }
-            }
-        }
-        self.origin.replace(Some(Origin {
-            section: index,
-            scroll: Scroll::read(&viewport),
-            positions,
-            focus: focused.map(RetainedNode::new),
-        }));
-        self.return_button.set_text_content(Some(&translated(
-            &self.translate,
-            "返回{0}",
-            &[&section.title],
-        )));
-        self.return_button.set_hidden(false);
-        true
-    }
-
-    fn back(&self) {
-        let Some(viewport) = self.viewport() else {
-            return;
-        };
-        let Some(origin) = self.origin.borrow().clone() else {
-            return;
-        };
-        for (node, scroll) in origin.positions {
-            if let Some(node) = node.resolve(&self.surface) {
-                scroll.write(&node);
-            }
-        }
-        origin.scroll.write(&viewport);
-        let focused = origin.focus.and_then(|node| node.resolve(&self.surface));
-        focus(
-            focused
-                .as_ref()
-                .unwrap_or(&self.sections[origin.section].heading),
-        );
-        self.activate(origin.section);
-    }
-
     fn activate(&self, index: usize) {
-        self.current.set(index);
         for (i, section) in self.sections.iter().enumerate() {
             if i == index {
                 let _ = section.jump.set_attribute("aria-current", "location");
@@ -570,7 +410,7 @@ impl Navigation {
                 index = i;
             }
         }
-        let scroll_top = Scroll::read(&viewport).top;
+        let scroll_top = read_scroll_top(&viewport);
         let last = self.sections.len() - 1;
         if scroll_top > 0.0
             && scroll_top + f64::from(viewport.client_height())
@@ -598,6 +438,12 @@ fn focus(node: &HtmlElement) {
     let options = FocusOptions::new();
     options.set_prevent_scroll(true);
     let _ = node.focus_with_options(&options);
+}
+
+fn read_scroll_top(node: &Element) -> f64 {
+    property(node.as_ref(), "scrollTop")
+        .as_f64()
+        .unwrap_or_default()
 }
 
 fn scroll_top(node: &Element, top: f64) {
