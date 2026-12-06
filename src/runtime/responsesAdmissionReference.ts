@@ -4,6 +4,28 @@ import { canonicalMathJson } from '../math/mathRuntimeIo';
 
 let schema: ReturnType<typeof requestSchema> | undefined;
 
+// Zod visits array elements even after a length check has failed. Bound the
+// parsed JSON before validating unions or reading arbitrary tool schemas.
+export function isBoundedResponsesRequest(body: unknown): boolean {
+  let remaining = 65_536;
+  const visit = (value: unknown, depth: number): boolean => {
+    if (--remaining < 0 || depth > 224) return false;
+    if (typeof value === 'number') return Number.isFinite(value);
+    if (!value || typeof value !== 'object') return true;
+    if (Array.isArray(value)) {
+      if (value.length > 8192) return false;
+      for (const item of value) if (!visit(item, depth + 1)) return false;
+    } else {
+      const object = value as Record<string, unknown>;
+      for (const key in object) {
+        if (Object.hasOwn(object, key) && (key === '__proto__' || !visit(object[key], depth + 1))) return false;
+      }
+    }
+    return true;
+  };
+  return visit(body, 0);
+}
+
 function requestSchema() {
   // Admit the native stateless Codex Responses dialect, without translating it. Unknown
   // fields/types fail closed: a role capability must not become a stored-response/file,
@@ -196,16 +218,17 @@ function requestSchema() {
     .strict();
 }
 
-export function referenceResponsesAdmissionError(
+export function referenceResponsesAdmission(
   body: Record<string, unknown>,
   model: string,
   effort: string,
   outputSchema?: Record<string, unknown>,
-): string | undefined {
+): Record<string, unknown> | string {
   if (body.model !== model) return 'relay_model_mismatch';
   const reasoning = body.reasoning as Record<string, unknown> | undefined;
   if (!reasoning || typeof reasoning !== 'object' || Array.isArray(reasoning) || reasoning.effort !== effort)
     return 'relay_effort_mismatch';
+  if (!isBoundedResponsesRequest(body)) return 'unsupported_responses_request';
   const parsed = (schema ??= requestSchema()).safeParse(body);
   if (!parsed.success) return 'unsupported_responses_request';
   const request = parsed.data;
@@ -242,4 +265,15 @@ export function referenceResponsesAdmissionError(
   const choice = request.tool_choice;
   if ((choice === 'required' && !tools.size) || (typeof choice === 'object' && tools.get(choice.name) !== choice.type))
     return 'unknown_tool_choice';
+  return request;
+}
+
+export function referenceResponsesAdmissionError(
+  body: Record<string, unknown>,
+  model: string,
+  effort: string,
+  outputSchema?: Record<string, unknown>,
+): string | undefined {
+  const result = referenceResponsesAdmission(body, model, effort, outputSchema);
+  return typeof result === 'string' ? result : undefined;
 }

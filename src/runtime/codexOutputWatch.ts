@@ -21,7 +21,11 @@ export function createCodexOutputWatch(input: {
 }) {
   const { output, workspace, isolatedWorkspace, signal, usesRequestReceipts, request, notify, phase } = input;
   const reportedInvalidOutputs = new Set<string>();
-  return async function watchTurn(checkpointed: () => boolean, reject: (error: Error) => void) {
+  return async function watchTurn(
+    checkpointed: () => boolean,
+    reject: (error: Error) => void,
+    turnSignal: AbortSignal,
+  ) {
     const file = path.resolve(output.file);
     const parent = path.dirname(file);
     if (isolatedWorkspace && !isMathPathWithin(workspace, file))
@@ -32,7 +36,7 @@ export function createCodexOutputWatch(input: {
     const nativeFile = isolatedWorkspace ? path.join(isolatedWorkspace, path.relative(workspace, file)) : file;
     const watchId = randomUUID();
     // Watch the parent before starting the writer. Atomic writes replace the file's inode.
-    const watched = await request('fs/watch', { watchId, path: path.dirname(nativeFile) });
+    const watched = await request('fs/watch', { watchId, path: path.dirname(nativeFile) }, turnSignal);
     if (typeof watched.path !== 'string' || !path.isAbsolute(watched.path))
       throw new Error('math_codex_output_watch_path_missing');
     const watchedFile = path.join(watched.path, path.basename(nativeFile));
@@ -55,8 +59,8 @@ export function createCodexOutputWatch(input: {
       bind: (id: string, stopAfterRequests: () => void) => {
         turn = { id, stopAfterRequests };
       },
-      get submitted() {
-        return submittedDigest !== undefined;
+      get digest() {
+        return submittedDigest;
       },
       check(mode: 'accept' | 'review' | 'watch' | 'settled' = 'accept') {
         if (!turn || signal?.aborted) return;

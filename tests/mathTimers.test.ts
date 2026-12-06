@@ -21,6 +21,17 @@ describe('mathematics budget timer', () => {
     vi.advanceTimersByTime(3_000_000_000 - 2_147_483_647);
     expect(expired).toHaveBeenCalledOnce();
   });
+  it('expires after monotonic time across wall clock jumps between timer chunks', () => {
+    vi.useFakeTimers();
+    const expired = vi.fn();
+    scheduleMathTimeout(expired, 3_000_000_000);
+    vi.setSystemTime(Date.now() + 6_000_000_000);
+    vi.advanceTimersByTime(2_147_483_647);
+    expect(expired).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() - 12_000_000_000);
+    vi.advanceTimersByTime(3_000_000_000 - 2_147_483_647);
+    expect(expired).toHaveBeenCalledOnce();
+  });
   it('cancels the remaining timer after a long interval', () => {
     vi.useFakeTimers();
     const expired = vi.fn(),

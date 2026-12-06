@@ -5,14 +5,14 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isIP, type AddressInfo } from 'node:net';
 import { parse as parseToml } from 'smol-toml';
-import { createParser } from 'eventsource-parser';
 import { nativeProcess } from '../math/nativeProcess';
 import { assertMathCanonicalPath } from '../math/paths';
 import { mathDigest } from '../math/mathRuntimeIo';
-import { referenceResponsesAdmissionError } from './responsesAdmissionReference';
+import { isBoundedResponsesRequest, referenceResponsesAdmission } from './responsesAdmissionReference';
 import { runMathProcess } from '../math/mathProcess';
 import { SUB2API_PROVIDER } from './sub2api';
 import { sub2apiHttp, type RelayFetch, type RelayRequestInit } from './sub2apiHttp';
+import { createBoundedSseParser } from './boundedSseParser';
 import {
   normalizeModelRequestUsage,
   type ModelRequestAdmission,
@@ -65,8 +65,9 @@ function nativeRequestThread(body: Record<string, unknown>, request: IncomingMes
 
 /** Observe the existing Responses wire stream without changing its bytes or accepting model claims. */
 export function responseUsageObserver(streaming: boolean, onProgress?: () => void) {
-  if (nativeProcess) {
-    const observer = new nativeProcess.ResponseUsageObserver(streaming);
+  // Use the same per-event byte limit even when a packaged process addon is enabled.
+  if (nativeProcess && !streaming) {
+    const observer = new nativeProcess.ResponseUsageObserver(false);
     return {
       accept(chunk: Uint8Array) {
         const count = observer.accept(chunk);
@@ -88,8 +89,7 @@ export function responseUsageObserver(streaming: boolean, onProgress?: () => voi
     invalid = false,
     limited = false,
     pendingBytes = 0;
-  const chunks: Uint8Array[] = [],
-    decoder = new TextDecoder('utf-8', { fatal: true });
+  const chunks: Uint8Array[] = [];
   const inspect = (value: unknown) => {
     if (!value || typeof value !== 'object') return;
     const event = value as Record<string, any>;
@@ -131,9 +131,8 @@ export function responseUsageObserver(streaming: boolean, onProgress?: () => voi
     if (!parsed || (usage && JSON.stringify(usage) !== JSON.stringify(parsed))) invalid = true;
     else usage = parsed;
   };
-  const parser = createParser({
+  const parser = createBoundedSseParser(MAX_USAGE_EVENT_BYTES, {
     onEvent: event => {
-      pendingBytes = 0;
       if (event.data === '[DONE]') return;
       try {
         inspect(JSON.parse(event.data));
@@ -158,15 +157,7 @@ export function responseUsageObserver(streaming: boolean, onProgress?: () => voi
         chunks.push(Buffer.from(chunk));
         return;
       }
-      for (let offset = 0; offset < chunk.byteLength; offset += 32 * 1024) {
-        const slice = chunk.subarray(offset, offset + 32 * 1024);
-        pendingBytes += slice.byteLength;
-        if (pendingBytes > MAX_USAGE_EVENT_BYTES) {
-          limited = true;
-          return;
-        }
-        parser.feed(decoder.decode(slice, { stream: true }));
-      }
+      limited = !parser.accept(chunk);
     } catch {
       invalid = true;
     }
@@ -174,7 +165,7 @@ export function responseUsageObserver(streaming: boolean, onProgress?: () => voi
   const finish = (failure?: ModelRequestMissingReason): ModelRequestReceipt => {
     if (!limited)
       try {
-        if (streaming) parser.feed(decoder.decode());
+        if (streaming) parser.finish();
         else inspect(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
         invalid = true;
@@ -217,14 +208,22 @@ const upstreamIdleTimeout = new RelayError(504, 'upstream_request_timeout');
 type AuthCommand = { command: string; args: string[]; timeoutMs: number; refreshMs: number };
 type Profile = { providerId: 'sub2api' | 'web_provider'; endpoint: string; envKey?: string; command?: AuthCommand };
 
-function admitNativeResponsesJson(json: string, model: string, effort: string, outputSchema?: Record<string, unknown>) {
+function admitNativeResponsesJson(
+  body: Record<string, unknown>,
+  model: string,
+  effort: string,
+  outputSchema?: Record<string, unknown>,
+  json?: string,
+): Record<string, unknown> {
+  if (!isBoundedResponsesRequest(body)) throw new RelayError(400, 'unsupported_responses_request');
   const error = nativeProcess!.responsesAdmissionError(
-    json,
+    json ?? JSON.stringify(body),
     model,
     effort,
     outputSchema && JSON.stringify(outputSchema),
   );
   if (error) throw new RelayError(400, error);
+  return body;
 }
 
 export function admitResponsesRequest(
@@ -232,16 +231,17 @@ export function admitResponsesRequest(
   model: string,
   effort: string,
   outputSchema?: Record<string, unknown>,
-): void {
-  if (nativeProcess) return admitNativeResponsesJson(JSON.stringify(body), model, effort, outputSchema);
-  const error = referenceResponsesAdmissionError(body, model, effort, outputSchema);
-  if (error) throw new RelayError(400, error);
+): Record<string, unknown> {
+  if (nativeProcess) return admitNativeResponsesJson(body, model, effort, outputSchema);
+  const admitted = referenceResponsesAdmission(body, model, effort, outputSchema);
+  if (typeof admitted === 'string') throw new RelayError(400, admitted);
+  return admitted;
 }
 
 export type FormalizationRelayReceipt = Readonly<{
   schema: 'theoremos.formalization-relay.v1';
   providerId: 'sub2api' | 'web_provider';
-  wireApi: 'responses' | 'anthropic-messages' | 'chat-completions';
+  wireApi: 'responses';
   endpoint: string;
   model: string;
   effort: string;
@@ -566,6 +566,7 @@ export async function startFormalizationRelay(input: {
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let admission: ModelRequestAdmission | undefined, observer: ReturnType<typeof responseUsageObserver> | undefined;
     let upstreamAttempted = false,
+      key: string | undefined,
       failure: ModelRequestMissingReason | undefined;
     const cancelRead = () => {
       if (!request.complete) request.destroy();
@@ -588,11 +589,11 @@ export async function startFormalizationRelay(input: {
     };
     try {
       const requestBody = await readRequest(request);
-      const body = requestBody.body;
-      if (nativeProcess) admitNativeResponsesJson(requestBody.json, input.model, input.effort, input.outputSchema);
-      else admitResponsesRequest(body, input.model, input.effort, input.outputSchema);
       controller.signal.throwIfAborted();
-      const key = await loadCredential();
+      const body = nativeProcess
+        ? admitNativeResponsesJson(requestBody.body, input.model, input.effort, input.outputSchema, requestBody.json)
+        : admitResponsesRequest(requestBody.body, input.model, input.effort, input.outputSchema);
+      key = await loadCredential();
       await input.requestGate?.beforeRequest?.(controller.signal);
       controller.signal.throwIfAborted();
       const nativeThread = nativeRequestThread(body, request);
@@ -602,6 +603,7 @@ export async function startFormalizationRelay(input: {
         ...(nativeThread ? { threadId: nativeThread } : {}),
       });
       if (admission?.allowed === false) throw new RelayError(403, admission.reason);
+      controller.signal.throwIfAborted();
       // Copy no caller URL components, cookies, proxy settings or headers beyond the protocol's validated list.
       // Bun's implicit fetch socket timeout must not impose a model deadline.
       const upstreamInit: RelayRequestInit = {
@@ -677,14 +679,20 @@ export async function startFormalizationRelay(input: {
         );
     } finally {
       try {
-        if (upstreamAttempted) {
-          const receipt = observer?.finish(failure) ?? {
+        if (admission?.allowed || upstreamAttempted) {
+          let receipt: ModelRequestReceipt = {
             complete: false,
-            outcome: failure === 'request-cancelled' ? ('cancelled' as const) : ('failed' as const),
+            outcome: failure === 'request-cancelled' ? 'cancelled' : 'failed',
             missingReason: failure ?? 'unknown',
           };
-          if (admission?.allowed) admission.settle(receipt);
-          if (!receipt.complete) input.onUsageIncomplete?.();
+          try {
+            receipt = observer?.finish(failure) ?? receipt;
+            // Check the decoded ID so JSON escapes cannot hide an echoed key.
+            if (key && receipt.providerRequestId?.includes(key)) receipt = { ...receipt, providerRequestId: undefined };
+          } finally {
+            if (admission?.allowed) admission.settle(receipt);
+            if (!receipt.complete) input.onUsageIncomplete?.();
+          }
         }
       } finally {
         clearTimeout(timer);

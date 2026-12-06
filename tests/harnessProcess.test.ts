@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +79,48 @@ describe('shared native harness process isolation', () => {
     expect(result.launch.isolationReceipt).toMatchObject({ backend: 'bwrap', pidNamespace: true });
   });
 
+  it('masks sibling sockets under /tmp and preserves the workspace, profile, lock and tool paths', async () => {
+    const temporary = fs.mkdtempSync('/tmp/harness-sockets-');
+    const server = net.createServer();
+    try {
+      const work = path.join(temporary, 'work'),
+        profile = path.join(temporary, 'profile'),
+        tools = path.join(temporary, 'tools'),
+        lock = path.join(temporary, 'lean.lock'),
+        socket = path.join(temporary, 'host.sock');
+      for (const directory of [work, profile, tools]) fs.mkdirSync(directory);
+      fs.writeFileSync(lock, '');
+      fs.writeFileSync(path.join(tools, 'input'), 'pinned tool input');
+      await new Promise<void>(resolve => server.listen(socket, resolve));
+      const launch = prepareHarnessProcess(
+        {
+          workspace: work,
+          profile,
+          readableRoots: [tools],
+          environment: { PATH: '/usr/bin:/bin', DEEPSCIENTIST_MATH_LEAN_LOCK: lock },
+        },
+        process.execPath,
+        [
+          '-e',
+          `const fs = require('fs');
+          if (fs.lstatSync(${JSON.stringify(socket)}).isSocket()) process.exit(9);
+          if (fs.readFileSync(${JSON.stringify(path.join(tools, 'input'))}, 'utf8') !== 'pinned tool input')
+            process.exit(8);
+          for (const dir of [process.cwd(), process.env.TMPDIR, ${JSON.stringify(profile)}])
+            fs.writeFileSync(dir + '/ready', '');
+          fs.appendFileSync(${JSON.stringify(lock)}, 'locked');`,
+        ],
+      );
+      const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
+      expect(result.status, result.stderr).toBe(0);
+      expect(launch.isolationReceipt.hiddenRoots).toContain(socket);
+      expect(fs.readFileSync(lock, 'utf8')).toBe('locked');
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
   it('masks directory and file contents from arbitrary shell children', () => {
     const secret = path.join(outside, 'secret'),
       directory = path.join(outside, 'private');
@@ -95,6 +138,112 @@ describe('shared native harness process isolation', () => {
     );
     expect(result.status, result.stderr).toBe(0);
     expect(fs.readFileSync(secret, 'utf8')).toBe('hidden file');
+  });
+
+  it('keeps masks inside the workspace and profile after rebinding their parents', () => {
+    const hiddenDirectory = path.join(workspace, '.scratch', 'private');
+    const hiddenFile = path.join(profile, 'auth.json');
+    fs.mkdirSync(hiddenDirectory, { recursive: true });
+    fs.writeFileSync(path.join(hiddenDirectory, 'canary'), 'private');
+    fs.writeFileSync(hiddenFile, 'private');
+    const launch = prepareHarnessProcess(
+      { workspace, profile, readOnlyWorkspace: true, hiddenRoots: [hiddenDirectory, hiddenFile] },
+      process.execPath,
+      [
+        '-e',
+        `const fs = require('node:fs');
+         if (fs.readdirSync(${JSON.stringify(hiddenDirectory)}).length) process.exit(7);
+         try { if (fs.readFileSync(${JSON.stringify(hiddenFile)}, 'utf8')) process.exit(8); }
+         catch (error) { if (!['EACCES', 'EPERM'].includes(error.code)) throw error; }
+         fs.writeFileSync(process.env.TMPDIR + '/draft', 'own scratch');`,
+      ],
+    );
+    const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
+    expect(result.status, result.stderr).toBe(0);
+    expect(launch.isolationReceipt.hiddenRoots).toEqual(expect.arrayContaining([hiddenDirectory, hiddenFile]));
+    expect(fs.readFileSync(hiddenFile, 'utf8')).toBe('private');
+  });
+
+  it('masks hosted run state across library rounds while mounting only the current writer inputs', async () => {
+    const runRoot = path.join(outside, 'run');
+    const runtime = path.join(runRoot, 'rounds', '1', 'result.json.runtime');
+    const workspace = path.join(runtime, 'team-workspaces', 'own');
+    const profile = path.join(runRoot, 'codex', 'runtime');
+    const projection = path.join(runtime, 'environment-team-own.json');
+    const models = path.join(runRoot, 'codex', 'models.json');
+    const lock = path.join(runtime, 'lean.lock');
+    const hidden = [
+      path.join(runRoot, 'math.env'),
+      path.join(runRoot, 'result.json'),
+      path.join(runRoot, 'result.json.runtime', 'worktree', 'proof.lean'),
+      path.join(runRoot, 'codex', 'config.toml'),
+      path.join(runtime, 'state.json'),
+      path.join(runtime, 'environment-team-peer.json'),
+      path.join(runtime, 'team-workspaces', 'peer', 'proof.lean'),
+      path.join(outside, 'active-run.json'),
+      path.join(outside, 'build.json'),
+    ];
+    for (const file of [...hidden, projection, models, lock]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, file === lock ? '' : 'fixture');
+    }
+    for (const directory of [workspace, profile]) fs.mkdirSync(directory, { recursive: true });
+    const late = path.join(runtime, 'late-checkpoint.json');
+    const ready = path.join(workspace, 'ready');
+    const go = path.join(workspace, 'go');
+    const launch = prepareHarnessProcess(
+      {
+        workspace,
+        profile,
+        privateRunRoot: runRoot,
+        privateRunReadFiles: [projection, models],
+        isolatedWorkspaceParent: path.dirname(workspace),
+        hiddenRoots: hidden.slice(-2),
+        environment: { ...process.env, DEEPSCIENTIST_MATH_LEAN_LOCK: lock },
+      },
+      process.execPath,
+      [
+        '-e',
+        `const fs = require('node:fs');
+        fs.writeFileSync(${JSON.stringify(ready)}, 'ready');
+        const timer = setInterval(() => {
+          if (!fs.existsSync(${JSON.stringify(go)})) return;
+          clearInterval(timer);
+          for (const file of ${JSON.stringify([...hidden, late])}) {
+            try { if (fs.readFileSync(file, 'utf8')) process.exit(7); }
+            catch (error) { if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error; }
+          }
+          for (const file of ${JSON.stringify([projection, models])}) {
+            if (fs.readFileSync(file, 'utf8') !== 'fixture') process.exit(8);
+            try { fs.appendFileSync(file, 'bad'); process.exit(9); }
+            catch (error) { if (!['EROFS', 'EACCES'].includes(error.code)) throw error; }
+          }
+          fs.appendFileSync(${JSON.stringify(lock)}, 'locked');
+          fs.writeFileSync(${JSON.stringify(path.join(profile, 'session'))}, 'saved');
+        }, 10);`,
+      ],
+    );
+    const child = spawn(launch.command, launch.args, { env: launch.env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', chunk => {
+      stderr += String(chunk);
+    });
+    const exited = new Promise<number | null>(resolve => child.once('close', resolve));
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(ready), stderr).toBe(true));
+      fs.writeFileSync(late, 'private');
+      fs.writeFileSync(go, 'go');
+      expect(await exited, stderr).toBe(0);
+      expect(fs.readFileSync(lock, 'utf8')).toBe('locked');
+      expect(fs.readFileSync(path.join(profile, 'session'), 'utf8')).toBe('saved');
+      expect(launch.isolationReceipt).toMatchObject({
+        hiddenRoots: expect.arrayContaining([runRoot, ...hidden.slice(-2)]),
+        privateRun: { root: runRoot, workspace, profile, readOnlyFiles: [projection, models], writableLeanLock: lock },
+      });
+    } finally {
+      child.kill('SIGKILL');
+      await exited;
+    }
   });
 
   it('lists credential stores at their real paths and keeps launch paths and toolchains visible', () => {

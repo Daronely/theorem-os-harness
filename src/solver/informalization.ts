@@ -560,18 +560,21 @@ export async function runInformalization(directory: string, root: string, option
             if (output !== undefined) record.outputDigest = informalizationDigest(output);
             return output;
           } finally {
-            await session?.close();
-            await modelSlot?.release();
-            if (['opening', 'running'].includes(record.status))
-              record.status = signal.aborted || stopped ? 'interrupted' : 'failed';
-            signal.removeEventListener('abort', interrupt);
-            running.delete(stop);
-            record.usageAccounting.pending = false;
-            record.usageAccounting.reportedTurns = reportedTotalTokens(record.usage) !== null && !incomplete ? 1 : 0;
-            record.usageAccounting.incomplete =
-              incomplete || record.usageAccounting.startedTurns > record.usageAccounting.reportedTurns;
-            save();
-            event('informalization_role_finished', { ...slot, ...(failureDiagnostic ? { failureDiagnostic } : {}) });
+            try {
+              await session?.close();
+            } finally {
+              await modelSlot?.release();
+              if (['opening', 'running'].includes(record.status))
+                record.status = signal.aborted || stopped ? 'interrupted' : 'failed';
+              signal.removeEventListener('abort', interrupt);
+              running.delete(stop);
+              record.usageAccounting.pending = false;
+              record.usageAccounting.reportedTurns = reportedTotalTokens(record.usage) !== null && !incomplete ? 1 : 0;
+              record.usageAccounting.incomplete =
+                incomplete || record.usageAccounting.startedTurns > record.usageAccounting.reportedTurns;
+              save();
+              event('informalization_role_finished', { ...slot, ...(failureDiagnostic ? { failureDiagnostic } : {}) });
+            }
           }
         };
         const dispatch = async (

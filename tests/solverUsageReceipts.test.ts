@@ -237,6 +237,7 @@ describe('usage attribution at task boundaries', () => {
 
     research.begin('next');
     callbacks.onUsage!({ totalTokens: 21 }, { turnId: 'next-turn' });
+    research.turnStarted('next-turn');
     expect(emit).toHaveBeenCalledTimes(1);
     callbacks.onUsage!({ totalTokens: 21 }, { turnId: 'unrecognized-turn' });
     expect(emit).toHaveBeenCalledTimes(2);

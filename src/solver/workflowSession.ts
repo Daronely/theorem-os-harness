@@ -2,7 +2,6 @@ import path from 'node:path';
 import type { AgentHarnessIdentity } from '../math/agentHarnessIdentity';
 import type { FormalizationModelConfiguration } from '../math/formalizationWorkflow';
 import type { MathAgentOptions, MathAgentSession } from '../runtime/agentSession';
-import { planMathAgentSession } from '../runtime/agentSessionPlan';
 import { assertResearchHarnessCurrent, requireCodexHarness } from '../runtime/researchHarness';
 import { createCodexMathSession } from '../runtime/codexSession';
 
@@ -18,14 +17,12 @@ function assertBinding(config: Configuration): void {
     throw new Error('math_workflow_harness_binding_mismatch');
 }
 
-/** These workflows consume sealed role inputs; run-workspace isolation is a different contract. */
+/** Check the explicit harness binding before preparing sealed role inputs. */
 export function assertWorkflowSessionSupported(
   config: Configuration,
-  readIsolation: NonNullable<MathAgentOptions['readIsolation']>,
+  _readIsolation: NonNullable<MathAgentOptions['readIsolation']>,
 ): void {
-  if (!config.agentHarness) return;
-  assertBinding(config);
-  planMathAgentSession({ readIsolation });
+  if (config.agentHarness) assertBinding(config);
 }
 
 /** The existing profile digest is unchanged when a historical request has no explicit harness binding. */
@@ -52,7 +49,6 @@ export async function openWorkflowSession(
     (['executable', 'profile', 'model', 'effort'] as const).some(key => config[key] !== options[key])
   )
     throw new Error('math_workflow_harness_binding_mismatch');
-  if (config.agentHarness && options.readIsolation) assertWorkflowSessionSupported(config, options.readIsolation);
   if (injected) {
     if (config.agentHarness) throw new Error('math_workflow_harness_injection_conflict');
     return injected(options);

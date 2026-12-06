@@ -27,7 +27,7 @@ export class CodexRpc {
   private nextId = 0;
   private pending = new Map<
     number,
-    { method?: string; resolve: (result: CodexMessage) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
+    { method?: string; resolve: (result: CodexMessage) => void; reject: (error: Error) => void; cleanup: () => void }
   >();
   private readonly outputDrained: Promise<void>;
   private nativeOutput?: InstanceType<NonNullable<typeof nativeProcess>['CodexStdout']>;
@@ -93,7 +93,7 @@ export class CodexRpc {
           const method = this.requests ? this.requests.take(message.id) : call.method;
           if (method == null) throw new Error('math_codex_untracked_request');
           this.pending.delete(message.id);
-          clearTimeout(call.timer);
+          call.cleanup();
           const code =
             typeof error?.code === 'number' && Number.isSafeInteger(error.code) ? error.code : 'invalid_code';
           const startup = method === 'thread/start' || method === 'initialize';
@@ -258,7 +258,7 @@ export class CodexRpc {
     const ids = this.requests ? this.requests.fail() : this.pending.keys();
     for (const id of ids) {
       const call = this.pending.get(id)!;
-      clearTimeout(call.timer);
+      call.cleanup();
       call.reject(error);
     }
     this.pending.clear();
@@ -274,23 +274,36 @@ export class CodexRpc {
     else this.child!.stdin!.write(json + '\n');
   }
 
-  request(method: string, params: CodexMessage): Promise<CodexMessage> {
+  request(method: string, params: CodexMessage, signal?: AbortSignal): Promise<CodexMessage> {
     if (this.failure) return Promise.reject(this.failure);
+    if (signal?.aborted) return Promise.reject(signal.reason);
     // Continue draining buffered replies and usage, but never dispatch work to a closing writer.
     const id = this.requests ? this.requests.open(method) : this.closing ? null : ++this.nextId;
     if (id == null) return Promise.reject(new Error('math_codex_transport_closed:closing'));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.requests && !this.requests.has(id)) return;
+        if (!this.pending.has(id)) return;
         this.fail(new Error(`math_codex_rpc_timeout:${method}`));
       }, 120_000);
-      this.pending.set(id, { method: this.requests ? undefined : method, resolve, reject, timer });
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      };
+      const retire = () => {
+        cleanup();
+        this.requests?.take(id);
+        this.pending.delete(id);
+      };
+      const abort = () => {
+        retire();
+        reject(signal!.reason);
+      };
+      this.pending.set(id, { method: this.requests ? undefined : method, resolve, reject, cleanup });
+      signal?.addEventListener('abort', abort, { once: true });
       try {
         this.write({ id, method, params });
       } catch (error) {
-        clearTimeout(timer);
-        this.requests?.take(id);
-        this.pending.delete(id);
+        retire();
         reject(error);
       }
     });

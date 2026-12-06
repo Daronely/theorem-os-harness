@@ -1,7 +1,6 @@
 import path from 'node:path';
 import type { FormalizationModelConfiguration } from '../../src/math/formalizationWorkflow';
 import type { MathAgentOptions } from '../../src/runtime/agentSession';
-import { planMathAgentSession } from '../../src/runtime/agentSessionPlan';
 import { bindResearchHarness, requireCodexHarness } from '../../src/runtime/researchHarness';
 
 export const workflowHarnessFlags = ['harness', 'harness-profile', 'harness-executable'] as const;
@@ -10,7 +9,7 @@ export const workflowHarnessFlags = ['harness', 'harness-profile', 'harness-exec
 export function withWorkflowHarness(
   flags: ReadonlyMap<string, string>,
   configuration: FormalizationModelConfiguration,
-  readIsolation?: MathAgentOptions['readIsolation'],
+  _readIsolation?: MathAgentOptions['readIsolation'],
   prefix = '',
 ): FormalizationModelConfiguration {
   if (!workflowHarnessFlags.some(name => flags.has(prefix + name))) return configuration;
@@ -21,7 +20,6 @@ export function withWorkflowHarness(
     throw new Error('conflicting --codex and --harness-executable');
   const profileValue = flags.get(prefix + 'harness-profile') ?? (prefix ? undefined : flags.get('profile'));
   const profile = path.resolve(profileValue ?? configuration.profile);
-  planMathAgentSession({ readIsolation });
   const binding = bindResearchHarness('codex', selectedExecutable ?? configuration.executable, profile);
   return { ...configuration, profile: binding.profile, executable: binding.executable, agentHarness: binding };
 }

@@ -19,6 +19,8 @@ describe('single solver advisory proof handoff', () => {
   afterEach(() => {
     fs.rmSync(example.directory, { recursive: true, force: true });
   });
+  const confirm = (handoff: SingleSolverProofHandoff) =>
+    handoff.output.settled!(mathDigest(fs.readFileSync(handoff.output.file)));
 
   it('uses the existing diagnostic output with no extra model-written protocol', () => {
     const ready = vi.fn();
@@ -30,6 +32,8 @@ describe('single solver advisory proof handoff', () => {
       sourceDigest: diagnostic.sourceDigest,
       environmentDigest: diagnostic.environmentDigest,
     });
+    expect(handoff.takeSubmission()).toBeUndefined();
+    confirm(handoff);
     expect(handoff.takeSubmission()).toEqual(ready.mock.calls[0][0]);
     expect(handoff.takeSubmission()).toBeUndefined();
   });
@@ -118,10 +122,26 @@ describe('single solver advisory proof handoff', () => {
       handoff = new SingleSolverProofHandoff(example.problem, example.workspace, ready);
     const diagnostic = captureLeanCompletion(project);
     handoff.output.validate(diagnostic);
+    confirm(handoff);
     handoff.takeSubmission();
     expect(() => handoff.output.validate(diagnostic)).toThrow('math_single_solver_submission_already_checked');
     fs.appendFileSync(path.join(project, 'Submission.lean'), '\n-- repaired candidate\n');
     handoff.output.validate(captureLeanCompletion(project));
     expect(ready).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['revoked at settlement', 'changed before shutdown'])('allows resubmission after %s', change => {
+    const handoff = new SingleSolverProofHandoff(example.problem, example.workspace, vi.fn());
+    const diagnostic = captureLeanCompletion(project);
+    handoff.output.validate(diagnostic);
+    if (change === 'revoked at settlement') handoff.output.settled!();
+    else {
+      confirm(handoff);
+      fs.writeFileSync(handoff.output.file, '{}');
+    }
+    expect(handoff.takeSubmission()).toBeUndefined();
+    handoff.output.validate(captureLeanCompletion(project));
+    confirm(handoff);
+    expect(handoff.takeSubmission()).toMatchObject({ sourceDigest: diagnostic.sourceDigest });
   });
 });

@@ -97,35 +97,41 @@ function runCommand(sandbox: FormalizationSandbox, command: string[], input = ''
   );
   expect(helper).toBeGreaterThan(sandbox.args.indexOf('--'));
   const args = [...sandbox.args.slice(0, helper + 1), ...command];
-  return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(sandbox.command, args, {
-      env: sandbox.env,
-      detached: true,
-      stdio: ['pipe', 'pipe', 'pipe', ...(sandbox.inheritedFds ?? [])],
-    });
-    let stdout = '',
-      stderr = '';
-    child.stdout!.on('data', chunk => {
-      stdout += chunk;
-    });
-    child.stderr!.on('data', chunk => {
-      stderr += chunk;
-    });
-    const timer = setTimeout(() => {
-      try {
-        process.kill(-child.pid!, 'SIGKILL');
-      } catch {}
-    }, timeoutMs);
-    child.once('error', error => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.once('close', status => {
-      clearTimeout(timer);
-      resolve({ status, stdout, stderr });
-    });
-    child.stdin!.end(input);
-  });
+  return new Promise<{ status: number | null; stdout: string; stderr: string; namespaceInfo: string }>(
+    (resolve, reject) => {
+      const child = spawn(sandbox.command, args, {
+        env: sandbox.env,
+        detached: true,
+        stdio: ['pipe', 'pipe', 'pipe', ...(sandbox.inheritedFds ?? []), 'pipe'],
+      });
+      let stdout = '',
+        stderr = '',
+        namespaceInfo = '';
+      child.stdout!.on('data', chunk => {
+        stdout += chunk;
+      });
+      child.stderr!.on('data', chunk => {
+        stderr += chunk;
+      });
+      child.stdio[sandbox.infoDescriptor]?.on('data', chunk => {
+        namespaceInfo += chunk;
+      });
+      const timer = setTimeout(() => {
+        try {
+          process.kill(-child.pid!, 'SIGKILL');
+        } catch {}
+      }, timeoutMs);
+      child.once('error', error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.once('close', status => {
+        clearTimeout(timer);
+        resolve({ status, stdout, stderr, namespaceInfo });
+      });
+      child.stdin!.end(input);
+    },
+  );
 }
 const run = (sandbox: FormalizationSandbox, script: string) =>
   runCommand(sandbox, ['/usr/bin/python3', '-I', '-c', script]);
@@ -142,8 +148,12 @@ beforeEach(() => {
         authorized: request.headers.authorization === 'Bearer ' + apiKey,
       });
       request.resume();
-      response.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
-      response.end('{"synthetic":"no-model"}');
+      const reply = () => {
+        response.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' });
+        response.end('{"synthetic":"no-model"}');
+      };
+      if (request.headers['x-fixture-delayed-response']) setTimeout(reply, 75);
+      else reply();
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
@@ -751,6 +761,70 @@ signal.pause()`,
       expect(observed).toEqual([]);
     });
 
+    it('reports the sealed PID namespace through the launcher info descriptor', async () => {
+      const sandbox = await prepare(fixture());
+      expect(sandbox.infoDescriptor).toBe(3);
+      const role = await run(sandbox, 'print("sealed")');
+      expect(role).toMatchObject({ status: 0, stdout: 'sealed\n', stderr: '' });
+      expect(JSON.parse(role.namespaceInfo)['child-pid']).toBeGreaterThan(1);
+    });
+
+    it('delivers the complete delayed HTTP response after the Python relay client half-closes', async () => {
+      const result = await run(
+        await prepare(fixture()),
+        String.raw`import http.client, json, os, socket
+with socket.create_connection(('127.0.0.1', 18888), timeout=3) as client:
+    key = os.environ['FORMALIZATION_RELAY_CAPABILITY']
+    client.sendall(('POST /v1/responses HTTP/1.1\r\nHost: fixture.invalid\r\nAuthorization: Bearer ' + key + '\r\nContent-Length: 2\r\nX-Fixture-Delayed-Response: yes\r\n\r\n{}').encode())
+    client.shutdown(socket.SHUT_WR)
+    response = http.client.HTTPResponse(client)
+    response.begin()
+    assert response.status == 200
+    assert json.loads(response.read()) == {'synthetic': 'no-model'}
+print('complete')`,
+      );
+      expect(result).toMatchObject({ status: 0, stdout: 'complete\n', stderr: '' });
+      expect(observed).toEqual([{ host: 'formalization-relay.local', route: '/v1/responses', authorized: true }]);
+    });
+
+    it('sheds excess Python relay connections and expires an active header drip', async () => {
+      const sandbox = await prepare(fixture());
+      const result = await runCommand(
+        sandbox,
+        [
+          '/usr/bin/python3',
+          '-I',
+          '-c',
+          String.raw`import http.client, os, socket, time
+def connect():
+    client = socket.create_connection(('127.0.0.1', 18888), timeout=2)
+    client.sendall(b'P')
+    return client
+started = time.monotonic()
+clients = [connect() for i in range(16)]
+def assert_closed(client):
+    try: assert client.recv(1) == b''
+    except ConnectionResetError: pass
+with connect() as excess: assert_closed(excess)
+while time.monotonic() - started < 9:
+    time.sleep(0.5)
+    for client in clients: client.sendall(b'X')
+for client in clients:
+    assert_closed(client)
+    client.close()
+connection = http.client.HTTPConnection('127.0.0.1', 18888, timeout=2)
+connection.request('POST', '/v1/responses', '{}', {'Authorization': 'Bearer ' + os.environ['FORMALIZATION_RELAY_CAPABILITY']})
+assert connection.getresponse().status == 200
+connection.close()
+print('connections bounded')`,
+        ],
+        '',
+        15_000,
+      );
+      expect(result).toMatchObject({ status: 0, stdout: 'connections bounded\n', stderr: '' });
+      expect(observed).toHaveLength(1);
+    }, 20_000);
+
     it('isolates HTTPS BYOK roles without exposing the upstream key, host profile or a Sub2API model catalog', async () => {
       const relay = mocks.relay.getMockImplementation()!;
       mocks.relay.mockImplementation(async input => ({
@@ -961,6 +1035,7 @@ print('source-only planner isolated')`,
             ...(contents ? { contents } : {}),
           });
           expect(sandbox.inheritedFds).toHaveLength(1);
+          expect(sandbox.infoDescriptor).toBe(4);
           expect(sandbox.args).toContain('--ro-bind-fd');
           expect(sandbox.args).not.toContain(raw);
           expect(release).not.toHaveBeenCalled();

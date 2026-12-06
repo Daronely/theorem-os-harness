@@ -27,11 +27,12 @@ export async function runHarnessLeanHealthCheck(
     | 'hiddenRoots'
     | 'readableRoots'
     | 'isolatedWorkspaceParent'
+    | 'privateRunRoot'
     | 'isolateProcess'
     | 'proofProjectRoot'
     | 'leanHealthCheck'
     | 'signal'
-  >,
+  > & { privateRunReadFiles?: readonly string[] },
 ): Promise<LeanEnvironmentHealth | undefined> {
   if (!options.leanHealthCheck) return undefined;
   if (!options.isolateProcess) throw new Error('math_lean_health_check_requires_process_isolation');

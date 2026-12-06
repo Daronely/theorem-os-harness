@@ -1295,17 +1295,20 @@ export async function runFormalization(directory: string, root: string, options:
             record.outputDigest = formalizationDigest(output);
             return { output, record };
           } finally {
-            await session?.close();
-            await modelSlot?.release();
-            if (['opening', 'running'].includes(record.status))
-              record.status = lease.signal.aborted || stopped ? 'interrupted' : 'failed';
-            lease.signal.removeEventListener('abort', interrupt);
-            running.delete(stop);
-            record.usageAccounting.pending = false;
-            record.usageAccounting.incomplete =
-              incomplete || record.usageAccounting.startedTurns > record.usageAccounting.reportedTurns;
-            save();
-            event('formalization_role_finished', role);
+            try {
+              await session?.close();
+            } finally {
+              await modelSlot?.release();
+              if (['opening', 'running'].includes(record.status))
+                record.status = lease.signal.aborted || stopped ? 'interrupted' : 'failed';
+              lease.signal.removeEventListener('abort', interrupt);
+              running.delete(stop);
+              record.usageAccounting.pending = false;
+              record.usageAccounting.incomplete =
+                incomplete || record.usageAccounting.startedTurns > record.usageAccounting.reportedTurns;
+              save();
+              event('formalization_role_finished', role);
+            }
           }
         };
         const dispatch = async (...args: Parameters<typeof dispatchOnce>) => {

@@ -316,6 +316,7 @@ function maskAround(
   preserve: readonly string[],
   homes: readonly string[],
   homeLayer: boolean,
+  boundary?: string,
 ): string[] {
   const roots = new Set<string>(),
     seen = new Set<string>(),
@@ -328,6 +329,7 @@ function maskAround(
     }
   };
   const cover = (real: string, linked: boolean) => {
+    if (boundary && !isMathPathWithin(boundary, real)) return;
     if (seen.has(real)) return;
     seen.add(real);
     if (real === '/' || preserve.some(target => isMathPathWithin(target, real))) return;
@@ -399,6 +401,15 @@ export function hostPrivateRoots(
   return outermostMathPaths([...maskAround(valid, preserve, valid, true), ...hostCredentialRoots(keep, valid)]).sort();
 }
 
+/** Keep explicit launch paths reachable while hiding siblings in the host's socket directories. */
+export function hostSocketRoots(keep: readonly string[]): string[] {
+  const preserve = keep.flatMap(pathSpellings);
+  return ['/run', '/tmp'].flatMap(root => {
+    const inside = preserve.filter(target => target !== root && isMathPathWithin(root, target));
+    return inside.length ? maskAround([root], inside, [], false, root) : [root];
+  });
+}
+
 /** Native tool permissions do not constrain arbitrary shell children. Both CLI harnesses use this OS contract. */
 export function prepareHarnessProcess(
   options: Pick<
@@ -409,8 +420,9 @@ export function prepareHarnessProcess(
     | 'hiddenRoots'
     | 'readableRoots'
     | 'isolatedWorkspaceParent'
+    | 'privateRunRoot'
     | 'readOnlyWorkspace'
-  >,
+  > & { privateRunReadFiles?: readonly string[] },
   executable: string,
   arguments_: readonly string[],
   infoDescriptor?: number,
@@ -433,6 +445,29 @@ export function prepareHarnessProcess(
     )
       throw new Error('math_harness_workspace_parent_invalid');
   }
+  const privateRunRoot = options.privateRunRoot;
+  if (privateRunRoot !== undefined) {
+    assertMathCanonicalPath(privateRunRoot);
+    if (
+      privateRunRoot === '/' ||
+      [options.workspace, options.profile].some(
+        directory => directory === privateRunRoot || !isMathPathWithin(privateRunRoot, directory),
+      )
+    )
+      throw new Error('math_harness_private_run_root_invalid');
+  }
+  const privateRunReadFiles = [...new Set(options.privateRunReadFiles)].filter(
+    file => privateRunRoot !== undefined && isMathPathWithin(privateRunRoot, file) && !beneathBind(file),
+  );
+  for (const file of privateRunReadFiles) {
+    assertMathCanonicalPath(file);
+    if (!fs.statSync(file).isFile()) throw new Error('math_harness_private_run_file_invalid');
+  }
+  function beneathBind(root: string) {
+    return [options.workspace, options.profile].some(
+      directory => directory !== root && isMathPathWithin(directory, root),
+    );
+  }
   const scratch = path.join(options.workspace, '.scratch');
   const temporary = path.join(scratch, 'tmp');
   assertMathCanonicalPath(temporary);
@@ -450,11 +485,25 @@ export function prepareHarnessProcess(
     env[key] = directory;
   }
   const hidden: string[] = [];
-  const socketRoots = ['/run', '/tmp'].filter(
-    root => ![options.workspace, options.profile].some(directory => isMathPathWithin(root, directory)),
-  );
+  const lock = env.DEEPSCIENTIST_MATH_LEAN_LOCK;
+  const readable = harnessReadRoots(env, [options.workspace, options.profile], executable, options.readableRoots);
+  const socketRoots = hostSocketRoots([
+    options.workspace,
+    options.profile,
+    ...privateRunReadFiles,
+    ...readable,
+    ...(lock ? [lock] : []),
+  ]);
   for (const root of [...socketRoots, ...(options.hiddenRoots ?? [])]) {
     assertMathCanonicalPath(root);
+    if (
+      [options.workspace, options.profile, ...privateRunReadFiles].some(directory => isMathPathWithin(root, directory))
+    )
+      throw new Error('math_harness_hidden_root_conflict');
+    if (privateRunRoot && isMathPathWithin(privateRunRoot, root) && !beneathBind(root)) {
+      if (lock && isMathPathWithin(root, lock)) throw new Error('math_harness_lean_lock_invalid');
+      continue;
+    }
     // Mask the existing parent when the protected path has not been created yet.
     // The mount namespace can then never expose a later host-side creation there.
     let mask = root;
@@ -464,7 +513,7 @@ export function prepareHarnessProcess(
     if (!hidden.some(parent => isMathPathWithin(parent, mask))) hidden.push(mask);
   }
   if (workspaceParent) hidden.push(workspaceParent);
-  const lock = env.DEEPSCIENTIST_MATH_LEAN_LOCK;
+  if (privateRunRoot) hidden.push(privateRunRoot);
   const launched = path.isAbsolute(executable)
     ? [
         (() => {
@@ -477,13 +526,16 @@ export function prepareHarnessProcess(
       ]
     : [];
   // Home allowlist: only the launch's own directories and the toolchain its environment names stay readable.
-  const readable = harnessReadRoots(env, [options.workspace, options.profile], executable, options.readableRoots);
   for (const root of hostPrivateRoots(
-    [options.workspace, options.profile, ...launched, ...(lock ? [lock] : [])],
+    [options.workspace, options.profile, ...privateRunReadFiles, ...launched, ...(lock ? [lock] : [])],
     readable,
   ))
     if (!hidden.some(parent => isMathPathWithin(parent, root))) hidden.push(root);
-  const masks = hidden.filter(root => !hidden.some(parent => parent !== root && isMathPathWithin(parent, root)));
+  // A subsequent workspace bind reopens paths beneath a masked workspace parent.
+  // Keep masks inside that bind even when the parent was also masked.
+  const outsideMasks = outermostMathPaths(hidden.filter(root => !beneathBind(root)));
+  const insideMasks = outermostMathPaths(hidden.filter(beneathBind));
+  const masks = [...outsideMasks, ...insideMasks];
   const args = [
     '--die-with-parent',
     '--unshare-pid',
@@ -510,8 +562,11 @@ export function prepareHarnessProcess(
       throw new Error('math_harness_info_descriptor_invalid');
     args.push('--info-fd', String(infoDescriptor));
   }
-  for (const root of masks)
-    args.push(...(fs.statSync(root).isDirectory() ? ['--tmpfs', root] : ['--ro-bind', '/dev/null', root]));
+  const mountMasks = (paths: readonly string[]) => {
+    for (const root of paths)
+      args.push(...(fs.statSync(root).isDirectory() ? ['--tmpfs', root] : ['--ro-bind', '/dev/null', root]));
+  };
+  mountMasks(outsideMasks);
   // Resolve the bind source in the host namespace after masking peers in the child namespace.
   args.push(
     options.readOnlyWorkspace ? '--ro-bind' : '--bind',
@@ -522,9 +577,11 @@ export function prepareHarnessProcess(
     options.profile,
   );
   if (options.readOnlyWorkspace) args.push('--bind', scratch, scratch);
+  for (const file of privateRunReadFiles) args.push('--ro-bind', file, file);
+  mountMasks(insideMasks);
   if (lock) {
     assertMathCanonicalPath(lock);
-    if (!fs.statSync(lock).isFile() || masks.some(root => isMathPathWithin(root, lock)))
+    if (!fs.statSync(lock).isFile() || masks.some(root => root !== privateRunRoot && isMathPathWithin(root, lock)))
       throw new Error('math_harness_lean_lock_invalid');
     args.push('--bind', lock, lock);
   }
@@ -538,6 +595,17 @@ export function prepareHarnessProcess(
       backend: 'bwrap',
       writableDirectories: [options.readOnlyWorkspace ? scratch : options.workspace, options.profile],
       hiddenRoots: masks,
+      ...(privateRunRoot
+        ? {
+            privateRun: {
+              root: privateRunRoot,
+              workspace: options.workspace,
+              profile: options.profile,
+              readOnlyFiles: privateRunReadFiles,
+              ...(lock && isMathPathWithin(privateRunRoot, lock) ? { writableLeanLock: lock } : {}),
+            },
+          }
+        : {}),
       homeReadRoots: readable,
       pidNamespace: true,
       network: 'inherited',

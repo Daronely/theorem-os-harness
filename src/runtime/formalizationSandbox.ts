@@ -43,17 +43,26 @@ const PROTOCOL_FILES = [
 
 // This helper owns the private loopback transport and forwards only the model route over
 // the one socket mounted into this role. It never receives a real provider credential.
-const LAUNCHER = String.raw`import select, signal, socket, socketserver, subprocess, sys, threading
+const LAUNCHER = String.raw`import select, signal, socket, socketserver, subprocess, sys, threading, time
+HEADER_TIMEOUT = 10
+SOCKET_TIMEOUT = 10
+FORWARD_IDLE_TIMEOUT = 300
+MAX_CONNECTIONS = 16
+
 class Relay(socketserver.BaseRequestHandler):
     def handle(self):
         upstream = None
         try:
-            self.request.settimeout(10)
+            deadline = time.monotonic() + HEADER_TIMEOUT
             data = b''
             while b'\r\n\r\n' not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: return
+                self.request.settimeout(remaining)
                 chunk = self.request.recv(4096)
-                if not chunk or len(data) + len(chunk) > 65536: return
+                if not chunk or len(data) + len(chunk) > 65536 or time.monotonic() >= deadline: return
                 data += chunk
+            self.request.settimeout(SOCKET_TIMEOUT)
             head, body = data.split(b'\r\n\r\n', 1)
             lines = head.split(b'\r\n')
             if lines[0] != b'POST /v1/responses HTTP/1.1':
@@ -61,20 +70,20 @@ class Relay(socketserver.BaseRequestHandler):
                 return
             headers = [line for line in lines[1:] if line.split(b':', 1)[0].lower() not in (b'host', b'connection', b'proxy-connection')]
             upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            upstream.settimeout(SOCKET_TIMEOUT)
             upstream.connect('/run/model.sock')
             upstream.sendall(b'\r\n'.join([lines[0], *headers, b'Host: formalization-relay.local', b'Connection: close']) + b'\r\n\r\n' + body)
-            self.request.settimeout(None)
             readers = [self.request, upstream]
             while upstream in readers:
-                ready, _, _ = select.select(readers, [], [])
+                ready, _, _ = select.select(readers, [], [], FORWARD_IDLE_TIMEOUT)
+                if not ready: return
                 for source in ready:
                     chunk = source.recv(65536)
                     destination = upstream if source is self.request else self.request
                     if not chunk:
+                        # A client FIN can follow a complete HTTP request. Keep the host's
+                        # write side open so its HTTP server can finish sending the response.
                         readers.remove(source)
-                        if source is self.request:
-                            try: upstream.shutdown(socket.SHUT_WR)
-                            except OSError: pass
                         continue
                     destination.sendall(chunk)
         except (OSError, ValueError): pass
@@ -83,6 +92,18 @@ class Relay(socketserver.BaseRequestHandler):
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
+    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try: super().process_request(request, address)
+        except Exception:
+            self.slots.release()
+            raise
+    def process_request_thread(self, request, address):
+        try: super().process_request_thread(request, address)
+        finally: self.slots.release()
     def handle_error(self, request, address): pass
 server = Server(('127.0.0.1', 18888), Relay)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -127,6 +148,7 @@ export type FormalizationSandbox = Readonly<{
   args: string[];
   env: NodeJS.ProcessEnv;
   inheritedFds?: readonly number[];
+  infoDescriptor: number;
   workspace: '/workspace';
   profile: '/profile';
   providerId: 'sub2api' | 'web_provider';
@@ -620,10 +642,13 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
     fs.writeFileSync(path.join(temporary, 'receipt.json'), canonicalMathJson(receipt), { mode: 0o400, flag: 'wx' });
     audit = true;
     input.signal?.addEventListener('abort', aborted, { once: true });
+    const infoDescriptor = packagesFd === undefined ? 3 : 4;
     return {
       command,
       args: [
         ...args,
+        '--info-fd',
+        String(infoDescriptor),
         '--',
         ...(native ? [launcher, '__role-launch'] : ['/usr/bin/python3', '-I', launcher]),
         COMMAND,
@@ -633,6 +658,7 @@ assert 'Lean (version ${expectedVersion},' in result.stdout
       ],
       env: { ...SPAWN_ENV },
       ...(packagesFd === undefined ? {} : { inheritedFds: [packagesFd] }),
+      infoDescriptor,
       workspace: '/workspace',
       profile: '/profile',
       providerId,

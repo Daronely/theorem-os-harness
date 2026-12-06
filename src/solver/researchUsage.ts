@@ -7,10 +7,8 @@ import {
   initializeRequestUsageAccounting,
   modelDispatchAllowed,
   recordThreadUsage,
-  recordTurnUsage,
   reportedTotalTokens,
 } from './usageBudget';
-import { normalizeModelRequestUsage, type ModelRequestUsage } from '../runtime/modelRequest';
 
 type UsageCallbacks = Pick<MathAgentOptions, 'onUsage' | 'onUsageIncomplete' | 'requestGate'>;
 
@@ -20,16 +18,15 @@ type TurnUsageScope = {
   taskId?: string;
   turnId?: string;
   upstreamRequests: boolean;
-  nativeTurnTotals: boolean;
   finished: boolean;
-  reportedUsage?: ModelRequestUsage;
+  earlyUsage?: { turnId: string; apply(): void }[];
 };
 
 /** Owns session-scoped usage and request admission; proof and scheduling decisions stay in research. */
 export class ResearchUsage {
   private active?: TurnUsageScope;
   private requestSessionId?: string;
-  private boundSession?: { id: string; upstreamRequests: boolean; nativeTurnTotals: boolean };
+  private boundSession?: { id: string; upstreamRequests: boolean };
   private nativeTurns: TurnUsageScope[] = [];
   sessionId?: string;
   stopReason?: ModelRequestStopReason;
@@ -59,9 +56,6 @@ export class ResearchUsage {
       reported: false,
       incomplete: false,
       upstreamRequests: this.requestSessionId === this.sessionId && this.sessionId !== undefined,
-      nativeTurnTotals: Boolean(
-        this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals,
-      ),
       finished: false,
     };
     if (!this.active.upstreamRequests) this.nativeTurns.push(this.active);
@@ -94,9 +88,6 @@ export class ResearchUsage {
       incomplete: false,
       taskId,
       upstreamRequests: this.requestSessionId === this.sessionId && this.sessionId !== undefined,
-      nativeTurnTotals: Boolean(
-        this.boundSession && this.boundSession.id === this.sessionId && this.boundSession.nativeTurnTotals,
-      ),
       finished: false,
     };
     if (!this.active.upstreamRequests) {
@@ -111,7 +102,12 @@ export class ResearchUsage {
   }
 
   turnStarted(turnId: string) {
-    if (this.active) this.active.turnId = turnId;
+    const scope = this.active;
+    if (!scope) return;
+    scope.turnId = turnId;
+    const earlyUsage = scope.earlyUsage;
+    scope.earlyUsage = undefined;
+    for (const entry of earlyUsage ?? []) if (entry.turnId === turnId) entry.apply();
   }
 
   finish(completed: boolean) {
@@ -121,12 +117,7 @@ export class ResearchUsage {
       requests = research.requestUsageAccounting;
     accounting.pending = false;
     // Request receipts cover failed turns; native thread totals require a completed turn.
-    if (
-      (turn.upstreamRequests
-        ? requests!.pendingRequests === 0
-        : turn.reported && (completed || turn.nativeTurnTotals)) &&
-      !turn.incomplete
-    )
+    if ((turn.upstreamRequests ? requests!.pendingRequests === 0 : turn.reported && completed) && !turn.incomplete)
       accounting.reportedTurns++;
     else accounting.incomplete = true;
     // A pending request is not a missing receipt until cancellation/recovery settles it.
@@ -137,10 +128,8 @@ export class ResearchUsage {
 
   sessionOpened(session: MathAgentSession) {
     this.requestSessionId = session.usageSource === 'upstream-requests' ? this.sessionId : undefined;
-    if (this.boundSession && this.boundSession.id === this.sessionId) {
+    if (this.boundSession && this.boundSession.id === this.sessionId)
       this.boundSession.upstreamRequests = session.usageSource === 'upstream-requests';
-      this.boundSession.nativeTurnTotals = session.usageSource === 'native-turn-totals';
-    }
     if (!this.requestSessionId) return;
     initializeRequestUsageAccounting(this.input.research);
     this.input.changed();
@@ -153,11 +142,11 @@ export class ResearchUsage {
   bindSession(sessionId: string, inputTokens: () => number | undefined): UsageCallbacks {
     this.sessionId = sessionId;
     // Late callbacks retain the source of their own session after a replacement has opened.
-    const session = (this.boundSession = { id: sessionId, upstreamRequests: false, nativeTurnTotals: false });
+    const session = (this.boundSession = { id: sessionId, upstreamRequests: false });
     const nativeTurns: TurnUsageScope[] = [];
     this.nativeTurns = nativeTurns;
     const { research, emit, changed } = this.input;
-    return {
+    const callbacks: UsageCallbacks = {
       onUsage: (usage, context) => {
         if (session.upstreamRequests) {
           if (this.sessionId === sessionId) research.lastInputTokens = inputTokens() ?? research.lastInputTokens;
@@ -173,45 +162,16 @@ export class ResearchUsage {
         research.lastInputTokens = inputTokens() ?? research.lastInputTokens;
         let scope = context?.turnId ? nativeTurns.find(turn => turn.turnId === context.turnId) : undefined;
         if (!scope && context?.turnId && this.active && this.active.turnId === undefined) {
-          this.active.turnId = context.turnId;
-          scope = this.active;
+          // The first frame can belong to an earlier turn, including one from before resume.
+          // Hold it until the dispatch acknowledgement identifies the owner.
+          const early = (this.active.earlyUsage ??= []);
+          if (early.length >= 32) early.shift();
+          early.push({ turnId: context.turnId, apply: () => callbacks.onUsage(usage, context) });
+          return;
         }
         // Without a turn identity, totals across different tasks cannot be assigned by arrival order.
         if (!context?.turnId && new Set(nativeTurns.map(turn => turn.taskId)).size <= 1)
           scope = this.active ?? nativeTurns.at(-1);
-        if (session.nativeTurnTotals) {
-          // Invocation totals need the actual dispatch identity, not cumulative-thread baselines.
-          if (!context?.turnId || !scope) {
-            research.usageAccounting!.incomplete = true;
-            emit('worker_usage_unscoped', {
-              sessionId,
-              reason: 'native-turn-identity-unavailable',
-              reportedTotalTokens: reportedTotalTokens(usage),
-            });
-            changed();
-            return;
-          }
-          const normalized = normalizeModelRequestUsage(usage);
-          if (scope.reported) {
-            if (JSON.stringify(scope.reportedUsage) !== JSON.stringify(normalized)) {
-              scope.incomplete = true;
-              research.usageAccounting!.incomplete = true;
-              changed();
-            }
-            return;
-          }
-          const before = research.usage;
-          if (!normalized || !recordTurnUsage(research, normalized)) {
-            scope.incomplete = true;
-            research.usageAccounting!.incomplete = true;
-          } else {
-            scope.reported = true;
-            scope.reportedUsage = normalized;
-            if (scope.taskId) attributeTaskUsage(this.input.state, scope.taskId, before, research.usage);
-          }
-          changed();
-          return;
-        }
         const before = research.usage;
         const priorTotal = reportedTotalTokens(before),
           total = reportedTotalTokens(usage),
@@ -246,6 +206,7 @@ export class ResearchUsage {
       },
       requestGate: identity => this.admitRequest(sessionId, identity),
     };
+    return callbacks;
   }
 
   private rejectRequest(sessionId: string, reason: ModelRequestStopReason): ModelRequestAdmission {

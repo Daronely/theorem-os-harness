@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { parse as parseToml, stringify as stringifyToml } from 'smol-toml';
 import { mathProofEnvironmentWorkerEnvironment } from '../math/mathProofEnvironment';
-import { assertMathCanonicalPath, outermostMathPaths } from '../math/paths';
+import { assertMathCanonicalPath, isMathPathWithin, outermostMathPaths } from '../math/paths';
 import { startChatCompletionsBridge } from './chatCompletionsBridge';
 import { WESTLAKE_NATIVE_TEAM_UNSUPPORTED, WESTLAKE_PROVIDER, validateWestlakeModel } from './westlake';
 import { SUB2API_PROVIDER } from './sub2api';
@@ -18,7 +18,7 @@ import { scheduleMathTimeout } from '../math/mathTimers';
 import { assertMathAgentSkillsCurrent, assertMathAgentSkillsDiscovered } from './codexSkills';
 import { planMathAgentSession } from './agentSessionPlan';
 import { MathAgentToolDispatcher } from './agentTeamTools';
-import { harnessReadRoots, hostPrivateRoots, prepareHarnessProcess } from './harnessProcess';
+import { harnessReadRoots, hostPrivateRoots, hostSocketRoots, prepareHarnessProcess } from './harnessProcess';
 import { runHarnessLeanHealthCheck } from './leanHealthCheck';
 import {
   CODEX_FAILURE_CODES,
@@ -97,11 +97,14 @@ export const MATH_WORKER_PERMISSION_PROFILE = 'math-worker';
 export function mathWorkerPermissionConfig(
   workspace: string,
   hiddenRoots: readonly string[] = [],
-  privateRoots: readonly string[] = hostPrivateRoots([workspace], harnessReadRoots(process.env, [workspace])),
+  privateRoots?: readonly string[],
+  readableRoots: readonly string[] = harnessReadRoots(process.env, [workspace]),
 ): Json {
-  const candidates = ['/run', '/tmp', ...hiddenRoots, ...privateRoots].filter(
-    root => workspace !== root && !workspace.startsWith(`${root}/`),
-  );
+  const candidates = [
+    ...hostSocketRoots([workspace, ...readableRoots]),
+    ...hiddenRoots,
+    ...(privateRoots ?? hostPrivateRoots([workspace], readableRoots)),
+  ].filter(root => !isMathPathWithin(root, workspace));
   // A root below another hidden root (a home symlink into /tmp, say) is already covered, and the sandbox
   // cannot create its mount point inside the hidden parent, so only the outermost roots are kept.
   const hidden = outermostMathPaths(candidates);
@@ -297,108 +300,129 @@ async function openCodexMathSession(
       })
     : undefined;
   // Credentials enter only the provider process, after preparing solver-visible environments.
-  let environment =
-    isolated?.env ?? (envKey ? { ...(workerEnvironment ?? process.env), [envKey]: apiKey } : workerEnvironment);
-  if (!isolated && temporaryDirectory) environment = { ...(environment ?? process.env), TMPDIR: temporaryDirectory };
   let loopback: { baseUrl?: string; apiKey: string; close(): Promise<void> } | undefined;
-  let nativeProfile = isolated?.profile ?? options.profile;
-  if (!isolated && frozenConfig !== undefined) {
-    // Codex persists project trust in config.toml; keep those writes outside the frozen profile.
-    nativeProfile = path.join(options.profile, 'runtime');
-    fs.mkdirSync(nativeProfile, { recursive: true, mode: 0o700 });
-    const snapshot = path.join(nativeProfile, `.config-${randomUUID()}.toml`);
-    try {
-      let config = frozenConfig;
-      if (useResponsesRelay) {
-        const clean = structuredClone(profileConfig),
-          selected = { ...object(provider) } as ReturnType<typeof parseToml>;
-        delete selected.auth;
-        selected.env_key = RELAY_CAPABILITY_ENV;
-        clean.model_providers = { ...object(clean.model_providers), [providerId]: selected } as ReturnType<
-          typeof parseToml
-        >;
-        config = stringifyToml(clean);
-      }
-      fs.writeFileSync(snapshot, config, { flag: 'wx', mode: 0o600 });
-      fs.renameSync(snapshot, path.join(nativeProfile, 'config.toml'));
-    } finally {
-      fs.rmSync(snapshot, { force: true });
-    }
-  }
-  if (useResponsesRelay) {
-    loopback = await startFormalizationRelay({
-      transport: 'loopback-http',
-      profile: options.profile,
-      model: options.model,
-      effort: options.effort,
-      env: options.environment,
-      signal: options.signal,
-      requestGate: requests.gate,
-      onUsageIncomplete: options.onUsageIncomplete,
-    });
-    environment = Object.fromEntries(
-      Object.entries(environment ?? process.env).filter(
-        ([name]) => name !== envKey && !name.startsWith(SUB2API_PROVIDER.apiKeyEnvironment),
-      ),
-    );
-    environment[RELAY_CAPABILITY_ENV] = loopback.apiKey;
-  } else if (useWestlakeBridge) {
-    loopback = await startChatCompletionsBridge({
-      baseUrl: WESTLAKE_PROVIDER.baseUrl,
-      apiKey: apiKey!,
-      model: options.model,
-      effort: options.effort,
-      onUsageIncomplete: options.onUsageIncomplete,
-      requestGate: requests.gate,
-    });
-    // Codex receives only a disposable loopback credential, including outside proof projections.
-    environment = Object.fromEntries(
-      Object.entries(environment ?? process.env).filter(([name]) => !name.startsWith('WESTLAKEHPC_API_KEY')),
-    );
-    environment[WESTLAKE_PROVIDER.apiKeyEnvironment] = loopback.apiKey;
-  }
-  const providerTransport = isolated ?? loopback;
-  const usesRequestReceipts = Boolean(providerTransport && options.requestGate);
-  const providerSettings: Json = isolated
-    ? {
-        model_provider: isolated.providerId,
-        [`model_providers.${isolated.providerId}.base_url`]: isolated.providerBaseUrl,
-        [`model_providers.${isolated.providerId}.stream_idle_timeout_ms`]: RESPONSES_STREAM_IDLE_TIMEOUT_MS,
-        ...(isolated.modelCatalog ? { model_catalog_json: isolated.modelCatalog } : {}),
-      }
-    : providerId
-      ? {
-          model_provider: providerId,
-          ...(useResponsesRelay
-            ? { [`model_providers.${providerId}.stream_idle_timeout_ms`]: RESPONSES_STREAM_IDLE_TIMEOUT_MS }
-            : {}),
-          ...(provider && typeof provider.base_url === 'string'
-            ? {
-                [`model_providers.${providerId}.base_url`]: loopback?.baseUrl ?? provider.base_url,
-              }
-            : {}),
-          ...(typeof profileConfig.model_catalog_json === 'string'
-            ? { model_catalog_json: profileConfig.model_catalog_json }
-            : {}),
-        }
-      : {};
+  let environment: NodeJS.ProcessEnv;
+  let nativeProfile: string;
+  let providerTransport: { close(): Promise<void> } | undefined;
+  let usesRequestReceipts: boolean;
+  let providerSettings: Json;
   let rpc: CodexRpc;
-  environment = { ...(environment ?? process.env) };
-  delete environment.THEOREMOS_LIBRARY_HOST_CONFIG;
-  // Old executables may still be selected through a frozen profile.
-  delete environment.THEOREMOS_HOST_AGENT_CONTROL;
   let processLaunch: ReturnType<typeof prepareHarnessProcess> | undefined;
   try {
+    environment = { ...(isolated?.env ?? workerEnvironment ?? process.env) };
+    if (!isolated && envKey) environment[envKey] = apiKey;
+    if (!isolated && temporaryDirectory) environment.TMPDIR = temporaryDirectory;
+    nativeProfile = isolated?.profile ?? options.profile;
+    if (!isolated && frozenConfig !== undefined) {
+      // Codex persists project trust in config.toml; keep those writes outside the frozen profile.
+      nativeProfile = path.join(options.profile, 'runtime');
+      fs.mkdirSync(nativeProfile, { recursive: true, mode: 0o700 });
+      const snapshot = path.join(nativeProfile, `.config-${randomUUID()}.toml`);
+      try {
+        let config = frozenConfig;
+        if (useResponsesRelay) {
+          const clean = structuredClone(profileConfig),
+            selected = { ...object(provider) } as ReturnType<typeof parseToml>;
+          delete selected.auth;
+          selected.env_key = RELAY_CAPABILITY_ENV;
+          clean.model_providers = { ...object(clean.model_providers), [providerId]: selected } as ReturnType<
+            typeof parseToml
+          >;
+          config = stringifyToml(clean);
+        }
+        fs.writeFileSync(snapshot, config, { flag: 'wx', mode: 0o600 });
+        fs.renameSync(snapshot, path.join(nativeProfile, 'config.toml'));
+      } finally {
+        fs.rmSync(snapshot, { force: true });
+      }
+    }
+    if (useResponsesRelay) {
+      loopback = await startFormalizationRelay({
+        transport: 'loopback-http',
+        profile: options.profile,
+        model: options.model,
+        effort: options.effort,
+        env: options.environment,
+        signal: options.signal,
+        requestGate: requests.gate,
+        onUsageIncomplete: options.onUsageIncomplete,
+      });
+      environment = Object.fromEntries(
+        Object.entries(environment ?? process.env).filter(
+          ([name]) => name !== envKey && !name.startsWith(SUB2API_PROVIDER.apiKeyEnvironment),
+        ),
+      );
+      environment[RELAY_CAPABILITY_ENV] = loopback.apiKey;
+    } else if (useWestlakeBridge) {
+      loopback = await startChatCompletionsBridge({
+        baseUrl: WESTLAKE_PROVIDER.baseUrl,
+        apiKey: apiKey!,
+        model: options.model,
+        effort: options.effort,
+        onUsageIncomplete: options.onUsageIncomplete,
+        requestGate: requests.gate,
+      });
+      // Codex receives only a disposable loopback credential, including outside proof projections.
+      environment = Object.fromEntries(
+        Object.entries(environment ?? process.env).filter(([name]) => !name.startsWith('WESTLAKEHPC_API_KEY')),
+      );
+      environment[WESTLAKE_PROVIDER.apiKeyEnvironment] = loopback.apiKey;
+    }
+    providerTransport = isolated ?? loopback;
+    usesRequestReceipts = Boolean(providerTransport && options.requestGate);
+    providerSettings = isolated
+      ? {
+          model_provider: isolated.providerId,
+          [`model_providers.${isolated.providerId}.base_url`]: isolated.providerBaseUrl,
+          [`model_providers.${isolated.providerId}.stream_idle_timeout_ms`]: RESPONSES_STREAM_IDLE_TIMEOUT_MS,
+          ...(isolated.modelCatalog ? { model_catalog_json: isolated.modelCatalog } : {}),
+        }
+      : providerId
+        ? {
+            model_provider: providerId,
+            ...(useResponsesRelay
+              ? { [`model_providers.${providerId}.stream_idle_timeout_ms`]: RESPONSES_STREAM_IDLE_TIMEOUT_MS }
+              : {}),
+            ...(provider && typeof provider.base_url === 'string'
+              ? {
+                  [`model_providers.${providerId}.base_url`]: loopback?.baseUrl ?? provider.base_url,
+                }
+              : {}),
+            ...(typeof profileConfig.model_catalog_json === 'string'
+              ? { model_catalog_json: profileConfig.model_catalog_json }
+              : {}),
+          }
+        : {};
+    delete environment.THEOREMOS_LIBRARY_HOST_CONFIG;
+    // Old executables may still be selected through a frozen profile.
+    delete environment.THEOREMOS_HOST_AGENT_CONTROL;
     options.signal?.throwIfAborted();
-    const leanEnvironmentHealth = await runHarnessLeanHealthCheck({ ...options, profile: nativeProfile, environment });
+    const privateRunReadFiles: string[] = [];
+    if (options.privateRunRoot) {
+      // These are the worker's sanitized Lean projection and frozen model metadata.
+      const environmentFile = environment.DEEPSCIENTIST_MATH_ENV_FILE;
+      if (environmentFile?.endsWith('.json')) privateRunReadFiles.push(environmentFile);
+      if (!isolated && typeof providerSettings.model_catalog_json === 'string') {
+        const catalog = path.resolve(options.profile, providerSettings.model_catalog_json);
+        privateRunReadFiles.push(catalog);
+        providerSettings.model_catalog_json = catalog;
+      }
+      // Establish the private parents before the thread freezes its shell permissions.
+      for (const name of ['sessions', 'archived_sessions', '.state']) {
+        const directory = path.join(nativeProfile, name);
+        assertMathCanonicalPath(directory);
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      }
+      const sessionIndex = path.join(nativeProfile, 'session_index.jsonl');
+      assertMathCanonicalPath(sessionIndex);
+      fs.closeSync(fs.openSync(sessionIndex, 'a', 0o600));
+      environment.CODEX_SQLITE_HOME = path.join(nativeProfile, '.state');
+    }
+    const launchOptions = { ...options, profile: nativeProfile, environment, privateRunReadFiles };
+    const leanEnvironmentHealth = await runHarnessLeanHealthCheck(launchOptions);
     if (leanEnvironmentHealth) options.onActivity?.({ event: 'lean_environment_ready', health: leanEnvironmentHealth });
     processLaunch = options.isolateProcess
-      ? prepareHarnessProcess(
-          { ...options, profile: nativeProfile, environment },
-          options.executable,
-          ['app-server', '--listen', 'stdio://'],
-          3,
-        )
+      ? prepareHarnessProcess(launchOptions, options.executable, ['app-server', '--listen', 'stdio://'], 3)
       : undefined;
     if (leanEnvironmentHealth && processLaunch)
       processLaunch.isolationReceipt.leanEnvironmentHealth = leanEnvironmentHealth;
@@ -409,7 +433,7 @@ async function openCodexMathSession(
       processLaunch ? { ...processLaunch, infoDescriptor: 3 } : isolated,
     );
   } catch (error) {
-    await providerTransport?.close();
+    await Promise.allSettled([loopback?.close(), isolated?.close()]);
     throw error;
   }
   let closing: Promise<void> | undefined;
@@ -433,23 +457,79 @@ async function openCodexMathSession(
   const aborted = () => {
     void closeSession().catch(() => {});
   };
+  const drainTurnRequests = async () => {
+    if (!requests.busy) return;
+    // A terminal stdio frame can arrive before the relay settles its usage receipt.
+    let deadline: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        requests.drain(),
+        new Promise<void>((resolve, reject) => {
+          deadline = setTimeout(() => {
+            void closeSession().then(resolve, reject);
+          }, 10_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
+  // Both normal and compact turns can be stopped before their native ID is known.
+  // Replay that request once the ID arrives and retire its RPC on terminal settlement.
+  const createTurnInterrupt = (turnId: () => string | undefined) => {
+    const controller = new AbortController();
+    let deadline: NodeJS.Timeout | undefined;
+    let pending: Promise<void> | undefined;
+    return {
+      request() {
+        if (isTurnSettled() || closing) return;
+        endTurnInput('stopping');
+        deadline ??= setTimeout(() => void closeSession().catch(() => {}), 10_000);
+        const id = turnId();
+        if (!id) return;
+        pending ??= rpc.request('turn/interrupt', { threadId, turnId: id }, controller.signal).then(
+          () => {},
+          error => {
+            if (controller.signal.aborted) return;
+            void closeSession().catch(() => {});
+            throw error;
+          },
+        );
+        void pending.catch(() => {});
+        return pending;
+      },
+      settle() {
+        clearTimeout(deadline);
+        controller.abort();
+      },
+    };
+  };
   type ActiveTurn = {
     id?: string;
     binding: Promise<string | undefined>;
     bind(turnId?: string): void;
     evidence: ReturnType<typeof createTurnEvidence>;
+    interrupt: ReturnType<typeof createTurnInterrupt>;
     resolve(turn: Json): void;
     reject(error: Error): void;
   };
   let currentTurn: ActiveTurn | undefined;
   let compacting:
-    { resolve: (turn: Json) => void; reject: (error: Error) => void; turnId?: string; installed?: boolean } | undefined;
+    | {
+        resolve(): void;
+        reject(error: Error): void;
+        turnId?: string;
+        installed?: boolean;
+        onStarted?: (turnId: string) => void;
+        interrupt: ReturnType<typeof createTurnInterrupt>;
+      }
+    | undefined;
   const earlyCompletions = new Map<string, Json>();
   const completedMessages = new Map<string, string>();
   let lastCompletedResponse: Readonly<{ turnId: string; text: string }> | undefined;
   let lastError: string | undefined;
   let lastFailureDiagnostic: MathAgentFailureDiagnostic | undefined;
-  let lastInputTokens = 0;
+  let lastInputTokens: number | undefined;
   let transportFailure: Error | undefined;
   let threadId = options.threadId;
   let lastStreamActivityAt = 0;
@@ -610,8 +690,10 @@ async function openCodexMathSession(
   };
   rpc.onFailure = error => {
     transportFailure = error;
-    lastError = error.message;
-    lastFailureDiagnostic = undefined;
+    if (!closing && !error.message.startsWith('math_codex_transport_closed:process_exit:code=0:')) {
+      lastError = error.message;
+      lastFailureDiagnostic = undefined;
+    }
     currentTurn?.reject(error);
     compacting?.reject(error);
     if (!closing) {
@@ -637,7 +719,15 @@ async function openCodexMathSession(
     if (threadId !== undefined && params.threadId !== undefined && params.threadId !== threadId) return;
     if (compacting && method === 'turn/started') {
       const { id } = object(params.turn);
-      if (typeof id === 'string') compacting.turnId ??= id;
+      if (typeof id === 'string' && id && !compacting.turnId) {
+        compacting.turnId = id;
+        try {
+          compacting.onStarted?.(id);
+        } catch (error) {
+          compacting.reject(error instanceof Error ? error : new Error('math_codex_compaction_start_failed'));
+        }
+        if (turnPhase === 'stopping') compacting.interrupt.request();
+      }
     }
     if (method === 'item/started' || method === 'item/completed') {
       const item = object(params.item);
@@ -721,10 +811,8 @@ async function openCodexMathSession(
     if (method === 'thread/tokenUsage/updated') {
       const usage = object(params.tokenUsage ?? {}),
         last = object(usage.last ?? {});
-      lastInputTokens =
-        typeof last.inputTokens === 'number' && Number.isSafeInteger(last.inputTokens) && last.inputTokens >= 0
-          ? last.inputTokens
-          : 0;
+      if (typeof last.inputTokens === 'number' && Number.isSafeInteger(last.inputTokens) && last.inputTokens >= 0)
+        lastInputTokens = last.inputTokens;
       if (enableSharedTeam && !usesRequestReceipts) options.onUsageIncomplete?.();
       options.onUsage(object(usage.total ?? {}), {
         ...(typeof params.turnId === 'string' ? { turnId: params.turnId } : {}),
@@ -738,9 +826,9 @@ async function openCodexMathSession(
         !['completed', 'interrupted', 'failed'].includes(turn.status)
       )
         return;
-      if (compacting && turn.id === compacting.turnId) {
+      if (compacting && !isTurnSettled() && turn.id === compacting.turnId) {
         if (turn.status !== 'completed') compacting.reject(new Error('math_codex_compaction_' + turn.status));
-        else if (compacting.installed) compacting.resolve(turn);
+        else if (compacting.installed) compacting.resolve();
         else compacting.reject(new Error('math_codex_compaction_missing_summary'));
       }
       const owner = currentTurn?.evidence.route(turn.id);
@@ -759,6 +847,9 @@ async function openCodexMathSession(
     const inherited = profileConfig.mcp_servers;
     const disabled = Object.fromEntries(Object.keys(inherited ?? {}).map(name => [name, { enabled: false }]));
     const soloWorkspace = options.soloProofWorkspace && !isolated && !options.readOnlyWorkspace;
+    const shellReadRoots = isolated
+      ? []
+      : harnessReadRoots(environment, [options.workspace], options.executable, options.readableRoots);
     const managedTools = options.soloProofWorkspace || options.skills?.length || options.tools;
     const limitedProviderTools = Boolean(providerTransport);
     const settings = {
@@ -806,12 +897,24 @@ async function openCodexMathSession(
           ? {
               ...mathWorkerPermissionConfig(
                 options.workspace,
-                options.hiddenRoots,
+                [
+                  ...(options.hiddenRoots ?? []),
+                  ...(options.privateRunRoot
+                    ? [
+                        ...hostPrivateRoots([path.join(nativeProfile, 'tmp')], [], [nativeProfile]),
+                        ...(typeof providerSettings.model_catalog_json === 'string'
+                          ? [providerSettings.model_catalog_json]
+                          : []),
+                      ]
+                    : []),
+                ],
                 // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH; they link to the launcher.
-                hostPrivateRoots(
-                  [options.workspace, path.join(nativeProfile, 'tmp')],
-                  harnessReadRoots(environment, [options.workspace], options.executable, options.readableRoots),
-                ),
+                hostPrivateRoots([options.workspace, path.join(nativeProfile, 'tmp')], shellReadRoots),
+                [
+                  ...shellReadRoots,
+                  path.join(nativeProfile, 'tmp'),
+                  ...(environment.DEEPSCIENTIST_MATH_LEAN_LOCK ? [environment.DEEPSCIENTIST_MATH_LEAN_LOCK] : []),
+                ],
               ),
               ...shellCredentialPolicy,
               ...shellTemporaryPolicy,
@@ -848,9 +951,9 @@ async function openCodexMathSession(
       // Refresh discovery before the thread caches the skill list.
       const discovered = await rpc.request('skills/list', { cwds: [options.workspace], forceReload: true });
       assertMathAgentSkillsDiscovered(discovered, options.workspace, skills);
-      assertMathAgentSkillsCurrent(skills);
-      options.signal?.throwIfAborted();
     }
+    assertMathAgentSkillsCurrent(skills);
+    options.signal?.throwIfAborted();
     const request = threadDispatch(options.threadId ?? '', metadataOnlyResume, settings, tools?.definitions);
     const result = await rpc.request(request.method, request.params).catch(error => {
       if (
@@ -918,22 +1021,39 @@ async function openCodexMathSession(
       get lastCompletedResponse() {
         return lastCompletedResponse;
       },
-      compact: async () => {
+      compact: async onStarted => {
         options.signal?.throwIfAborted();
         if (closing || transportFailure) throw transportFailure ?? new Error('math_codex_transport_closed:closing');
         if (currentTurn || compacting) throw new Error('math_codex_turn_already_running');
-        const done = new Promise<Json>((resolve, reject) => {
-          compacting = { resolve, reject };
+        const interrupt = createTurnInterrupt(() => compacting?.turnId);
+        const settle = () => {
+          endTurnInput('settled');
+          interrupt.settle();
+        };
+        const done = new Promise<void>((resolve, reject) => {
+          compacting = {
+            onStarted,
+            interrupt,
+            resolve: () => {
+              settle();
+              resolve();
+            },
+            reject: error => {
+              settle();
+              reject(error);
+            },
+          };
         });
         startTurn();
         const cancel = scheduleMathTimeout(() => {
           compacting?.reject(new Error('math_codex_compaction_timeout'));
-          void closeSession();
+          void closeSession().catch(() => {});
         }, options.turnTimeoutMs ?? 120_000);
         const stop = () => compacting?.reject(new Error('math_codex_compaction_closed'));
         options.signal?.addEventListener('abort', stop, { once: true });
         try {
           await Promise.all([rpc.request('thread/compact/start', { threadId }), done]);
+          await drainTurnRequests();
         } catch (error) {
           await closeSession();
           options.signal?.throwIfAborted();
@@ -942,14 +1062,14 @@ async function openCodexMathSession(
           cancel?.();
           options.signal?.removeEventListener('abort', stop);
           compacting = undefined;
-          turnPhase = 'settled';
+          settle();
         }
       },
       run: async (message, messageId, workspace, onStarted) => {
-        lastCompletedResponse = undefined;
-        options.signal?.throwIfAborted();
-        if (transportFailure) throw transportFailure;
         if (currentTurn || compacting) throw new Error('math_codex_turn_already_running');
+        options.signal?.throwIfAborted();
+        if (closing || transportFailure) throw transportFailure ?? new Error('math_codex_transport_closed:closing');
+        lastCompletedResponse = undefined;
         if (priorBoundaryCheckpoint)
           message =
             'Host continuation: the preceding turn ended at a settled request boundary for a checkpoint. ' +
@@ -978,16 +1098,28 @@ async function openCodexMathSession(
         const binding = new Promise<string | undefined>(resolve => {
           bind = resolve;
         });
+        let cancelTimer: (() => void) | undefined;
+        let cancelCheckpointTimer: (() => void) | undefined;
+        const startController = new AbortController();
+        const interrupt = createTurnInterrupt(() => turn.id);
+        const settle = (error?: Error) => {
+          endTurnInput('settled');
+          cancelTimer?.();
+          cancelCheckpointTimer?.();
+          interrupt.settle();
+          startController.abort(error);
+        };
         const turn: ActiveTurn = {
           binding,
           bind,
           evidence: createTurnEvidence(),
+          interrupt,
           resolve: turn => {
-            endTurnInput('settled');
+            settle();
             resolve(turn);
           },
           reject: error => {
-            endTurnInput('settled');
+            settle(error);
             reject(error);
           },
         };
@@ -996,12 +1128,28 @@ async function openCodexMathSession(
         outputTails.clear();
         earlyActivities.clear();
         let checkpoint: 'request' | 'tool' | 'timeout' | undefined;
-        let interruptionRequested = false;
-        let cancelTimer: (() => void) | undefined;
-        let cancelCheckpointTimer: (() => void) | undefined;
-        let interruptDeadline: NodeJS.Timeout | undefined;
+        let settledOutputDigest: string | undefined;
         try {
-          if (watchTurnOutput) turnOutput = await watchTurnOutput(() => checkpoint !== undefined, turn.reject);
+          if (options.turnCheckpointMs)
+            cancelCheckpointTimer = scheduleMathTimeout(() => {
+              if (!isTurnRunning() || closing) return;
+              // Let the admitted response and native tools finish at the next request boundary.
+              turnCheckpointReached = true;
+              requests.cancelNotifications();
+            }, options.turnCheckpointMs);
+          if (options.turnTimeoutMs)
+            cancelTimer = scheduleMathTimeout(() => {
+              if (isTurnSettled() || closing || (turnOutput?.digest && !requests.busy)) return;
+              if (!turn.id) {
+                turn.reject(new Error('math_codex_turn_timeout'));
+                void closeSession().catch(() => {});
+                return;
+              }
+              checkpoint = 'timeout';
+              interrupt.request();
+            }, options.turnTimeoutMs);
+          if (watchTurnOutput)
+            turnOutput = await watchTurnOutput(() => checkpoint !== undefined, turn.reject, startController.signal);
           const started = await rpc.request(
             'turn/start',
             nativeProcess
@@ -1040,6 +1188,7 @@ async function openCodexMathSession(
                       : []),
                   ],
                 },
+            startController.signal,
           );
           skillsDispatched = true;
           const turnId = object(started.turn).id;
@@ -1054,23 +1203,10 @@ async function openCodexMathSession(
             if (entry.turnId !== turnId) publicItems.delete(key);
             else publishPublicItem(entry);
           }
-          const requestInterruption = () => {
-            if (interruptionRequested) return;
-            interruptionRequested = true;
-            endTurnInput('stopping');
-            // A cleanup deadline after submission/cancellation is independent of solving budgets.
-            interruptDeadline = setTimeout(() => {
-              void closeSession();
-            }, 10_000);
-            void rpc.request('turn/interrupt', { threadId, turnId }).catch(() => {
-              // A terminal event can precede this reply; a late rejection must not stop the next turn.
-              if (currentTurn === turn && !isTurnSettled()) void closeSession();
-            });
-          };
           const stopAfterRequests = () => {
             endTurnInput('stopping');
-            requests.drainThen(() => {
-              if (currentTurn === turn && !isTurnSettled() && !closing) requestInterruption();
+            void requests.drain().then(() => {
+              if (currentTurn === turn) interrupt.request();
             });
           };
           checkTurnCheckpoint = boundary => {
@@ -1084,7 +1220,7 @@ async function openCodexMathSession(
             // For relayed turns the unpaid request boundary confirms tools had a
             // chance to finish and save a valid output.
             turnOutput?.check();
-            if (turnOutput?.submitted || !isTurnRunning() || closing) return false;
+            if (turnOutput?.digest || !isTurnRunning() || closing) return false;
             checkpoint = boundary;
             stopAfterRequests();
             return true;
@@ -1094,30 +1230,13 @@ async function openCodexMathSession(
           if (early) turn.resolve(early);
           // An explicit stop can arrive while turn/start still has no remote turn id.
           // Replay it after acknowledgement unless a terminal event already settled it.
-          if (turnPhase === 'stopping' && !closing) requestInterruption();
+          if (turnPhase === 'stopping') interrupt.request();
           onStarted(turnId);
           turnOutput?.bind(turnId, stopAfterRequests);
           turnOutput?.check('watch');
-          if (options.turnCheckpointMs)
-            cancelCheckpointTimer = scheduleMathTimeout(() => {
-              // Keep the admitted response and its native tools alive. Admission
-              // performs the handoff; natural completion or the hard deadline also
-              // settles a turn which never asks for another request.
-              if (currentTurn !== turn || !isTurnRunning() || closing) return;
-              turnCheckpointReached = true;
-              requests.cancelNotifications();
-            }, options.turnCheckpointMs);
-          if (options.turnTimeoutMs)
-            cancelTimer = scheduleMathTimeout(() => {
-              // Draining paid requests still consumes the existing turn allowance.
-              if (turnOutput?.submitted && !requests.busy) return;
-              checkpoint = 'timeout';
-              // Only check sources after turn/completed confirms the writer stopped.
-              requestInterruption();
-            }, options.turnTimeoutMs);
           const finished = await done;
           await tools?.settled();
-          await requests.drainCompletion;
+          await drainTurnRequests();
           // Native watches are debounced and can be a noop on unsupported
           // hosts. Completion remains a deterministic final discovery boundary.
           if (finished.status !== 'failed') turnOutput?.check('settled');
@@ -1125,7 +1244,7 @@ async function openCodexMathSession(
           if (typeof finished.status !== 'string') throw new Error('math_codex_turn_status_missing');
           const outcome = turn.evidence.outcome(
             finished.status,
-            turnOutput?.submitted ?? false,
+            Boolean(turnOutput?.digest),
             checkpoint !== undefined,
             Array.isArray(finished.items) && finished.items.some(isTurnOutputItem),
           );
@@ -1149,8 +1268,9 @@ async function openCodexMathSession(
           priorBoundaryCheckpoint =
             checkpoint === 'request' &&
             !externallyInterrupted &&
-            !turnOutput?.submitted &&
+            !turnOutput?.digest &&
             finished.status === 'interrupted';
+          if (outcome === 'submitted' || outcome === 'completed') settledOutputDigest = turnOutput?.digest;
           return outcome;
         } catch (error) {
           // A local evidence failure must stop the remote writer before callers can retry or inspect its files.
@@ -1159,16 +1279,13 @@ async function openCodexMathSession(
           options.signal?.throwIfAborted();
           throw error;
         } finally {
-          cancelTimer?.();
-          cancelCheckpointTimer?.();
-          clearTimeout(interruptDeadline);
+          settle();
           const outputWatch = turnOutput;
           turnOutput = undefined;
           if (outputWatch && !closing && !transportFailure)
             await outputWatch.close().catch(() => closeSession().catch(() => {}));
           checkTurnCheckpoint = undefined;
           turnCheckpointReached = false;
-          endTurnInput('settled');
           await tools?.settled();
           turn.bind();
           currentTurn = undefined;
@@ -1176,13 +1293,18 @@ async function openCodexMathSession(
           outputTails.clear();
           completedMessages.clear();
           earlyActivities.clear();
+          options.completedOutput?.settled?.(options.signal?.aborted ? undefined : settledOutputDigest);
         }
       },
       interrupt: async () => {
+        if (isTurnSettled() || closing) return;
+        if (compacting) {
+          await compacting.interrupt.request();
+          return;
+        }
+        if (!currentTurn) return;
         externallyInterrupted = true;
-        endTurnInput('stopping');
-        const turnId = currentTurn?.id;
-        if (turnId && !isTurnSettled() && !closing) await rpc.request('turn/interrupt', { threadId, turnId });
+        await currentTurn.interrupt.request();
       },
       notify: requests.notify,
       close: closeSession,

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_EXAMPLE_PROOF } from '../src/math/localExample';
+import { mathDigest } from '../src/math/mathRuntimeIo';
 import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
 import { directSolverModules, type SolverModules } from '../src/solver/modules';
 import { committedSource, git } from '../src/solver/problem';
@@ -140,7 +141,9 @@ describe('single solver early proof submission', () => {
     const source = path.join(project, 'Submission.lean');
     const submit = (index = 0) => {
       const session = sessions[index];
-      session.options.completedOutput!.validate(captureLeanCompletion(project));
+      const output = session.options.completedOutput!;
+      output.validate(captureLeanCompletion(project));
+      output.settled!(mathDigest(fs.readFileSync(output.file)));
       session.done.resolve('submitted');
     };
     const current = {
@@ -193,6 +196,18 @@ describe('single solver early proof submission', () => {
     expect(current.open).toHaveBeenCalledOnce();
     expect(current.state.tokenBudget).toMatchObject({ status: 'unlimited', maxTotalTokens: 0 });
     expect(current.sessions[0].options.turnTimeoutMs).toBeUndefined();
+  });
+
+  it('keeps the checkpoint status when the diagnostic is overwritten before the writer stops', async () => {
+    const current = fixture();
+    await current.started();
+    fs.writeFileSync(current.source, LOCAL_EXAMPLE_PROOF);
+    current.submit();
+    await current.wait(current.stopping.promise);
+    fs.writeFileSync(current.sessions[0].options.completedOutput!.file, '{}');
+    current.stopped.resolve({ status: 'stopped' });
+    expect((await current.completion)?.check.passed).toBe(true);
+    expect(current.state.candidate?.status).toBe('checkpoint');
   });
 
   it.each(['missing', 'unconfirmed', 'throw'] as const)(

@@ -68,6 +68,8 @@ export type MathAgentOptions = {
   readableRoots?: readonly string[];
   /** Hide present and future peer directories, then expose only this workspace below its direct parent. */
   isolatedWorkspaceParent?: string;
+  /** Hide host-owned run state while exposing explicitly selected role files and directories. */
+  privateRunRoot?: string;
   readIsolation?: {
     environment: LeanTaskEnvironment;
     packages?: 'none' | 'sources';
@@ -77,6 +79,8 @@ export type MathAgentOptions = {
   completedOutput?: {
     file: string;
     validate: (value: unknown) => void;
+    /** Confirm the digest after the writer's turn settles, or discard provisional output. */
+    settled?: (outputDigest?: string) => void;
     /** Review advisory outputs that did not qualify as a completed submission. */
     reviewIncomplete?: (value: unknown, turnId: string) => string | undefined;
     validationFeedback?: (error: unknown, output: { text: string; turnId: string }) => string;
@@ -91,8 +95,7 @@ export type MathAgentSession = {
   readonly lastFailureDiagnostic?: MathAgentFailureDiagnostic;
   readonly lastInputTokens?: number;
   readonly lastCompletedResponse?: Readonly<{ turnId: string; text: string }>;
-  /** Turn totals must be emitted once for that turn, rather than passed off as thread totals. */
-  readonly usageSource?: 'upstream-requests' | 'native-thread-totals' | 'native-turn-totals';
+  readonly usageSource?: 'upstream-requests' | 'native-thread-totals';
   /** The adapter can queue advisory history without steering or starting a turn. */
   readonly advisoryNotifications?: 'native-history';
   readonly isolationReceipt?: Record<string, unknown>;
@@ -103,7 +106,7 @@ export type MathAgentSession = {
   /** Advisory updates can enter native history without interrupting or starting work.
    * The default remains turn-bound steering for effective instructions. */
   notify?: (message: string, options?: { waitForRequest?: boolean; mode?: 'advisory' }) => Promise<void>;
-  compact?: () => Promise<void>;
+  compact?: (onStarted?: (turnId: string) => void) => Promise<void>;
   interrupt: () => Promise<void>;
   close: () => Promise<void>;
   stopForFreeze?: () => Promise<

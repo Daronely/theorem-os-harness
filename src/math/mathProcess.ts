@@ -136,6 +136,7 @@ const noteSessionExit = (child: ChildProcess): void => {
     /* Without a clock reading no member can prove session continuity. */
   }
   if (uptime) sessionExitTicks.set(child, Number(uptime[1]) * 100 + Number(uptime[2]));
+  else trackedExitWithoutClock.add(child);
 };
 
 /** Record when an owned detached child exits so a later session sweep can prove its session id was not reused. */
@@ -164,20 +165,17 @@ const readSessionMember = (pid: string, sid: number) => {
  * misses them; a bwrap child stranded before PR_SET_PDEATHSIG then waits forever.
  * Linux keeps a session id reserved while any member lives, so a member started
  * no later than the observed leader exit proves the session was never reused. */
-function leakedSessionMembers(child: ChildProcess): SessionMember[] {
+function leakedSessionMembers(child: ChildProcess): SessionMember[] | null {
   const sid = child.pid;
   if (process.platform !== 'linux' || !sid || !childExited(child)) return [];
-  // A live /proc entry is a recycled pid, except our own leader before the runtime reaps it.
-  const leader = readSessionMember(String(sid), sid);
-  if (leader ? leader.state !== 'Z' || leader.ppid !== process.pid : fs.existsSync(`/proc/${sid}`)) return [];
   // Only an exit observed while tracked bounds the session; untracked children are not swept.
   const exitTicks = sessionExitTicks.get(child);
-  if (exitTicks === undefined) return [];
+  if (exitTicks === undefined) return trackedExitWithoutClock.has(child) ? null : [];
   let entries: string[];
   try {
     entries = fs.readdirSync('/proc');
   } catch {
-    return [];
+    return null;
   }
   const members: SessionMember[] = [];
   let continuous = false;
@@ -188,7 +186,11 @@ function leakedSessionMembers(child: ChildProcess): SessionMember[] {
     if (Number(member.start) <= exitTicks) continuous = true;
     if (member.state !== 'Z' && member.state !== 'X') members.push({ pid: Number(entry), start: member.start });
   }
-  return continuous ? members : [];
+  if (!members.length) return members;
+  // A live leader PID can have been recycled. In either case, only signal a session with proven continuity.
+  const leader = readSessionMember(String(sid), sid);
+  const recycled = leader ? leader.state !== 'Z' || leader.ppid !== process.pid : fs.existsSync(`/proc/${sid}`);
+  return continuous && !recycled ? members : null;
 }
 
 const killSessionMembers = (child: ChildProcess, members: readonly SessionMember[]): void => {
@@ -212,6 +214,7 @@ function sweepExitedSession(child: ChildProcess): number | null {
     return nativeProcess.sweep(child.pid, ticks);
   }
   const members = leakedSessionMembers(child);
+  if (!members) return null;
   killSessionMembers(child, members);
   return members.length;
 }

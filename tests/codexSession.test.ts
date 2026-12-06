@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { prepareWestlakeProfile, westlakeProfileDigest } from '../src/runtime/we
 import { prepareSub2apiProfile, sub2apiProfileDigest } from '../src/runtime/sub2api';
 import { assertResearchHarnessCurrent, bindResearchHarness } from '../src/runtime/researchHarness';
 import { nativeFileWatchFixture } from './helpers/nativeFileWatchFixture';
+import { mathDigest } from '../src/math/mathRuntimeIo';
 
 describe('Codex app-server adapter without provider calls', () => {
   let root: string;
@@ -571,23 +573,35 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     expect(start.config).not.toHaveProperty('sandbox_workspace_write.network_access');
   });
 
-  it('hides host socket roots unless they hold the workspace', () => {
-    expect(mathWorkerPermissionConfig('/home/user/work', [], [])['permissions.math-worker.filesystem']).toEqual({
+  it('masks host socket roots around the workspace and explicit read paths', async () => {
+    expect(mathWorkerPermissionConfig('/home/user/work', [], [], [])['permissions.math-worker.filesystem']).toEqual({
       '/': 'read',
       '/home/user/work': 'write',
       '/run': 'none',
       '/tmp': 'none',
     });
-    expect(mathWorkerPermissionConfig('/tmp/work', [], [])['permissions.math-worker.filesystem']).toEqual({
-      '/': 'read',
-      '/tmp/work': 'write',
-      '/run': 'none',
-    });
-    expect(mathWorkerPermissionConfig('/tmpfs/work', [], [])['permissions.math-worker.filesystem']).toMatchObject({
+    const temporary = fs.mkdtempSync('/tmp/math-permissions-');
+    const socket = net.createServer();
+    try {
+      const workspace = fs.mkdtempSync(path.join(temporary, 'work-'));
+      const readRoot = fs.mkdtempSync(path.join(temporary, 'read-'));
+      const sibling = path.join(temporary, 'host.sock');
+      await new Promise<void>(resolve => socket.listen(sibling, resolve));
+      const permissions = mathWorkerPermissionConfig(workspace, [], [], [readRoot])[
+        'permissions.math-worker.filesystem'
+      ] as Record<string, string>;
+      expect(permissions).toMatchObject({ '/': 'read', [workspace]: 'write', '/run': 'none', [sibling]: 'none' });
+      expect(permissions[temporary]).toBeUndefined();
+      expect(permissions[readRoot]).toBeUndefined();
+    } finally {
+      await new Promise<void>(resolve => socket.close(() => resolve()));
+      fs.rmSync(temporary, { recursive: true, force: true });
+    }
+    expect(mathWorkerPermissionConfig('/tmpfs/work', [], [], [])['permissions.math-worker.filesystem']).toMatchObject({
       '/tmp': 'none',
     });
     expect(
-      mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'], [])['permissions.math-worker.filesystem'],
+      mathWorkerPermissionConfig('/work/run/a', ['/opt/app', '/work'], [], [])['permissions.math-worker.filesystem'],
     ).toEqual({ '/': 'read', '/work/run/a': 'write', '/run': 'none', '/tmp': 'none', '/opt/app': 'none' });
   });
 
@@ -598,6 +612,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
         '/home/user/work',
         ['/opt/app', '/opt/app/lib'],
         ['/tmp/codex-daemon/sock', '/run/user/1/bus', '/home/user/.ssh'],
+        [],
       )['permissions.math-worker.filesystem'],
     ).toEqual({
       '/': 'read',
@@ -607,14 +622,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       '/opt/app': 'none',
       '/home/user/.ssh': 'none',
     });
-    // When the workspace sits under /tmp, /tmp stays open and a private root inside it is still hidden.
+    // Explicit private paths are masked even when they do not exist at launch.
     expect(
-      mathWorkerPermissionConfig('/tmp/work', [], ['/tmp/other/sock'])['permissions.math-worker.filesystem'],
-    ).toEqual({
+      mathWorkerPermissionConfig('/tmp/work', [], ['/tmp/nonexistent-private/sock'], [])[
+        'permissions.math-worker.filesystem'
+      ],
+    ).toMatchObject({
       '/': 'read',
       '/tmp/work': 'write',
       '/run': 'none',
-      '/tmp/other/sock': 'none',
+      '/tmp/nonexistent-private/sock': 'none',
     });
   });
 
@@ -1110,6 +1127,50 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     expect(fs.readdirSync(path.join(root, 'worker-one', '.scratch', 'tmp'))).toEqual(['worker-one.txt']);
     expect(fs.readdirSync(path.join(root, 'worker-two', '.scratch', 'tmp'))).toEqual(['worker-two.txt']);
+  });
+
+  it('keeps hosted profile state out of shell permissions while preserving Codex helper commands', async () => {
+    const privateRunRoot = path.join(root, 'web-run');
+    const profile = path.join(privateRunRoot, 'codex');
+    const nativeProfile = path.join(profile, 'runtime');
+    const workspace = path.join(privateRunRoot, 'result.json.runtime', 'worktree');
+    const environmentFile = path.join(path.dirname(workspace), 'environment-solver.json');
+    for (const directory of [workspace, path.join(nativeProfile, 'tmp')]) fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(profile, 'config.toml'), '');
+    fs.writeFileSync(environmentFile, '{}');
+    const hasBwrap = process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap');
+    session = await createCodexMathSession({
+      ...options,
+      workspace,
+      profile,
+      privateRunRoot,
+      isolateProcess: hasBwrap,
+      environment: { ...options.environment, DEEPSCIENTIST_MATH_ENV_FILE: environmentFile },
+    });
+    const calls = fs
+      .readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line));
+    const filesystem = calls.find(call => call.method === 'thread/start').params.config[
+      'permissions.math-worker.filesystem'
+    ];
+    expect(filesystem).toMatchObject({
+      [workspace]: 'write',
+      [path.join(nativeProfile, 'config.toml')]: 'none',
+      [path.join(nativeProfile, 'sessions')]: 'none',
+      [path.join(nativeProfile, 'archived_sessions')]: 'none',
+      [path.join(nativeProfile, 'session_index.jsonl')]: 'none',
+      [path.join(nativeProfile, '.state')]: 'none',
+    });
+    expect(filesystem[profile]).toBeUndefined();
+    expect(filesystem[nativeProfile]).toBeUndefined();
+    expect(filesystem[path.join(nativeProfile, 'tmp')]).toBeUndefined();
+    if (hasBwrap) {
+      expect(session.isolationReceipt).toMatchObject({
+        privateRun: { root: privateRunRoot, workspace, profile: nativeProfile, readOnlyFiles: [environmentFile] },
+      });
+    }
   });
 
   it('recreates the temporary directory before a later turn after host scratch cleanup', async () => {
@@ -1648,10 +1709,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   it('submits a valid atomic file and waits for confirmed writer interruption without a model deadline', async () => {
     const file = path.join(root, 'OUTPUT.json');
+    const settled = vi.fn();
     session = await createCodexMathSession({
       ...options,
       turnTimeoutMs: 0,
-      completedOutput: { file, validate: validSubmission },
+      completedOutput: { file, validate: validSubmission, settled },
     });
     let started = false;
     const done = session.run('wait', 'submit-turn', root, () => {
@@ -1661,6 +1723,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     fs.writeFileSync(file + '.tmp', JSON.stringify({ answer: 'valid' }));
     fs.renameSync(file + '.tmp', file);
     expect(await done).toBe('submitted');
+    expect(settled).toHaveBeenCalledExactlyOnceWith(mathDigest('{"answer":"valid"}'));
     expect(interrupts(root)).toHaveLength(1);
     await session.close();
     expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ answer: 'valid' });
@@ -1720,13 +1783,37 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   it('does not promote a failed turn to submitted even when its output is valid', async () => {
     const file = path.join(root, 'OUTPUT.json');
+    const settled = vi.fn();
+    const validate = vi.fn(validSubmission);
     fs.writeFileSync(file, '{"answer":"valid"}');
     session = await createCodexMathSession({
       ...options,
-      completedOutput: { file, validate: validSubmission },
+      completedOutput: { file, validate, settled },
       environment: { ...process.env, THEOREM_OS_FIXTURE_INTERRUPT_STATUS: 'failed' },
     });
     expect(await session.run('wait', 'failed-submit-turn', root, () => {})).toBe('failed');
+    expect(validate).toHaveBeenCalledOnce();
+    expect(settled).toHaveBeenCalledExactlyOnceWith(undefined);
+  });
+
+  it('revokes a provisional output overwritten before turn settlement', async () => {
+    const file = path.join(root, 'OUTPUT.json');
+    const settled = vi.fn();
+    fs.writeFileSync(file, '{"answer":"valid"}');
+    session = await createCodexMathSession({
+      ...options,
+      completedOutput: {
+        file,
+        validate: value => {
+          validSubmission(value);
+          fs.writeFileSync(file, '{"answer":"overwritten"}');
+        },
+        settled,
+      },
+    });
+    expect(await session.run('wait', 'overwritten-submit-turn', root, () => {})).toBe('interrupted');
+    expect(interrupts(root)).toHaveLength(1);
+    expect(settled).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('rejects a mismatched model before any provider request and fails a disconnected turn', async () => {

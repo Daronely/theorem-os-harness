@@ -34,7 +34,8 @@ export type SingleSolverProofSubmission = { sourceDigest: string; environmentDig
 /** Successful local diagnostics yield writing; only the host's later check can accept a proof. */
 export class SingleSolverProofHandoff {
   readonly output: NonNullable<MathAgentOptions['completedOutput']>;
-  private pending?: SingleSolverProofSubmission;
+  private provisional?: SingleSolverProofSubmission;
+  private pending?: { submission: SingleSolverProofSubmission; outputDigest: string };
   private submitted = new Set<string>();
 
   constructor(
@@ -121,16 +122,32 @@ export class SingleSolverProofHandoff {
           const inspected = inspectLeanSource(readMathText(path.join(project, file)));
           if (inspected.sorryCount || inspected.admitCount) throw new Error('math_single_solver_proof_incomplete');
         }
-        this.submitted.add(identity);
-        this.pending = { sourceDigest, environmentDigest: diagnostic.environmentDigest };
-        onReady(this.pending);
+        this.provisional = { sourceDigest, environmentDigest: diagnostic.environmentDigest };
+        onReady(this.provisional);
+      },
+      settled: outputDigest => {
+        this.pending = outputDigest && this.provisional ? { submission: this.provisional, outputDigest } : undefined;
+        this.provisional = undefined;
       },
     };
   }
 
+  get pendingSubmission(): SingleSolverProofSubmission | undefined {
+    return this.pending?.submission;
+  }
+
   takeSubmission(): SingleSolverProofSubmission | undefined {
-    const submission = this.pending;
+    const pending = this.pending;
     this.pending = undefined;
-    return submission;
+    if (!pending) return;
+    // A writer descendant can still touch the diagnostic between turn settlement and process shutdown.
+    try {
+      if (mathDigest(readMathText(this.output.file, 2_000_000)) !== pending.outputDigest) return;
+    } catch {
+      return;
+    }
+    const { sourceDigest, environmentDigest } = pending.submission;
+    this.submitted.add(sourceDigest + ':' + environmentDigest);
+    return pending.submission;
   }
 }

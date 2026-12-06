@@ -159,11 +159,102 @@ describe('research usage at the real research worker boundary', () => {
       close: async () => {},
     });
     usage.beginMaintenance();
+    usage.turnStarted('native-compact');
     if (reported)
       callbacks.onUsage({ inputTokens: 12, outputTokens: 2, totalTokens: 14 }, { turnId: 'native-compact' });
     usage.finishMaintenance();
     expect(state.usageAccounting).toEqual({ startedTurns: 0, reportedTurns: 0, pending: false, incomplete: !reported });
     expect(state.usage?.totalTokens).toBe(reported ? 14 : undefined);
+  });
+
+  it('binds explicit compaction usage to the acknowledged maintenance turn', async () => {
+    const { state, run, modules } = fixture();
+    let lastInputTokens = 0;
+    let proofTurns = 0;
+    const compacted = vi.fn();
+    await run(
+      modules(async options => ({
+        threadId: 'fixture-thread',
+        get lastInputTokens() {
+          return lastInputTokens;
+        },
+        usageSource: 'native-thread-totals',
+        run: async (_message, _id, _workspace, started) => {
+          const turnId = 'proof-' + ++proofTurns;
+          started(turnId);
+          lastInputTokens = proofTurns === 1 ? 100_000 : 1_000;
+          options.onUsage({ totalTokens: proofTurns === 1 ? 100_001 : 100_101 }, { turnId });
+          return 'completed';
+        },
+        compact: async started => {
+          compacted();
+          lastInputTokens = 1_000;
+          options.onUsage({ totalTokens: 100_051 }, { turnId: 'compact' });
+          started?.('compact');
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      })),
+      2,
+    );
+    expect(compacted).toHaveBeenCalledOnce();
+    expect(state.usage?.totalTokens).toBe(100_101);
+    expect(state.usageAccounting).toMatchObject({ startedTurns: 2, reportedTurns: 2, incomplete: false });
+  });
+
+  it.each([undefined, 'previous-turn'])(
+    'does not give a replayed usage frame to a new turn before its acknowledgement (prior bound turn: %s)',
+    async previousTurn => {
+      const { state, run, modules } = fixture();
+      state.usage = { totalTokens: 30 };
+      let dispatches = 0;
+      const open = async (options: MathAgentOptions): Promise<MathAgentSession> => ({
+        threadId: 'fixture-thread',
+        usageSource: 'native-thread-totals',
+        run: async (_message, _id, _workspace, started) => {
+          if (++dispatches === 1 && previousTurn) {
+            started(previousTurn);
+            options.onUsage({ totalTokens: 30 }, { turnId: previousTurn });
+          } else {
+            options.onUsage({ totalTokens: 30 }, { turnId: previousTurn ?? 'from-before-resume' });
+            started('current-turn');
+          }
+          return 'completed';
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      });
+      await run(modules(open), previousTurn ? 2 : 1);
+      expect(state.usage?.totalTokens).toBe(30);
+      expect(state.usageAccounting).toMatchObject({
+        startedTurns: previousTurn ? 2 : 1,
+        reportedTurns: previousTurn ? 1 : 0,
+        incomplete: true,
+      });
+      expect(state.tokenBudget?.usageComplete).toBe(false);
+    },
+  );
+
+  it('credits an early native usage frame only after the Lead acknowledges its turn ID', async () => {
+    const { state, run, modules } = fixture();
+    await run(
+      modules(async options => ({
+        threadId: 'fixture-thread',
+        usageSource: 'native-thread-totals',
+        run: async (_message, _id, _workspace, started) => {
+          options.onUsage({ totalTokens: 100 }, { turnId: 'stale-turn' });
+          options.onUsage({ totalTokens: 31 }, { turnId: 'current-turn' });
+          started('current-turn');
+          return 'completed';
+        },
+        interrupt: async () => {},
+        close: async () => {},
+      })),
+      1,
+    );
+    expect(state.usage?.totalTokens).toBe(31);
+    expect(state.usageAccounting).toMatchObject({ startedTurns: 1, reportedTurns: 1, incomplete: false });
+    expect(state.tokenBudget?.usageComplete).toBe(true);
   });
 
   it('admits and settles upstream compaction requests between proof turns', () => {
@@ -219,7 +310,7 @@ describe('research usage at the real research worker boundary', () => {
       changed: save,
     });
     const session: MathAgentSession = {
-      usageSource: 'native-turn-totals',
+      usageSource: 'native-thread-totals',
       run: async () => 'completed',
       interrupt: async () => {},
       close: async () => {},

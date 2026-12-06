@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { mathDigest, canonicalMathJson, mathFileIdentity } from '../math/mathRuntimeIo';
+import { parse as parseToml } from 'smol-toml';
+import { mathDigest, canonicalMathJson, mathFileIdentity, readMathFile } from '../math/mathRuntimeIo';
 import { assertMathCanonicalPath } from '../math/paths';
 import type { AgentHarnessIdentity } from '../math/agentHarnessIdentity';
 
@@ -61,7 +62,7 @@ function locateExecutable(command: string, searchPath: string): string | undefin
   });
 }
 
-/** Freeze the Codex executable and config.toml. Keep the digest compatible with saved runs. */
+/** Freeze the Codex executable, config.toml, and any catalog it declares. */
 export function bindResearchHarness(
   id: string,
   command: string,
@@ -76,9 +77,15 @@ export function bindResearchHarness(
   if (!fs.statSync(profile).isDirectory()) throw new Error('math_harness_profile_invalid');
   const file = path.join(profile, 'config.toml');
   assertMathCanonicalPath(file);
-  const configuration = [
-    { name: 'config.toml', sha256: fs.existsSync(file) ? mathDigest(fs.readFileSync(file)) : null },
-  ];
+  const config = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+  const configuration = [{ name: 'config.toml', sha256: config ? mathDigest(config) : null }];
+  const catalog = config && parseToml(config.toString('utf8')).model_catalog_json;
+  // Profiles without a declaration retain the digest stored by earlier runtimes.
+  if (typeof catalog === 'string') {
+    const catalogFile = path.resolve(profile, catalog);
+    assertMathCanonicalPath(catalogFile);
+    configuration.push({ name: 'model_catalog_json', sha256: mathDigest(readMathFile(catalogFile).bytes) });
+  }
   return {
     id: 'codex',
     executable: binary,
@@ -94,23 +101,4 @@ export function assertResearchHarnessCurrent(
 ): void {
   const current = bindResearchHarness(identity.id, identity.executable, identity.profile, environment);
   if (canonicalMathJson(identity) !== canonicalMathJson(current)) throw new Error('math_harness_identity_changed');
-}
-
-/** A fresh comparison attempt gets config.toml, never mutable sessions or credentials. */
-export function projectResearchHarnessProfile(
-  identity: ResearchHarnessIdentity,
-  target: string,
-): ResearchHarnessIdentity {
-  assertResearchHarnessCurrent(identity);
-  assertMathCanonicalPath(target);
-  fs.mkdirSync(target, { mode: 0o700 });
-  const file = path.join(identity.profile, 'config.toml');
-  if (fs.existsSync(file)) {
-    assertMathCanonicalPath(file);
-    fs.writeFileSync(path.join(target, 'config.toml'), fs.readFileSync(file), { mode: 0o400, flag: 'wx' });
-  }
-  assertResearchHarnessCurrent(identity);
-  const projected = bindResearchHarness('codex', identity.executable, target);
-  if (projected.configurationDigest !== identity.configurationDigest) throw new Error('math_harness_identity_changed');
-  return projected;
 }

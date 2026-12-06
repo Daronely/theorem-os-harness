@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { isBoundedResponsesRequest } from './responsesAdmissionReference';
 
 export class ChatBridgeError extends Error {
   constructor(
@@ -14,6 +15,9 @@ const text = z.string().max(8 * 1024 * 1024);
 const name = z.string().regex(/^[A-Za-z0-9_.-]{1,128}$/u);
 const id = z.string().min(1).max(256);
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const MAX_CHAT_CONTENT_PARTS = 4096;
+const MAX_CHAT_TOOLS = 256;
+const MAX_CHAT_INCLUDE = 1;
 const empty = z.array(z.never());
 const status = z.enum(['in_progress', 'completed', 'incomplete']).optional();
 const textPart = z.union([
@@ -22,7 +26,7 @@ const textPart = z.union([
     .object({ type: z.literal('output_text'), text, annotations: empty.optional(), logprobs: empty.optional() })
     .strict(),
 ]);
-const content = z.union([text, z.array(textPart).max(4096)]);
+const content = z.union([text, z.array(textPart).max(MAX_CHAT_CONTENT_PARTS)]);
 const inputItem = z.union([
   z
     .object({
@@ -39,7 +43,7 @@ const inputItem = z.union([
       type: z.literal('reasoning'),
       id: id.optional(),
       status,
-      summary: z.array(z.object({ type: z.literal('summary_text'), text }).strict()).max(4096),
+      summary: z.array(z.object({ type: z.literal('summary_text'), text }).strict()).max(MAX_CHAT_CONTENT_PARTS),
       content: z
         .array(z.object({ type: z.literal('reasoning_text'), text }).strict())
         .nullable()
@@ -93,7 +97,7 @@ const requestSchema = z
     instructions: text.nullable().optional(),
     stream: z.literal(true),
     store: z.literal(false).optional(),
-    tools: z.array(tool).max(256).optional(),
+    tools: z.array(tool).max(MAX_CHAT_TOOLS).optional(),
     tool_choice: toolChoice.optional(),
     parallel_tool_calls: z.boolean().optional(),
     reasoning: z
@@ -116,7 +120,7 @@ const requestSchema = z
     max_output_tokens: count.positive().optional(),
     temperature: z.number().min(0).max(2).optional(),
     top_p: z.number().min(0).max(1).optional(),
-    include: z.array(z.literal('reasoning.encrypted_content')).max(1).optional(),
+    include: z.array(z.literal('reasoning.encrypted_content')).max(MAX_CHAT_INCLUDE).optional(),
     prompt_cache_key: z.string().max(512).optional(),
     service_tier: z.enum(['auto', 'default', 'flex', 'priority']).optional(),
     truncation: z.literal('disabled').optional(),
@@ -136,8 +140,32 @@ function validate<T>(schema: z.ZodType<T>, value: unknown, code: string, httpSta
   return result.data;
 }
 
+function isWithinChatArrayLimits(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return true; // Zod reports malformed shapes.
+  const request = value as RecordValue;
+  const within = (entry: unknown, max: number) => !Array.isArray(entry) || entry.length <= max;
+  if (!within(request.tools, MAX_CHAT_TOOLS) || !within(request.include, MAX_CHAT_INCLUDE)) return false;
+  if (!Array.isArray(request.input)) return true;
+  const inlineContentFits = (entry: unknown) =>
+    !Array.isArray(entry) ||
+    (entry.length <= MAX_CHAT_CONTENT_PARTS &&
+      entry.every(part => !part || (within(part.annotations, 0) && within(part.logprobs, 0))));
+  for (const item of request.input) {
+    if (!item || typeof item !== 'object') continue;
+    if (
+      !within(item.summary, MAX_CHAT_CONTENT_PARTS) ||
+      (item.type !== 'reasoning' && !inlineContentFits(item.content)) ||
+      !inlineContentFits(item.output)
+    )
+      return false;
+  }
+  return true;
+}
+
 /** Summary text carries the original Chat reasoning so a saved transcript can be replayed. */
 export function translateChatBridgeRequest(value: unknown, model: string, effort: string): BridgeRequest {
+  if (!isBoundedResponsesRequest(value) || !isWithinChatArrayLimits(value))
+    throw new ChatBridgeError('unsupported_responses_request');
   const request = validate(requestSchema, value, 'unsupported_responses_request');
   if (request.model !== model || (request.reasoning?.effort && request.reasoning.effort !== effort))
     throw new ChatBridgeError('model_binding_mismatch');
@@ -301,26 +329,32 @@ function translateUsage(value: unknown): RecordValue {
   };
 }
 
+const toolCallDelta = z
+  .object({
+    index: count.max(63),
+    id: id.optional(),
+    type: z.literal('function').optional(),
+    function: z.object({ name: name.optional(), arguments: text.optional() }).strict().optional(),
+  })
+  .strict();
 const deltaSchema = z
   .object({
     role: z.literal('assistant').optional(),
     content: text.nullable().optional(),
     reasoning_content: text.nullable().optional(),
     reasoning: text.nullable().optional(),
-    tool_calls: z
-      .array(
-        z
-          .object({
-            index: count.max(63),
-            id: id.optional(),
-            type: z.literal('function').optional(),
-            function: z.object({ name: name.optional(), arguments: text.optional() }).strict().optional(),
-          })
-          .strict(),
-      )
-      .max(64)
-      .optional(),
+    tool_calls: z.array(toolCallDelta).max(64).optional(),
     refusal: z.null().optional(),
+  })
+  .strict();
+const choiceSchema = z
+  .object({
+    index: z.literal(0),
+    delta: deltaSchema,
+    finish_reason: z.enum(['stop', 'tool_calls', 'length', 'content_filter']).nullable().optional(),
+    logprobs: z.null().optional(),
+    stop_reason: z.union([text, count]).nullable().optional(),
+    token_ids: z.array(count).max(8192).nullable().optional(),
   })
   .strict();
 const chunkSchema = z
@@ -329,26 +363,45 @@ const chunkSchema = z
     object: z.string().optional(),
     created: count.optional(),
     model: z.string().optional(),
-    choices: z
-      .array(
-        z
-          .object({
-            index: z.literal(0),
-            delta: deltaSchema,
-            finish_reason: z.enum(['stop', 'tool_calls', 'length', 'content_filter']).nullable().optional(),
-            logprobs: z.null().optional(),
-            stop_reason: z.union([text, count]).nullable().optional(),
-            token_ids: z.array(count).max(8192).nullable().optional(),
-          })
-          .strict(),
-      )
-      .max(1),
+    choices: z.array(choiceSchema).max(1),
     usage: z.unknown().optional(),
   })
   .passthrough();
+const completionSchema = chunkSchema.extend({
+  choices: z
+    .array(
+      choiceSchema.omit({ delta: true }).extend({
+        message: deltaSchema.extend({
+          tool_calls: z
+            .array(toolCallDelta.omit({ index: true }))
+            .max(64)
+            .optional(),
+        }),
+      }),
+    )
+    .max(1),
+});
+
+function streamRedactor(secret: string) {
+  let pending = '';
+  return (chunk?: string) => {
+    const value = pending + (chunk ?? '');
+    let start = 0,
+      result = '',
+      position: number;
+    while ((position = value.indexOf(secret, start)) >= 0) {
+      result += value.slice(start, position) + '[redacted]';
+      start = position + secret.length;
+    }
+    let tail = chunk === undefined ? 0 : Math.min(value.length - start, secret.length - 1);
+    while (tail && !secret.startsWith(value.slice(-tail))) tail--;
+    pending = tail ? value.slice(-tail) : '';
+    return result + value.slice(start, value.length - tail);
+  };
+}
 
 type OutputItem = RecordValue & { id: string; type: string };
-type ToolState = { callId?: string; name: string; args: string; emitted: number; item?: OutputItem; index?: number };
+type ToolState = { callId?: string; name: string; args: string; item?: OutputItem; index?: number };
 
 export class ChatBridgeStream {
   private sequence = 0;
@@ -364,11 +417,48 @@ export class ChatBridgeStream {
   private finishReason?: string;
   private done = false;
   private failed = false;
+  private readonly redactReasoning: ReturnType<typeof streamRedactor>;
+  private readonly redactMessage: ReturnType<typeof streamRedactor>;
   constructor(
     private readonly model: string,
     private readonly tools: Map<string, 'function' | 'custom'>,
     private readonly emit: (event: RecordValue) => void,
-  ) {}
+    private readonly secret: string,
+  ) {
+    this.redactReasoning = streamRedactor(secret);
+    this.redactMessage = streamRedactor(secret);
+  }
+
+  private redact(value: string) {
+    return value.replaceAll(this.secret, '[redacted]');
+  }
+
+  private redactArguments(json: string) {
+    // Scan validated JSON strings, including keys, so escapes cannot conceal the credential.
+    const delimiters = /["\\]/gu;
+    let open = -1,
+      copied = 0,
+      result = '',
+      match: RegExpExecArray | null;
+    while ((match = delimiters.exec(json))) {
+      if (match[0] === '\\') {
+        delimiters.lastIndex++;
+        continue;
+      }
+      if (open === -1) {
+        open = match.index;
+        continue;
+      }
+      const end = match.index + 1;
+      const value = JSON.parse(json.slice(open, end)) as string;
+      if (value.includes(this.secret)) {
+        result += json.slice(copied, open) + JSON.stringify(this.redact(value));
+        copied = end;
+      }
+      open = -1;
+    }
+    return result + json.slice(copied);
+  }
 
   private send(type: string, data: RecordValue) {
     this.emit({ type, sequence_number: this.sequence++, ...data });
@@ -473,7 +563,7 @@ export class ChatBridgeStream {
         id: `${type === 'custom' ? 'ctc' : 'fc'}_${randomUUID()}`,
         type: type === 'custom' ? 'custom_tool_call' : 'function_call',
         status: 'in_progress',
-        call_id: state.callId,
+        call_id: this.redact(state.callId),
         name: state.name,
         ...(type === 'custom' ? { input: '' } : { arguments: '' }),
       };
@@ -483,16 +573,8 @@ export class ChatBridgeStream {
       if (final) throw new ChatBridgeError('incomplete_upstream_tool', 502);
       return;
     }
-    if (state.item.name !== state.name || state.item.call_id !== state.callId)
+    if (state.item.name !== state.name || state.item.call_id !== this.redact(state.callId!))
       throw new ChatBridgeError('changed_upstream_tool', 502);
-    if (type === 'function' && state.args.length > state.emitted) {
-      this.send('response.function_call_arguments.delta', {
-        item_id: state.item.id,
-        output_index: state.index,
-        delta: state.args.slice(state.emitted),
-      });
-      state.emitted = state.args.length;
-    }
     if (!final) return;
     if (type === 'custom') {
       let raw: unknown;
@@ -501,7 +583,9 @@ export class ChatBridgeStream {
       } catch {
         throw new ChatBridgeError('invalid_custom_tool_arguments', 502);
       }
-      const input = validate(z.object({ input: text }).strict(), raw, 'invalid_custom_tool_arguments', 502).input;
+      const input = this.redact(
+        validate(z.object({ input: text }).strict(), raw, 'invalid_custom_tool_arguments', 502).input,
+      );
       state.item.input = input;
       if (input)
         this.send('response.custom_tool_call_input.delta', {
@@ -516,11 +600,19 @@ export class ChatBridgeStream {
       } catch {
         throw new ChatBridgeError('invalid_function_tool_arguments', 502);
       }
-      state.item.arguments = state.args;
+      // Redact after validating the complete JSON. An upstream argument can spell
+      // a key with JSON escapes or across deltas, so raw deltas cannot be forwarded.
+      const args = this.redactArguments(state.args);
+      state.item.arguments = args;
+      this.send('response.function_call_arguments.delta', {
+        item_id: state.item.id,
+        output_index: state.index,
+        delta: args,
+      });
       this.send('response.function_call_arguments.done', {
         item_id: state.item.id,
         output_index: state.index,
-        arguments: state.args,
+        arguments: args,
       });
     }
   }
@@ -531,6 +623,20 @@ export class ChatBridgeStream {
       this.done = true;
       return;
     }
+    this.acceptChunk(validate(chunkSchema, this.parse(data), 'unsupported_upstream_chunk', 502));
+  }
+  acceptJson(data: string) {
+    const { choices, usage } = validate(completionSchema, this.parse(data), 'unsupported_upstream_completion', 502);
+    this.acceptChunk({
+      choices: choices.map(({ message, ...choice }) => ({
+        ...choice,
+        delta: { ...message, tool_calls: message.tool_calls?.map((call, index) => ({ ...call, index })) },
+      })),
+      usage,
+    });
+    this.accept('[DONE]');
+  }
+  private parse(data: string): unknown {
     let value: unknown;
     try {
       value = JSON.parse(data);
@@ -538,7 +644,9 @@ export class ChatBridgeStream {
       throw new ChatBridgeError('invalid_upstream_json', 502);
     }
     if (value && typeof value === 'object' && 'error' in value) throw new ChatBridgeError('upstream_stream_error', 502);
-    const chunk = validate(chunkSchema, value, 'unsupported_upstream_chunk', 502);
+    return value;
+  }
+  private acceptChunk(chunk: z.infer<typeof chunkSchema>) {
     if (chunk.usage != null) {
       const usage = translateUsage(chunk.usage);
       if (this.usage && JSON.stringify(this.usage) !== JSON.stringify(usage))
@@ -551,10 +659,10 @@ export class ChatBridgeStream {
     const delta = choice.delta;
     if (delta.reasoning && delta.reasoning_content && delta.reasoning !== delta.reasoning_content)
       throw new ChatBridgeError('ambiguous_upstream_reasoning', 502);
-    this.append('reasoning', delta.reasoning_content ?? delta.reasoning ?? '');
-    this.append('message', delta.content ?? '');
+    this.append('reasoning', this.redactReasoning(delta.reasoning_content ?? delta.reasoning ?? ''));
+    this.append('message', this.redactMessage(delta.content ?? ''));
     for (const part of delta.tool_calls ?? []) {
-      const state = this.calls.get(part.index) ?? { name: '', args: '', emitted: 0 };
+      const state = this.calls.get(part.index) ?? { name: '', args: '' };
       if (part.id) {
         if (state.callId && state.callId !== part.id) throw new ChatBridgeError('changed_upstream_tool', 502);
         state.callId = part.id;
@@ -570,6 +678,8 @@ export class ChatBridgeStream {
     if (!this.finishReason) throw new ChatBridgeError('missing_upstream_finish_reason', 502);
     if (this.finishReason === 'stop' && this.calls.size)
       throw new ChatBridgeError('inconsistent_upstream_finish_reason', 502);
+    this.append('reasoning', this.redactReasoning());
+    this.append('message', this.redactMessage());
     const completed = this.finishReason === 'stop' || this.finishReason === 'tool_calls';
     if (completed) {
       if (this.finishReason === 'tool_calls' && !this.calls.size)
@@ -577,8 +687,9 @@ export class ChatBridgeStream {
       const callIds = new Set<string>();
       for (const state of this.calls.values()) {
         this.toolEvent(state, true);
-        if (callIds.has(state.callId!)) throw new ChatBridgeError('duplicate_upstream_tool_call', 502);
-        callIds.add(state.callId!);
+        const callId = this.redact(state.callId!);
+        if (callIds.has(callId)) throw new ChatBridgeError('duplicate_upstream_tool_call', 502);
+        callIds.add(callId);
       }
     }
     if (this.reasoningItem) {

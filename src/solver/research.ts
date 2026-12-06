@@ -470,6 +470,7 @@ export async function runResearchLead(input: {
             model: state.model,
             effort: state.effort,
             threadId: state.threadId,
+            signal,
             ...turnTiming,
             instructions,
             onActivity: activity => {
@@ -689,7 +690,7 @@ export async function runResearchLead(input: {
         usage.beginMaintenance();
         explicitCompaction = true;
         try {
-          await session.compact();
+          await session.compact(turnId => usage.turnStarted(turnId));
           signal.throwIfAborted();
           dispatched = undefined;
           compactedUsageVersion = contextUsageVersion;
@@ -932,6 +933,7 @@ export async function runResearchLead(input: {
             turnSession,
             signal,
             turnId => {
+              usage.turnStarted(turnId);
               if (nativePlanReview && mayStartProofWork()) deliveredApprovedPlan = true;
               dispatched =
                 responsibility === undefined ? undefined : { responsibility, threadId: turnSession.threadId };
@@ -1036,7 +1038,7 @@ export async function runResearchLead(input: {
         candidate.provenance.workerId !== workerId
       )
         throw new Error('math_candidate_identity_changed');
-      const singleSubmission = singleHandoff?.takeSubmission();
+      const singleSubmission = singleHandoff?.pendingSubmission;
       // Keep a settled solo draft in its existing session while it has open goals.
       // The writer still stops before the host freezes or checks its source.
       if (
@@ -1063,14 +1065,15 @@ export async function runResearchLead(input: {
         return 'draft';
       }
       liveDraft = false;
-      if (singleSubmission || skillMode) {
+      if (singleSubmission || skillMode || (singleHandoff && candidate.status === 'submitted')) {
         // The runtime has settled the turn and stopped new requests. Reap all remaining
         // writer processes before the ordinary source freeze and independent host check.
         await stopWriter(turnSession, singleSubmission);
         access.assertHarnessCurrent?.();
         // submitted is a delivery status, never proof acceptance. The usual M2 check below
         // fingerprints the stopped writer's actual sources and verifies every original target.
-        if (singleSubmission) candidate = { ...candidate, status: 'completed' };
+        if (singleHandoff?.takeSubmission()) candidate = { ...candidate, status: 'completed' };
+        else if (candidate.status === 'submitted') candidate = { ...candidate, status: 'checkpoint' };
       }
       if (candidate.status === 'failed') await close();
       state.lastInputTokens = lastInputTokens ?? state.lastInputTokens;

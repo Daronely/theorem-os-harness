@@ -359,7 +359,9 @@ describe('skill research runtime', () => {
           if (legacy) await settled.promise;
           else {
             expect(host.verify).not.toHaveBeenCalled();
-            options.completedOutput!.validate(captureLeanCompletion(path.dirname(f.source)));
+            const output = options.completedOutput!;
+            output.validate(captureLeanCompletion(path.dirname(f.source)));
+            output.settled!(mathDigest(fs.readFileSync(output.file)));
           }
         },
       ],
@@ -503,6 +505,30 @@ describe('skill research runtime', () => {
       'full',
       'full',
     ]);
+  });
+
+  it('aborts a native Lead while startup is waiting for Lean', async () => {
+    const current = fixture([], 'confirmed', undefined, false, true);
+    await current.completion;
+    const startup = deferred<AbortSignal | undefined>();
+    current.open.mockImplementationOnce(async options => {
+      expect(options.leanHealthCheck).toBeDefined();
+      startup.resolve(options.signal);
+      const signal = options.signal;
+      if (!signal) throw new Error('fixture_startup_signal_missing');
+      signal.throwIfAborted();
+      return new Promise<MathAgentSession>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    });
+    const running = current.run(undefined, current.controller.signal);
+    void running.catch(() => {});
+    const signal = await startup.promise;
+    expect(signal?.aborted).toBe(false);
+    current.controller.abort();
+    expect(signal?.aborted).toBe(true);
+    await expect(running).rejects.toMatchObject({ name: 'AbortError' });
+    expect(current.messages).toEqual([]);
   });
 
   it('uses the host-projected tool bundle when the application source is hidden', async () => {

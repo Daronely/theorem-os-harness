@@ -35,18 +35,38 @@ describe('execution time with human approval waits', () => {
   it('cannot pause an exhausted allowance, and stopping while paused removes every timer', () => {
     const expire = vi.fn(),
       clock = new ExecutionDeadline(100, expire);
-    vi.setSystemTime(1_101);
+    // The clock can observe an exhausted allowance before its callback is serviced.
+    const now = vi.spyOn(performance, 'now').mockReturnValueOnce(101);
     clock.setWaiting(true);
+    now.mockRestore();
     expect(expire).toHaveBeenCalledOnce();
     expect(clock.waiting).toBe(false);
     expect(clock.remainingMs()).toBe(0);
     const waiting = new ExecutionDeadline(500, expire);
     waiting.setWaiting(true);
-    vi.setSystemTime(10_000);
+    vi.advanceTimersByTime(8_899);
     waiting.stop();
     expect(waiting.executionMs()).toBe(0);
     expect(waiting.waitingMs()).toBe(8_899);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('ignores wall clock jumps during both execution and approval waits', () => {
+    const expire = vi.fn(),
+      clock = new ExecutionDeadline(300, expire);
+    vi.advanceTimersByTime(100);
+    vi.setSystemTime(10_000);
+    clock.setWaiting(true);
+    vi.advanceTimersByTime(500);
+    vi.setSystemTime(0);
+    expect(clock.waitingMs()).toBe(500);
+    expect(clock.remainingMs()).toBe(200);
+    clock.setWaiting(false);
+    vi.advanceTimersByTime(199);
+    expect(expire).not.toHaveBeenCalled();
+    expect(clock.executionMs()).toBe(299);
+    vi.advanceTimersByTime(1);
+    expect(expire).toHaveBeenCalledOnce();
   });
 
   it('keeps unlimited runs cancellable without scheduling an infinite timer', () => {

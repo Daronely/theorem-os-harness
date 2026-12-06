@@ -1,9 +1,12 @@
 import { scheduleMathTimeout } from '../math/mathTimers';
 
+// Execution and waiting durations are stored as whole milliseconds in run records.
+const monotonicMs = () => Math.floor(performance.now());
+
 /** A finite execution allowance that excludes time explicitly spent waiting for a person. */
 export class ExecutionDeadline {
   private cancelTimer?: () => void;
-  private activeSince = Date.now();
+  private activeSince = monotonicMs();
   private usedMs = 0;
   private waitedMs = 0;
   private waitingSince?: number;
@@ -20,10 +23,10 @@ export class ExecutionDeadline {
     return this.waitingSince !== undefined;
   }
   executionMs() {
-    return this.usedMs + (this.stopped || this.waiting ? 0 : Math.max(0, Date.now() - this.activeSince));
+    return this.usedMs + (this.stopped || this.waiting ? 0 : monotonicMs() - this.activeSince);
   }
   waitingMs() {
-    return this.waitedMs + (this.waitingSince === undefined ? 0 : Math.max(0, Date.now() - this.waitingSince));
+    return this.waitedMs + (this.waitingSince === undefined ? 0 : monotonicMs() - this.waitingSince);
   }
   remainingMs() {
     return Math.max(0, this.limitMs - this.executionMs());
@@ -31,9 +34,9 @@ export class ExecutionDeadline {
 
   setWaiting(waiting: boolean) {
     if (this.stopped || waiting === this.waiting) return;
-    const now = Date.now();
+    const now = monotonicMs();
     if (waiting) {
-      this.usedMs = this.executionMs();
+      this.usedMs += now - this.activeSince;
       this.cancelTimer?.();
       // A late pause must not revive an execution allowance that already ran out.
       if (this.usedMs >= this.limitMs) {
@@ -43,7 +46,7 @@ export class ExecutionDeadline {
       }
       this.waitingSince = now;
     } else {
-      this.waitedMs = this.waitingMs();
+      this.waitedMs += now - this.waitingSince!;
       this.waitingSince = undefined;
       this.activeSince = now;
       this.arm();

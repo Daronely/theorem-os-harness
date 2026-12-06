@@ -267,7 +267,7 @@ export function configureWebProofSearchEnvironment(
     delete env[PANTOGRAPH_DIGEST_ENV];
   }
 }
-export type WebAgentIsolation = { tools: string; hiddenRoots: readonly string[] };
+export type WebAgentIsolation = { tools: string; hiddenRoots: readonly string[]; privateRunRoot?: string };
 
 const webProofProgressInstructions = `Public mathematical progress for the user:
 Use public commentary in the problem's language at the start and when the math or approach changes. Briefly share the claim and assumptions, relevant Lean feedback, and next check. Distinguish proposals, local checks, and host acceptance. Keep private reasoning private and continue working after each update.`;
@@ -330,7 +330,12 @@ export function webSolverModules(
         };
         return base.M1.open({
           ...options,
-          ...(isolation ? { hiddenRoots: [...(options.hiddenRoots ?? []), ...isolation.hiddenRoots] } : {}),
+          ...(isolation
+            ? {
+                hiddenRoots: [...(options.hiddenRoots ?? []), ...isolation.hiddenRoots],
+                ...(isolation.privateRunRoot ? { privateRunRoot: isolation.privateRunRoot, isolateProcess: true } : {}),
+              }
+            : {}),
           environment: { ...options.environment, THEOREMOS_PROVIDER_API_KEY: request.input.apiKey },
           ...(context
             ? {
@@ -554,7 +559,11 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
           ...(journalDirectory ? [journalDirectory] : []),
         ],
       },
-      { tools, hiddenRoots: [root, buildState, ...(journalDirectory ? [journalDirectory] : [])] },
+      {
+        tools,
+        privateRunRoot: directory,
+        hiddenRoots: [root, buildState, buildFile, activeRunFile, ...(journalDirectory ? [journalDirectory] : [])],
+      },
     );
     const completed = await runWebLibraryResearch({
       directory,

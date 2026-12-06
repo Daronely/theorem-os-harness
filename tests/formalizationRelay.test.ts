@@ -152,6 +152,8 @@ const nativeTeamRequest = {
 };
 const fakeResponse = (text = 'data: {"type":"response.completed"}\n\n') =>
   new Response(text, { headers: { 'Content-Type': 'text/event-stream' } });
+const forwardedBody = (fetch: { mock: { calls: unknown[][] } }) =>
+  JSON.parse((fetch.mock.calls[0][1] as RequestInit).body as string);
 
 describe('host credential relay for isolated formalization roles', () => {
   let root: string, profile: string;
@@ -523,10 +525,10 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(init).toMatchObject({
       method: 'POST',
       redirect: 'error',
-      body: JSON.stringify(body),
       timeout: false,
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     });
+    expect(forwardedBody(fetch)).toEqual(body);
     expect(Object.keys(init.headers!)).toHaveLength(3);
     expect(relay.apiKey).not.toBe(secret);
     expect(JSON.stringify(relay.receipt)).not.toContain(secret);
@@ -558,11 +560,11 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://models.example.test/compatible/v1/responses',
       expect.objectContaining({
-        body: JSON.stringify(request),
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       }),
     );
+    expect(forwardedBody(fetch)).toEqual(request);
     expect(relay.receipt).toMatchObject({
       providerId: 'web_provider',
       model: request.model,
@@ -1038,6 +1040,71 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(incomplete).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['input array length', { input: Array(8193).fill({ role: 'user', content: 'fixture' }) }],
+    [
+      'tool schema depth',
+      {
+        tools: [
+          {
+            ...nativeTools[0],
+            parameters: Array(250)
+              .fill(null)
+              .reduce(child => ({ child }), {}),
+          },
+        ],
+      },
+    ],
+    [
+      'prototype keys in a tool schema',
+      { tools: [{ ...nativeTools[0], parameters: { properties: JSON.parse('{"__proto__":{"type":"string"}}') } }] },
+    ],
+  ])('rejects %s before credentials, admission or fetch', async (_label, fields) => {
+    const fetch = vi.fn();
+    const requestGate = Object.assign(
+      vi.fn(() => ({ allowed: true as const, settle: vi.fn() })),
+      {
+        beforeRequest: vi.fn(async () => {}),
+      },
+    );
+    vi.stubGlobal('fetch', fetch);
+    const result = await send(await start({ env: {}, requestGate }), { body: JSON.stringify({ ...body, ...fields }) });
+    expect(result.status).toBe(400);
+    expect(JSON.parse(result.text).error.code).toBe('unsupported_responses_request');
+    expect(requestGate.beforeRequest).not.toHaveBeenCalled();
+    expect(requestGate).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('settles an allowed reservation when serialization fails before fetch', async () => {
+    const fetch = vi.fn();
+    const settle = vi.fn();
+    const onUsageIncomplete = vi.fn();
+    const stringify = vi.spyOn(JSON, 'stringify');
+    const requestGate = vi.fn(() => {
+      stringify.mockImplementationOnce(() => {
+        throw new Error('local serialization failure');
+      });
+      return { allowed: true as const, settle };
+    });
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const result = await send(await start({ requestGate, onUsageIncomplete }));
+      expect(result.status).toBe(502);
+      expect(JSON.parse(result.text).error.code).toBe('upstream_transport_failed');
+      expect(requestGate).toHaveBeenCalledOnce();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(settle).toHaveBeenCalledExactlyOnceWith({
+        complete: false,
+        outcome: 'failed',
+        missingReason: 'upstream-transport-error',
+      });
+      expect(onUsageIncomplete).toHaveBeenCalledOnce();
+    } finally {
+      stringify.mockRestore();
+    }
+  });
+
   it.each(['missing-usage', 'http-error'] as const)(
     'marks HTTPS provider %s as incomplete accounting',
     async failure => {
@@ -1142,8 +1209,7 @@ describe('host credential relay for isolated formalization roles', () => {
     const fetch = vi.fn(async () => fakeResponse());
     vi.stubGlobal('fetch', fetch);
     expect((await send(await start(), { body: JSON.stringify(request) })).status).toBe(200);
-    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(init.body).toBe(JSON.stringify(request));
+    expect(forwardedBody(fetch)).toEqual(request);
   });
 
   it('forwards the native GPT-6.1 Sol additional_tools and all_turns request unchanged through BYOK admission', async () => {
@@ -1200,11 +1266,11 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://models.example.test/compatible/v1/responses',
       expect.objectContaining({
-        body: JSON.stringify(nativeSolRequest),
         redirect: 'error',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       }),
     );
+    expect(forwardedBody(fetch)).toEqual(nativeSolRequest);
     expect(relay.apiKey).not.toBe(secret);
     expect(result.text).toContain('[redacted]');
     expect(JSON.stringify({ ...relay, close: undefined, result, gateCalls: gate.mock.calls })).not.toContain(secret);
@@ -1254,8 +1320,9 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(gate).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://models.example.test/compatible/v1/responses',
-      expect.objectContaining({ body: JSON.stringify(request) }),
+      expect.any(Object),
     );
+    expect(forwardedBody(fetch)).toEqual(request);
   });
 
   it.each([
@@ -1381,10 +1448,8 @@ describe('host credential relay for isolated formalization roles', () => {
       const result = await send(await start({ requestGate: gate }), { body: JSON.stringify(request) });
       expect(result.status).toBe(200);
       expect(gate).toHaveBeenCalledOnce();
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(
-        'http://127.0.0.1:8080/v1/responses',
-        expect.objectContaining({ body: JSON.stringify(request) }),
-      );
+      expect(fetch).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:8080/v1/responses', expect.any(Object));
+      expect(forwardedBody(fetch)).toEqual(request);
     },
   );
 
@@ -1604,8 +1669,9 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(settle).toHaveBeenCalledOnce();
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
       'https://models.example.test/compatible/v1/responses',
-      expect.objectContaining({ body: JSON.stringify(request) }),
+      expect.any(Object),
     );
+    expect(forwardedBody(fetch)).toEqual(request);
   });
 
   it.each([
@@ -1795,8 +1861,7 @@ describe('host credential relay for isolated formalization roles', () => {
     const fetch = vi.fn(async () => fakeResponse());
     vi.stubGlobal('fetch', fetch);
     expect((await send(await start(), { body: JSON.stringify(request) })).status).toBe(200);
-    const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
-    expect(init.body).toBe(JSON.stringify(request));
+    expect(forwardedBody(fetch)).toEqual(request);
   });
 
   it.each(['low', 'high', 'max'])('binds every request to the selected %s reasoning effort', async selected => {
@@ -1998,6 +2063,35 @@ describe('host credential relay for isolated formalization roles', () => {
     expect(result.status).toBe(200);
     expect(result.text).toBe(text.replace(secret, '[redacted]'));
     expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it.each([false, true])('omits an echoed credential from receipts (streaming: %s)', async stream => {
+    const providerResponse = {
+      id: 'fixture-id-' + secret,
+      status: 'completed',
+      usage: { input_tokens: 2, output_tokens: 3, total_tokens: 5 },
+    };
+    const json = JSON.stringify(
+      stream ? { type: 'response.completed', response: providerResponse } : providerResponse,
+    ).replace(secret, '\\u0066' + secret.slice(1));
+    const wire = stream ? `data: ${json}\n\n` : json;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(wire, { headers: { 'Content-Type': stream ? 'text/event-stream' : 'application/json' } }),
+      ),
+    );
+    const settle = vi.fn();
+    const result = await send(await start({ requestGate: () => ({ allowed: true, settle }) }), {
+      body: JSON.stringify({ ...body, stream }),
+    });
+    expect(result.status).toBe(200);
+    expect(settle).toHaveBeenCalledExactlyOnceWith({
+      complete: true,
+      outcome: 'completed',
+      usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 },
+    });
   });
 
   it('supports JSON Responses without copying upstream metadata', async () => {

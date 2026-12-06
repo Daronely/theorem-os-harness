@@ -8,6 +8,7 @@ import {
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createParser } from 'eventsource-parser';
+import { z } from 'zod';
 import type { ModelRequestGate, ModelRequestReceipt } from '../src/runtime/modelRequest';
 import {
   beginRequestUsage,
@@ -17,6 +18,7 @@ import {
   type RequestUsageAccounting,
 } from '../src/solver/usageBudget';
 import { startChatCompletionsBridge } from '../src/runtime/chatCompletionsBridge';
+import { translateChatBridgeRequest } from '../src/runtime/chatCompletionsProtocol';
 
 type Bridge = Awaited<ReturnType<typeof startChatCompletionsBridge>>;
 const actualFetch = globalThis.fetch;
@@ -76,6 +78,17 @@ function sse(response: ServerResponse, values: unknown[], done = true) {
   if (done) response.write('data: [DONE]\r\n\r\n');
   response.end();
 }
+function fakeUpstreamStream(chunks: readonly Uint8Array[]) {
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    }),
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  );
+}
 async function events(response: Response): Promise<any[]> {
   const result: unknown[] = [];
   const parser = createParser({
@@ -100,6 +113,43 @@ afterEach(async () => {
         }),
     ),
   );
+});
+
+it('rejects oversized nested tool parameters before validating or admitting a chat request', async () => {
+  const fetch = vi.fn();
+  const requestGate = vi.fn(() => ({ allowed: true as const, settle: vi.fn() }));
+  vi.stubGlobal('fetch', fetch);
+  const value = await bridge('http://127.0.0.1:1/v1', undefined, requestGate);
+  const response = await post(value, {
+    ...basic,
+    tools: [{ ...functions[0], parameters: { enum: Array(8193).fill('fixture') } }],
+  });
+  expect(response.status).toBe(400);
+  expect((await response.json()).error.code).toBe('unsupported_responses_request');
+  expect(requestGate).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['tools', { tools: Array(257).fill(functions[0]) }],
+  ['include', { include: Array(2).fill('reasoning.encrypted_content') }],
+  ['message parts', { input: [{ role: 'user', content: Array(4097).fill({ type: 'input_text', text: '' }) }] }],
+  ['summary parts', { input: [{ type: 'reasoning', summary: Array(4097).fill({ type: 'summary_text', text: '' }) }] }],
+  ['annotations', { input: [{ role: 'assistant', content: [{ type: 'output_text', text: '', annotations: [{}] }] }] }],
+  [
+    'output logprobs',
+    { input: [{ type: 'function_call_output', output: [{ type: 'output_text', text: '', logprobs: [{}] }] }] },
+  ],
+])('applies the chat %s limit before Zod visits any array', (_label, fields) => {
+  const parse = vi.spyOn(z.ZodArray.prototype, '_parse');
+  try {
+    expect(() => translateChatBridgeRequest({ ...basic, ...fields }, basic.model, basic.reasoning.effort)).toThrow(
+      'unsupported_responses_request',
+    );
+    expect(parse).not.toHaveBeenCalled();
+  } finally {
+    parse.mockRestore();
+  }
 });
 
 describe('upstream request budget across session bridges', () => {
@@ -869,6 +919,83 @@ describe('session-scoped Responses to Chat Completions bridge, entirely offline'
     });
   });
 
+  it.each(['SSE', 'JSON'])('redacts reflected credentials from successful %s output', async format => {
+    const keyStart = upstreamKey.slice(0, 8),
+      keyEnd = upstreamKey.slice(8);
+    const content = `text ${upstreamKey} end`,
+      reasoning = `thought ${upstreamKey} then ${keyStart}`;
+    // The argument JSON itself uses escapes for part of the key.
+    const args = `{"cmd":"prefix \\u0066${upstreamKey.slice(1)} suffix"}`;
+    const customArgs = JSON.stringify({ input: `patch ${upstreamKey} end` });
+    const calls = [
+      { id: `call-${upstreamKey}`, type: 'function', function: { name: 'exec_command', arguments: args } },
+      { id: 'call-patch', type: 'function', function: { name: 'apply_patch', arguments: customArgs } },
+    ];
+    const usage = { prompt_tokens: 4, completion_tokens: 3, total_tokens: 7 };
+    const url = await upstream((_request, response) => {
+      if (format === 'JSON') {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            choices: [
+              {
+                index: 0,
+                message: { role: 'assistant', content, reasoning_content: reasoning, tool_calls: calls },
+                finish_reason: 'tool_calls',
+              },
+            ],
+            usage,
+          }),
+        );
+        return;
+      }
+      sse(response, [
+        chunk({
+          content: 'text ' + keyStart,
+          reasoning_content: 'thought ' + keyStart,
+          tool_calls: calls.map((call, index) => ({
+            ...call,
+            index,
+            function: { ...call.function, arguments: call.function.arguments.slice(0, 16) },
+          })),
+        }),
+        chunk({
+          content: keyEnd + ' end',
+          reasoning_content: keyEnd + ' then ' + keyStart,
+          tool_calls: calls.map((call, index) => ({
+            index,
+            function: { arguments: call.function.arguments.slice(16) },
+          })),
+        }),
+        chunk({}, 'tool_calls'),
+        { choices: [], usage },
+      ]);
+    });
+    const traffic = await events(await post(await bridge(url), { ...basic, tools: functions }));
+    const result = completed(traffic);
+    expect(result.output).toMatchObject([
+      { type: 'reasoning', summary: [{ text: 'thought [redacted] then ' + keyStart }] },
+      { type: 'message', content: [{ text: 'text [redacted] end' }] },
+      { type: 'function_call', call_id: 'call-[redacted]', arguments: '{"cmd":"prefix [redacted] suffix"}' },
+      { type: 'custom_tool_call', input: 'patch [redacted] end' },
+    ]);
+    expect(result.usage.total_tokens).toBe(7);
+    for (const [type, expected] of [
+      ['response.reasoning_summary_text.delta', 'thought [redacted] then ' + keyStart],
+      ['response.output_text.delta', 'text [redacted] end'],
+      ['response.function_call_arguments.delta', '{"cmd":"prefix [redacted] suffix"}'],
+      ['response.custom_tool_call_input.delta', 'patch [redacted] end'],
+    ]) {
+      expect(
+        traffic
+          .filter(event => event.type === type)
+          .map(event => event.delta)
+          .join(''),
+      ).toBe(expected);
+    }
+    expect(JSON.stringify(traffic)).not.toContain(upstreamKey);
+  });
+
   it.each([
     '{invalid',
     JSON.stringify({ error: { code: 'too_large', message: 'x'.repeat(16 * 1024) } }),
@@ -1066,6 +1193,43 @@ describe('session-scoped Responses to Chat Completions bridge, entirely offline'
     vi.stubGlobal('fetch', fetch);
     expect(completed(await events(await post(value))).output[0].content[0].text).toBe('offline');
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it('accepts adjacent SSE events at the byte limit despite fragmented UTF-8 and CRLF', async () => {
+    const value = await bridge('https://provider.invalid/v1');
+    const data = `data: ${JSON.stringify(chunk({ content: '🧮' }))}`;
+    const eventByteLimit = 2 * 1024 * 1024;
+    const first = Buffer.from(data + ' '.repeat(eventByteLimit - Buffer.byteLength(data)));
+    const wire = Buffer.concat([
+      first,
+      Buffer.from(`\r\n\r\ndata: ${JSON.stringify(chunk({}, 'stop'))}\r\n\r\ndata: [DONE]\r\n\r\n`),
+    ]);
+    const unicodeSplit = first.indexOf('🧮') + 1;
+    for (const parts of [
+      [wire],
+      [wire.subarray(0, 1), wire.subarray(1)],
+      [wire.subarray(0, unicodeSplit), wire.subarray(unicodeSplit, first.length + 3), wire.subarray(first.length + 3)],
+    ]) {
+      vi.stubGlobal('fetch', async () => fakeUpstreamStream(parts));
+      expect(completed(await events(await post(value))).output[0].content[0].text).toBe('🧮');
+    }
+  });
+
+  it('rejects the first byte beyond the SSE limit even beside a complete event in the same chunk', async () => {
+    const value = await bridge('https://provider.invalid/v1');
+    const first = Buffer.from(`data: ${JSON.stringify(chunk({ content: 'first' }))}\n\n`);
+    const unfinished = Buffer.from(`data: ${'x'.repeat(2 * 1024 * 1024 - 6)}`);
+    for (const [parts, code] of [
+      [[first, unfinished], 'upstream_stream_disconnected'],
+      [[Buffer.concat([first, unfinished, Buffer.from('x')])], 'upstream_event_too_large'],
+      [[first, unfinished, Buffer.from('x')], 'upstream_event_too_large'],
+    ] as const) {
+      vi.stubGlobal('fetch', async () => fakeUpstreamStream(parts));
+      const traffic = await events(await post(value));
+      expect(completed(traffic)).toBeUndefined();
+      expect(traffic.find(event => event.type === 'response.output_text.delta')?.delta).toBe('first');
+      expect(traffic.find(event => event.type === 'response.failed')?.response.error.code).toBe(code);
+    }
   });
 
   it('rejects unauthorized, browser, wrong-host and unrelated requests before contacting any upstream', async () => {

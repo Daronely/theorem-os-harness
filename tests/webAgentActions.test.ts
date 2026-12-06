@@ -1080,7 +1080,7 @@ describe('Agent actions as the run owner sees them', () => {
       const modules = webSolverModules(
         request,
         { sink: action => sent.push(action), hidden: [app, run] },
-        { tools, hiddenRoots: [app, builds] },
+        { tools, hiddenRoots: [app, builds], privateRunRoot: run },
       );
       opened.length = 0;
       const hostCache = '/var/tmp/fixture-host-tactic-cache';
@@ -1099,6 +1099,7 @@ describe('Agent actions as the run owner sees them', () => {
             },
       );
       expect(opened[0]!.hiddenRoots).toEqual([hostCache, app, builds]);
+      expect(opened[0]).toMatchObject({ privateRunRoot: run, isolateProcess: true, workspace: own });
       opened[0]!.onItem!('completed', {
         id: 'c',
         type: 'commandExecution',

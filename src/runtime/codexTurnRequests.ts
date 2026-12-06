@@ -50,7 +50,8 @@ export function createCodexTurnRequests(input: {
     };
     assertCurrentTurn();
     if (input.checkpoint()) throw new Error('math_codex_turn_checkpoint');
-    let deferredFence: NotificationFence | undefined;
+    const fences = new Set<NotificationFence>();
+    if (notificationFence) fences.add(notificationFence);
     await input.upstream?.beforeRequest?.(signal);
     assertCurrentTurn();
     // The next request can arrive before the file watcher reports a completed Lean check.
@@ -59,13 +60,15 @@ export function createCodexTurnRequests(input: {
       // A settled response may still be executing its submission tool. The next
       // request proves those tools have finished; prefer their valid output to steer.
       if (!input.reviewIncomplete) input.checkOutput();
-      deferredFence = flushNotifications(true);
+      const fence = flushNotifications(true);
+      if (fence) fences.add(fence);
     }
     // A subsequent HTTP request may already be queued when steer is sent. Keep it outside
     // provider admission until Codex acknowledges the notice, so steer cannot cancel paid work.
     while (notificationFence) {
       signal.throwIfAborted();
       const fence = notificationFence;
+      fences.add(fence);
       await new Promise<void>((resolve, reject) => {
         const abort = () => {
           signal.removeEventListener('abort', abort);
@@ -81,7 +84,7 @@ export function createCodexTurnRequests(input: {
     assertCurrentTurn();
     // This request predates the delivered instructions. Stdio acknowledgement can
     // beat its HTTP cancellation; only a new request can carry the updated context.
-    if (deferredFence?.steered) throw new Error('math_codex_notification_request_superseded');
+    if ([...fences].some(fence => fence.steered)) throw new Error('math_codex_notification_request_superseded');
   };
   type Notice = {
     message: string;
@@ -128,7 +131,7 @@ export function createCodexTurnRequests(input: {
       }
       // An admission already past its async transport hook may have won this same event-loop turn.
       // Let that request finish and retry the notice at its settlement boundary.
-      if (activeRequests.size) {
+      if (activeRequests.size || input.toolsBusy()) {
         releaseFence(fence);
         return;
       }
@@ -189,18 +192,15 @@ export function createCodexTurnRequests(input: {
     },
     cancelNotifications,
     flushNotifications,
-    drainThen(afterDrain: () => void) {
-      if (drain) return;
+    drain() {
+      if (drain) return drain.promise;
       let resolve!: () => void;
       const promise = new Promise<void>(done => {
         resolve = done;
       });
       drain = { promise, resolve };
-      void promise.then(afterDrain);
       if (!activeRequests.size) resolve();
-    },
-    get drainCompletion() {
-      return drain?.promise;
+      return promise;
     },
     get busy() {
       return activeRequests.size > 0;

@@ -271,6 +271,79 @@ describe('process lifecycle and bounded output', () => {
     },
   );
 
+  it.skipIf(process.platform !== 'linux')('cannot confirm session stop when /proc cannot be listed', async () => {
+    const { child, exit } = namespaceLauncher();
+    trackMathProcessSession(child);
+    exit();
+    const readdir = fs.readdirSync;
+    const list = vi.spyOn(fs, 'readdirSync').mockImplementation((file, options) => {
+      if (file === '/proc') throw Object.assign(new Error('No permission'), { code: 'EACCES' });
+      return readdir(file, options);
+    });
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('No process'), { code: 'ESRCH' });
+    });
+    try {
+      expect(await confirmMathProcessStopped(child, 0)).toEqual({
+        status: 'unconfirmed',
+        reason: 'process-group-unavailable',
+      });
+      expect(list).toHaveBeenCalledWith('/proc');
+    } finally {
+      kill.mockRestore();
+      list.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform !== 'linux').each([false, true])(
+    'cannot confirm session stop with a late survivor (recycled leader: %s)',
+    async recycled => {
+      const { child, exit } = namespaceLauncher();
+      const sid = child.pid!,
+        survivor = sid + 1;
+      const gone = Object.assign(new Error('No process'), { code: 'ESRCH' });
+      const stat = (pid: number, session: number, start: number) =>
+        `${pid} (worker) S 1 ${pid} ${session} ${'0 '.repeat(15)}${start}\n`;
+      const readFile = fs.readFileSync;
+      const read = vi.spyOn(fs, 'readFileSync').mockImplementation((file, options) => {
+        if (file === '/proc/uptime') return '100.00 0.00';
+        if (file === `/proc/${survivor}/stat`) return stat(survivor, sid, 10001);
+        if (file === `/proc/${sid}/stat`) {
+          if (recycled) return stat(sid, sid + 2, 10002);
+          throw gone;
+        }
+        return readFile(file, options);
+      });
+      const readdir = fs.readdirSync;
+      const list = vi.spyOn(fs, 'readdirSync').mockImplementation((file, options) => {
+        if (file === '/proc') return [String(survivor), ...(recycled ? [String(sid)] : [])];
+        return readdir(file, options);
+      });
+      const existsSync = fs.existsSync;
+      const exists = vi.spyOn(fs, 'existsSync').mockImplementation(file => {
+        if (file === `/proc/${sid}`) return recycled;
+        return existsSync(file);
+      });
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+        throw gone;
+      });
+      try {
+        trackMathProcessSession(child);
+        exit();
+        expect(await confirmMathProcessStopped(child, 0)).toEqual({
+          status: 'unconfirmed',
+          reason: 'process-group-unavailable',
+        });
+        expect(kill.mock.calls).toEqual([[-sid, 0]]);
+      } finally {
+        kill.mockRestore();
+        exists.mockRestore();
+        list.mockRestore();
+        read.mockRestore();
+      }
+    },
+  );
+
   it.skipIf(process.platform !== 'linux')('kills session members left behind when closing a live writer', async () => {
     const { child, stray } = spawnSessionWithStrayGroup(true);
     const pid = await stray;

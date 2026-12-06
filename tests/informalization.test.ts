@@ -57,6 +57,7 @@ import {
   type InformalizationWriterInput,
   type InformalizationWriterOutput,
 } from '../src/math/informalization';
+import { MODEL_SLOT_DIRECTORY_KEY, MODEL_SLOTS_KEY } from '../src/math/mathModelSlot';
 import { mathDigest, readMathText } from '../src/math/mathRuntimeIo';
 import type { MathAgentFailureDiagnostic, MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
 import { informalizationRetryLimit, readInformalizationState, runInformalization } from '../src/solver/informalization';
@@ -77,7 +78,7 @@ import { longTurns } from './helpers/longTurn';
 
 // Protocol and host-check fixtures with preset roles; these are not model or Lean accuracy measurements.
 const forbidden = vi.hoisted(() => ({
-  model: vi.fn(async () => {
+  model: vi.fn(async (_options: MathAgentOptions): Promise<MathAgentSession> => {
     throw new Error('model_must_not_open');
   }),
 }));
@@ -1587,6 +1588,43 @@ describe('preparation', () => {
 });
 
 describe('informalization runner', () => {
+  it.skipIf(process.platform !== 'linux')('releases the model slot and saves the role when close rejects', async () => {
+    const r = runner();
+    const slots = path.join(r.base, 'model-slots');
+    const probeSlot = () =>
+      spawnSync('/usr/bin/flock', ['-n', '-E', '73', path.join(slots, 'slot-0.lock'), '/bin/true']).status;
+    const closeError = 'math_harness_identity_changed';
+    forbidden.model.mockImplementationOnce(async () => {
+      expect(probeSlot()).toBe(73);
+      return {
+        threadId: 'close-failure-thread',
+        interrupt: async () => {},
+        close: async () => {
+          throw new Error(closeError);
+        },
+        run: async (_message, _id, _workspace, onStarted) => {
+          onStarted('close-failure-turn');
+          throw new Error('writer_transport_closed');
+        },
+      };
+    });
+    vi.stubEnv(MODEL_SLOTS_KEY, '1');
+    vi.stubEnv(MODEL_SLOT_DIRECTORY_KEY, slots);
+    try {
+      expect(await runInformalization(r.directory, r.root, { extract: r.extract as never })).toMatchObject({
+        status: 'stopped',
+        error: closeError,
+      });
+      expect(forbidden.model).toHaveBeenCalledOnce();
+      expect(probeSlot()).toBe(0);
+      expect(readInformalizationState(r.directory)?.sessions).toMatchObject([
+        { status: 'failed', usageAccounting: { pending: false, incomplete: true } },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.skipIf(!process.env.THEOREMOS_TEST_INFORMALIZE_CLI)('reopens an approved run without Bun', async () => {
     const r = runner();
     const env = { ...process.env, PATH: '' };

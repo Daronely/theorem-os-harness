@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,8 +14,10 @@ import {
   type FormalizationEvidence,
 } from '../src/math/formalization';
 import { readLeanTaskReceipt } from '../src/math/leanTask';
+import { MODEL_SLOT_DIRECTORY_KEY, MODEL_SLOTS_KEY } from '../src/math/mathModelSlot';
 import { canonicalMathJson, mathDigest, readMathText, writeMathJsonDurable } from '../src/math/mathRuntimeIo';
 import { readFormalizationState, runFormalization } from '../src/solver/formalization';
+import * as codexSession from '../src/runtime/codexSession';
 import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSession';
 import {
   buildFixture,
@@ -159,6 +162,41 @@ const elaborate: NonNullable<Parameters<typeof runFormalization>[2]>['elaborate'
 ) => syntheticElaboration(source, environment, options);
 
 describe('formalization generation and independent statement review', () => {
+  it.skipIf(process.platform !== 'linux')('releases the model slot and saves the role when close rejects', async () => {
+    const f = fixture({ execution: 'model', maxRounds: 1 });
+    const slots = path.join(f.parent, 'model-slots');
+    const probeSlot = () =>
+      spawnSync('/usr/bin/flock', ['-n', '-E', '73', path.join(slots, 'slot-0.lock'), '/bin/true']).status;
+    const closeError = 'math_harness_identity_changed';
+    const open = vi.spyOn(codexSession, 'createCodexMathSession').mockImplementation(async () => {
+      expect(probeSlot()).toBe(73);
+      return {
+        threadId: 'close-failure-thread',
+        interrupt: async () => {},
+        close: async () => {
+          throw new Error(closeError);
+        },
+        run: async (_message, _id, _workspace, onStarted) => {
+          onStarted('close-failure-turn');
+          throw new Error('writer_transport_closed');
+        },
+      };
+    });
+    vi.stubEnv(MODEL_SLOTS_KEY, '1');
+    vi.stubEnv(MODEL_SLOT_DIRECTORY_KEY, slots);
+    try {
+      expect(await runFormalization(f.directory, f.root, { elaborate })).toMatchObject({ error: closeError });
+      expect(open).toHaveBeenCalledOnce();
+      expect(probeSlot()).toBe(0);
+      expect(readFormalizationState(f.directory)?.sessions).toMatchObject([
+        { status: 'failed', usageAccounting: { pending: false, incomplete: true } },
+      ]);
+    } finally {
+      open.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('collects native final JSON for independent model roles and saves it only after each writer closes', async () => {
     const f = fixture({ execution: 'model' }),
       agent = preset();

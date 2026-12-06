@@ -59,6 +59,14 @@ setInterval(() => {
   if (command === 'cancel-request') { controller?.abort(); record('client-aborted'); }
   if (command === 'request' || command.startsWith('request:')) void request();
   if (command === 'ack') { const reply = steerReply; steerReply = undefined; reply?.(); }
+  if (command === 'host-tool') {
+    process.stdout.write([
+      { method: 'item/started', params: { threadId: 'notice-thread', turnId: turn,
+        item: { id: 'fixture-tool', type: 'dynamicToolCall' } } },
+      { id: 'host-tool', method: 'item/tool/call', params: { threadId: 'notice-thread', turnId: turn,
+        callId: 'host-tool', tool: 'fixture_tool', arguments: {} } },
+    ].map(value => JSON.stringify(value) + '\n').join(''));
+  }
 }, 5);
 readline.createInterface({ input: process.stdin }).on('line', line => {
   const call = JSON.parse(line), params = call.params || {};
@@ -122,6 +130,8 @@ async function fixture(
     holdSteerAbort?: boolean;
     beforeRequest?: (requestNumber: number) => void | Promise<void>;
     checkpoint?: () => boolean;
+    hostTool?: () => Promise<void>;
+    onHostToolStarted?: () => void;
   } = {},
 ) {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-notice-'));
@@ -218,6 +228,19 @@ async function fixture(
     effort: 'max',
     instructions: 'offline fixture',
     onUsage: () => {},
+    onActivity: event => {
+      if (event.event === 'item_started' && event.itemType === 'dynamicToolCall') extra.onHostToolStarted?.();
+    },
+    ...(extra.hostTool
+      ? {
+          tools: {
+            definitions: [
+              { name: 'fixture_tool', description: 'Offline fixture tool', inputSchema: { type: 'object' } },
+            ],
+            call: extra.hostTool,
+          },
+        }
+      : {}),
     turnTimeoutMs: extra.turnTimeoutMs,
     turnCheckpointMs: extra.turnCheckpointMs,
     onUsageIncomplete: () => {
@@ -694,6 +717,8 @@ describe('soft notifications at real provider request boundaries', () => {
       ]);
 
       control('ack');
+      await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(2);
+      control('request:after-ack');
       await expect.poll(() => streams.length).toBe(2);
       fs.writeFileSync(path.join(directory, 'OUTPUT.json'), JSON.stringify({ approved: true }));
       await expect.poll(() => validatedOutputs).toBe(1);
@@ -847,6 +872,8 @@ describe('soft notifications at real provider request boundaries', () => {
         { complete: true, usage: { totalTokens: 12 } },
       ]);
       control('ack');
+      await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(3);
+      control('request:after-ack');
       await expect.poll(() => streams.length).toBe(3);
       const file = path.join(directory, 'OUTPUT.json');
       fs.writeFileSync(file + '.tmp', JSON.stringify({ approved: true }));
@@ -881,6 +908,8 @@ describe('soft notifications at real provider request boundaries', () => {
     expect(streams).toHaveLength(1);
     expect(reviewIncomplete).toHaveBeenCalledExactlyOnceWith({ approved: false }, 'first-turn');
     control('ack');
+    await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(2);
+    control('request:after-ack');
     await expect.poll(() => streams.length).toBe(2);
     fs.writeFileSync(path.join(directory, 'OUTPUT.json'), JSON.stringify({ approved: true }));
     await expect.poll(() => validatedOutputs).toBe(1);
@@ -1014,7 +1043,7 @@ describe('soft notifications at real provider request boundaries', () => {
   it.each(['ack', 'interrupt', 'client-abort'] as const)(
     'holds the next provider admission until steer %s and aborts stale waiting requests',
     async outcome => {
-      const { running } = await fixture('sub2api', { holdAck: true });
+      const { running } = await fixture('sub2api', { holdAck: true, holdSteerAbort: true });
       const delivered = session!.notify!('Save notes');
       void delivered.catch(() => {});
       streams[0].finish();
@@ -1044,6 +1073,10 @@ describe('soft notifications at real provider request boundaries', () => {
       } else {
         control('ack');
         await delivered;
+        await expect.poll(() => trace().filter(item => item.event === 'request-returned').length).toBe(2);
+        expect(streams).toHaveLength(1);
+        expect(sources).toHaveLength(1);
+        control('request:after-ack');
         await expect.poll(() => streams.length).toBe(2);
         expect(sources).toHaveLength(2);
         expect(cancelled).toEqual([]);
@@ -1054,6 +1087,36 @@ describe('soft notifications at real provider request boundaries', () => {
       }
     },
   );
+
+  it('defers steering when a host tool starts after the notification flush is scheduled', async () => {
+    let resolveTool!: () => void;
+    const pendingTool = new Promise<void>(resolve => {
+      resolveTool = resolve;
+    });
+    const hostTool = vi.fn(() => pendingTool);
+    let delivered: Promise<void> | undefined;
+    const { running } = await fixture('sub2api', {
+      hostTool,
+      onHostToolStarted: () => {
+        delivered = session!.notify!('Continue after saving.');
+        void delivered.catch(() => {});
+      },
+    });
+    try {
+      streams[0].finish();
+      await expect.poll(() => trace().some(item => item.event === 'request-returned')).toBe(true);
+      control('host-tool');
+      await expect.poll(() => hostTool.mock.calls.length).toBe(1);
+      expect(delivered).toBeDefined();
+      expect(trace().filter(item => item.event === 'steer')).toHaveLength(0);
+    } finally {
+      resolveTool();
+    }
+    await delivered;
+    expect(trace().filter(item => item.event === 'steer')).toHaveLength(1);
+    await session!.interrupt();
+    expect(await running).toBe('interrupted');
+  });
 
   it.each(['complete', 'interrupt', 'timeout'] as const)(
     'drops old-turn queued notices on %s while preserving explicit stops',
@@ -1077,13 +1140,14 @@ describe('soft notifications at real provider request boundaries', () => {
         expect(expire).toBeTypeOf('function');
         expire!();
       }
-      expect(await running).toBe(stop === 'complete' ? 'completed' : stop === 'timeout' ? 'checkpoint' : 'interrupted');
       // This case checks completion before request settlement. Aborting HTTP in the child before
       // sending stdout's completion races independent transports and may legitimately deliver a
-      // notice while the host still sees the first turn as active. Acknowledge completion first.
-      if (stop === 'complete') control('cancel-request');
-      await expect.poll(() => receipts.length).toBe(1);
+      // notice while the host still sees the first turn as active. Wait for the terminal notice
+      // rejection first, then let the interrupted HTTP request settle before run returns.
       await expect(delivered).rejects.toThrow('math_codex_notification_turn_settled');
+      if (stop === 'complete') control('cancel-request');
+      expect(await running).toBe(stop === 'complete' ? 'completed' : stop === 'timeout' ? 'checkpoint' : 'interrupted');
+      await expect.poll(() => receipts.length).toBe(1);
       expect(trace().filter(item => item.event === 'steer')).toEqual([]);
       if (stop !== 'timeout') {
         const second = session!.run('continue', 'second-turn', directory, () => {});
