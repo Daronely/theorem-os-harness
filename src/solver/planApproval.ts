@@ -18,6 +18,8 @@ export type PlanApprovalRecord = {
   approvedId?: string;
   approvedVersion?: string;
   approvedAt?: number;
+  /** The active thread was detached from the planning thread before proof dispatch. */
+  proofThreadSeparated?: true;
   rejections?: { id: string; reason: string; planVersion?: string; at: number }[];
   /** Lead guidance dispatched for revision while the plan waited; dispatch is not a handling decision. */
   guidanceIds?: string[];
@@ -183,7 +185,7 @@ export const nativePlanApprovalSchema = z
 
 export const sharedTeamPlanTool: MathAgentToolDefinition = {
   name: 'theoremos_team',
-  description: 'Publish the initial route with one objective for each original theorem, then return for approval.',
+  description: 'During route planning, publish one objective for each original theorem, then return for approval.',
   inputSchema: {
     type: 'object',
     properties: {

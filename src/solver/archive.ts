@@ -1103,6 +1103,7 @@ export const runState = research.extend({
           approvedId: z.string().optional(),
           approvedVersion: z.string().optional(),
           approvedAt: safeCount.optional(),
+          proofThreadSeparated: z.literal(true).optional(),
           rejections: z
             .array(
               z

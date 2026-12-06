@@ -220,21 +220,23 @@ describe('shared team recovery', () => {
 });
 
 describe('native Lead plan approval', () => {
-  it('stops the planning writer, waits for the exact version, then resumes the same thread', async () => {
+  it('stops the planning writer, waits for the exact version, then starts a proof thread without the planning tool', async () => {
     const setWaiting = vi.fn();
     const close = vi.fn(async () => {});
     const stopForFreeze = vi.fn(async () => ({ status: 'stopped' as const }));
     const f = fixture(
       async options => {
         const planning = f.start.mock.calls.length === 1;
-        expect(options.threadId).toBe(planning ? undefined : 'native-plan-lead');
+        expect(options.threadId).toBeUndefined();
         expect(Boolean(options.readOnlyWorkspace)).toBe(planning);
         expect(options.sharedProofTeam).toBeDefined();
-        if (planning) expect(options.tools!.definitions).toHaveLength(1);
+        if (planning)
+          expect(options.tools!.definitions).toMatchObject([
+            { name: 'theoremos_team', inputSchema: { properties: { operation: { const: 'publish_plan' } } } },
+          ]);
         else expect(options.tools).toBeUndefined();
-        if (planning) expect(JSON.stringify(options.tools!.definitions)).toContain('publish_plan');
         return {
-          threadId: 'native-plan-lead',
+          threadId: planning ? 'native-plan-lead' : 'native-proof-lead',
           close,
           interrupt: async () => {},
           stopForFreeze,
@@ -245,6 +247,7 @@ describe('native Lead plan approval', () => {
               expect(message).toContain('The human approved plan version');
               expect(message).toContain('Verify the available identity lemma.');
               expect(message).toContain('Check the identity.');
+              expect(message).not.toMatch(/theoremos_team|publish_plan/u);
               fs.writeFileSync(
                 path.join(workspace, f.state.problem.projectRelative, f.state.problem.ownedFiles[0]!),
                 LOCAL_EXAMPLE_PROOF,
@@ -252,9 +255,12 @@ describe('native Lead plan approval', () => {
               return 'completed';
             }
             expect(message).toContain('This turn is for planning only');
+            expect(message).toMatch(/theoremos_team[^.\n]*publish_plan/u);
             const context = { threadId: 'native-plan-lead', turnId, signal: f.controller.signal };
             const call = (callId: string, args: unknown) =>
               options.tools!.call('theoremos_team', args, { ...context, callId });
+            for (const operation of ['submit', 'yield', 'adopt'])
+              await expect(call('retired-' + operation, { operation })).rejects.toThrow();
             const goal = {
               theoremName: f.state.problem.targets[0]!.theoremName,
               objective: 'Use the left identity.',
@@ -307,7 +313,13 @@ describe('native Lead plan approval', () => {
     expect(stopForFreeze).toHaveBeenCalledTimes(2);
     expect(f.check).toHaveBeenCalledOnce();
     expect(stopForFreeze.mock.invocationCallOrder[1]).toBeLessThan(f.check.mock.invocationCallOrder[0]!);
-    expect(buildRunInspection(readSolverRunState(f.stateFile)).planApproval).toMatchObject({
+    const approved = readSolverRunState(f.stateFile);
+    expect(approved).toMatchObject({
+      threadId: 'native-proof-lead',
+      previousThreadIds: ['native-plan-lead'],
+      cooperation: { planApproval: { proofThreadSeparated: true } },
+    });
+    expect(buildRunInspection(approved).planApproval).toMatchObject({
       status: 'approved',
       approvedId: 'approval',
       approvedVersion: plan.baseVersion,
@@ -334,10 +346,11 @@ describe('native Lead plan approval', () => {
     const setWaiting = vi.fn();
     const f = fixture(
       async options => {
-        expect(options.threadId).toBe(stoppedThread);
+        expect(options.threadId).toBeUndefined();
         expect(options.readOnlyWorkspace).toBeUndefined();
+        expect(options.tools).toBeUndefined();
         return {
-          threadId: stoppedThread,
+          threadId: 'new-proof-thread',
           close: async () => {},
           interrupt: async () => {},
           stopForFreeze: async () => ({ status: 'stopped' }),
@@ -377,6 +390,46 @@ describe('native Lead plan approval', () => {
       approvedVersion: planVersion,
     });
   });
+
+  it.each([false, true])(
+    'only resumes a saved proof thread when it is known to be separate from planning (separated=%s)',
+    async separated => {
+      const savedThread = 'saved-active-thread';
+      const f = fixture(
+        async options => {
+          expect(options.threadId).toBe(separated ? savedThread : undefined);
+          expect(options.tools).toBeUndefined();
+          return {
+            threadId: separated ? savedThread : 'new-proof-thread',
+            close: async () => {},
+            interrupt: async () => {},
+            stopForFreeze: async () => ({ status: 'stopped' }),
+            run: async (message, _id, _workspace, started) => {
+              expect(message).toContain('The human approved plan version');
+              started('proof-turn');
+              return 'completed';
+            },
+          };
+        },
+        { turns: 2, threadId: savedThread },
+        3,
+        { review: true },
+      );
+      const version = saveStoppedPlan(f);
+      Object.assign(f.state.cooperation!.planApproval!, {
+        approvedId: 'approval',
+        approvedVersion: version,
+        approvedAt: Date.now(),
+        ...(separated && { proofThreadSeparated: true }),
+      });
+      writeSolverRunState(f.stateFile, f.state);
+      await f.run();
+      expect(f.start).toHaveBeenCalledOnce();
+      const resumed = readSolverRunState(f.stateFile);
+      expect(resumed.cooperation?.planApproval?.proofThreadSeparated).toBe(true);
+      expect(resumed.previousThreadIds ?? []).toEqual(separated ? [] : [savedThread]);
+    },
+  );
 
   it.each(['turns', 'tokens', 'time'])('settles a pending plan with no %s allowance', async limit => {
     const setWaiting = vi.fn(() => f.controller.abort(new Error('unexpected wait behind exhausted budget')));

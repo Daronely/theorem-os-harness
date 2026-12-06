@@ -1,172 +1,67 @@
 # Cooperative delivery
 
-Use this reference only for a host-assigned cooperative role. The model chooses the mathematics; this document describes delivery interfaces. Read [shared rules](#shared-rules), then the section for [Lead](#lead-plan), [proof work](#proof-delivery), [research](#research-delivery) or [independent review](#independent-review). Read [gap and check reports](#gaps-blockers-and-checks), [required decisions](#required-lead-decisions) and [feedback](#feedback-and-corrections) when the current assignment calls for them.
+Use this reference for an assignment in the shared native team. Read the [shared rules](#shared-rules) and the section for [Lead](#lead-plan), [proof work](#proof-delivery), [research](#research-delivery) or [independent review](#independent-review). For incomplete work, see [gap and check reports](#gaps-blockers-and-checks), [Lead decisions](#required-lead-decisions) and [feedback](#feedback-and-corrections). Historical runs that used host scheduling retain their own pinned Skill and runtime.
 
 ## Shared rules
 
-The current assignment and `.scratch/theoremos-help.md` provide exact paths, interfaces and feedback. They supersede old dispatch values. Use only exposed tools within current permissions. The host owns task assignment, isolation, integration, approvals and budgets; create additional agents only when it permits them.
+Lead and members work in one shared run workspace. Give each editable Lean file and `RESEARCH.md` one writer at a time. Use distinct scratch probe paths. For a sequential handoff, confirm the previous writer has stopped before assigning the file again.
 
-Append complete newline-terminated JSON events to the current delivery log. A missing log is normal; create it by appending. Preserve earlier events. In an assignment-scoped task log, omitted `id`, `taskId`, `taskDigest` and `kind` are supplied by the host (`kind` defaults to `progress`); supplied task identity must match the assignment. Explicit event and task IDs use `[A-Za-z0-9_-]{1,64}`.
-
-Edit only assigned source paths. Preserve other seed proofs and frozen declaration interfaces, kinds, options, scopes and source order. Keep all existing imports. When proving in a Mathlib project, you may add `import Mathlib` or any pinned `Mathlib.*` import in assigned files without creating import cycles. A goal cannot depend on a later original goal in the same file; put a shared helper before its consumers instead of moving original declarations. Do not edit host state, `COOPERATION.json`, generated help, Skills, configuration or receipts. Do not run `git add` or `git commit`; the host freezes saved sources. Notes, checkpoint receipts, local diagnostics and peer messages remain evidence rather than proof acceptance.
+Preserve frozen original declarations, existing imports and source constraints. Follow the current task and `.scratch/theoremos-help.md` for exact paths and tools. Save edits directly to assigned files and use local `check-lean` for diagnostics.
 
 ## Lead plan
 
-Leave Lean sources unchanged and delegate Lean diagnostics to workers. Omit `progressReview` on the initial plan. Save your plan or revision with any [required decisions](#required-lead-decisions) in `.scratch/plan.json`. Use the command from Lead plan submission in `.scratch/theoremos-help.md`.
-
-- To dispatch work during the turn, run `theorem-os plan-apply --publish --file .scratch/plan.json`. It validates the draft and binds the current dispatch. Publish once, save concise route notes and return promptly.
-- To submit on return, run `theorem-os plan-apply --file .scratch/plan.json`. It validates the draft and atomically replaces the plan block in `RESEARCH.md`. A revision saved this way includes its `baseVersion` from `COOPERATION.json.planVersion`.
-
-The first plan covers every original target exactly once. Keep checked task contracts and active unrelated assignments stable.
-
-For `idleWorkers` with `m3-no-ready`, `dependency-blocked` or `m5-no-selection`, inspect M3 readiness, role/owner and saved-assignment pins. Publish an executable revision, name the concrete running dependency when waiting, or explicitly pause the route. Returning an unchanged accepted graph does not resolve that continuous idle episode.
+Read the frozen targets and design the route. If the host requires route approval, call the sole `theoremos_team` operation, `publish_plan`, with one objective for each original theorem, then return for review. Start proof work and dispatch after approval.
 
 ### Task interfaces
 
-Every task has `id`, `kind` and `objective`; `dependsOn` defaults to `[]`, `revision` to `0`. Plan `status` is `active`, `paused` or `stopped` (omission means `active`), never the host's `executionStatus`.
-
-| Kind | Deliverable |
-| --- | --- |
-| `goal` | Exact original `theoremName` and owned `proofPath`; the host infers its frozen type and path from the original target. |
-| `lemma` | `theoremName`, owned `proofPath` and actual full closed Lean `type`, including parameters and hypotheses. `proofPath` may be omitted only when one Lean file is owned. |
-| Untyped `research` or `sketch` | Advisory findings; no proof deliverable. A typed research/sketch task is normalized to `lemma`. |
-
-Typed declaration final name components must be unique and must not reuse frozen declaration names. Do not put placeholder types in a plan. An audit objective cannot replace a goal/lemma's assigned proof; use an advisory task for an audit.
-
-Proof `dependsOn` names actual typed inputs. Advisory dependencies are inspection inputs rather than proof premises. Only untyped research/sketch may use `consumerGoalIds` to name original goals; connect typed helpers through consumer dependencies or [proof routes](#optional-task-forms).
-
-Optional task metadata includes `premises`, `informalProof` (at most 2000 characters), `citations` (at most 8 references, 300 characters each), `researchSource` (`mathlib`, `verified-library`, `public-literature`; advisory tasks only), and `reviewScope` (`feasibility` or `final-candidate`; advisory tasks only). Active final-candidate entries send their objectives to one fixed Reviewer after the host checks the complete candidate. The verdict is saved in the run’s review record. Blueprints and citations do not change proof contracts. For statement-meaning review, use `statementReview:true` with `informalStatement` and the assignment's review interface.
-
-Optional `groups` carry `id`, `objective`, `status`, `revision`, `engineerId`, `maxTurns` and `maxConcurrent`. Tasks use `groupId` and `sharing` (`group` or `problem`); cross-group inputs require problem sharing. Use `ownerId` only for an intentional reservation. Omitting it does not release an existing assignment. Do not copy host-owned capacity explorations or pending-check tasks into the editable graph or use their IDs as proof premises.
+During proof work, give assignments through native Codex collaboration. Name the original target or helper, its exact type, assumptions, consumer and file ownership. Include enough frozen problem and environment context to make the assignment self-contained. See [optional task forms](#optional-task-forms) for exploratory work.
 
 ### Revisions
 
-Revise the accepted graph with top-level fields instead of repeating it:
-
-```json
-{"kind":"plan","baseVersion":"CURRENT_BASE_VERSION","dispatchNonce":"CURRENT_DISPATCH_NONCE","summary":"change and reason","upsert":[],"remove":[]}
-```
-
-An existing task upsert merges only supplied fields; `null` deletes a field. Changing `kind` replaces the whole task, and a new ID requires its complete definition. Unlisted tasks, groups and proof routes remain. Supplying `groups` or `proofRoutes` replaces that entire list. Do not mix `tasks` with `upsert`/`remove`. Decision-only revisions may use `upsert:[]`.
-
-Start with the shared foundation. When several goals use the same measure change, algebraic identity, or comparison estimate, assign that input as one or more small typed lemmas. Connect the consumers by dependency and land the shared results before dispatching the large goal proofs. Delegate calculations and route probes to workers and use the planning turn to decide and publish the graph.
-
-For a refuted route or group, add `"retireRoutes":[{"routeId":"...","reason":"...","evidenceRefs":["..."]}]` to the current plan revision. Record the failed claim and its evidence. The host stops unfinished work on the branch and retains the reason in `COOPERATION.json`. Read retired routes before assigning work. If new evidence changes the inference, describe it explicitly and propose a new route with a distinct ID.
-
-Use the current accepted base and dispatch; stale revisions are rejected. Revise a contract only for a mathematical change: changing prose or `revision` is not new input and can invalidate saved work. Read the host-synced graph by task ID instead of rewriting it wholesale.
+Tell affected members when a hypothesis, file assignment or route changes. Record the decisive evidence in `RESEARCH.md`, retain prior findings in their original scope, and use native followup or interruption to update the work.
 
 ### Optional task forms
 
-- **Conditional proof:** `conditional:true`, or `assignment.connectionCheck`, permits only its fixed typed proposition-lemma inputs. Reference those names without adding stubs, axioms or assumptions. The host supplies them as hypotheses in a disposable projection; full-file diagnostics may still show missing inputs. A successful conditional check proves sufficiency only; the input obligations remain.
-- **Definition:** `kind:"lemma",declaration:"definition"` with its Lean `type` requires a checked definition body before consumers use it. It cannot also be conditional or a statement-review task. Record its intended meaning in `objective`; add a same-file typed sanity lemma characterizing that meaning. List the definition in consumers' dependencies when their types mention it.
-- **Finite family:** add `family:{lo,hi,chunk,predicate}` to a proposition lemma, where `lo` and `hi` are nonnegative integers, `lo < hi`, `chunk >= 1`, and `predicate` names a declared `Nat → Prop`. At most 256 members are supported; leave room in the parent ID for the derived suffix. The host sets `∀ i : Nat, lo ≤ i → i < hi → predicate i`, derives `ID_c0`, `ID_c1`, … and makes the family conditional by default. Edit the parent, not derived members; a member proves only its own range. Consumers depend on the parent, which the host assembles and checks from its members.
-- **Proof route:** `proofRoutes` entries are `{id,targetTaskId,prerequisiteTaskIds,closingTaskId}`. The target is an original goal; prerequisites are typed lemmas; the closing task is a proposition lemma, not a definition. Its transitive dependencies must cover every route prerequisite. Prerequisites within a route are conjunctive; routes to one goal are alternatives, with ordinary target dependencies still additional. A checked closing lemma enables an original-goal attempt; closing the route also requires strict original checking and an actual proof reference to that lemma. Group scope and acyclicity still apply.
+A route probe can take proposed helper statements as explicit hypotheses and test whether they suffice for the original target. To scout an uncertain step, request a specific counterexample, library application or feasibility check. State what result would change the route.
 
 ## Proof delivery
 
-A proof or research worker can publish standalone helpers before finishing its assignment. Save the helpers in an owned Lean file, before the first declaration that uses them. Append a line to the current assignment log:
+Save the declaration in its assigned editable Lean file. Run a local check and send Lead the path, exact signature, assumptions and diagnostics. Record reproducible details in `RESEARCH.md` in coordination with its writer, then return. When the proof is incomplete, report an intermediate [research finding](#research-delivery) that can help a consumer.
 
-```json
-{"kind":"helpers","declarations":[{"file":"Submission.lean","name":"MyNamespace.helper"}],"summary":"The comparison estimate used by the main argument."}
-```
-
-The host snapshots the saved files and independently checks the helpers and their same-file helper dependencies. Keep the original target and its unfinished body intact. The host publishes checked signatures with their canonical commit. Other workers can inspect that commit or reuse the helpers in their next seeded worktree. Publishing a helper does not complete the assignment.
-
-Save the assigned exact declaration in its allowed proof file and return for host checking. For an early handoff, append:
-
-```json
-{"kind":"ready","summary":"saved assigned proof"}
-```
-
-Omit `commit` and `targets`; the host selects and freezes the source for the assigned declaration. Stop writing after the early handoff. Read `COOPERATION.json.proofReadyRecords` for the specific result. A new attempt after failure uses a new event ID; an unchanged submission is deduplicated. Unconfirmed writer shutdown causes host quarantine rather than acceptance.
-
-Unfinished typed work may deliver an intermediate [research finding](#research-delivery) without changing its proof obligation. A progress event such as `{"summary":"current result and remaining gap"}` does not complete or accept the proof.
+Lead coordinates assembly and checks all editable Lean files. The host stops all writers, freezes the shared sources and independently checks the whole problem after Lead returns.
 
 ## Research delivery
 
-Save findings and reproducible evidence in `RESEARCH.md`. Return with those notes to complete the advisory assignment. To share useful progress or request a Lead decision during the turn, save the finding object in `.scratch/finding.json` and use `research-observe` from the generated tool help.
-
-```json
-{"summary":"argument, assumptions and remaining gap","conclusion":"inconclusive","remainingObligations":[]}
-```
-
-Use `supporting`, `refuted` or `inconclusive`. Reserve `refuted` for a concrete refutation of the scoped claim. Optionally include `premises`, `evidenceRefs`, `mathematicalGap`, `blockers`, `checkOutcome`, `lemmaRequests` or `replacesReceipt`. Set `needsDecision:true` when Lead must choose a route or resolve a blocker. Lemma requests need new IDs and complete typed definitions in the same route group. They become proof assignments after Lead adoption.
-
-Use `--probe FILE` to retain the code of a Lean probe. Leave advisory assignment sources as in their seed when delivering findings. For a typed assignment, use `--snapshot-sources` when the finding depends on changed saved Lean sources. Ordinary findings remain advisory.
-
-When the host requests a context checkpoint, save your current notes and any drafts, publish useful findings or plans, run the checkpoint command in the request, then return.
+Send the exact claim, argument or decisive evidence, assumptions and remaining gap with `send_message`. Save reproducible inputs, code and diagnostics in assigned notes or scratch files and give the `RESEARCH.md` writer the relevant paths. State which peer or original goal could use the result.
 
 ## Independent review
 
-For `action.kind:"review"`, leave Lean sources unchanged. Compare the fixed candidate with the frozen original declarations, assumptions and matching Lean evidence. Run diagnostics only to resolve a concrete question that can affect the verdict. Save one final JSON object in `RESEARCH.md`, then return:
-
-```json
-{"verdict":"accepted","summary":"decisive evidence","evidenceRefs":[]}
-```
-
-Choose `accepted` or `changes_requested`; identify the exact change for the latter. The verdict does not replace independent host checking or final S3 acceptance. A task with `reviewScope:"feasibility"` instead uses the advisory research/check-outcome interface. Dedicated statement reviews follow their assigned interface.
+Review a fixed claim and source version. Report decisive evidence and relevant prior exposure to Lead. Test concrete uncertainties with a unique scratch probe and leave the reviewed files intact. A review is advisory to Lead and the host.
 
 ## Gaps, blockers and checks
 
-Use these fields when reporting a scoped unresolved inference; they do not refute the original problem or create proof premises. Put them in the finding file passed to `research-observe`.
+Name the current consumer, the conditions already established and the next missing inference. Keep a scoped negative result tied to the exact claim tested.
 
 ### Mathematical gap
 
-```json
-{"consumer":{"taskId":"VISIBLE_ORIGINAL_GOAL","taskDigest":"CURRENT_GOAL_DIGEST"},"previousGap":"prior inference","reduced":"established result","remaining":"unresolved inference","evidenceScope":"assumptions and scope","reconsiderWhen":["new relevant input"]}
-```
-
-Copy the consumer's exact current visible goal identity. Optional `previousDeliveryId` must be a `COOPERATION.json.mathematicalGaps[].deliveryId` for that original goal, not an arbitrary delivery. Optional `nextCheck` describes an investigation:
-
-```json
-{"action":"feasibility","objective":"specific inference to test","expectedEvidence":"evidence that can decide it","targetTaskId":"VISIBLE_TASK"}
-```
-
-Actions are `feasibility`, `apply-lemma` or `construction-check`. Target a visible planned task, not a host-generated advisory check. Optional executable application/proof-search inputs follow the exact tool schema in generated help.
+Give the current reduction, the remaining assertion and its exact assumptions. Identify evidence that would resolve the gap or change the route.
 
 ### Blocker
 
-```json
-{"mechanism":"stable mechanism","scope":"exact inference","evidenceRefs":[]}
-```
-
-Optional `blockerId` refers to an existing blocker for this task/route. Optional `reopenOn` is an array of `{kind:"contract-changed"}`, `{kind:"environment-changed"}` or `{kind:"dependency-checked",taskId}` objects. Task references must lie inside the declared dependency cone or assigned route. Omit conditions to use host defaults. Repeating the same basis can park that local task. Renamed queries, prose or revision numbers are not new inputs; elapsed time is not a mathematical failure or deadline.
+Identify the first blocked inference or dependency. For a tool failure, include the command, diagnostic and affected path. If the next step depends on someone else's result, save the draft, message Lead and return.
 
 ### Assigned check outcome
 
-Complete a pending host check with `checkOutcome` in the finding:
-
-```json
-{"checkId":"ASSIGNED_CHECK_ID","conclusion":"inconclusive","summary":"scoped result","evidenceRefs":[]}
-```
-
-Use the pending check for this assignment's current target, consumer, task and versions. Choose the same conclusion as the containing finding; unknown remains inconclusive. Do not invent check IDs or turn a check into a proof dependency.
+Report the scope and outcome of the check, the commands or argument that support it, and any remaining conditions. An incomplete search supplies an inconclusive result.
 
 ## Required Lead decisions
 
-When current feedback requires these fields, include them in the **same plan/revision object**. Use the presented IDs; do not manufacture decision obligations.
-
-- **`researchDecisions`:** answer each shown delivery with `{deliveryId,outcome:"adopt",taskIds:[...],reason}`, `{deliveryId,outcome:"source",sourcePaths:[...],reason}` or `{deliveryId,outcome:"decline",reason}`. Adoption requires newly added or substantively changed tasks matching the proposed contract. Source adoption is final only after changed owned Lean sources have actually been merged; read-only Lead planning cannot manufacture that state. Decline needs a concrete mathematical reason.
-- **`progressReview`:** `{id,reason,nextChecks:[{action,objective,expectedEvidence,targetTaskId}]}`. Checks must use active available tasks/groups and serve every reviewed original goal through actual dependencies/routes or advisory `consumerGoalIds`.
-- **`nextCheckDecisions`:** `{checkId,outcomeDeliveryId,action,reason,counterEvidenceDeliveryId?}` with action `continue`, `revise` or `stop`. Continuing after a refutation needs another current supporting check for the same target and consumer with retained evidence. Otherwise make a substantive revision, request a new independent feasibility check or stop; rewording the objective does not answer the refutation.
-- **`goalPath`:** `{adopt:[candidateId],decline:[{taskId,reason}]}` for the presented stalled-frontier candidates. A mechanical candidate can be applied by ID; other adoption requires its actual corresponding task/group change. Planning candidates are not proof evidence.
+Resolve the choice that affects the next work. Revise an interface, change routes, adjust ownership or continue with the current route based on the evidence. Tell affected members and retain the reason in `RESEARCH.md`.
 
 ## Feedback and corrections
 
-Read the current assignment's referenced `COOPERATION.json` records and feedback before continuing. A matching task digest does not mean its inbox is unchanged. Retrieve referenced evidence before using it; unavailable evidence supplies no premise.
-
-A delivery's `summarySource` points to its full finding in the context manifest. If that section was omitted for budget, retrieve notes using `savedSource.commit` and `savedSource.notesPath`; omission does not mean no result was saved. A "Saved Lead draft pending integration" similarly retains interrupted source work at a fixed commit. Inspect it with `git show COMMIT:PROJECT_RELATIVE_PATH`, then recover useful declarations through typed tasks against current canonical sources, preserving integrated proofs. Drafts still require normal host checking.
-
-For intake corrections, read each `needs-correction` row in the current assignment’s `COOPERATION.json.deliveryReceipts`. Rerun `research-observe` with `replacesReceipt` set to that receipt ID in the corrected finding file. If the correction is rejected, replace its new receipt. Each independent rejected submission needs its own correction; only the verified replacement chain is resolved.
-
-Correcting an earlier **valid** finding is different: update the active note's conclusion, cite the immutable old commit/finding digest, identify the bad inference, and retain corrected evidence and remaining gap. Publish a new `needsDecision:true` finding; Lead then revises or rechecks the affected route. Do not rewrite archived findings.
+Read the current source, host feedback and relevant native messages before continuing. If an earlier finding was mistaken, send the corrected conclusion and supporting evidence to the consumers and update the shared notes with its provenance.
 
 ### Delivered guidance
 
-Only for guidance actually delivered to this assignment, include `guidanceDecisions` in the plan, finding file or final response:
-
-```json
-[{"guidanceId":"DELIVERED_ID","status":"accepted","reason":"specific reason","evidenceRefs":[]}]
-```
-
-Status is `accepted`, `declined` or `needs-info`. Evidence references are typed: `{kind:"task",id,version}`, `{kind:"plan",version}` or `{kind:"edit",id}` for an applied edit. The same status/reason can later add evidence references. Lead includes these decisions in its one plan publication/revision, or unpublished `RESEARCH.md` plan; after publication, guidance-only metadata belongs in the final response rather than a competing plan. Guidance stays advisory and does not itself apply edits, change ownership or accept proofs.
+Read guidance available in the current assignment. Ask Lead about implications that change the proof route, file ownership or task scope and record the resulting decision when it affects future work.

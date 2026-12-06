@@ -62,14 +62,14 @@ async function main() {
   if (values.help)
     console.log(
       'Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--brief] [--file FILE --timeout-seconds N]\n' +
-        '--worktree is the worker root containing .scratch/worker-project.json; --workspace is the Lean project directory.\n' +
+        '--worktree is the run worktree containing .scratch/worker-project.json. --workspace is the Lean project directory.\n' +
         '--file is relative to the Lean project, e.g. Submission.lean, without a generated/problem/ prefix.\n' +
-        "Save temporary Lean probes under the Lean project's .scratch/tmp/ and pass --file .scratch/tmp/Probe.lean.\n" +
+        "Give each temporary Lean probe its own path under the Lean project's .scratch/tmp/ and pass that path to --file.\n" +
         'Use --brief for plain file diagnostics with positions, goals and the full diagnostic index.\n' +
         'Optional: --type TYPE --context DECLARATION elaborates one closed type in a proof-erased snapshot of the single --file context.\n' +
         'Add --expression TERM to check one selected closed application against that type. Local theorem bodies are erased; this is advisory sufficiency, not proof acceptance.\n' +
         'Use --health instead of --file to verify the current namespace, sealed lease and pinned compiler without compiling sources.\n' +
-        'Use --candidate REF to record which peer result a saved single-file probe tests. REF is message:ID, research:ID or delivery:ID.\n' +
+        'Optional: --candidate REF tags a saved single-file probe with a stored evidence reference such as research:ID. The tag is advisory metadata in the diagnostic output.\n' +
         'Checks saved sources against pinned packages. Timeout 0 waits until completion. Diagnostics and type elaboration are advisory, not proof acceptance.',
     );
   else {

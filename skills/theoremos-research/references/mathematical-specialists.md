@@ -1,6 +1,6 @@
 # Supporting mathematical expertise
 
-These optional profiles describe mathematical knowledge that can complement a domain expert. [Team roles](team-roles.md) explains selection and work responsibilities. Each member chooses its reasoning and proof approach from the assignment. Formal results use [the team delivery protocol](parallel-work.md); auxiliary shared definitions remain subject to the [Definition Designer](formal-specialists.md#definition-designer) interface limits.
+These optional profiles describe mathematical knowledge that can complement a domain expert. [Team roles](team-roles.md) explains selection and work responsibilities. Each member chooses its reasoning and proof approach from the assignment. Use the [shared workspace guidance](parallel-work.md) for formal results and the [Definition Designer](formal-specialists.md#definition-designer) guidance for permitted auxiliary definitions.
 
 ## Construction Researcher
 

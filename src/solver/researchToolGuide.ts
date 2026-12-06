@@ -38,7 +38,7 @@ export const longCommandGuidance =
   'Send Ctrl-C (U+0003) to that session before abandoning or replacing the calculation, then check that it has exited. ' +
   'Keep progress on disk and note how to resume in RESEARCH.md when needed. If the shell cannot poll, run one resumable batch at a time.';
 
-/** Shared optional tool reference; callers retain their own mandatory delivery contracts. */
+/** Optional tool reference. Callers retain their mandatory workflow contracts. */
 export function buildResearchToolGuide(
   problem: Pick<SolverProblem, 'receiptDigest' | 'projectRelative' | 'targets' | 'ownedFiles' | 'frozenFiles'>,
   access: Pick<
@@ -54,11 +54,11 @@ export function buildResearchToolGuide(
     | 'assignment'
   >,
   environmentDigest: string,
-  soloWorkspace = false,
+  workspaceMode: 'solo' | 'shared-team' | 'other' = 'other',
 ) {
   const command = researchToolCommand(access.root, access.tools);
   const help = new ResearchToolHelpBuilder();
-  if (access.assignment?.kind === 'lead')
+  if (workspaceMode !== 'shared-team' && access.assignment?.kind === 'lead')
     help.section(
       'Lead plan submission',
       `Save one plan or revision in .scratch/plan.json. Omit progressReview on the initial plan.\n` +
@@ -75,7 +75,7 @@ export function buildResearchToolGuide(
   const targetFiles = [...new Set(problem.targets.map(target => target.proofPath))];
   const leanCheckCommand =
     file &&
-    (soloWorkspace
+    (workspaceMode === 'solo'
       ? `${command} check-lean --worktree . ${(targetFiles.length ? targetFiles : [file]).map(name => '--file ' + quote(name)).join(' ')} --timeout-seconds 0 --brief`
       : `${command} check-lean --worktree ${quote(access.worktree)} --file ${quote(file)} --timeout-seconds 0`);
   const longCommandSummary = help.section(
@@ -87,7 +87,9 @@ export function buildResearchToolGuide(
     'lean',
     (file && leanCheckCommand
       ? `${leanCheckCommand}\n` +
-        `Edit ${quote(path.join(problem.projectRelative, file))} from the worktree root; pass ${quote(file)} to --file. `
+        (workspaceMode === 'shared-team'
+          ? `This example checks ${quote(path.join(problem.projectRelative, file))}. Select your assigned files for local checks. `
+          : `Edit ${quote(path.join(problem.projectRelative, file))} from the worktree root; pass ${quote(file)} to --file. `)
       : '') +
       'Pass project-relative paths. Repeat --file to check multiple sources. Preserve the Lean exit status. ' +
       'Use --brief for positions and goals, or the default JSON output for firstBlocking and diagnosticArtifacts. ' +

@@ -6,11 +6,11 @@ Each profile's **Reading** link leads to [collected domain materials](domain-mat
 
 ## Choose and combine
 
-Select expertise from the missing concept and its actual objects, definitions and assumptions. Use the index to locate that knowledge. A broad label such as algebra does not imply that ideals, field extensions or representations will help a particular calculation. A cross-domain question can combine specialties in one member. Put the selected IDs or slugs on the optional `Profiles:` line in the [assignment format](parallel-work.md#identity-and-assignments). If only a work responsibility is needed, choose it without a domain. Give the question, known inputs, intended consumer and useful output in the assignment body. The host supplies selected profiles and locators for reading on demand.
+Select expertise from the missing concept and its actual objects, definitions and assumptions. Use the index to locate that knowledge. A broad label such as algebra does not imply that ideals, field extensions or representations will help a particular calculation. A cross-domain question can combine specialties in one member. Put the selected IDs or slugs on the optional `Profiles:` line in the [assignment format](parallel-work.md#identity-and-assignments). If only a work responsibility is needed, choose it without a domain. Give the question, known inputs, intended consumer, useful output and relevant Skill paths in the assignment body.
 
 For example, assign a representation theorist the question whether a specified invariant subspace has an invariant complement, giving the group, field and action. The expert selects the relevant knowledge and decides how to investigate it. Several profiles can fit the same question; use complementary knowledge where it helps and give additional members distinct questions.
 
-Combine domain expertise with a [team work responsibility](team-roles.md): for example, a domain expert may investigate, prove a helper, close the original target, debug Lean or review fixed evidence. Lead retains coordination and adoption authority. Domain selections can change while agentId, workspace and thread persist; a change of specialty does not establish reviewer independence. Coordination and proof-engineering responsibilities have their own selection table.
+Combine domain expertise with a [team work responsibility](team-roles.md). A domain expert may investigate, prove a helper, close the original target, debug Lean or review fixed evidence. Lead coordinates assignments and integration. A change of specialty does not establish reviewer independence. Coordination and proof engineering responsibilities have their own selection table.
 
 ## Use specialized knowledge
 
@@ -22,7 +22,7 @@ Work as the selected domain expert for the current assignment and save useful ar
 
 At a subject boundary, identify the actual connection: for example, a representation is a module over a specified group algebra, and a PDE energy form acts on a specified function space. State the map, scalar field, topology or measure needed by that connection when it affects a peer's use of the result. The profiles' examples supply small concrete cases for understanding those distinctions; they do not establish the same conclusion for different objects.
 
-Use [parallel-work.md](parallel-work.md) for messaging, source transfer and formal delivery and [lean.md](lean.md) for exact declarations. All domain experts retain the ability to write Lean in their own permitted workspace. The frozen problem, source ownership, shared allowance and independent host acceptance apply to every specialty. Current team delivery checks theorem/lemma artifacts; new shared definitions, instances, generated files or dependencies require an actually supported host path. A profile does not authorize adding axioms, changing the original goal or installing a tool. A conditional argument, finite experiment or review remains scoped to its actual evidence.
+Use [parallel-work.md](parallel-work.md) for messaging and file ownership and [lean.md](lean.md) for exact declarations. Experts work in the shared run workspace. Lead assigns at most one writer per editable Lean file. Save changes directly to assigned files, use local `check-lean` and report the result to Lead. The frozen problem, task edit scope, shared allowance and independent host acceptance apply to every specialty. A conditional argument, finite experiment or review remains scoped to its actual evidence.
 
 ## Questions at subject boundaries
 

@@ -9,6 +9,7 @@ import { compileContextSections, type ContextSection } from './contextCompiler';
 import { continuationContextSection, readContinuationSnapshot } from './continuationInput';
 import { solverProofFeedback } from './feedback';
 import type { ContextAccess, ContextBundle, ResearchDispatchOptions } from './modules/context';
+import { planApprovalStatus } from './planApproval';
 import type { SolverProblem } from './problem';
 import { materializeResearchToolHelp } from './researchToolHelp';
 import { buildResearchToolGuide, researchToolCommand } from './researchToolGuide';
@@ -76,7 +77,13 @@ export function prepareSkillResearchContext(
   } else if (state.knowledgeDigest) throw new Error('math_knowledge_identity_missing');
   const delegation = state.researchDelegation;
   const sharedTeam = state.agentTeam?.transport === 'codex-shared';
-  const { help, leanCheckCommand } = buildResearchToolGuide(problem, access, state.environmentDigest, !sharedTeam);
+  const planningOnly = sharedTeam && state.planApproval && planApprovalStatus(state) !== 'approved';
+  const { help, leanCheckCommand } = buildResearchToolGuide(
+    problem,
+    access,
+    state.environmentDigest,
+    sharedTeam ? 'shared-team' : 'solo',
+  );
   const project = path.join(access.worktree, problem.projectRelative);
   const mathGuide = access.mathTools && mathToolGuide(access.mathTools, access.worktree);
   const toolSummary = mathGuide ? help.section('math-tools', mathGuide.detail, mathGuide.summary) : '';
@@ -96,11 +103,20 @@ export function prepareSkillResearchContext(
     'At a soft milestone, record progress and the exact obstruction in fewer than 20 lines in RESEARCH.md, then return.';
   if (state.compactSoloResearch)
     help.section('research-methods', 'Optional research references: ' + path.relative(access.worktree, skill.path), '');
+  const sharedTeamInstructions =
+    'The team shares the run worktree. Lead uses Codex native collaboration and assigns at most one writer to each editable file at a time, including RESEARCH.md. ' +
+    'Members edit only their assigned files and use a unique scratch file for each probe. For a single proof file, give it one writer and assign other members independent research or review. ' +
+    'Save edits directly in the shared checkout and run check-lean on the saved files. Send Lead the paths, checked claims, assumptions, exact diagnostics and open gaps in a native message, then return. ' +
+    'Record reusable findings in RESEARCH.md through its assigned writer. Do not commit, reset or merge. ' +
+    'Lead assembles the proof, waits for members to finish or interrupts them, checks all editable Lean files with check-lean, and returns. ' +
+    'The host confirms that all writers have stopped, freezes the shared sources and independently checks all original targets for acceptance.';
   help.section(
-    'delivery',
-    sharedTeam
-      ? 'Work in the shared checkout. Save changes in your assigned files, run Lean on them, and tell Lead what is ready. Lead waits for members to finish and returns with the complete proof for the host to check.'
-      : ownDelivery,
+    sharedTeam ? 'shared team' : 'delivery',
+    planningOnly
+      ? 'This is a read-only planning turn. Save any planning notes under .scratch and return after publishing the route for approval.'
+      : sharedTeam
+        ? sharedTeamInstructions
+        : ownDelivery,
     '',
   );
   const cards = delegation?.mode === 'team' ? delegation.personalExperts?.cards : undefined;
@@ -128,37 +144,38 @@ export function prepareSkillResearchContext(
       '. Include the selected expertise and relevant Skill reference in member assignments.\n\n'
     : '';
   const instructions = [
-    'Prove the frozen original Lean targets.',
-    sharedTeam &&
-      'The team shares this Lean checkout. Lead assigns an exclusive writer for each editable file, including RESEARCH.md, and uses native Codex tools to assign work and collect results. ' +
-        'Members may read all sources and edit only their assigned files. Use a unique scratch file for each probe. If only one proof file is available, assign it to one writer and have other members investigate or review. ' +
-        'Check your changes locally with Lean, then message Lead with the files, findings and remaining gaps. Leave changes in the shared checkout. Do not commit, reset or merge. ' +
-        'Lead waits for all members to finish or interrupts them before returning. Only the host independently accepts the original targets after the team has stopped. ' +
-        'These instructions replace the pinned Skill’s isolated-workspace, submit and adopt workflow. Use that Skill for mathematical research and Lean guidance.',
-    preferenceInstruction,
-    cardCatalogue,
+    planningOnly
+      ? 'Plan a route for the frozen original Lean targets. Read the existing sources and keep all edits under .scratch.'
+      : 'Prove the frozen original Lean targets.',
+    !planningOnly && sharedTeam && sharedTeamInstructions,
+    !planningOnly && preferenceInstruction,
+    !planningOnly && cardCatalogue,
     !sharedTeam
       ? 'Your shell starts in the worktree root. Edit these paths: ' +
         JSON.stringify(editable.map(file => path.join(problem.projectRelative, file))) +
         '.'
-      : `Lean project: ${project}. Editable Lean paths relative to it: ${JSON.stringify(editable)}.`,
-    'Follow the task’s edit scope within the editable files. For a proof-only task, put helper facts inside the original proof using have or let. ' +
-      'Preserve original declaration kinds, names, types, hypotheses, options and scopes, along with frozen definitions and existing imports.',
+      : `Lean project: ${project}. ${planningOnly ? 'Lean paths to inspect' : 'Editable Lean paths'} relative to it: ${JSON.stringify(editable)}.`,
+    !planningOnly &&
+      'Follow the task’s edit scope within the editable files. For a proof-only task, put helper facts inside the original proof using have or let. ' +
+        'Preserve original declaration kinds, names, types, hypotheses, options and scopes, along with frozen definitions and existing imports.',
     problem.leanTaskEnvironment === 'standard'
       ? 'This project uses the Lean standard library. Tactics such as simp and omega are available. Mathlib tactics such as ring and nlinarith are unavailable.'
       : 'Pinned Mathlib imports are allowed in Mathlib projects without cycles.',
     'Proofs must be free of sorry, admit, native_decide, unsafe and new axioms. Work independently of external candidate solutions. Leave configuration, the Skill, host help and receipts intact.',
-    leanCheckCommand &&
+    !planningOnly &&
+      leanCheckCommand &&
       'Check a first attempt early and use Lean’s goals and errors to revise it:\n' + leanCheckCommand,
-    sharedTeam
-      ? 'For a probe, choose a unique .scratch/tmp/*.lean path in the Lean project and pass that project-relative path to --file.'
-      : `For a probe, save ${JSON.stringify(path.join(project, '.scratch/tmp/Probe.lean'))} and check it with only --file '.scratch/tmp/Probe.lean'.`,
+    planningOnly
+      ? ''
+      : sharedTeam
+        ? 'For a probe, choose a unique .scratch/tmp/*.lean path in the Lean project and pass that project-relative path to --file.'
+        : `For a probe, save ${JSON.stringify(path.join(project, '.scratch/tmp/Probe.lean'))} and check it with only --file '.scratch/tmp/Probe.lean'.`,
     !sharedTeam &&
       'Save progress in worktree-root RESEARCH.md before returning. The host confirms writer shutdown before checking saved sources. Only independent checks of all original targets can accept the proof.',
-    'When all original targets compile without proof holes, return for independent verification.',
+    !planningOnly && 'When all original targets compile without proof holes, return for independent verification.',
     state.compactSoloResearch
       ? 'Find other tools, delivery formats and optional research guidance in .scratch/theoremos-help.md.'
-      : 'Use the pinned theoremos-research Skill for research methods. Find tools and delivery formats in .scratch/theoremos-help.md.',
+      : 'Use the pinned theoremos-research Skill for research methods. Find tool guidance in .scratch/theoremos-help.md.',
     toolSummary,
     mathematicsRuntimeInstruction(access.environment.DEEPSCIENTIST_MATH_ENV_FILE),
   ]

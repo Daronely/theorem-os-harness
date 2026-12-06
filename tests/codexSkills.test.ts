@@ -6,6 +6,31 @@ import { createCodexMathSession, type MathAgentOptions, type MathAgentSession } 
 import { assertMathAgentSkillsCurrent, readMathAgentSkill } from '../src/runtime/codexSkills';
 import { mathBuildSource } from '../src/math/mathBuildManifest';
 
+const researchSkillDirectory = path.resolve(import.meta.dirname, '../skills/theoremos-research');
+
+it('keeps active research Skill guidance on the shared native team workflow', () => {
+  const read = (relative: string) => fs.readFileSync(path.join(researchSkillDirectory, relative), 'utf8');
+  const skill = read('SKILL.md');
+  const parallel = read('references/parallel-work.md');
+  const references = fs.readdirSync(path.join(researchSkillDirectory, 'references'), { recursive: true });
+  for (const relative of [
+    'SKILL.md',
+    ...references.filter(file => file.endsWith('.md')).map(file => `references/${file}`),
+  ]) {
+    const content = read(relative);
+    expect(content, relative).not.toMatch(
+      /`(?:submit|yield|adopt)`|pending-writer-stop|objectiveRevision|delivery:|per[- ](?:agent|member) worktree|(?:child(?:ren)?|members?|agents?) (?:has|have) (?:an? |their own )?(?:isolated |writable )+worktrees?|another (?:child|member|agent)'s worktree/iu,
+    );
+    for (const line of content.split('\n').filter(line => line.includes('theoremos_team')))
+      expect(line, relative).toMatch(/publish_plan/u);
+  }
+  expect(skill).toMatch(/route approval[\s\S]*publish_plan/iu);
+  expect(skill).toMatch(/native collaboration/iu);
+  expect(parallel).toMatch(/shared (?:run )?(?:workspace|checkout)/iu);
+  expect(parallel).toMatch(/(?:one|single|exclusive) (?:agent|writer)[^.\n]*(?:file|at a time)/iu);
+  expect(parallel).toMatch(/host[^.\n]*(?:independent|independently)/iu);
+});
+
 // A local protocol peer only. It cannot connect to a model or execute model tools.
 const peer = String.raw`const fs = require('node:fs'), readline = require('node:readline');
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');

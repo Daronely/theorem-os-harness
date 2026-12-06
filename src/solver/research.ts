@@ -658,13 +658,14 @@ export async function runResearchLead(input: {
       });
       await delay(retry.delayMs, undefined, { signal });
     };
-    const rotateSession = async (reason: 'context' | 'request') => {
+    const rotateSession = async (reason: 'context' | 'request' | 'plan-approval') => {
       dispatched = undefined;
       sessionInstructions = undefined;
       const previous = state.threadId;
       await close();
       if (previous) state.previousThreadIds = [...(state.previousThreadIds ?? []), previous];
       state.threadId = undefined;
+      if (reason === 'plan-approval') state.cooperation!.planApproval!.proofThreadSeparated = true;
       state.lastInputTokens = undefined;
       state.contextCheckpoint = undefined;
       state.contextCheckpointBaseline = undefined;
@@ -830,6 +831,15 @@ export async function runResearchLead(input: {
     };
     type ProofTurn = { candidate: ResearchCandidate; turnError?: string; diagnostic?: MathAgentFailureDiagnostic };
     const dispatchTurn = async (): Promise<DispatchedTurn | DispatchOutcome> => {
+      // Codex restores dynamic tools from the thread's history on resume. Start a proof
+      // thread without the planning tool, and checkpoint the transition before opening it.
+      if (
+        sharedTeam &&
+        nativePlanReview &&
+        mayStartProofWork() &&
+        !state.cooperation!.planApproval!.proofThreadSeparated
+      )
+        await rotateSession('plan-approval');
       if (
         !skillMode &&
         state.threadId &&

@@ -930,7 +930,9 @@ async function openCodexMathSession(
                 enabled: true,
                 max_concurrent_threads_per_session: sharedTeam.capacity,
                 multi_agent_mode_hint_text:
-                  'The user requests a flat team for this proof. Delegate independent work in the shared checkout. Assign each writable file to only one agent at a time.',
+                  'The user requests a flat team for this proof. Delegate independent work with native tools in the shared run worktree. ' +
+                  'Assign at most one writer per editable file at a time and use unique scratch paths for probes. ' +
+                  'Members save their edits directly, run check-lean and report results to Lead. Lead checks the assembled sources and returns for independent host acceptance after all writers have stopped.',
               },
             }
           : limitedProviderTools || managedTools

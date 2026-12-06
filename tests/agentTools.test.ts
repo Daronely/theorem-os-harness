@@ -137,6 +137,13 @@ describe('bundled Agent commands', () => {
     expect(run('../check-finite').status).toBe(1);
   });
 
+  it.skipIf(native)('describes candidate tagging as advisory in the bundled check-lean help', () => {
+    const help = run('check-lean', '--help');
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toMatch(/--candidate[^\n]*advisory/u);
+    expect(help.stdout).not.toMatch(/delivery:|adopt|theoremos_team/iu);
+  });
+
   it.skipIf(!native)('dispatches all worker commands without the Bun runtime or process addon', () => {
     expect(fs.existsSync(path.join(tools, 'bun'))).toBe(false);
     expect(fs.existsSync(path.join(tools, 'theoremos-process.node'))).toBe(false);

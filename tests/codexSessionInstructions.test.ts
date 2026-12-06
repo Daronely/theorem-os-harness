@@ -352,4 +352,22 @@ describe('base instructions for isolated formalization sessions', () => {
     ]);
     expect(recorded.filter(call => call.method === 'turn/steer')).toEqual([]);
   });
+
+  it('gives the native proof team the shared workspace and one writer per file without host tools', async () => {
+    session = await createCodexMathSession({
+      ...options(false, false),
+      sharedProofTeam: { capacity: 3 },
+    });
+    expect(await session.run('Prove the frozen target.', 'proof-turn', root, () => {})).toBe('completed');
+    const start = calls().find(call => call.method === 'thread/start').params;
+    expect(start.cwd).toBe(root);
+    expect(start).not.toHaveProperty('dynamicTools');
+    const feature = start.config['features.multi_agent_v2'];
+    expect(feature).toMatchObject({ enabled: true, max_concurrent_threads_per_session: 3 });
+    expect(feature.multi_agent_mode_hint_text).toMatch(/shared (?:run )?(?:workspace|worktree|checkout)/iu);
+    expect(feature.multi_agent_mode_hint_text).toMatch(/one writer[^.]*file/iu);
+    expect(feature.multi_agent_mode_hint_text).toMatch(/independent host acceptance/iu);
+    expect(feature.multi_agent_mode_hint_text).not.toMatch(/theoremos_team|isolated|delivery:/iu);
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

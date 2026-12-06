@@ -604,7 +604,20 @@ describe('skill research runtime', () => {
   it('accepts a completed shared team proof only after writer shutdown', async () => {
     const current = fixture(
       [
-        f => {
+        (f, options, message) => {
+          expect(options.workspace).toBe(f.workspace);
+          expect(options.sharedProofTeam).toBeDefined();
+          expect(options.tools).toBeUndefined();
+          const help = fs.readFileSync(path.join(f.workspace, '.scratch/theoremos-help.md'), 'utf8');
+          for (const guidance of [options.instructions, message, help]) {
+            expect(guidance).not.toMatch(/theoremos_team|isolated.workspace|`(?:submit|yield|adopt)`|delivery:/iu);
+          }
+          expect(options.instructions).toMatch(/shared (?:run )?(?:workspace|worktree|checkout)/iu);
+          expect(options.instructions).toMatch(/(?:one|single|exclusive) writer[^.\n]*file/iu);
+          expect(help).toMatch(/(?:one|single|exclusive) writer[^.\n]*file/iu);
+          expect(help).toContain('check-lean');
+          expect(help).toMatch(/host[^.\n]*independent/iu);
+          expect(help).not.toContain('plan-apply');
           fs.writeFileSync(f.source, LOCAL_EXAMPLE_PROOF);
         },
       ],

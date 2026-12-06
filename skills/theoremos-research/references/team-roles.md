@@ -28,33 +28,33 @@ Use this reference when Lead chooses a division of work or a member carries out 
 | [Definition Designer](formal-specialists.md#definition-designer) (`definition-designer`) | A useful auxiliary concept with explicit meaning and sanity properties. | 定义设计师 |
 | [Certificate Engineer](formal-specialists.md#certificate-engineer) (`certificate-engineer`) | An exact witness or finite certificate and its checked connection to the target. | 证书工程师 |
 | [Automation Engineer](formal-specialists.md#automation-engineer) (`automation-engineer`) | A proof-local tactic or bounded proof search using the pinned tools. | 自动化工程师 |
-| [Reuse Curator](formal-specialists.md#reuse-curator) (`reuse-curator`) | A reusable theorem package, its actual assumptions and a supported transfer path. | 证明复用管理员 |
+| [Reuse Curator](formal-specialists.md#reuse-curator) (`reuse-curator`) | Reusable theorems, their assumptions and tested applications. | 证明复用管理员 |
 
 Lead chooses profiles for concrete gaps in the current shared proof effort; no problem needs every role. Members can discuss findings and interfaces directly. Different proof methods for the same target still overlap; use a focused route investigation when a specific uncertainty needs resolving. Several agents can use the same profile for distinct questions, and one agent can combine profiles or change its focus on a later assignment. Custom specialties are welcome when their question and output are clear. The number of profiles does not increase the host's agent allowance.
 
 Select domain expertise for the actual missing knowledge and a work responsibility for the needed result: an algebraic-number-theory expert can act as Prover, or a graph-theory expert as Reviewer. A broad subject match alone does not justify extra profiles; a concrete Lean type or tactic failure may instead need a Library Scout or Lean Debugger. The domain profile supplies mathematical knowledge; the work profile describes the responsibility. Members choose their proof approach from the problem. Specialized names do not require more workers or a fixed sequence of handoffs.
 
-Select profiles for the gap using the optional `Profiles:` line in the [assignment format](parallel-work.md#identity-and-assignments). A work profile alone is sufficient when no specialized domain knowledge is needed. Then give the concrete gap or exact declaration, necessary definitions and known inputs, intended consumer and first usable result. The first result can be a reduction, counterexample, exact library interface or checked helper. The host includes the selected work and domain sections from the pinned Skill in the assignment context. Lead authority belongs to the actual coordinator, and profiles do not change source permissions, tools, budgets or acceptance.
+Select profiles for the gap using the optional `Profiles:` line in the [assignment format](parallel-work.md#identity-and-assignments). A work profile alone is sufficient when no specialized domain knowledge is needed. Give the concrete gap or exact declaration, necessary definitions and known inputs, intended consumer and first usable result. Include the relevant Skill paths so the member can read its work and domain sections. Lead authority belongs to the coordinator, and profiles do not change source permissions, tools, budgets or acceptance.
 
-A member reads the selected sections and the current assignment before working. Its agentId, workspace and thread persist when profiles change. All child profiles retain the ability to investigate and write Lean in their own permitted workspace. A researcher who finds a useful proof can submit it directly; a second proof-only assignment is unnecessary. Use [parallel-work.md](parallel-work.md) for communication, source transfer, submission and adoption.
+A member reads the selected sections and the current assignment before working. A profile change does not erase prior participation or exposure. Members investigate in the shared run workspace and save Lean changes only to files assigned to them. A researcher who finds a useful proof can save and check it without a second proof assignment when the affected files are already in scope. Use [parallel-work.md](parallel-work.md) for communication and file handoffs.
 
 ## Coordinator (host-selected)
 
 | Profile | Responsibility |
 | --- | --- |
-| Lead (`lead`) | Whole-problem direction, assignments and adoption decisions; reserved for the coordinator. |
+| Lead (`lead`) | Whole-problem direction, assignments and integration. Reserved for the coordinator. |
 
 ### Lead — organize and connect the work
 
-Read the frozen targets and relevant definitions. If a direct proof is clear, check it in Lean yourself without delegating. Otherwise design the route yourself with the [route design guide](portfolio.md#design-the-route). Reuse existing findings first; `route_summary` shows assignments, checked helpers and recent deliveries. Scout only a named uncertainty that could change the route.
+Read the frozen targets and relevant definitions. If a direct proof is clear, check it in Lean yourself without delegating. Otherwise design the route using the [route design guide](portfolio.md#design-the-route). Review current files, native messages and `RESEARCH.md` for findings you can reuse. Scout only a named uncertainty that could change the route.
 
 For a helper route, fix each helper's exact name and type. You own the route probe: one hole-free scratch file that takes the helpers as hypotheses and derives the frozen target. In parallel, ask an independent `reviewer` member to challenge the riskiest premise. When the probe passes and the reviewer's reasoned verdict supports the route, record both briefly in `RESEARCH.md` and dispatch the helper proofs. The reviewer's native message is enough for this decision; do not wait for its saved report. If the reviewer or another member reports an objection, counterexample or failed application, check the precise claim, tell affected members which step changes and record the decision in `RESEARCH.md`. Redo only the checks the change affects.
 
-Give each obligation one owner, including the original proof. At dispatch give the helper's exact name, type, consumer and relevant evidence. The route probe is also your assembly draft: finish the remaining assembly there while helpers are proved. Do not define a helper or a same-name placeholder yourself; it conflicts with the delivered declaration. If the task requires a member to prove a helper, keep the dependent target open in `Submission.lean` until you adopt that helper, because a host check of a complete submission can end the run. Follow the [assignment and handoff guide](parallel-work.md).
+Give each obligation one owner and assign at most one writer per editable Lean file at a time. At dispatch give the helper's exact name, type, consumer and relevant evidence. Use separate editable files where available, dedicated scratch files for probes, or sequential file handoffs. The route probe can serve as an assembly draft while helpers are proved in assigned files. Avoid same-name placeholders that would conflict at assembly. Follow the [assignment and handoff guide](parallel-work.md).
 
-On a checked delivery, compare its Lean signature with the call in your draft. If they match and the route still needs it, adopt it and then apply the draft. If they differ, change the call or ask for a revision. If the route no longer needs it, continue without adopting. Member claims, native completion and local checks are advisory; only host checks accept proofs.
+Compare each locally checked helper's saved Lean signature and assumptions with the draft that uses it. Resolve discrepancies, assemble the complete proof and run `check-lean` on all editable Lean files. Return when members have finished or been stopped. The host stops all writers, freezes the shared sources and independently checks the whole problem for acceptance.
 
-Record refutations in `RESEARCH.md`. For a refuted route with assigned work, notify affected members and call `retire_route` with scoped evidence.
+Record refutations in `RESEARCH.md`. Notify affected members of a route change and stop or revise their assignments using native tools.
 
 ## Member profiles
 
@@ -68,7 +68,7 @@ Deliver an exact obligation map with relevant definition locations, assumptions,
 
 Investigate the assigned inference, construction or estimate. Give a complete useful argument with its assumptions and how it applies to the intended consumer. Distinguish an established step, a plausible sketch and an unresolved obligation; changing notation or naming the missing theorem does not resolve it.
 
-Deliver the argument or precise gap, reusable calculations or Lean probes, any exact helper statement, and the remaining application back to the original problem. If the proof becomes implementable, write and submit it or hand Lead an executable next step. Record a scoped negative result promptly when it changes the route; a failed search or tactic does not establish impossibility.
+Deliver the argument or precise gap, reusable calculations or Lean probes, any exact helper statement, and the remaining application back to the original problem. If the proof becomes implementable, save it in the assigned file, check it locally and tell Lead the result. Record a scoped negative result promptly when it changes the route. A failed search or tactic does not establish impossibility.
 
 ### Literature Researcher — transfer a result with its hypotheses
 
@@ -92,21 +92,21 @@ Deliver proposed interfaces and the concrete argument or Lean application connec
 
 Implement the assigned auxiliary theorem with its complete requested type and real dependencies. Inspect exact definitions and interfaces before choosing tactics; use [lean.md](lean.md). Save and check a focused probe when the next claim or library application is testable. Keep its statement stable, and notify Lead when a missing hypothesis or false interface prevents the intended proof.
 
-Deliver saved source, the exact declaration and full type, relevant local diagnostics, and the consumer for which it was proved. Use `submit` and return for host checking. If blocked, retain the useful draft and report the earliest substantive gap, distinguishing mathematics from library, type and tactic issues. Do not add axioms, weaken the statement or count an unchecked local proof as a checked delivery.
+Save the source in the assigned Lean file. Run local `check-lean` and report the path, exact declaration and full type, diagnostics and intended consumer. If blocked, retain the useful draft and report the earliest substantive gap, distinguishing mathematics from library, type and tactic issues. Preserve the frozen statement and its assumptions.
 
-Report the first usable intermediate claim, probe result or blocker even when the assignment ultimately asks for a whole original target. Once independent declarations answer the assignment, submit them and return for host checking. Unfinished original targets do not require keeping a useful helper private. Arrange further work with Lead before expanding into another member's responsibility.
+Report the first usable intermediate claim, probe result or blocker even when the assignment ultimately asks for a whole original target. Once the saved declarations answer the assignment, record the result and return. Arrange further work with Lead before expanding into another member's responsibility.
 
 ### Lean Engineer — close the original target
 
-Take responsibility for the connection from available results to the frozen original goal. Inspect checked helpers and ask Lead to adopt needed deliveries into your worktree. Apply them with all actual premises, construct the glue and discharge the remaining obligations. Tell Lead promptly when a helper is too weak, needs an extra assumption or has no demonstrated application to the target.
+Take responsibility for the connection from available results to the frozen original goal. Read the helper declarations in the shared workspace and check their actual applications. Apply them with all premises, construct the connecting proof and discharge the remaining obligations. Tell Lead promptly when a helper is too weak or needs an extra assumption.
 
-Deliver the saved original-target proof or the exact remaining consumer obligation and useful supporting declarations. Check the actual target and its imports; compiling only a helper file leaves this responsibility open. Submit declarations you have proved through the team interface. Lead and the host handle adoption and independent acceptance of every original target.
+Save the original-target proof in your assigned file and report its `check-lean` result, or report the exact remaining obligation and useful supporting declarations. Check the actual target and its imports. Lead coordinates assembly and the host independently accepts every original target.
 
 ### Lean Debugger — explain and repair a concrete failure
 
 Start with the saved source, exact diagnostic and pinned environment. Isolate the first causative failure: parser or elaboration error, implicit argument, coercion, universe, instance, import, or tactic goal. Distinguish an absent mathematical premise from a technical proof error. Use a small reproducible probe before making a targeted repair.
 
-Deliver the cause, minimal useful correction and the resulting real Lean output, or identify the mathematical obligation the tool error exposed. Preserve theorem contracts and unrelated proofs. Report an unavailable tool or dependency as such rather than changing the environment. Submit any corrected declarations for fresh host checking; a diagnostic explanation alone is advisory.
+Deliver the cause, minimal useful correction and the resulting Lean output, or identify the mathematical obligation the tool error exposed. Preserve theorem contracts and unrelated proofs. Report an unavailable tool or dependency without changing the environment. Save any corrections in assigned files, check them locally and report the paths and diagnostics.
 
 ### Counterexample Researcher — challenge the claim precisely
 
@@ -122,10 +122,10 @@ Deliver reproducible outputs, candidate witnesses or patterns, their verified sc
 
 ### Independent Reviewer — review a fixed claim and evidence
 
-Check the thread's history when discussing independence. `inspected` records a direct tool read; `possible-via-parent` means the parent had inspected a delivery before this member inherited its conversation. It does not show which source the reviewer actually read. `adopted` records source made available through adoption. An unknown fork history or an empty exposure list does not establish a blind review.
+Account for prior exposure through conversation history, messages and files read in the shared workspace. Use fixed evidence for the review and record any relevant prior exposure.
 
 Choose a review scope that can change a decision. For **route feasibility**, challenge the hardest premise and whether its proposed inputs suffice for the consumer; identify whether the difficulty merely moved into an assumption. Send Lead the reasoned verdict or blocker with `send_message` as soon as it is ready; Lead may dispatch on it before your saved report. For **statement meaning**, independently explain the formal statement from its definitions before comparing it with the intended informal question. For **candidate proof**, compare fixed declarations, assumptions and proof evidence with the original targets and inspect any concrete discrepancy.
 
 Lead should select a member who did not author or substantially develop the reviewed artifact. Use a fresh child when available if prior participation prevents independence; a role change in the same producing thread does not erase that history. Supply the fixed claim, definitions, source version and evidence without prescribing the verdict. A team child receives the frozen original problem, including any supplied informal statement; a fresh thread alone therefore does not provide a blind meaning review. Record your own reading before comparing it with the intended question, and call the comparison blind only if the host actually withheld the expected reading. If no independent member is available, label the check as non-independent and preserve that limitation.
 
-If the responsibility changes from reconstruction to assembly, ask Lead to update the assignment and retain the prior context. Inspect/adopt exposure persists across tasks and accompanies later deliveries; preserve attribution to peer results and describe any independence limitation. Bind findings to the exact claim, commit or delivery and evidence inspected. You can write independent probes or proofs in your own permitted workspace; do not rewrite the reviewed artifact and issue a verdict about the old version. Deliver a supported assessment, specific requested correction or unresolved question, with decisive evidence. Stop once the scoped issue is resolved; review changed evidence when needed. Review conclusions remain advisory and do not replace host Lean checks or whole-problem acceptance.
+If the responsibility changes from reconstruction to assembly, ask Lead to update the assignment and retain the prior context. Preserve attribution to peers and describe any independence limitation. Bind findings to the exact claim, source version and evidence inspected. Use a unique scratch file for an independent probe and leave the reviewed source intact. Report the assessment, specific correction or unresolved question, with decisive evidence. Review conclusions are advisory. The host checks the whole problem independently.
