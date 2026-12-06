@@ -1,6 +1,7 @@
 //! Build the ordinary independent worker context for the pristine tutorial startup path.
 //! The human-readable instructions are generated from the hosted worker contract.
 //! All task content and filenames below come from the frozen state and Git objects.
+mod compact;
 mod permissions;
 pub use permissions::permissions;
 use serde_json::{Value, json};
@@ -143,10 +144,16 @@ pub fn native_solo_skill(state: &Value) -> bool {
         && state.get("researchDelegation").is_none()
         && state.get("agentTeam").is_none()
         && plan["schema"] == "theorem-os.agent-session-plan.v1"
-        && plan["harness"] == "codex"
-        && plan["roleIsolation"] == "run-workspace"
-        && plan["structuredOutput"] == "validated-output-file"
-        && plan["continuation"] == "native-session"
+        && ((plan["harness"] == "codex"
+            && plan["roleIsolation"] == "run-workspace"
+            && plan["structuredOutput"] == "validated-output-file"
+            && plan["continuation"] == "native-session")
+            || (plan["harness"] == "cli"
+                && plan["roleIsolation"] == "sealed-role"
+                && plan["structuredOutput"] == "none"
+                && plan["continuation"] == "source-context"
+                && state["agentHarness"]["id"] == "cli"
+                && skill["loading"] == "file"))
         && skill["name"] == "theoremos-research"
         && matches!(skill["loading"].as_str(), Some("native" | "file"))
         && plan["skillLoading"] == skill["loading"]
@@ -194,7 +201,9 @@ pub fn build(
     env_file: &Path,
     feedback: Option<&str>,
 ) -> Result<Value, String> {
-    build_with_module_plan(state, task_text, worktree, tools, env_file, feedback, None)
+    build_with_module_plan(
+        state, task_text, worktree, tools, env_file, feedback, None, None,
+    )
 }
 
 /// Build a direct solo context with an optional validated classic module plan.
@@ -209,12 +218,15 @@ pub fn build_with_module_plan(
     env_file: &Path,
     feedback: Option<&str>,
     module_plan: Option<&Value>,
+    execution_limits: Option<&Value>,
 ) -> Result<Value, String> {
     let problem = &state["problem"];
     let native_team = state["researchDelegation"]["mode"] == "team"
         && state["agentTeam"]["transport"] == "native-agent-control";
-    if !matches!(problem["kind"].as_str(), Some("example" | "lean-task"))
-        || (state.get("cooperation").is_some() && !(state["planApproval"] == true && native_team))
+    if !matches!(
+        problem["kind"].as_str(),
+        Some("example" | "lean-task" | "lean-eval")
+    ) || (state.get("cooperation").is_some() && !(state["planApproval"] == true && native_team))
         || (state.get("researchSkill").is_some()
             && !native_team
             && (!native_solo_skill(state) || tools.extension().is_none_or(|e| e != "native")))
@@ -272,8 +284,8 @@ pub fn build_with_module_plan(
             frozen_library.push(json!({"path":path,"commit":commit,"digest":digest}));
             continue;
         }
-        edit_paths.push(text(&project.join(path))?.to_owned());
         let relative = project_relative.join(path);
+        edit_paths.push(relative.clone());
         let source = frozen_file(worktree, commit, &relative)?;
         let regions = declarations::scan(&source, Mode::Named);
         let mut context = source.clone();
@@ -323,35 +335,72 @@ pub fn build_with_module_plan(
         Ok(json!({"commit":commit,"path":project_relative.join(relative(f)?),"digest":problem["trustedFiles"][f]}))
     }).collect::<Result<_,String>>()?;
     let command = tool_command(tools)?;
-    let mut instructions = instructions(HashMap::from([
-        ("worktree", text(worktree)?.to_owned()),
-        ("workspace", quote(text(worktree)?)),
-        ("project", quote(text(&project)?)),
-        ("index", quote(text(&worktree.join("DECLARATIONS.jsonl"))?)),
-        ("editable", edit_paths.join(", ")),
-        ("command", command.clone()),
-        (
-            "proof-files",
-            proof_files
-                .iter()
-                .map(|f| format!("--file {}", quote(f)))
-                .collect::<Vec<_>>()
-                .join(" "),
-        ),
-        ("environment", text(env_file)?.to_owned()),
-        (
-            "writing-advice",
-            strategy_advice(module_rules, "M1", WRITING_ADVICE)?,
-        ),
-        (
-            "diagnostic-advice",
-            strategy_advice(module_rules, "M3", DIAGNOSTIC_ADVICE)?,
-        ),
-        (
-            "checkpoint-advice",
-            strategy_advice(module_rules, "M4", CHECKPOINT_ADVICE)?,
-        ),
-    ]))?;
+    let check_files = proof_files
+        .iter()
+        .map(|f| format!("--file {}", quote(f)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut instructions = if state["agentSessionPlan"]["harness"] == "cli" {
+        let skill = tools
+            .parent()
+            .ok_or("math_path_invalid")?
+            .join("theoremos-research/SKILL.md");
+        let skill = if native_solo_skill(state) {
+            format!(" Read the pinned research Skill in {}.", skill.display())
+        } else {
+            String::new()
+        };
+        format!(
+            "Prove the frozen original Lean targets in this worktree. Edit only {} and worktree-root RESEARCH.md. Preserve the frozen statements, declarations, imports, and library files. Do not use sorry, admit, native_decide, unsafe, or new axioms.{}\n\nRun `lake env lean FILE.lean` in {} for an advisory check of each proof file. If the file imports local modules, build the needed modules first with Lake. Save your changes and research notes before the command exits. The host then freezes the saved sources and checks the proof independently.",
+            json!(edit_paths),
+            skill,
+            quote(text(&project)?)
+        )
+    } else {
+        instructions(HashMap::from([
+            ("worktree", text(worktree)?.to_owned()),
+            ("workspace", quote(text(worktree)?)),
+            ("project", quote(text(&project)?)),
+            ("index", quote(text(&worktree.join("DECLARATIONS.jsonl"))?)),
+            (
+                "editable",
+                edit_paths
+                    .iter()
+                    .map(|file| text(&worktree.join(file)).map(str::to_owned))
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join(", "),
+            ),
+            ("command", command.clone()),
+            ("proof-files", check_files.clone()),
+            ("environment", text(env_file)?.to_owned()),
+            (
+                "writing-advice",
+                strategy_advice(module_rules, "M1", WRITING_ADVICE)?,
+            ),
+            (
+                "diagnostic-advice",
+                strategy_advice(module_rules, "M3", DIAGNOSTIC_ADVICE)?,
+            ),
+            (
+                "checkpoint-advice",
+                strategy_advice(module_rules, "M4", CHECKPOINT_ADVICE)?,
+            ),
+        ]))?
+    };
+    if state["compactSoloResearch"] == true {
+        return compact::build(compact::Input {
+            state,
+            task_text,
+            tools,
+            feedback,
+            edit_paths: &edit_paths,
+            command: &command,
+            project: &quote(text(&project)?),
+            check_files: &check_files,
+            execution_limits,
+            help: instructions,
+        });
+    }
     if native_solo_skill(state) {
         instructions.push_str("\n\nUse the research Skill's methods for this single-researcher session. The collaboration instructions in the Skill apply only to team runs. The host instructions above provide the available Lean commands and delivery format.");
     }

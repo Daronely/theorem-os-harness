@@ -330,12 +330,18 @@ pub async fn from_authenticated_receipt(
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or("math_problem_project_outside_workspace")?;
     let read = |p: &Path| fs::read(p).map_err(|e| e.to_string());
-    let mut trusted = Map::new();
-    for name in strings(&receipt["trustedFiles"])? {
-        trusted.insert(name.into(), json!(digest(read(&file(project, name)?)?)));
-    }
     let base = if kind == "lean-task" {
         text(&receipt["baseCommit"])?.into()
+    } else if kind == "lean-eval" {
+        git(
+            workspace,
+            &["rev-list", "--max-parents=0", "HEAD"],
+            env,
+            "math_git_failed:rev-list",
+        )
+        .await?
+        .trim_end()
+        .to_owned()
     } else {
         git(
             workspace,
@@ -347,6 +353,23 @@ pub async fn from_authenticated_receipt(
         .trim_end()
         .to_owned()
     };
+    let mut trusted = Map::new();
+    for name in strings(&receipt["trustedFiles"])? {
+        let bytes = if kind == "lean-eval" {
+            let object = format!("{base}:{}/{}", relative.display(), name);
+            git(
+                workspace,
+                &["--no-replace-objects", "cat-file", "blob", &object],
+                env,
+                INVALID,
+            )
+            .await?
+            .into_bytes()
+        } else {
+            read(&file(project, name)?)?
+        };
+        trusted.insert(name.into(), json!(digest(bytes)));
+    }
     let statement = text(&receipt["contract"]["formalStatement"])?;
     let regions = declarations::scan(statement, Mode::Named);
     let mode = if kind == "lean-task"
@@ -362,7 +385,7 @@ pub async fn from_authenticated_receipt(
     for &name in owned.iter().filter(|s| s.ends_with(".lean")) {
         let path = file(project, name)?;
         let current = String::from_utf8_lossy(&read(&path)?).into_owned();
-        let original = if kind == "lean-task" {
+        let original = if matches!(kind, "lean-task" | "lean-eval") {
             let object = format!("{base}:{}/{}", relative.display(), name);
             Some(
                 git(
@@ -375,6 +398,11 @@ pub async fn from_authenticated_receipt(
             )
         } else {
             None
+        };
+        let current = if kind == "lean-eval" {
+            original.clone().ok_or(INVALID)?
+        } else {
+            current
         };
         files.push(OwnedSource {
             path: name.into(),

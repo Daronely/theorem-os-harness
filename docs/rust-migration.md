@@ -74,29 +74,23 @@ Keep the package checkouts at their locked commits and keep generated files in
 `.lake`. For example, a ProofWidgets checkout used for a JavaScript build can
 have a generated `widget/package-lock.json.hash`. Use a clean copy of that
 checkout for Rust proof runs.
-Use explicit imports whose dependencies can be rebuilt offline from Lean
-source. During a proof run, the candidate can add explicit `Mathlib.…` imports
-from the same locked packages. The verifier rebuilds their dependencies and
-includes the source digest in checkpoint and final acceptance. The team test
-adds `Mathlib.Tactic.Lift` to a task that starts with
-`Mathlib.Tactic.Linter.DirectoryDependency`.
+The Rust CLI can mount a complete compiled package tree directly, read-only,
+when it is explicitly listed in `DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS` outside
+the solver workspace and matches the frozen Git revisions. Keep that build
+unchanged for the duration of the run and for resume. Rust binds the compiled
+cache identity to the run and proof checks. Candidate elaboration and kernel
+replay occur in separate sandboxes. Final evaluation replays the verified
+commit's exported proof against the pinned dependencies in a new sandbox.
 
-For `import Mathlib`, set `DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS` explicitly
-to a complete compiled package tree from a trusted build of the exact revisions
-in the task's lockfile. Rust verifies the Git source and seals the installed
-compiler artifacts in a read-only image. The run and its Lean receipts bind
-that image. Separate sandboxes elaborate the statement and candidate, then the
-kernel replays the candidate declarations against the sealed Mathlib base.
-Keep the package tree and saved image available when resuming. The first run
-creates the image in the run directory. You can reuse it across runs with
+Without a complete compiled cache, explicit imports that can be rebuilt
+offline still work from pinned source. A full `import Mathlib` needs precompiled
+dependencies. Use `--compiled-mathlib` to seal the installed artifacts into an
+image and use the same flag on resume. Keep the package tree and saved image
+available when resuming. You can reuse the image across runs with
 `--proof-environment-cache-dir /absolute/path/to/private/cache`.
 The Rust verifier also stages the package files and temporary image on that
 cache's disk. Choose a cache on a larger volume if the system disk is short on
 space. For standalone statement checks, the disposable cache follows `TMPDIR`.
-For a task with explicit imports that depend on Lake build artifacts, pass
-`--compiled-mathlib` at run time and again on resume. It uses the same trusted
-compiled image. For example, a candidate can add `Mathlib.Data.Nat.Init` even
-though its full dependency tree cannot be rebuilt by the source-only path.
 
 | Native entry                                                                         | Contract retained                                                                                                        |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -136,7 +130,9 @@ though its full dependency tree cannot be rebuilt by the source-only path.
 
 For a statement that needs a custom Lake prerequisite, pass `--lake-build TARGET` for each target. Rust runs `lake build` with the committed configuration before elaborating the requested files. Targets can read the committed Lean sources and Lake configuration and write artifacts under `.lake` in the disposable snapshot. The JSON report lists the requested targets and records the build phase. This option applies to the standalone statement check.
 
-With `run --workers 1 --no-explanations` and either the default Sub2API profile or a simple Codex Responses profile, Rust runs the public tutorial and supported prepared `theorem-os.lean-task.v1` problems. The native path accepts a pristine `Submission.lean` of up to 65,536 bytes, distinct ASCII declaration names, theorem and designated definition targets, and imports from the pinned toolchain's `Init`, `Std` and `Lean` modules or from an explicit frozen local library pack. A Rust-only manifest also supports Mathlib and custom Lake packages. The native solver also accepts host-selected library bindings for Lean 4.36 Mathlib tasks. Historical package environments retain their frozen solver host. The standalone binary supports `run --startup-only` on prepared projects. Adding `--check-statement` saves Lean diagnostics for the original committed statement and checks frozen library modules before marking the run prepared. Rust and the source host can resume each other's standard Lean preparations.
+With `run --workers 1 --no-explanations` and either the default Sub2API profile or a named HTTPS Codex Responses profile, Rust runs the public tutorial and supported prepared `theorem-os.lean-task.v1` problems. The native path accepts a pristine `Submission.lean` of up to 65,536 bytes, distinct ASCII declaration names, theorem and designated definition targets, and imports from the pinned toolchain's `Init`, `Std` and `Lean` modules or from an explicit frozen local library pack. A Rust-only manifest also supports Mathlib and custom Lake packages. The verifier uses the compiler recorded in the committed project. It supports Lean 4.36.0, historical standard and Mathlib tasks on Lean 4.33.0, and the OpenAI Mathlib environments on Lean 4.34.1. Host-selected library bindings still follow each task’s pinned environment. Mathlib 4.8 tasks use the compatibility runtime. The standalone binary supports `run --startup-only` on prepared projects. Adding `--check-statement` saves Lean diagnostics for the original committed statement and checks frozen library modules before marking the run prepared. Rust and the source host can resume each other's standard Lean preparations.
+
+With a Rust-only manifest, `run --workers 1 --harness cli` also accepts a sealed Responses CLI profile in fresh session mode for standard Lean 4.36 tasks. Set `--model` and `--harness-profile`. Resume keeps the configured executable and profile identity and continues from the saved source and notes. Claude Code, OpenCode and other CLI session modes use the compatibility runtime.
 
 `bootstrap-lean-task` writes the pinned Lake environment, sources, root commit and receipt. Run `bun scripts/test-native-task-bootstrap.ts` to compare the root commit and receipt bytes in all six current environments and read each host’s output with the other.
 
@@ -144,7 +140,7 @@ Use `bootstrap-lean-task --lake-project DIR` to freeze a `lakefile.toml` and `la
 
 The receipt reader authenticates ordinary Lean tasks in every currently supported environment and both historical Lean 4.33 configurations. It compares the root Git tree, protected files, declaration index and optional library modules. For Lean-Eval it checks the benchmark pin, canonical statement hashes, ownership and library configuration, including the historical dependency lock. Hosted knowledge reads use the same problem identity and check the full archived catalogue before serving a page.
 
-Rust reconstructs ordinary Lean tasks from the Git root commit, compares the receipt against the original declarations and protected files, and resumes the saved Codex thread under its turn and token limits. The proof check and the independent final evaluation each export the original and candidate in separate sandboxes. A fresh Lean kernel checks the candidate against the frozen target types and definitions. When the run uses a local library pack, the verifier reads the modules at the frozen Git revision and replays their exported declarations before checking the proof. For supported explicit Git package imports, both checks rebuild the imported modules from verified sources. Top-level `import Mathlib` uses the sealed compiled base described above.
+Rust reconstructs ordinary Lean tasks from the Git root commit, compares the receipt against the original declarations and protected files, and resumes the saved Codex thread under its turn and token limits. The initial check exports the original and candidate in separate sandboxes. Final evaluation starts an independent Lean kernel to check the exports against the frozen target types and definitions. When the run uses a local library pack, Rust compiles the frozen modules once per unchanged environment in the solver process. The export sandboxes mount those outputs read-only. The final kernel independently replays the frozen library and candidate from their exported declarations. Solo runs reuse deterministic feedback when the proof tree and verifier environment are unchanged, including turns that edit only research notes. Package imports use the installed compiled cache, the sealed image, or verified sources as described above.
 
 With a manifest from `build --native-only`, Rust starts the Lead and members in separate worktrees and resumes their Codex threads from the run directory. It persists mailbox ownership and acknowledgments across recovery. Members can use `theoremos_team` to submit new helper theorems in `Submission.lean`. The host stops the contributor and independently checks the proposed declarations before the Lead can adopt them. The host checks the merged draft before accepting an adoption. Final Lean acceptance still covers every original target.
 
@@ -247,6 +243,13 @@ bun scripts/test-native-solver.ts
 ```
 
 For Lean-Eval, the process addon checks the public config, hole metadata, Lean headers in Challenge and Submission, namespace ownership, Lake targets and pinned toolchain text. Run `bun scripts/test-native-lean-eval.ts` to compare accepted and rejected bindings. Pass a public Lean-Eval checkout to compare its generated projects as well. The Rust CLI prepares current and historical workspaces with separate source and verifier worktrees, certificate and theory slots, and optional library packs. Rust resolves `THEOREMOS_LIBRARY_HOST_CONFIG` against the task and pinned benchmark revision. It checks modern and legacy releases, the Lake dependency lock and transitive exclusions, and records the selection in the receipt and baseline commit. Run `bun scripts/test-native-eval-bootstrap.ts CHECKOUT` to compare both pinned baseline commits, recovery receipts, verifier manifests and installed modules using an offline leaderboard. The checkout must contain both benchmark commits.
+
+Lean-Eval supports single-agent solving and finished-run resume with a
+`build --native-only` manifest. Rust checks the committed source and passes a
+verified candidate to the official comparator in the pinned verifier worktree.
+Install the comparator tools and matching Lean packages before running the
+official gate. Lean-Eval team runs use the compatibility runtime. See
+[the historical Lean-Eval profile](lean-eval-historical.md) for Lean 4.34.1.
 
 Rust binds each Lean receipt to its commit, theorem, source file and statement digests. A batch of several targets must also have distinct receipt and check IDs and match the original request order. Rust probes the pinned compiler in the project environment, parses import spans and calculates the build order and digests of local Lean modules. It checks all candidate source roots for excluded imports before verification. Rust decodes Lean's JSON diagnostics and its older text format, including source locations and unsolved goals.
 

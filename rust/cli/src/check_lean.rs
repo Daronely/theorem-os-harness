@@ -9,8 +9,9 @@ use std::{
 use theoremos_lean::{environment::Env, health};
 use tokio::signal::unix::{SignalKind, signal};
 
-pub const HELP: &str = "Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--file FILE --timeout-seconds N]
+pub const HELP: &str = "Usage: theorem-os check-lean (--workspace DIR | --worktree ROOT) --file FILE [--brief] [--file FILE --timeout-seconds N]
 --worktree is the worker root containing .scratch/worker-project.json. --workspace is the Lean project directory.
+Use --brief for plain diagnostics with positions, goals and the path to the diagnostic index.
 File paths are relative to the project. --type TYPE --context DECLARATION elaborates a closed type in a proof-erased snapshot of one file.
 Add --expression TERM to check a closed term against the type. Add --candidate REF to tag a single saved file check.
 Use --health instead of --file to check the pinned compiler and environment. A timeout of zero waits until completion.
@@ -129,6 +130,7 @@ fn resolve(workspace: Option<&str>, worktree: Option<&str>) -> Result<PathBuf, V
 }
 struct Options<'a> {
     health: bool,
+    brief: bool,
     ty: Option<&'a str>,
     context: Option<&'a str>,
     term: Option<&'a str>,
@@ -146,6 +148,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     let mut candidate = None;
     let (mut ty, mut context, mut term) = (None, None, None);
     let mut health = false;
+    let mut brief = false;
     let mut it = args.iter().map(String::as_str).peekable();
     if it.peek() == Some(&"check-lean") {
         it.next();
@@ -153,6 +156,10 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     while let Some(arg) = it.next() {
         if arg == "--health" {
             health = true;
+            continue;
+        }
+        if arg == "--brief" {
+            brief = true;
             continue;
         }
         let (key, inline) = arg
@@ -191,6 +198,9 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
     } else {
         seconds.trim().parse::<f64>().unwrap_or(f64::NAN)
     };
+    if brief && (health || ty.is_some() || context.is_some() || term.is_some()) {
+        return Err("--brief applies only to ordinary --file checks".into());
+    }
     if workspace.is_some_and(|s| !s.is_empty()) == worktree.is_some_and(|s| !s.is_empty())
         || (!health && files.is_empty())
         || !(0.0..=9_007_199_254_740_991.0).contains(&seconds)
@@ -225,6 +235,7 @@ fn parse(args: &[String]) -> Result<Options<'_>, String> {
         context,
         term,
         health,
+        brief,
         files,
         candidate,
         workspace: workspace.filter(|s| !s.is_empty()),
@@ -254,6 +265,13 @@ fn guard(project: &Path, files: &[String]) -> Result<(), Value> {
             result["error"]["code"]=message.into();
             result["error"]["file"]=file.into();
             result["error"]["recovery"]=recovery(message,error["declaration"].as_str()).into();
+            if let Some(line) = error["exampleLine"].as_u64() {
+                result["error"]["line"] = line.into();
+                result["error"]["recovery"] = format!(
+                    "Move the temporary example at {file}:{line} to .scratch/tmp/Probe.lean inside the Lean project. Keep its imports in the probe and check it with check-lean --workspace {} --file '.scratch/tmp/Probe.lean'. Apply the checked proof to the original target.",
+                    shell_quote(project)
+                ).into();
+            }
         }
         result
     })
@@ -303,7 +321,9 @@ async fn execute(project: &Path, source: Env, options: &Options<'_>) -> std::io:
     } else {
         let progress = |file: &str| {
             attempted.set(true);
-            eprintln!("{}", json!({"event":"lean_check_started","file":file}));
+            if !options.brief {
+                eprintln!("{}", json!({"event":"lean_check_started","file":file}));
+            }
         };
         let cancel = Cancellation::new(rx);
         let checked = if let (Some(ty), Some(context)) = (options.ty, options.context) {
@@ -386,11 +406,85 @@ async fn execute(project: &Path, source: Env, options: &Options<'_>) -> std::io:
     watcher.abort();
     Ok(report)
 }
+fn brief_report(report: &Value, exit: u8, project: Option<&Path>) -> String {
+    let classification = report["classification"].as_str().unwrap_or("tooling");
+    let mut lines = vec![format!("check-lean: {classification} (exit {exit})")];
+    let error = &report["error"];
+    if let (Some(code), Some(message)) = (error["code"].as_str(), error["message"].as_str()) {
+        let file = error["file"]
+            .as_str()
+            .map_or_else(String::new, |file| format!("{file}: "));
+        lines.push(format!("{file}{code}: {message}"));
+        if let Some(recovery) = error["recovery"].as_str() {
+            lines.push(recovery.into());
+        }
+    }
+    let messages = report["messages"].as_array().map_or(&[][..], Vec::as_slice);
+    for item in messages.iter().chain(
+        report
+            .get("firstBlocking")
+            .filter(|first| !messages.contains(first)),
+    ) {
+        let Some(message) = item["message"].as_str() else {
+            continue;
+        };
+        let severity = item["severity"].as_str().unwrap_or("info");
+        let mut prefix = String::new();
+        if let Some(file) = item["file"].as_str() {
+            prefix.push_str(file);
+            if let Some(line) = item["line"].as_f64() {
+                let column = item["column"].as_f64().unwrap_or_default() + 1.0;
+                prefix.push_str(&format!(":{line}:{column}"));
+            }
+            prefix.push_str(": ");
+        }
+        prefix.push_str(severity);
+        if let Some(code) = item["code"].as_str() {
+            prefix.push_str(&format!("({code})"));
+        }
+        let line = format!("{prefix}: {message}");
+        if severity == "warning" && line.chars().count() > 480 {
+            lines.push(line.chars().take(480).collect::<String>() + "… [see diagnostics]");
+        } else {
+            lines.push(line);
+        }
+    }
+    if error.is_null()
+        && let Some(stderr) = report["stderr"]
+            .as_str()
+            .filter(|s| s.starts_with("math_diagnostics_source_changed:"))
+    {
+        lines.push(stderr.into());
+    }
+    if let (Some(reference), Some(file)) = (
+        report["candidate"]["ref"].as_str(),
+        report["candidate"]["file"].as_str(),
+    ) {
+        lines.push(format!("candidate: {reference} ({file})"));
+    }
+    if let (Some(project), Some(artifacts)) = (project, report["diagnosticArtifacts"].as_array()) {
+        if artifacts
+            .iter()
+            .any(|artifact| artifact["captureComplete"] == false)
+        {
+            lines.push("Compiler output capture was truncated.".into());
+        } else if report["previewTruncated"] == true {
+            lines.push("Diagnostic preview was truncated.".into());
+        }
+        lines.push(format!(
+            "diagnostics: {}",
+            project.join(".lake/lean-diagnostics-latest.json").display()
+        ));
+    }
+    lines.join("\n")
+}
+
 pub fn run(args: &[String]) -> Result<u8, String> {
     if args.iter().any(|s| s == "--help") {
         println!("{HELP}");
         return Ok(0);
     }
+    let mut resolved = None;
     let report = match parse(args) {
         Err(message) => {
             json!({"status":"usage-error","classification":"usage","exitCode":1,"timedOut":false,"leanStarted":false,"error":{"code":"math_diagnostics_failed","message":message}})
@@ -407,16 +501,23 @@ pub fn run(args: &[String]) -> Result<u8, String> {
                     .enable_all()
                     .build()
                     .map_err(|e| e.to_string())?;
-                runtime
+                let result = runtime
                     .block_on(execute(&project, source, &options))
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| e.to_string())?;
+                resolved = Some(project);
+                result
             }
         },
     };
-    println!("{report}");
-    Ok(if report["timedOut"] == true {
+    let exit = if report["timedOut"] == true {
         124
     } else {
         report["exitCode"].as_u64().unwrap_or(1) as u8
-    })
+    };
+    if args.iter().any(|arg| arg == "--brief") {
+        println!("{}", brief_report(&report, exit, resolved.as_deref()));
+    } else {
+        println!("{report}");
+    }
+    Ok(exit)
 }

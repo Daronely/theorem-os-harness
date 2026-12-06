@@ -1,5 +1,7 @@
 //! Prepare the public solver view and the detached Lean-Eval verifier repository.
 mod binding;
+mod receipt;
+pub(crate) mod solver;
 mod workspace;
 use crate::list_lean_eval::{self as catalog, BOARD, PIN};
 use chrono::{DateTime, SecondsFormat, Utc};

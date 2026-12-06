@@ -108,7 +108,7 @@ fn lake_manifest(
     Ok(output)
 }
 
-fn write_overrides(project: &Path, lake: &Value, trusted: &str) -> Result<()> {
+pub(super) fn write_overrides(project: &Path, lake: &Value, trusted: &str) -> Result<()> {
     let Some(cache) = packages::verified_cache(project, project, trusted) else {
         return Ok(());
     };
@@ -136,11 +136,12 @@ fn write_overrides(project: &Path, lake: &Value, trusted: &str) -> Result<()> {
         }
         overrides.push(row);
     }
-    new_file(
-        &project.join(".lake/package-overrides.json"),
-        canonical_json(&json!({"schemaVersion":"1.2.0","packages":overrides})).as_bytes(),
-        0o600,
-    )
+    let file = project.join(".lake/package-overrides.json");
+    let contents = canonical_json(&json!({"schemaVersion":"1.2.0","packages":overrides}));
+    if fs::read(&file).is_ok_and(|bytes| bytes == contents.as_bytes()) {
+        return Ok(());
+    }
+    new_file(&file, contents.as_bytes(), 0o600)
 }
 
 pub(super) fn materialize(

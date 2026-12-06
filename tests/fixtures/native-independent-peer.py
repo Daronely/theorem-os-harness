@@ -24,6 +24,17 @@ for line in sys.stdin:
         assert os.access(tool,os.X_OK)
         assert params['config']['permissions.math-worker.filesystem'][params['cwd']] == 'write'
         assert params['config']['allow_login_shell'] is False
+        compact = 'Prove the frozen original Lean targets.' in guide
+        if os.environ.get('FIXTURE_COMPACT_SOLO'):
+            assert compact
+        if compact:
+            assert 'Lean proof researcher' in params['baseInstructions']
+            assert params['config']['include_permissions_instructions'] is False
+            assert params['config']['include_environment_context'] is False
+            assert params['config']['default_permissions'] == 'math-worker'
+            with open(os.path.join(params['cwd'], '.scratch/theoremos-help.md')) as help_file:
+                assert 'check-finite' in help_file.read()
+            assert 'check-finite' not in guide
         reply(dict(thread={'id':'offline-fixture-thread'},model=params['model'],modelProvider=params['config']['model_provider'],
             reasoningEffort=params['config']['model_reasoning_effort'],approvalPolicy=params['approvalPolicy'],
             activePermissionProfile={'id':params['config']['default_permissions']}))
@@ -31,7 +42,14 @@ for line in sys.stdin:
     elif method in ['fs/watch', 'fs/unwatch']: reply({'path':params.get('path','/')})
     elif method == 'turn/start':
         assert params['approvalPolicy'] == 'never' and 'sandboxPolicy' not in params
-        assert params['input'][0]['type'] == 'text' and 'Original problem:' in params['input'][0]['text']
+        assert params['input'][0]['type'] == 'text'
+        prompt = params['input'][0]['text']
+        if compact:
+            assert len(params['input']) == 1
+            assert 'Lean targets:' in prompt or 'Continue from the Lean sources' in prompt
+            assert 'problemReceiptDigest' not in prompt and 'Context compilation manifest:' not in prompt
+        else:
+            assert 'Original problem:' in prompt
         if rule := os.environ.get('FIXTURE_MODULE_RULE'):
             assert rule in guide or rule in params['input'][0]['text']
         if os.environ.get('FIXTURE_HTTPS_MODEL') or os.environ.get('FIXTURE_LIBRARY_REQUEST'):
@@ -96,8 +114,33 @@ for line in sys.stdin:
             first = 'library'
         if os.environ.get('FIXTURE_REPLAY_PROOF') and not first:
             with open(os.path.join(params['cwd'],'.scratch/worker-project.json')) as f: project=json.load(f)['projectRelative']
-            shutil.copyfile(os.environ['FIXTURE_REPLAY_PROOF'],os.path.join(params['cwd'],project,'Submission.lean'))
-            result = subprocess.run([tool, 'check-lean', '--worktree', params['cwd'], '--file', 'Submission.lean', '--timeout-seconds','20'],capture_output=True,text=True)
+            project_dir = os.path.join(params['cwd'], project)
+            submission = os.path.join(project_dir, 'Submission.lean')
+            shutil.copyfile(os.environ['FIXTURE_REPLAY_PROOF'], submission)
+            if compact:
+                check = shlex.split(next(line for line in guide.splitlines() if ' check-lean --workspace ' in line))
+                cwd = project_dir
+            else:
+                check = [tool, 'check-lean', '--worktree', '.', '--file', 'Submission.lean', '--timeout-seconds', '20']
+                cwd = params['cwd']
+            if compact and os.environ.get('FIXTURE_COMPACT_SOLO'):
+                probe_source = 'example : True := by trivial\n'
+                with open(submission, 'a') as file:
+                    file.write('\n' + probe_source)
+                rejected = subprocess.run([arg for arg in check if arg != '--brief'], cwd=cwd, capture_output=True, text=True, timeout=25)
+                error = json.loads(rejected.stdout)['error']
+                assert rejected.returncode == 1 and error['code'] == 'math_original_context_changed', error
+                with open(submission) as file:
+                    assert file.readlines()[error['line'] - 1] == probe_source, error
+                assert '.scratch/tmp/Probe.lean' in error['recovery'], error
+                shutil.copyfile(os.environ['FIXTURE_REPLAY_PROOF'], submission)
+                probe = '.scratch/tmp/Probe.lean'
+                os.makedirs(os.path.dirname(os.path.join(project_dir, probe)), exist_ok=True)
+                with open(os.path.join(project_dir, probe), 'w') as file:
+                    file.write(probe_source)
+                probe_args = [tool, 'check-lean', '--workspace', project_dir, '--file', probe]
+                subprocess.run(probe_args, cwd=cwd, capture_output=True, check=True, timeout=25)
+            result = subprocess.run(check, cwd=cwd, capture_output=True, text=True, timeout=25)
             assert result.returncode == 0, (result.stdout, result.stderr)
         reply({'turn':{'id':turn,'status':'inProgress'}})
         if os.environ.get('FIXTURE_TURN_READY'):

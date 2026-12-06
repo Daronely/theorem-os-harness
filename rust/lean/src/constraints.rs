@@ -153,6 +153,20 @@ fn instance_query(line: &str) -> bool {
     depth == 0 && valid_bare(&word)
 }
 
+fn example_line(source: &str) -> Option<usize> {
+    declarations::masked(source)
+        .lines()
+        .position(|line| {
+            line.trim_start()
+                .strip_prefix("example")
+                .is_some_and(|tail| {
+                    tail.starts_with(|ch: char| ch.is_whitespace() || "([{⦃:".contains(ch))
+                        || tail.is_empty()
+                })
+        })
+        .map(|index| index + 1)
+}
+
 /// Normalize surrounding whitespace and comments for source context comparison.
 pub fn normalize_comments(source: &str) -> String {
     declarations::without_comments(source)
@@ -415,7 +429,16 @@ pub fn check(root: &Path, problem: &Value) -> Result<()> {
                 Some(original.qualified_name.as_ref().unwrap_or(&original.name)),
             ));
         }
-        return Err(violation(relative, "math_original_context_changed", None));
+        let mut error = violation(relative, "math_original_context_changed", None);
+        if contract
+            .context
+            .as_str()
+            .is_some_and(|text| example_line(text).is_none())
+            && let Some(line) = example_line(&source)
+        {
+            error["exampleLine"] = json!(line);
+        }
+        return Err(error);
     }
     if let Some(conflict) = conflict {
         return Err(conflict);

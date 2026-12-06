@@ -1,12 +1,15 @@
 //! S1 proof checkpoints and independent S3 integration for prepared single-file Lean problems.
-mod checkpoint;
+#[doc(hidden)]
+pub mod checkpoint;
 mod external;
 mod imports;
 mod kernel;
 mod packages;
+mod reuse;
 pub mod team_delivery;
 use crate::receipts::receipt_id;
 use checkpoint::{Git, checkpoint, frozen};
+pub use reuse::CheckCache;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,6 +22,12 @@ use theoremos_lean::declarations::{self, Mode};
 
 type Result<T> = std::result::Result<T, String>;
 const PIN: &str = "leanprover/lean4:v4.36.0";
+const LEAN_433: &str = "leanprover/lean4:v4.33.0";
+const LEAN_434: &str = "leanprover/lean4:v4.34.1";
+
+pub fn supports_toolchain(pin: &str) -> bool {
+    matches!(pin, PIN | LEAN_433 | LEAN_434)
+}
 const VERIFIED: &str = "kernel_verified";
 const BATCH: &str = "deepscientist.mathematics.verification-batch/v1";
 fn string<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
@@ -115,7 +124,7 @@ pub async fn supports_committed_imports(problem: &Value, timeout: Duration) -> R
         root: Path::new(string(problem, "workspace")?),
     };
     let mut snapshot = frozen(&git, problem, string(problem, "baseCommit")?).await?;
-    let packages = packages::load(problem, &mut snapshot, &Value::Null, timeout).await?;
+    let packages = packages::load(problem, &mut snapshot, &Value::Null, None, timeout).await?;
     Ok(imports::Imports::with_external(
         string(&problem["contract"], "formalStatement")?,
         &snapshot.modules,
@@ -129,7 +138,7 @@ pub struct PreparedStatement {
     pub library: Option<Value>,
 }
 
-pub use packages::MathlibImage;
+pub use packages::{InstalledMathlib, MathlibImage};
 
 pub fn uses_full_mathlib(problem: &Value) -> Result<bool> {
     let original = string(&problem["contract"], "formalStatement")?;
@@ -160,6 +169,20 @@ pub async fn open_mathlib_image(
     packages::open_mathlib(snapshot.project.path(), cache, env, timeout).await
 }
 
+pub async fn open_installed_mathlib(
+    problem: &Value,
+    env: &Value,
+) -> Result<Option<InstalledMathlib>> {
+    let workspace = Path::new(string(problem, "workspace")?);
+    let snapshot = frozen(
+        &Git { root: workspace },
+        problem,
+        string(problem, "baseCommit")?,
+    )
+    .await?;
+    packages::open_installed(snapshot.project.path(), workspace, env)
+}
+
 /// Resolve the external package closure before starting Codex and optionally elaborate the
 /// original statement using only the source modules the verifier will rebuild.
 pub async fn prepare_with_packages(
@@ -173,11 +196,11 @@ pub async fn prepare_with_packages(
     };
     let commit = string(problem, "baseCommit")?;
     let mut snapshot = frozen(&git, problem, commit).await?;
-    let identity = packages::load(problem, &mut snapshot, env, Duration::ZERO)
+    let image = packages::compiled(snapshot.project.path(), env)?;
+    let identity = packages::load(problem, &mut snapshot, env, image.as_ref(), Duration::ZERO)
         .await?
         .ok_or("The task has no pinned Lake packages.")?;
     let source = string(&problem["contract"], "formalStatement")?;
-    let image = packages::compiled(snapshot.project.path(), env)?;
     let imports =
         imports::Imports::resolve_with_base(source, &snapshot.modules, true, image.is_some())?
             .ok_or("The Rust verifier cannot replay the task's pinned Lake imports.")?;
@@ -189,7 +212,7 @@ pub async fn prepare_with_packages(
         &imports,
         (&snapshot.modules, &snapshot.module_setups),
         &identity,
-        commit,
+        (commit, &snapshot.toolchain),
         env,
         image.as_ref(),
     )
@@ -283,16 +306,36 @@ async fn verify(
     commit: &str,
     env: &Value,
     timeout: Duration,
+    pass: kernel::Pass,
+    mut cache: Option<(&mut CheckCache, &Value)>,
 ) -> Result<Value> {
     let started = now();
     let mut snapshot = frozen(git, problem, commit).await?;
-    let (identity, import_error) = match packages::load(problem, &mut snapshot, env, timeout).await
-    {
-        Ok(identity) => (identity, None),
-        Err(packages::LoadError::CandidateImport(message)) => (None, Some(message)),
-        Err(packages::LoadError::Environment(message)) => return Err(message),
-    };
     let image = packages::compiled(snapshot.project.path(), env)?;
+    let (identity, import_error) =
+        match packages::load(problem, &mut snapshot, env, image.as_ref(), timeout).await {
+            Ok(identity) => (identity, None),
+            Err(packages::LoadError::CandidateImport(message)) => (None, Some(message)),
+            Err(packages::LoadError::Environment(message)) => return Err(message),
+        };
+    let reuse_input = if cache.is_some() {
+        let environment =
+            reuse::environment(git, problem, &snapshot.toolchain, env, image.as_ref());
+        if let Some(environment) = environment {
+            reuse::input(git, problem, commit, &snapshot.digest, &environment)
+                .await
+                .map(|digest| (environment, digest))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    if let (Some((cache, previous)), Some((_, digest))) = (&mut cache, &reuse_input)
+        && let Some(report) = cache.reuse(digest, previous, commit)
+    {
+        return Ok(report);
+    }
     let source = snapshot.source;
     let source_digest = snapshot.digest;
     let goals = targets(problem)?;
@@ -314,28 +357,27 @@ async fn verify(
         }
     }
     let result = if let Some(message) = import_error {
-        Err(kernel::Failure {
-            status: "failed",
-            message,
-        })
+        Err(kernel::Failure::new("failed", message))
     } else if sorry + admit > 0 || !declared.is_empty() {
-        Err(kernel::Failure {
-            status: "failed",
-            message: if sorry + admit > 0 {
-                "Proof source contains sorry or admit."
+        Err(kernel::Failure::new(
+            "failed",
+            if sorry + admit > 0 {
+                "Proof source contains sorry or admit.".into()
             } else {
-                "Proof source declares explicit axioms."
-            }
-            .into(),
-        })
+                format!(
+                    "Proof source declares explicit axioms: {}.",
+                    declared.join(", ")
+                )
+            },
+        ))
     } else {
         kernel::replay(
             &source,
             original,
             &names,
             (&snapshot.modules, &snapshot.module_setups),
-            (identity.is_some(), image.as_ref()),
-            env,
+            (identity.is_some(), image.as_ref(), pass),
+            (&snapshot.toolchain, env),
             timeout,
         )
         .await
@@ -355,18 +397,25 @@ async fn verify(
             "proofHash": proof_hash, "sourceDeclarationHash": goal["declarationHash"],
             "statementHash": problem["contract"]["statementHash"],
             "leanStatementHash": problem["contract"]["leanStatementHash"],
-            "statementBinding": "caller-bound-to-committed-declaration", "toolchain": {"lean": PIN},
+            "statementBinding": "caller-bound-to-committed-declaration", "toolchain": {"lean": snapshot.toolchain},
             "checkedAt": checked, "sorryCount": sorry, "admitCount": admit, "axioms": declared
         });
         let (status, error) = match &result {
-            Err(e) => (e.status, Some(e.message.clone())),
+            Err(e) => {
+                if let Some(diagnostics) = &e.diagnostics {
+                    row["stderrPreview"] = diagnostics.clone().into();
+                }
+                (e.status, Some(e.message.clone()))
+            }
             Ok(report) => {
                 let item = &report[i];
                 row["elaboratedDeclarationType"] = item["type"].clone();
                 row["theoremDeclarationHash"] = hash(item["type"].as_str().unwrap()).into();
                 row["axioms"] = item["axioms"].clone();
-                if let Some(references) = item.get("declarationReferences") {
-                    row["declarationReferences"] = references.clone();
+                for key in ["declarationReferences", "directProofReferences"] {
+                    if let Some(references) = item.get(key) {
+                        row[key] = references.clone();
+                    }
                 }
                 if item["axioms"].as_array().unwrap().iter().all(foundational) {
                     (VERIFIED, None)
@@ -374,8 +423,15 @@ async fn verify(
                     (
                         "failed",
                         Some(format!(
-                            "Theorem depends on non-foundational Lean axioms: {}",
+                            "Theorem depends on non-foundational Lean axioms: {}.",
                             item["axioms"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .filter(|axiom| !foundational(axiom))
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         )),
                     )
                 }
@@ -400,6 +456,16 @@ async fn verify(
     if let Some(identity) = identity {
         report["packageSourceDigest"] = identity;
     }
+    if let Some((cache, _)) = cache {
+        let input = reuse_input.and_then(|(environment, digest)| {
+            (crate::receipts::deterministic_failure(&report["verification"])
+                && reuse::environment(git, problem, &snapshot.toolchain, env, image.as_ref())
+                    .as_ref()
+                    == Some(&environment))
+            .then_some(digest)
+        });
+        cache.remember(input, &report);
+    }
     Ok(report)
 }
 pub async fn check(
@@ -411,7 +477,16 @@ pub async fn check(
     targets(problem)?;
     let git = Git { root: worktree };
     let commit = checkpoint(&git, problem).await?;
-    verify(&git, problem, &commit, env, timeout).await
+    verify(
+        &git,
+        problem,
+        &commit,
+        env,
+        timeout,
+        kernel::Pass::Check,
+        None,
+    )
+    .await
 }
 /// Check persisted receipt identities and source freshness without changing the checkout.
 pub async fn current(problem: &Value, worktree: &Path, check: &Value) -> Result<bool> {
@@ -438,7 +513,8 @@ pub async fn current_with_env(
         return Ok(false);
     }
     let mut snapshot = frozen(&git, problem, &head).await?;
-    if packages::load(problem, &mut snapshot, env, Duration::ZERO)
+    let image = packages::compiled(snapshot.project.path(), env)?;
+    if packages::load(problem, &mut snapshot, env, image.as_ref(), Duration::ZERO)
         .await?
         .as_ref()
         != check.get("packageSourceDigest")
@@ -503,7 +579,8 @@ async fn integrate(
         return Err("math_main_workspace_changed".into());
     }
     let mut snapshot = frozen(&git, problem, commit).await?;
-    if packages::load(problem, &mut snapshot, env, timeout)
+    let image = packages::compiled(snapshot.project.path(), env)?;
+    if packages::load(problem, &mut snapshot, env, image.as_ref(), timeout)
         .await?
         .as_ref()
         != check.get("packageSourceDigest")
@@ -524,7 +601,16 @@ async fn integrate(
     git.bytes(&["merge", "--ff-only", "--no-edit", commit])
         .await?;
     let head = git.head().await?;
-    let actual = verify(&git, problem, &head, env, timeout).await?;
+    let actual = verify(
+        &git,
+        problem,
+        &head,
+        env,
+        timeout,
+        kernel::Pass::Evaluate,
+        None,
+    )
+    .await?;
     if head != commit
         || actual["sourceDigest"] != check["sourceDigest"]
         || actual.get("packageSourceDigest") != check.get("packageSourceDigest")
@@ -533,7 +619,31 @@ async fn integrate(
         return Err("math_integrated_proof_mismatch".into());
     }
     if let Some(command) = command.filter(|s| !s.is_empty()) {
-        let mut verdict = external::evaluate(&git, problem, commit, env, command).await?;
+        let installed = if image.is_none() && check.get("packageSourceDigest").is_some() {
+            let project = git.root.join(string(problem, "projectRelative")?);
+            let trusted_roots = env["DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS"]
+                .as_str()
+                .unwrap_or("");
+            let root = theoremos_lean::packages::verified_cache(
+                &project,
+                snapshot.project.path(),
+                trusted_roots,
+            )
+            .ok_or("math_evaluator_packages_unavailable")?;
+            Some(fs::File::open(root).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let packages = image.as_ref().map(|base| &base.root).or(installed.as_ref());
+        let mut verdict = external::evaluate(
+            &git,
+            problem,
+            commit,
+            (&snapshot.toolchain, env),
+            command,
+            packages,
+        )
+        .await?;
         verdict["verification"] = actual;
         return Ok(verdict);
     }

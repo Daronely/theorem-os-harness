@@ -9,7 +9,7 @@ use std::{
 };
 use theoremos_lean::constraints;
 
-pub(super) struct Git<'a> {
+pub struct Git<'a> {
     pub root: &'a Path,
 }
 impl Git<'_> {
@@ -146,14 +146,26 @@ fn advisory(project: &str, path: &str) -> bool {
             .next()
             .is_some_and(|f| f.starts_with("Probe") && f.ends_with(".lean"))
 }
-pub(super) async fn ownership(git: &Git<'_>, problem: &Value, commit: &str) -> Result<()> {
+fn owned_paths(problem: &Value) -> Result<Vec<String>> {
+    if problem["kind"] != "lean-eval" {
+        return Ok(vec![project_path(problem, "Submission.lean")?]);
+    }
+    problem["ownedFiles"]
+        .as_array()
+        .ok_or("math_owned_files_missing")?
+        .iter()
+        .map(|file| project_path(problem, file.as_str().ok_or("math_path_invalid")?))
+        .collect()
+}
+
+pub async fn ownership(git: &Git<'_>, problem: &Value, commit: &str) -> Result<()> {
     let base = string(problem, "baseCommit")?;
     if !valid_oid(base) || !valid_oid(commit) {
         return Err("math_commit_invalid".into());
     }
     git.bytes(&["merge-base", "--is-ancestor", base, commit])
         .await?;
-    let owned = project_path(problem, "Submission.lean")?;
+    let owned = owned_paths(problem)?;
     if git
         .paths(&[
             "diff",
@@ -167,25 +179,27 @@ pub(super) async fn ownership(git: &Git<'_>, problem: &Value, commit: &str) -> R
         ])
         .await?
         .iter()
-        .any(|p| p != &owned && p != "RESEARCH.md")
+        .any(|p| !owned.contains(p) && p != "RESEARCH.md")
     {
         return Err("math_source_outside_ownership".into());
     }
     Ok(())
 }
-pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String> {
+pub async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String> {
     let head = git.head().await?;
     ownership(git, problem, &head).await?;
     let project = string(problem, "projectRelative")?;
-    let owned = project_path(problem, "Submission.lean")?;
+    let owned = owned_paths(problem)?;
     let root = git.root.join(project);
     constraints::check(&root, problem).map_err(|e| e.to_string())?;
-    let source = fs::read_to_string(root.join("Submission.lean")).map_err(|e| e.to_string())?;
-    super::target_names(
-        &source,
-        string(&problem["contract"], "formalStatement")?,
-        super::targets(problem)?,
-    )?;
+    if problem["kind"] != "lean-eval" {
+        let source = fs::read_to_string(root.join("Submission.lean")).map_err(|e| e.to_string())?;
+        super::target_names(
+            &source,
+            string(&problem["contract"], "formalStatement")?,
+            super::targets(problem)?,
+        )?;
+    }
     for args in [
         vec![
             "diff",
@@ -211,7 +225,7 @@ pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String>
             .paths(&args)
             .await?
             .iter()
-            .any(|p| p != &owned && p != "RESEARCH.md")
+            .any(|p| !owned.contains(p) && p != "RESEARCH.md")
         {
             return Err("math_source_outside_ownership".into());
         }
@@ -222,7 +236,7 @@ pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String>
     {
         let path = git.root.join(&file);
         if !normal(&file)
-            || !(file == owned || file == "RESEARCH.md" || advisory(project, &file))
+            || !(owned.contains(&file) || file == "RESEARCH.md" || advisory(project, &file))
             || !fs::canonicalize(&path).is_ok_and(|p| p == path)
             || !path.is_file()
         {
@@ -230,7 +244,7 @@ pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String>
         }
     }
     let notes = git.root.join("RESEARCH.md");
-    let mut paths = vec![owned.as_str()];
+    let mut paths = owned.iter().map(String::as_str).collect::<Vec<_>>();
     if notes.try_exists().map_err(|e| e.to_string())? {
         if !notes.symlink_metadata().is_ok_and(|m| m.is_file()) {
             return Err("math_source_outside_ownership".into());
@@ -267,6 +281,7 @@ pub(super) async fn checkpoint(git: &Git<'_>, problem: &Value) -> Result<String>
 }
 pub(super) struct Snapshot {
     pub project: tempfile::TempDir,
+    pub toolchain: String,
     pub source: String,
     pub digest: String,
     pub modules: HashMap<String, String>,
@@ -317,11 +332,11 @@ pub(super) async fn frozen(git: &Git<'_>, problem: &Value, commit: &str) -> Resu
     if expected != string(&problem["contract"], "formalStatement")?.as_bytes() {
         return Err("math_original_statement_changed".into());
     }
-    if fs::read_to_string(dir.path().join("lean-toolchain"))
+    let toolchain = fs::read_to_string(dir.path().join("lean-toolchain"))
         .map_err(|e| e.to_string())?
         .trim()
-        != super::PIN
-    {
+        .to_owned();
+    if !super::supports_toolchain(&toolchain) {
         return Err("native_proof_toolchain_unsupported".into());
     }
     let mut hashes = Vec::new();
@@ -339,6 +354,7 @@ pub(super) async fn frozen(git: &Git<'_>, problem: &Value, commit: &str) -> Resu
     }
     Ok(Snapshot {
         project: dir,
+        toolchain,
         source: String::from_utf8(source).map_err(|e| e.to_string())?,
         digest: hash(serde_json::to_vec(&hashes).map_err(|e| e.to_string())?),
         modules,

@@ -55,19 +55,20 @@ for preparing problems, choosing a provider and resuming runs.
 
 The installed CLI accepts HTTPS Responses profiles for an explicitly configured
 model. Create a Codex profile directory with this `config.toml` and supply the
-provider's bearer token in the host environment as `THEOREMOS_PROVIDER_API_KEY`.
+bearer token in the host environment under the name configured in `env_key`.
+The `web_provider` profile also works with `THEOREMOS_PROVIDER_API_KEY`.
 Set `CODEX_HOME` to the profile or pass `--profile` to commands that accept it.
 Use the configured model name when invoking the CLI.
 
 ```toml
 model = "your-model"
-model_provider = "web_provider"
+model_provider = "my_responses"
 
-[model_providers.web_provider]
+[model_providers.my_responses]
 name = "HTTPS Responses"
 base_url = "https://provider.example/v1"
 wire_api = "responses"
-env_key = "THEOREMOS_PROVIDER_API_KEY"
+env_key = "MY_RESPONSES_API_KEY"
 ```
 
 The host sends requests to the configured HTTPS endpoint and keeps the bearer

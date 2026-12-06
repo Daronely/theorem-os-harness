@@ -102,8 +102,10 @@ pub(super) fn active(flags: &Flags) -> bool {
                     && (cli["session"]["mode"] != "reported"
                         || build::is_native_manifest(Path::new(s(&config["buildManifestRef"]))))
             }))
-            || (role_host::supports(&config)
-                && role_host::sandbox::codex(s(&config["executable"])).is_ok())
+            || (role_host::supports(
+                &config,
+                build::is_native_manifest(Path::new(s(&config["buildManifestRef"]))),
+            ) && role_host::sandbox::codex(s(&config["executable"])).is_ok())
     })
 }
 

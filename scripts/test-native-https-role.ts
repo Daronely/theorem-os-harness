@@ -19,6 +19,8 @@ declare const Bun: {
 const fixtureRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-https-role-')));
 const binary = path.resolve(process.env.THEOREMOS_TEST_CLI ?? 'target/release/theorem-os');
 const secret = 'fixture-role-bearer';
+const provider = 'fixture_responses';
+const credential = 'FIXTURE_RESPONSES_SECRET';
 const model = 'fixture/model';
 const lean = path.join(os.homedir(), '.elan/toolchains/leanprover--lean4---v4.36.0/bin');
 let received = 0;
@@ -45,6 +47,7 @@ try {
     path.join(fixtureRoot, 'peer'),
     `
 def answer(data, params):
+    assert 'FIXTURE_RESPONSES_SECRET' not in os.environ
     request = urllib.request.Request('http://127.0.0.1:18888/v1/responses',
         data=json.dumps(dict(model='fixture/model', reasoning={'effort':'high'}, input='fixture', store=False)).encode(),
         headers={'Content-Type':'application/json','Authorization':'Bearer '+os.environ['FORMALIZATION_RELAY_CAPABILITY']})
@@ -64,12 +67,12 @@ def answer(data, params):
   fs.writeFileSync(
     path.join(peer.profile, 'config.toml'),
     `model = "${model}"
-model_provider = "web_provider"
+model_provider = "${provider}"
 
-[model_providers.web_provider]
+[model_providers.${provider}]
 base_url = "https://127.0.0.1:${server.port}/v1"
 wire_api = "responses"
-env_key = "THEOREMOS_PROVIDER_API_KEY"
+env_key = "${credential}"
 `,
   );
   const projection = path.join(fixtureRoot, 'empty.env');
@@ -82,7 +85,7 @@ env_key = "THEOREMOS_PROVIDER_API_KEY"
     PATH: `${lean}:/usr/bin:/bin`,
     DEEPSCIENTIST_MATH_ENV_FILE: projection,
     THEOREMOS_LIBRARY_HOST_CONFIG: undefined,
-    THEOREMOS_PROVIDER_API_KEY: secret,
+    [credential]: secret,
     SSL_CERT_FILE: ca,
   };
   const run = async (...args: string[]) => {

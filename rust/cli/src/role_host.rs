@@ -148,7 +148,7 @@ impl WebProvider {
                 Relay::bind_role(
                     &socket,
                     crate::startup::IsolatedRoleProfile {
-                        provider: "web_provider",
+                        provider: "web_provider".into(),
                         https_endpoint: Some(endpoint.clone()),
                         credential: credential.clone(),
                     },
@@ -183,7 +183,7 @@ pub(crate) fn prompt_with_input(instructions: &str, frozen_json: &str) -> String
 }
 
 /// Older frozen runs may still need a harness or provider not carried by this CLI.
-pub fn supports(role: &Value) -> bool {
+pub fn supports(role: &Value, native_manifest: bool) -> bool {
     if role
         .get("agentHarness")
         .is_some_and(|harness| harness["id"] != "codex")
@@ -204,7 +204,7 @@ pub fn supports(role: &Value) -> bool {
         });
     provider.is_none_or(|provider| match provider.as_str() {
         "sub2api" => true,
-        "web_provider" => isolated_role_profile(
+        provider if provider == "web_provider" || native_manifest => isolated_role_profile(
             Path::new(profile),
             role["model"].as_str().unwrap_or_default(),
             role["effort"].as_str().unwrap_or_default(),
@@ -273,7 +273,7 @@ impl RoleSession {
         let effort = value("effort")?;
         let profile = isolated_role_profile(Path::new(value("profile")?), model, effort)
             .map_err(|error| error.to_string())?;
-        let provider = profile.provider;
+        let provider = profile.provider.clone();
         let sandbox = sandbox::Sandbox::prepare(&input).await?;
         let relay = Relay::bind_role(
             &sandbox.socket(),
@@ -283,7 +283,7 @@ impl RoleSession {
             input.output_schema,
         )
         .map_err(|error| error.to_string())?;
-        Self::open_relay(&input, sandbox, relay, provider).await
+        Self::open_relay(&input, sandbox, relay, &provider).await
     }
 
     async fn open_relay(

@@ -48,7 +48,7 @@ function fixture(common: boolean) {
   return { ...base, state, taskText, access, build };
 }
 
-it('gives a solo proof writer editable paths and a check that both work from its starting directory', () => {
+it('gives a solo proof writer editable paths and a check that works from any directory', () => {
   const f = fixture(false);
   f.state.researchSkillWorkflow = 'full';
   const { instructions } = buildResearchContext(f.problem, f.state, f.access);
@@ -57,7 +57,8 @@ it('gives a solo proof writer editable paths and a check that both work from its
     expect(instructions).toContain(JSON.stringify(relative));
     expect(fs.existsSync(path.join(f.workspace, relative))).toBe(true);
   }
-  expect(instructions).toContain("check-lean --worktree . --file 'Submission.lean' --timeout-seconds 0 --brief");
+  const project = path.join(f.workspace, f.problem.projectRelative);
+  expect(instructions).toContain(`check-lean --workspace '${project}' --file 'Submission.lean' --timeout-seconds 0 --brief`);
   expect(instructions).toContain('.scratch/tmp/');
 });
 

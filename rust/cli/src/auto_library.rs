@@ -109,7 +109,7 @@ fn supports_runtime(request: &Value) -> bool {
     let native_manifest = manifest.is_some_and(build::is_native_manifest);
     let prover = &request["prover"];
     let planner = &request["planner"];
-    (crate::role_host::supports(planner)
+    (crate::role_host::supports(planner, native_manifest)
         || (native_manifest && crate::role_host::cli_harness::supports(planner)))
         && prover["workers"] == 1
         && prover["coordination"] == "independent"

@@ -26,6 +26,7 @@ pub(super) async fn read(
     image: &packages::Packages,
     project: &Path,
     manifest: &Value,
+    (toolchain, env): (&str, &Value),
     timeout: Duration,
 ) -> Result<Vec<Library>> {
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -77,9 +78,17 @@ pub(super) async fn read(
         json!({"schemaVersion":"1.2.0","packages":rows}).to_string(),
     )
     .map_err(|e| e.to_string())?;
-    fs::write(root.join("Layout.lean"), include_str!("../layout.lean"))
-        .map_err(|e| e.to_string())?;
-    let compiler = crate::statement::toolchain(crate::proof::PIN)?;
+    let source = include_str!("../layout.lean");
+    let source = if toolchain == crate::proof::PIN {
+        std::borrow::Cow::Borrowed(source)
+    } else {
+        std::borrow::Cow::Owned(source.replace(
+            "!lib.precompileImports && !lib.config.precompileLibrary",
+            "!lib.precompileModules",
+        ))
+    };
+    fs::write(root.join("Layout.lean"), source.as_bytes()).map_err(|e| e.to_string())?;
+    let compiler = crate::proof::kernel::compiler(toolchain, env)?;
     let output = crate::statement::isolated(
         root,
         &compiler,

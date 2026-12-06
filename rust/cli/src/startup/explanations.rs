@@ -60,9 +60,18 @@ impl Accepted<'_> {
                 json!({"status":status,"language":language,"directory":directory,"targets":rows});
             write(self.output, result, 0o600, self.lease)
         };
-        let snapshot =
+        let snapshot = if super::lean_eval::matches(problem) {
+            super::lean_eval::accepted_sources(
+                problem,
+                self.worktree,
+                &self.state["check"],
+                &json!(self.env),
+            )
+            .await?
+        } else {
             theoremos_solver::proof::accepted_sources(problem, self.worktree, &self.state["check"])
-                .await?;
+                .await?
+        };
         let manifest = build::resolve(Path::new(self.options["build-manifest"].as_str().unwrap()))?;
         let executable = self.options["codex"]
             .as_str()

@@ -268,7 +268,16 @@ void main().catch(async error => {
                 `For example: check-lean --workspace ${quote(project)} --file 'Submission.lean'.`,
             }
           : {}),
-        ...(error instanceof SolverSourceError ? { file: error.proofPath, recovery: error.recovery } : {}),
+        ...(error instanceof SolverSourceError
+          ? {
+              file: error.proofPath,
+              ...(error.exampleLine === undefined ? {} : { line: error.exampleLine }),
+              recovery:
+                error.exampleLine === undefined || !project
+                  ? error.recovery
+                  : `Move the temporary example at ${error.proofPath}:${error.exampleLine} to .scratch/tmp/Probe.lean inside the Lean project. Keep its imports in the probe and check it with check-lean --workspace ${quote(project)} --file '.scratch/tmp/Probe.lean'. Apply the checked proof to the original target.`,
+            }
+          : {}),
       },
     },
     1,

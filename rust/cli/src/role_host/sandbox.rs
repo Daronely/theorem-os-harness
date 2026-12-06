@@ -50,6 +50,7 @@ pub struct Sandbox {
 enum Access<'a> {
     Authoring,
     Audit(Option<&'a Value>),
+    Proof(&'a [(&'a Path, &'a str)]),
 }
 
 pub(super) fn err(error: impl std::fmt::Display) -> String {
@@ -233,6 +234,24 @@ impl Sandbox {
         .await
     }
 
+    pub(crate) async fn prepare_proof_harness(
+        input: &RoleInput<'_>,
+        executable: &Path,
+        environment: &Env,
+        files: &[(&Path, &str)],
+    ) -> Result<Self> {
+        let executable = native(executable)?;
+        Self::prepare_inner(
+            input,
+            &executable,
+            HARNESS,
+            None,
+            environment,
+            Access::Proof(files),
+        )
+        .await
+    }
+
     async fn prepare_inner(
         input: &RoleInput<'_>,
         executable: &Path,
@@ -256,7 +275,8 @@ impl Sandbox {
             .map_err(err)?;
         let root = directory.path();
         let mut hashes = Vec::new();
-        for (name, limit) in CONTRACT {
+        let is_proof = matches!(access, Access::Proof(_));
+        for (name, limit) in CONTRACT.into_iter().filter(|_| !is_proof) {
             let file = workspace.join(name);
             io::canonical(&file)?;
             let text = protocol_text(&file, limit)?;
@@ -307,7 +327,7 @@ impl Sandbox {
             let timeout = Some(input.deadline.saturating_duration_since(Instant::now()));
             let cancel = Cancellation::new(receive);
             let mounted = match access {
-                Access::Authoring => {
+                Access::Authoring | Access::Proof(_) => {
                     image::open_bounded(project, packages, cache, vars, timeout, cancel).await?
                 }
                 Access::Audit(_) => {
@@ -400,13 +420,18 @@ impl Sandbox {
         .map(str::to_owned)
         .collect::<Vec<_>>();
         bind(&mut args, &workspace, "/workspace", false)?;
-        for (name, _) in CONTRACT {
+        for (name, _) in CONTRACT.into_iter().filter(|_| !is_proof) {
             bind(
                 &mut args,
                 &root.join(name),
                 &format!("/workspace/{name}"),
                 true,
             )?;
+        }
+        if let Access::Proof(files) = access {
+            for (source, target) in files {
+                bind(&mut args, source, target, true)?;
+            }
         }
         if let Some(vendor) = vendor {
             bind(&mut args, vendor, "/opt/codex", true)?;
@@ -449,10 +474,10 @@ impl Sandbox {
             "schema":"theorem-os.formalization-sandbox.v2",
             "backend":"bwrap","workspace":"/workspace","profile":PROFILE,
             "namespaces":["user","mount","pid","ipc","uts","net"],"network":"role-model-relay-only",
-            "credentials":"host-only","input":"read-only","toolchain":pin,
+            "credentials":"host-only","input":if is_proof {"proof-worktree"} else {"read-only"},"toolchain":pin,
             "environmentDigest":configuration["dependencyDigest"],
             "executableSha256":hash(fs::read(executable).map_err(err)?),
-            "inputSha256":hashes[0],"roleInstructionsSha256":hashes[1],"outputSchemaSha256":hashes[2],
+            "inputSha256":hashes.first(),"roleInstructionsSha256":hashes.get(1),"outputSchemaSha256":hashes.get(2),
             "packages":packages_receipt,
         });
         if let Some((_, library_receipt)) = library {
@@ -596,9 +621,11 @@ impl Sandbox {
             &json!(namespace_ids).to_string(),
             path_text(&self.workspace)?,
             self.receipt["toolchain"].as_str().unwrap(),
-            self.receipt["inputSha256"].as_str().unwrap(),
-            self.receipt["roleInstructionsSha256"].as_str().unwrap(),
-            self.receipt["outputSchemaSha256"].as_str().unwrap(),
+            self.receipt["inputSha256"].as_str().unwrap_or("-"),
+            self.receipt["roleInstructionsSha256"]
+                .as_str()
+                .unwrap_or("-"),
+            self.receipt["outputSchemaSha256"].as_str().unwrap_or("-"),
         ]);
         self.inherit_packages(&mut command);
         let time = deadline
@@ -633,7 +660,11 @@ pub fn canary(args: &[String]) -> Result<u8> {
             return Err(format!("formalization_sandbox_namespace_shared:{name}"));
         }
     }
-    for ((name, limit), expected) in CONTRACT.into_iter().zip([input, instructions, schema]) {
+    for ((name, limit), expected) in CONTRACT
+        .into_iter()
+        .zip([input, instructions, schema])
+        .filter(|(_, expected)| *expected != "-")
+    {
         let path = Path::new("/workspace").join(name);
         if hash(protocol_text(&path, limit)?) != *expected
             || fs::OpenOptions::new().append(true).open(&path).is_ok()

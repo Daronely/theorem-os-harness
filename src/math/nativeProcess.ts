@@ -727,7 +727,12 @@ type NativeProcess = Readonly<{
     project: string,
     problem: SolverSourceConstraints,
   ):
-    | { file: string; message: ConstructorParameters<typeof SolverSourceError>[1]; declaration: string | null }
+    | {
+        file: string;
+        message: ConstructorParameters<typeof SolverSourceError>[1];
+        declaration: string | null;
+        exampleLine?: number;
+      }
     | SourceReadError
     | null;
   leanTypeQueryCommands(type: string, output: string, application?: string): string;

@@ -1133,7 +1133,12 @@ pub(super) async fn run(
         expert_set: delegation["personalExperts"].clone(),
         continuation_digest: run.state["continuationDigest"].as_str().map(str::to_owned),
         knowledge_digest: run.state["knowledgeDigest"].as_str().map(str::to_owned),
-        profile: run.profile.path.clone(),
+        profile: run
+            .profile
+            .as_ref()
+            .ok_or("math_codex_profile_missing")?
+            .path
+            .clone(),
         executable,
         environment,
         settings,

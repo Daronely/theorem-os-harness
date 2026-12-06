@@ -134,7 +134,7 @@ impl Relay {
         schema: Option<&Value>,
     ) -> Result<Self> {
         let profile = super::direct::IsolatedRoleProfile {
-            provider: "sub2api",
+            provider: "sub2api".into(),
             https_endpoint: None,
             credential,
         };
@@ -152,7 +152,7 @@ impl Relay {
         remaining_tokens: Option<u64>,
     ) -> Result<Self> {
         let profile = super::direct::IsolatedRoleProfile {
-            provider: "cli",
+            provider: "cli".into(),
             https_endpoint: Some(endpoint),
             credential,
         };
@@ -193,7 +193,7 @@ impl Relay {
         }
     }
 
-    pub(super) async fn serve(&self, ledger: &Ledger<'_>) -> Result<String> {
+    pub(crate) async fn serve(&self, ledger: &Ledger<'_>) -> Result<String> {
         self.serve_connections(Some(ledger)).await
     }
 

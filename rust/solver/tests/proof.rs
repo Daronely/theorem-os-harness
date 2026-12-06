@@ -1,7 +1,7 @@
 //! Exercise both host checkpoints against disposable linked Git worktrees.
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command, time::Duration};
-use theoremos_solver::proof::{check, current, evaluate, evaluate_with_command};
+use theoremos_solver::proof::{CheckCache, check, current, evaluate, evaluate_with_command};
 fn git(root: &Path, args: &[&str]) -> String {
     let result = Command::new("git")
         .arg("-C")
@@ -63,14 +63,38 @@ async fn committed_original_targets_are_replayed_twice() {
             .contains("math_original_declaration_changed")
     );
     fs::write(&file, valid.replace("by exact Nat.zero_add n", "by rfl")).unwrap();
-    let rejected = check(&problem, &worker, &env, timeout).await.unwrap();
+    let mut cache = CheckCache::default();
+    let rejected = cache
+        .check(&problem, &worker, &env, timeout, &draft)
+        .await
+        .unwrap();
     assert_eq!(rejected["verification"]["status"], "failed", "{rejected}");
+    let unchanged = cache
+        .check(&problem, &worker, &env, timeout, &rejected)
+        .await
+        .unwrap();
+    assert_eq!(unchanged, rejected);
+    fs::write(worker.join("RESEARCH.md"), "Tried reflexivity.\n").unwrap();
+    let noted = cache
+        .check(&problem, &worker, &env, timeout, &unchanged)
+        .await
+        .unwrap();
+    assert_ne!(noted["commit"], rejected["commit"]);
+    assert_eq!(noted["commit"], git(&worker, &["rev-parse", "HEAD"]));
+    assert_eq!(noted["verification"], rejected["verification"]);
     fs::write(
         &file,
         valid.replace("by exact Nat.zero_add n", "by exact sorryAx _ false"),
     )
     .unwrap();
-    let rejected = check(&problem, &worker, &env, timeout).await.unwrap();
+    let rejected = cache
+        .check(&problem, &worker, &env, timeout, &noted)
+        .await
+        .unwrap();
+    assert_ne!(
+        rejected["verification"]["sessionId"],
+        noted["verification"]["sessionId"]
+    );
     assert_eq!(rejected["verification"]["status"], "failed", "{rejected}");
     assert!(
         rejected["verification"]["results"][1]["axioms"]
@@ -344,7 +368,8 @@ async fn committed_frozen_library_replays_in_independent_environments() {
         rejected["verification"]["results"][0]["axioms"]
             .as_array()
             .unwrap()
-            .contains(&json!("sorryAx"))
+            .contains(&json!("sorryAx")),
+        "{rejected}"
     );
     fs::write(&file, &candidate).unwrap();
     let checked = check(&problem, &worker, &env, timeout).await.unwrap();
@@ -356,6 +381,82 @@ async fn committed_frozen_library_replays_in_independent_environments() {
         outcome["verification"]["verification"]["sessionId"],
         checked["verification"]["sessionId"]
     );
+}
+
+#[tokio::test]
+#[ignore = "requires Bun fixture bootstrap, bwrap, and Lean 4.33.0 and 4.34.1"]
+async fn historical_toolchains_replay_committed_proofs() {
+    for pin in ["leanprover/lean4:v4.33.0", "leanprover/lean4:v4.34.1"] {
+        let temp = tempfile::tempdir().unwrap();
+        let ws = temp.path().join("main");
+        let worker = temp.path().join("worker");
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture = Command::new("bun")
+            .args(["-e", "import {bootstrapLocalExample} from './src/math/localExample'; bootstrapLocalExample(process.argv.at(-1))"])
+            .arg(&ws)
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(
+            fixture.status.success(),
+            "{}",
+            String::from_utf8_lossy(&fixture.stderr)
+        );
+
+        let template: Value =
+            serde_json::from_str(include_str!("../../cli/src/startup/tutorial.json")).unwrap();
+        let mut problem = template["problem"].clone();
+        let project = "generated/addition";
+        let toolchain = format!("{pin}\n");
+        fs::write(ws.join(project).join("lean-toolchain"), &toolchain).unwrap();
+        git(&ws, &["add", "generated/addition/lean-toolchain"]);
+        git(
+            &ws,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@localhost",
+                "commit",
+                "-qm",
+                "Pin historical Lean",
+            ],
+        );
+        problem["trustedFiles"]["lean-toolchain"] = json!(format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(&toolchain)
+        ));
+        problem["baseCommit"] = git(&ws, &["rev-parse", "HEAD"]).into();
+        problem["workspace"] = json!(ws);
+        git(
+            &ws,
+            &[
+                "worktree",
+                "add",
+                "--detach",
+                worker.to_str().unwrap(),
+                "HEAD",
+            ],
+        );
+
+        let file = worker.join(project).join("Submission.lean");
+        let original = fs::read_to_string(&file).unwrap();
+        let candidate = original
+            .replacen("by sorry", "by rfl", 1)
+            .replace("by sorry", "by exact Nat.zero_add n");
+        fs::write(&file, candidate).unwrap();
+        let timeout = Duration::from_secs(60);
+        let candidate = check(&problem, &worker, &json!({}), timeout).await.unwrap();
+        assert_eq!(candidate["passed"], true, "{candidate}");
+        assert_eq!(
+            candidate["verification"]["results"][0]["toolchain"]["lean"],
+            pin
+        );
+        let final_check = evaluate(&problem, &candidate, &json!({}), timeout)
+            .await
+            .unwrap();
+        assert_eq!(final_check["status"], "passed", "{final_check}");
+    }
 }
 
 #[test]

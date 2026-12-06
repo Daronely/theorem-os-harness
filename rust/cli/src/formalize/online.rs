@@ -29,13 +29,16 @@ use theoremos_library::{
 use tokio::signal::unix::{SignalKind, signal};
 
 pub(super) fn supports(request: &Value) -> bool {
+    let native = request["buildManifestRef"]
+        .as_str()
+        .is_some_and(|manifest| build::is_native_manifest(Path::new(manifest)));
     (request["reviewMode"] == "direct"
         || request["schema"] == "theorem-os.formalization-request.v3"
             && request.get("workflow").is_some())
         && request["execution"] == "model"
         && run::configurations(request)
             .into_iter()
-            .all(|role| role_host::supports(role) || cli_harness::supports(role))
+            .all(|role| role_host::supports(role, native) || cli_harness::supports(role))
 }
 
 fn native_output(request: &Value, role: &Value) -> bool {

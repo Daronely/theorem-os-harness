@@ -1,4 +1,8 @@
-import LeanExport.Basic
+module
+
+public import LeanExport.Basic
+public meta import LeanExport.Basic
+public meta import Lean.Elab.Frontend
 
 open Lean LeanExport
 
@@ -20,26 +24,60 @@ private def writeLibraryReferences (env : Environment) (paths : List String) : I
   if encoded.utf8ByteSize <= 8 * 1024 * 1024 then
     IO.FS.writeFile ".lake/library-references.json" encoded
 
-unsafe def main (args : List String) : IO Unit := do
+public unsafe def main (args : List String) : IO Unit := do
+  let elaborate := args.head? == some "--elaborate"
+  let args := if elaborate then args.drop 1 else args
+  let signatures := args.head? == some "--signatures"
+  let args := if signatures then args.drop 1 else args
   let (modules, separatorAndNames) := args.span (· != "--")
   let "--" :: names := separatorAndNames | throw <| IO.userError "Missing target argument separator"
   initSearchPath (← findSysroot)
-  let base ← importModules (#[{module := `Init}] ++ (modules.map fun m => {module := m.toName}).toArray) {}
-  let submission ← importModules #[{module := `Submission}] {}
-  -- The verifier imports this same pinned base directly. Exporting its constants
-  -- again would expand standard-library types into large graphs of definitions.
+  let baseModules : Array Import := #[{module := `Init}] ++ (modules.map fun m => {module := m.toName}).toArray
+  let submission ← if elaborate then do
+    enableInitializersExecution
+    let source ← IO.FS.readFile "Submission.lean"
+    let options := ({} : Options).setBool `Elab.async false
+    let some env ← IO.withStdout (← IO.getStderr) do
+      Lean.Elab.runFrontend source options "Submission.lean" `Submission
+      | throw <| IO.userError "Submission.lean did not elaborate"
+    pure env
+  else importModules #[{module := `Submission}] {}
+  let submissionIdx := submission.getModuleIdx? `Submission
+  if !elaborate && submissionIdx.isNone then
+    throw <| IO.userError "Missing submission module"
+  let submissionImports := submissionIdx.map (fun i => submission.header.moduleData[i]!.imports)
+    |>.getD submission.imports
+  -- Both loads use Lean's private import level, so matching roots give the same
+  -- transitive module closure regardless of import modifiers.
   let mut shared : NameHashSet := {}
-  for (name, _) in base.constants do
-    shared := shared.insert name
+  if elaborate || (submissionImports.all (fun imp => baseModules.any (·.module == imp.module)) &&
+      baseModules.all (fun imp => submissionImports.any (·.module == imp.module))) then
+    for i in [:submission.header.moduleData.size] do
+      if some (i : ModuleIdx) != submissionIdx then
+        for name in submission.header.moduleData[i]!.constNames do
+          shared := shared.insert name
+  else
+    let base ← importModules baseModules {}
+    for (name, _) in base.constants do
+      shared := shared.insert name
   let libraryPaths := match names with
     | "--all-local" :: paths => some paths
     | _ => none
   if let some paths := libraryPaths then
     unless paths.isEmpty do
       writeLibraryReferences submission paths
-  LeanExport.M.run submission do
+  if signatures then
+    let ctx : Core.Context := {
+      fileName := "Submission.lean", fileMap := default,
+      options := ({} : Options).setBool `pp.deepTerms true
+    }
+    let rendered ← names.mapM fun name => do
+      let signature ← ((PrettyPrinter.ppSignature name.toName).run' : CoreM _).toIO'
+        ctx {env := submission}
+      pure signature.fmt.pretty
+    IO.println ("signatures:" ++ (toJson rendered).compress)
+  let dump : LeanExport.M Unit := do
     LeanExport.initState submission
-    modify fun state => {state with visitedConstants := shared}
     LeanExport.dumpMetadata
     let selected := if libraryPaths.isSome then
       submission.constants.toList.filterMap fun (name, info) =>
@@ -48,3 +86,13 @@ unsafe def main (args : List String) : IO Unit := do
     for name in selected do
       modify fun state => {state with noMDataExprs := {}}
       LeanExport.dumpConstant name
+  -- Target exports are typically small. Let the maps grow as needed instead of
+  -- starting with the full-environment exporter's ten-million-expression capacity.
+  let initial : LeanExport.State := {
+    visitedNames := ({} : Std.HashMap Name Nat).insert .anonymous 0
+    visitedLevels := ({} : Std.HashMap Level Nat).insert .zero 0
+    visitedExprs := {}
+    visitedConstants := shared
+    noMDataExprs := {}
+  }
+  StateT.run' (s := initial) <| ReaderT.run (r := {env := submission}) dump

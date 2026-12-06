@@ -70,16 +70,16 @@ async fn verify(
     env: &Value,
     timeout: Duration,
 ) -> Result<Value> {
-    let package = super::packages::load(problem, snapshot, env, timeout).await?;
     let image = super::packages::compiled(snapshot.project.path(), env)?;
+    let package = super::packages::load(problem, snapshot, env, image.as_ref(), timeout).await?;
     let (expected, names) = declaration_sources(&snapshot.source, submitted)?;
     let results = kernel::replay(
         &snapshot.source,
         &expected,
         &names,
         (&snapshot.modules, &snapshot.module_setups),
-        (package.is_some(), image.as_ref()),
-        env,
+        (package.is_some(), image.as_ref(), kernel::Pass::Check),
+        (&snapshot.toolchain, env),
         timeout,
     )
     .await
@@ -91,7 +91,9 @@ async fn verify(
     }) {
         return Err("math_team_delivery_has_untrusted_axioms".into());
     }
-    Ok(json!({"status":VERIFIED,"toolchain":PIN,"results":results,"packageSourceDigest":package}))
+    Ok(
+        json!({"status":VERIFIED,"toolchain":snapshot.toolchain,"results":results,"packageSourceDigest":package}),
+    )
 }
 
 fn patch(

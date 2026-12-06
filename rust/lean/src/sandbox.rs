@@ -21,6 +21,7 @@ pub struct Bwrap {
     pub lake_packages_mount_path: Option<String>,
     pub writable_package_overlay: Option<bool>,
     pub lake_packages_fd: Option<u32>,
+    pub frozen_lean_modules_fd: Option<u32>,
     pub lean_launcher_path: Option<String>,
     pub lake_package_overrides_path: Option<String>,
     pub lake_manifest_path: Option<String>,
@@ -44,6 +45,14 @@ pub fn namespace_denied(report: &Value) -> bool {
 
 impl Bwrap {
     pub fn arguments(&self, frozen: bool) -> Result<Vec<String>, String> {
+        self.arguments_with_lean_threads(frozen, 1)
+    }
+
+    pub fn arguments_with_lean_threads(
+        &self,
+        frozen: bool,
+        lean_threads: usize,
+    ) -> Result<Vec<String>, String> {
         let project = if self.project_relative.is_empty() {
             "/workspace".to_owned()
         } else {
@@ -105,6 +114,9 @@ impl Bwrap {
                 &format!("{}/.lake", self.candidate_root),
                 "/workspace/.lake",
             );
+        }
+        if let Some(fd) = self.frozen_lean_modules_fd {
+            mount("--ro-bind-fd", &fd.to_string(), "/frozen-lean-modules");
         }
         if let Some(fd) = self.lake_packages_fd {
             mount("--ro-bind-fd", &fd.to_string(), &packages);
@@ -176,13 +188,14 @@ impl Bwrap {
         }
         path.push_str("/usr/local/bin:/usr/bin:/bin");
         args.extend(["--chdir".into(), project]);
+        let lean_threads = lean_threads.to_string();
         for (key, value) in [
             ("PATH", path.as_str()),
             ("HOME", "/tmp"),
             ("TMPDIR", "/tmp"),
             ("LANG", "C.UTF-8"),
             ("ELAN_HOME", "/toolchains/elan"),
-            ("LEAN_NUM_THREADS", "1"),
+            ("LEAN_NUM_THREADS", lean_threads.as_str()),
             ("LEAN_STACK_SIZE_KB", "8192"),
             ("DEEPSCIENTIST_TEST_LEAN_COUNTER", &self.test_counter),
             ("DEEPSCIENTIST_TEST_LEAN_AXIOMS", &self.test_axioms),

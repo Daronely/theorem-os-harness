@@ -36,7 +36,7 @@ pub(super) fn initialize(state: &mut Value) {
     }
 }
 
-pub(super) struct Ledger<'a> {
+pub(crate) struct Ledger<'a> {
     pub state: RefCell<&'a mut Value>,
     file: &'a Path,
     lease: &'a Lease,
@@ -68,7 +68,7 @@ impl<'a> Ledger<'a> {
         }
     }
 
-    pub fn begin<'b>(
+    pub(super) fn begin<'b>(
         &'b self,
         thread: Option<&str>,
     ) -> std::result::Result<Attempt<'b, 'a>, &'static str> {

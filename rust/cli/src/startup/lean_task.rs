@@ -11,6 +11,18 @@ use theoremos_lean::{
 };
 use theoremos_library::lean_task;
 
+pub(super) fn is_mathlib(receipt: &Value) -> bool {
+    matches!(
+        receipt["environment"].as_str(),
+        Some(
+            "mathlib"
+                | "openai-math"
+                | "openai-math-cartier-reviewed-v1"
+                | "openai-math-character-reviewed-v1"
+        )
+    )
+}
+
 pub(super) async fn reference(
     git: &Git,
     workspace: &Path,
@@ -35,10 +47,12 @@ pub(super) async fn reference(
     let regions = declarations::scan(source, Mode::Named);
     let names = declarations::qualified_names(source, &regions);
     let mut local = HashSet::new();
-    let mathlib = native_build && receipt["environment"] == "mathlib";
+    let mathlib = native_build && is_mathlib(&receipt);
     let custom_lake = receipt.get("lakeProject").is_some();
     if (!mathlib && receipt["environment"] != "standard")
-        || receipt["toolchain"] != "leanprover/lean4:v4.36.0"
+        || !receipt["toolchain"]
+            .as_str()
+            .is_some_and(theoremos_solver::proof::supports_toolchain)
         || (receipt.get("libraryBinding").is_some() && !mathlib)
         || (custom_lake && !native_build)
         || source.len() > 65536

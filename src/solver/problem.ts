@@ -28,7 +28,7 @@ import { readLeanTaskReceipt } from '../math/leanTask';
 import type { LeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import { libraryDeclarationConflict } from '../math/libraryPacks';
-import { maskLeanComments } from '../math/leanSyntax';
+import { maskLeanComments, maskLeanCommentsAndStrings } from '../math/leanSyntax';
 import type { EffectiveLibraryBinding } from '../math/libraryEffectivePack';
 import type { LibraryHostTaskIdentity } from '../math/libraryHostConfig';
 import {
@@ -73,6 +73,7 @@ export class SolverSourceError extends Error {
       | 'math_library_module_changed'
       | 'math_library_declaration_redeclared',
     readonly declarationName?: string,
+    readonly exampleLine?: number,
   ) {
     super(reason);
   }
@@ -88,6 +89,12 @@ export class SolverSourceError extends Error {
           'Keep new helpers; move helper-specific scopes and instances inside their proofs. Added imports may use Mathlib or any pinned Mathlib.* module, frozen local modules already imported by the original owned sources, or other owned modules; avoid import cycles.'
       : `Restore the original name, parameters, type and any frozen proof or definition body${this.declarationName ? ` of ${this.declarationName}` : ''} from the seed commit. Preserve new proof work.`;
   }
+}
+function exampleLine(source: string) {
+  const index = maskLeanCommentsAndStrings(source)
+    .split('\n')
+    .findIndex(line => /^\s*example(?:[\s([{⦃:]|$)/u.test(line));
+  return index === -1 ? undefined : index + 1;
 }
 /** `qualifiedName` is set only when the statement repeats the written name in another namespace. */
 export type OriginalDeclaration = Readonly<{ name: string; qualifiedName?: string; header: string; body?: string }>;
@@ -387,7 +394,8 @@ export function assertSolverProjectSources(problem: SolverSourceConstraints, pro
   if (nativeProcess) {
     const error = nativeProcess.solverSourceViolation(project, solverSourceConstraints(problem));
     if (!error) return;
-    if ('file' in error) throw new SolverSourceError(error.file, error.message, error.declaration ?? undefined);
+    if ('file' in error)
+      throw new SolverSourceError(error.file, error.message, error.declaration ?? undefined, error.exampleLine);
     throw sourceReadError(error);
   }
   let addedImportFile: string | undefined;
@@ -460,7 +468,13 @@ export function assertSolverProjectSources(problem: SolverSourceConstraints, pro
           'math_original_declaration_changed',
           changed.qualifiedName ?? changed.name,
         );
-      throw new SolverSourceError(relative, 'math_original_context_changed');
+      const original = problem.sourceContexts?.[relative];
+      throw new SolverSourceError(
+        relative,
+        'math_original_context_changed',
+        undefined,
+        typeof original === 'string' && exampleLine(original) === undefined ? exampleLine(source) : undefined,
+      );
     }
   }
   const conflict = Object.keys(frozenSources).length

@@ -1,6 +1,6 @@
 //! Run a sealed role with a configured Responses CLI command and file delivery.
 use super::{BWRAP, RoleInput, RoleResult, sandbox};
-use crate::startup::responses_relay::Relay;
+use crate::startup::{request_ledger::Ledger, responses_relay::Relay};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path, rc::Rc, sync::LazyLock};
 use theoremos_solver::sub2api_auth::{Credential, Source};
@@ -187,6 +187,22 @@ impl<'a> Session<'a> {
     }
 
     pub(crate) async fn open(input: RoleInput<'a>, remaining_tokens: Option<u64>) -> Result<Self> {
+        Self::open_inner(input, remaining_tokens, None).await
+    }
+
+    pub(crate) async fn open_proof(
+        input: RoleInput<'a>,
+        environment: &theoremos_lean::environment::Env,
+        files: &[(&Path, &str)],
+    ) -> Result<Self> {
+        Self::open_inner(input, None, Some((environment, files))).await
+    }
+
+    async fn open_inner(
+        input: RoleInput<'a>,
+        remaining_tokens: Option<u64>,
+        proof: Option<(&theoremos_lean::environment::Env, &[(&Path, &str)])>,
+    ) -> Result<Self> {
         let (config, runtime) = theoremos_library::auto::sealed_cli_configuration(input.role)?;
         if !theoremos_library::auto::sealed_responses_configuration(&config)
             || input.output_schema.is_some()
@@ -215,7 +231,11 @@ impl<'a> Session<'a> {
             || text(&input.role["executable"]),
             |runtime| text(&runtime["executable"]),
         ));
-        let mut sandbox = sandbox::Sandbox::prepare_harness(&input, executable).await?;
+        let mut sandbox = if let Some((environment, files)) = proof {
+            sandbox::Sandbox::prepare_proof_harness(&input, executable, environment, files).await?
+        } else {
+            sandbox::Sandbox::prepare_harness(&input, executable).await?
+        };
         if let Some(runtime) = &runtime {
             for resource in arr(&runtime["resources"]) {
                 sandbox::bind(
@@ -297,7 +317,31 @@ impl<'a> Session<'a> {
         &mut self,
         message: &str,
         deadline: Instant,
+        cancel: watch::Receiver<bool>,
+        observe: impl FnMut(&str, &Value) -> Result<()>,
+    ) -> Result<RoleResult> {
+        self.turn_inner(message, deadline, cancel, None, observe)
+            .await
+    }
+
+    pub(crate) async fn proof_turn(
+        &mut self,
+        message: &str,
+        deadline: Instant,
+        ledger: &Ledger<'_>,
+        observe: impl FnMut(&str, &Value) -> Result<()>,
+    ) -> Result<RoleResult> {
+        let (_cancel, receive) = watch::channel(false);
+        self.turn_inner(message, deadline, receive, Some(ledger), observe)
+            .await
+    }
+
+    async fn turn_inner(
+        &mut self,
+        message: &str,
+        deadline: Instant,
         mut cancel: watch::Receiver<bool>,
+        ledger: Option<&Ledger<'_>>,
         mut observe: impl FnMut(&str, &Value) -> Result<()>,
     ) -> Result<RoleResult> {
         if *cancel.borrow() {
@@ -305,10 +349,10 @@ impl<'a> Session<'a> {
         }
         theoremos_library::auto::verify_sealed_role(self.role)?;
         let turn_id = uuid()?;
-        let prompt = format!(
-            "{}\n\n{message}\n\nRead the frozen INPUT.json, ROLE.md and OUTPUT.schema.json in /workspace. The host verifies a complete OUTPUT.json after this command exits.",
-            self.instructions,
-        );
+        let mut prompt = format!("{}\n\n{message}", self.instructions);
+        if ledger.is_none() {
+            prompt.push_str("\n\nRead the frozen INPUT.json, ROLE.md and OUTPUT.schema.json in /workspace. The host verifies a complete OUTPUT.json after this command exits.");
+        }
         let mode = text(&self.config["prompt"]);
         let reported = self.config["session"]["mode"] == "reported";
         let session_args = if self.started {
@@ -382,7 +426,13 @@ impl<'a> Session<'a> {
             }) => {
                 result.map_err(|e| e.to_string())?
             }
-            upstream = self.relay.serve_role() => {
+            upstream = async {
+                if let Some(ledger) = ledger {
+                    self.relay.serve(ledger).await
+                } else {
+                    self.relay.serve_role().await
+                }
+            } => {
                 return Err(format!("math_cli_sealed_relay_stopped: {:?}", upstream.err()));
             }
         };

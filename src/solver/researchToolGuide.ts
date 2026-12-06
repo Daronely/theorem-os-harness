@@ -62,7 +62,7 @@ export function buildResearchToolGuide(
   const leanCheckCommand =
     file &&
     (soloWorkspace
-      ? `${command} check-lean --worktree . ${(targetFiles.length ? targetFiles : [file]).map(name => '--file ' + quote(name)).join(' ')} --timeout-seconds 0 --brief`
+      ? `${command} check-lean --workspace ${quote(path.join(access.worktree, problem.projectRelative))} ${(targetFiles.length ? targetFiles : [file]).map(name => '--file ' + quote(name)).join(' ')} --timeout-seconds 0 --brief`
       : `${command} check-lean --worktree ${quote(access.worktree)} --file ${quote(file)} --timeout-seconds 0`);
   const longCommandSummary = help.section(
     'long-commands',

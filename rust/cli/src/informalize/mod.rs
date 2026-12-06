@@ -405,7 +405,7 @@ pub fn run(args: &[String]) -> Result<u8> {
                 if !std::iter::once(&request["writer"])
                     .chain(arr(&request["auditors"]))
                     .all(|role| {
-                        crate::role_host::supports(role)
+                        crate::role_host::supports(role, native)
                             || (native && crate::role_host::cli_harness::supports(role))
                     })
                 {

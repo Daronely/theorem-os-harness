@@ -221,7 +221,7 @@ fn cmp_id(a: &str, b: &str) -> Ordering {
         .cmp(b.bytes().map(weight))
         .then_with(|| b.cmp(a))
 }
-fn parsed_board(board: &V) -> R<(Vec<V>, i64)> {
+pub(super) fn parsed_board(board: &V) -> R<(Vec<V>, i64)> {
     let records = board["credits"]
         .as_array()
         .ok_or("LeanEval leaderboard response is invalid")?;

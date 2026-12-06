@@ -78,6 +78,7 @@ fn hosted_context_and_permissions() {
         path("envFile"),
         Some(field("feedback")),
         Some(&plan),
+        None,
     )
     .unwrap();
     let instructions = customized["instructions"].as_str().unwrap();

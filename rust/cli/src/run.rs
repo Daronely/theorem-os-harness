@@ -12,7 +12,10 @@ theorem-os run --startup-only --workers 1 --workspace DIR --task-file FILE --out
 Prepare or resume a local tutorial or a supported single-module Lean task with one independent
 Codex worker. --check-statement saves Lean diagnostics for the frozen original without a model turn.
 theorem-os run --workers 1 --workspace DIR --task-file FILE --output FILE --build-manifest FILE [--resume]
-Local tutorials and supported Lean tasks run in Rust with the default Sub2API or a simple Responses profile.
+Local tutorials and prepared Lean tasks run in Rust with the default Sub2API or a Responses profile.
+On standard Lean 4.36 tasks, use --harness cli --harness-profile DIR --model MODEL with
+a sealed Responses profile and session.mode=fresh. Resume reuses the frozen profile and saved sources.
+Prepared Lean-Eval tasks use a single Codex researcher and the benchmark's pinned Lean toolchain.
 A Rust build manifest also accepts Mathlib 4.36 or custom Lake tasks with imports the verifier can
 rebuild from pinned Git source. Prepare custom tasks with bootstrap-lean-task --lake-project DIR.
 Put built packages in the project or set DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS.
@@ -56,8 +59,9 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         return match crate::startup::direct(args) {
             Some(result) => result,
             None if native => Err(
-                "The Rust-only build supports prepared Lean 4.36 tasks with --workers 1 \
-                 or --agent-team N, using the default Sub2API or a simple Responses profile."
+                "The Rust-only build supports prepared Lean tasks with --workers 1 or --agent-team N \
+                 using a Codex Responses profile, standalone Lean-Eval with one Codex researcher, \
+                 and standard Lean 4.36 tasks with a fresh sealed --harness cli profile."
                     .into(),
             ),
             None => crate::research_owner::run(args),
@@ -150,10 +154,11 @@ pub fn package_preflight(args: &[String]) -> Option<Result<u8, String>> {
     let file = workspace.join("active-problem.json");
     let receipt: serde_json::Value =
         serde_json::from_slice(&crate::edit::read(&file, u64::MAX).ok()?).ok()?;
-    if !matches!(
+    if !(matches!(
         receipt["schema"].as_str(),
         Some("theorem-os.local-example.v1" | "theorem-os.lean-task.v1")
-    ) {
+    ) || (native_build && crate::lean_eval::solver::matches(&receipt)))
+    {
         return None;
     }
     if values["resume"] == true {

@@ -1,11 +1,13 @@
-//! Read the imported module closure from the Git-pinned, sealed offline package image.
-//! Only source bytes enter proof elaboration; cached compiler artifacts stay in the image.
+//! Resolve proof dependencies from a frozen Lake manifest.
+//! The verifier can use pinned sources, a sealed image, or a host-authorized compiled cache.
 use super::{Result, checkpoint::Snapshot, hash, imports, string};
 use crate::statement::packages;
-use serde_json::Value;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -25,6 +27,119 @@ struct Library {
 
 pub struct MathlibImage {
     packages: packages::Packages,
+}
+
+pub struct InstalledMathlib {
+    descriptor: Value,
+}
+
+impl InstalledMathlib {
+    pub fn identity(&self) -> &Value {
+        &self.descriptor["identity"]
+    }
+
+    pub fn bind(&self, env: &mut theoremos_lean::environment::Env) {
+        env.insert(COMPILED.into(), self.descriptor.to_string().into());
+    }
+}
+
+fn installed_identity(root: &Path, manifest: &[u8], names: &[String]) -> Result<String> {
+    let mut digest = Sha256::new();
+    digest.update(b"theoremos.installed-mathlib.v1\0");
+    digest.update(manifest);
+    for name in names {
+        // Host-authorized artifacts stay on disk. Include their metadata in the
+        // binding so cache replacement invalidates acceptance and resume.
+        let build = root.join(name).join(".lake/build/lib/lean");
+        digest.update(name.as_bytes());
+        if !build.try_exists().map_err(|err| err.to_string())? {
+            continue;
+        }
+        if build.canonicalize().ok().as_ref() != Some(&build) {
+            return Err(UNSUPPORTED.into());
+        }
+        let mut remaining = vec![build];
+        while let Some(dir) = remaining.pop() {
+            digest.update(
+                dir.strip_prefix(root)
+                    .unwrap()
+                    .as_os_str()
+                    .as_encoded_bytes(),
+            );
+            let mut entries = fs::read_dir(&dir)
+                .map_err(|err| err.to_string())?
+                .collect::<std::io::Result<Vec<_>>>()
+                .map_err(|err| err.to_string())?;
+            entries.sort_unstable_by_key(|entry| entry.file_name());
+            for entry in entries {
+                let meta = entry.metadata().map_err(|err| err.to_string())?;
+                if meta.is_dir() {
+                    remaining.push(entry.path());
+                } else if meta.is_file() {
+                    digest.update(entry.file_name().as_encoded_bytes());
+                    for value in [
+                        meta.dev(),
+                        meta.ino(),
+                        meta.len(),
+                        meta.mtime() as u64,
+                        meta.mtime_nsec() as u64,
+                        meta.ctime() as u64,
+                        meta.ctime_nsec() as u64,
+                    ] {
+                        digest.update(value.to_le_bytes());
+                    }
+                } else {
+                    return Err(UNSUPPORTED.into());
+                }
+            }
+        }
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub(super) fn open_installed(
+    project: &Path,
+    workspace: &Path,
+    env: &Value,
+) -> Result<Option<InstalledMathlib>> {
+    let Some(roots) = env["DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS"].as_str() else {
+        return Ok(None);
+    };
+    let bytes = fs::read(project.join("lake-manifest.json")).map_err(|e| e.to_string())?;
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let names = package_names(&manifest)?;
+    for configured in roots
+        .split(':')
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+    {
+        let Ok(root) = Path::new(configured).canonicalize() else {
+            continue;
+        };
+        if root.starts_with(workspace)
+            || theoremos_lean::packages::verified_cache(project, project, configured).as_ref()
+                != Some(&root)
+            || !root
+                .join("mathlib/.lake/build/lib/lean/Mathlib.olean")
+                .is_file()
+            || names.iter().any(|name| {
+                let package = root.join(name);
+                package.canonicalize().ok().as_ref() != Some(&package)
+            })
+        {
+            continue;
+        }
+        let meta = fs::metadata(&root).map_err(|e| e.to_string())?;
+        let identity = installed_identity(&root, &bytes, &names)?;
+        return Ok(Some(InstalledMathlib {
+            descriptor: json!({
+                "mode": "installed", "rootPath": root, "identity": identity,
+                "manifestHash": hash(&bytes), "device": meta.dev().to_string(),
+                "inode": meta.ino().to_string(),
+            }),
+        }));
+    }
+    Ok(None)
 }
 
 impl MathlibImage {
@@ -90,23 +205,46 @@ pub(super) struct Compiled {
     pub(crate) root: fs::File,
     pub(crate) search: String,
     pub(crate) identity: Value,
+    pub(crate) installed: bool,
 }
 
 pub(super) fn compiled(project: &Path, env: &Value) -> Result<Option<Compiled>> {
     let Some(descriptor) = env[COMPILED].as_str() else {
         return Ok(None);
     };
-    let manifest: Value = serde_json::from_slice(
-        &fs::read(project.join("lake-manifest.json")).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let bytes = fs::read(project.join("lake-manifest.json")).map_err(|e| e.to_string())?;
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let names = package_names(&manifest)?;
     let binding =
         theoremos_lean::environment::Env::from_iter([(BINDING.into(), descriptor.into())]);
-    let (root, identity) =
-        theoremos_lean::health::verified_packages(project, &binding)?.ok_or(UNSUPPORTED)?;
     let descriptor: Value = serde_json::from_str(descriptor).map_err(|e| e.to_string())?;
-    let root = fs::File::open(root).map_err(|e| e.to_string())?;
-    use std::os::unix::fs::MetadataExt;
+    let installed = descriptor["mode"] == "installed";
+    let (root, identity) = if installed {
+        let root = PathBuf::from(string(&descriptor, "rootPath")?);
+        let authorized = env["DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS"]
+            .as_str()
+            .unwrap_or("");
+        if descriptor["manifestHash"] != hash(&bytes)
+            || !authorized
+                .split(':')
+                .map(str::trim)
+                .any(|p| !p.is_empty() && fs::canonicalize(p).ok().as_ref() == Some(&root))
+            || theoremos_lean::packages::verified_cache(
+                project,
+                project,
+                root.to_str().ok_or(UNSUPPORTED)?,
+            )
+            .as_ref()
+                != Some(&root)
+        {
+            return Err(UNSUPPORTED.into());
+        }
+        (root, string(&descriptor, "identity")?.to_owned())
+    } else {
+        theoremos_lean::health::verified_packages(project, &binding)?.ok_or(UNSUPPORTED)?
+    };
+    let root_path = root;
+    let root = fs::File::open(&root_path).map_err(|e| e.to_string())?;
     let meta = root.metadata().map_err(|e| e.to_string())?;
     let number = |key| {
         descriptor[key]
@@ -116,20 +254,11 @@ pub(super) fn compiled(project: &Path, env: &Value) -> Result<Option<Compiled>> 
     if number("device") != Some(meta.dev()) || number("inode") != Some(meta.ino()) {
         return Err(UNSUPPORTED.into());
     }
+    if installed && installed_identity(&root_path, &bytes, &names)? != identity {
+        return Err("math_installed_packages_changed".into());
+    }
     let mut search = "LEAN_PATH=/workspace/.lake".to_owned();
-    for row in manifest["packages"].as_array().ok_or(UNSUPPORTED)? {
-        let raw = string(row, "name")?;
-        let name = raw
-            .strip_prefix('«')
-            .and_then(|s| s.strip_suffix('»'))
-            .unwrap_or(raw);
-        if !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-            || name.is_empty()
-        {
-            return Err(UNSUPPORTED.into());
-        }
+    for name in names {
         search.push_str(&format!(
             ":/workspace/.lake/packages/{name}/.lake/build/lib/lean"
         ));
@@ -138,7 +267,31 @@ pub(super) fn compiled(project: &Path, env: &Value) -> Result<Option<Compiled>> 
         root,
         search,
         identity: identity.into(),
+        installed,
     }))
+}
+
+fn package_names(manifest: &Value) -> Result<Vec<String>> {
+    manifest["packages"]
+        .as_array()
+        .ok_or(UNSUPPORTED)?
+        .iter()
+        .map(|row| {
+            let raw = string(row, "name")?;
+            let name = raw
+                .strip_prefix('«')
+                .and_then(|s| s.strip_suffix('»'))
+                .unwrap_or(raw);
+            if !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                || name.is_empty()
+            {
+                return Err(UNSUPPORTED.into());
+            }
+            Ok(name.to_owned())
+        })
+        .collect()
 }
 impl Library {
     fn contains(&self, name: &str) -> bool {
@@ -286,10 +439,11 @@ pub(super) async fn load(
     problem: &Value,
     snapshot: &mut Snapshot,
     env: &Value,
+    compiled: Option<&Compiled>,
     timeout: Duration,
 ) -> std::result::Result<Option<Value>, LoadError> {
-    if let Some(image) = compiled(snapshot.project.path(), env)? {
-        return Ok(Some(image.identity));
+    if let Some(image) = compiled {
+        return Ok(Some(image.identity.clone()));
     }
     let started = Instant::now();
     let remaining = || {
@@ -327,7 +481,16 @@ pub(super) async fn load(
     .map_err(|e| e.to_string())?;
     let libs = match simple_libraries(&image, &manifest) {
         Ok(libs) => libs,
-        Err(_) => layout::read(&image, project, &manifest, remaining()?).await?,
+        Err(_) => {
+            layout::read(
+                &image,
+                project,
+                &manifest,
+                (&snapshot.toolchain, env),
+                remaining()?,
+            )
+            .await?
+        }
     };
     let mut frozen = Vec::new();
     add_imports(

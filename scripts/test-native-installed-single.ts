@@ -117,9 +117,15 @@ try {
   await invoke(...args, '--startup-only');
   const prepared = read(output);
   assert.equal(prepared.status, 'prepared');
-  assert.equal(read(prepared.stateFile).turns, 0);
+  const preparedState = read(prepared.stateFile);
+  assert.equal(preparedState.turns, 0);
+  assert.equal(preparedState.compactSoloResearch, true);
   assert.equal(fs.existsSync(turns), false);
-  await invoke(...args, '--resume');
+  await exec(binary, [...args, '--resume'], {
+    cwd,
+    env: { ...env, FIXTURE_COMPACT_SOLO: '1' },
+    timeout: 90_000,
+  });
   const result = read(output);
   assert.equal(result.status, 'evaluated_passed');
   assert.equal(result.evaluator.method, 'host-lean-kernel-all-targets');
