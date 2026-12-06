@@ -48,7 +48,7 @@ export function prepareWorkerProject(worktree: string, problem: SolverProblem): 
 }
 
 /** Worker sessions start at the worktree root; Lean projects may be nested. */
-export function currentWorkerProject(worktreeRoot: string): string {
+export function currentWorkerProject(worktreeRoot: string, { allowLegacy = true } = {}): string {
   const worktree = fs.realpathSync(worktreeRoot),
     metadata = path.join(worktree, WORKER_PROJECT_FILE);
   assertMathCanonicalPath(metadata);
@@ -58,18 +58,17 @@ export function currentWorkerProject(worktreeRoot: string): string {
     return resolveWorkerProject(worktree, context.projectRelative);
   }
   // Older cooperative runs predate the common project locator.
-  const file = path.join(worktree, 'COOPERATION.json');
-  assertMathCanonicalPath(file);
-  if (!fs.existsSync(file)) {
+  const legacy = allowLegacy ? path.join(worktree, 'COOPERATION.json') : undefined;
+  if (legacy) assertMathCanonicalPath(legacy);
+  if (!legacy || !fs.existsSync(legacy)) {
     // A nested Lean project is a common CLI coordinate mistake. Only offer an
     // ancestor backed by valid metadata; damage to this root remains an error.
     for (let parent = path.dirname(worktree); parent !== path.dirname(parent); parent = path.dirname(parent)) {
-      const metadata = path.join(parent, WORKER_PROJECT_FILE),
-        legacy = path.join(parent, 'COOPERATION.json');
-      if (!fs.existsSync(metadata) && !fs.existsSync(legacy)) continue;
+      const metadata = path.join(parent, WORKER_PROJECT_FILE);
+      if (!fs.existsSync(metadata) && !(allowLegacy && fs.existsSync(path.join(parent, 'COOPERATION.json')))) continue;
       let project: string;
       try {
-        project = currentWorkerProject(parent);
+        project = currentWorkerProject(parent, { allowLegacy });
       } catch {
         break;
       }
@@ -77,6 +76,7 @@ export function currentWorkerProject(worktreeRoot: string): string {
       break;
     }
   }
-  const context = JSON.parse(readMathText(file, 32_000_000));
+  if (!legacy) throw new Error('Expected .scratch/worker-project.json in the worker worktree root.');
+  const context = JSON.parse(readMathText(legacy, 32_000_000));
   return resolveWorkerProject(worktree, context.researchDelivery?.projectRelative);
 }

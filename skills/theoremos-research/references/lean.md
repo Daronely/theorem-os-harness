@@ -4,6 +4,8 @@ Inspect the actual Lean type and surrounding namespace, variables, instances and
 
 When elaboration fails, isolate the failing expression in a small probe using the same environment. Check implicit arguments, coercions, notation, universe levels and instance requirements as indicated by the real diagnostic. Recompile after a meaningful change; retain the exact error rather than replacing it with a broad claim that the mathematics is impossible.
 
+When `.scratch/theoremos-help.md` lists `tactic-probe`, use it to try several candidate tactics or `--suggest` from one warm Lean goal before editing a larger proof. Results are advisory. Save the tactics you use in an editable Lean file and run `check-lean` on the saved proof. Final acceptance requires independent host verification.
+
 Use the generated `check-lean` command directly and inspect its JSON `classification`, `firstBlocking` and `diagnosticArtifacts`. Its exit status is part of the result. A shell pipeline ending in `head`, or a later successful `cat`/`echo`, can hide the compiler's failure. For a manual shell check, redirect output to a file, save the compiler status immediately, then preview the file and return the saved status.
 
 Use the prepared environment and its health result for the first focused check. An unfamiliar dependency layout, a symlink's small apparent size or a missing global tool path does not establish an environment failure. Investigate dependencies when the actual check or health result reports a fault, preserving that diagnostic.

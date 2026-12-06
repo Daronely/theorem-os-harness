@@ -9,6 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const agentToolCommands = {
   'check-lean': 'scripts/mathematics/checkLean.ts',
   'search-lean': 'scripts/mathematics/searchLean.ts',
+  'tactic-probe': 'scripts/mathematics/tacticProbe.ts',
   declarations: 'scripts/mathematics/readDeclarations.ts',
   knowledge: 'scripts/mathematics/theoremKnowledge.ts',
   hub: 'scripts/mathematics/huggingMath.ts',
@@ -67,12 +68,13 @@ function runCli() {
       root,
       bundledSeed ? commands.run : missingBundle ? 'scripts/mathematics/runMathProof.ts' : commands[command]!,
     );
-    const tools = path.join(root, 'out/main/agent-tools');
-    if (Object.hasOwn(agentToolCommands, command) && fs.existsSync(tools)) {
-      entry = path.join(tools, `${command}.mjs`);
-    } else if (command === 'check-lean' || command === 'search-lean') {
-      const legacy = path.join(root, 'out/main', `${command}.js`);
-      if (fs.existsSync(legacy)) entry = legacy;
+    if (Object.hasOwn(agentToolCommands, command)) {
+      const bundled = path.join(root, 'out/main/agent-tools', `${command}.mjs`);
+      if (fs.existsSync(bundled)) entry = bundled;
+      else if (command === 'check-lean' || command === 'search-lean' || command === 'tactic-probe') {
+        const legacy = path.join(root, 'out/main', `${command}.js`);
+        if (fs.existsSync(legacy)) entry = legacy;
+      }
     }
     if (bundledSeed) args.unshift('--theoremos-continuation-seed');
     const env = {

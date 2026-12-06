@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it } from 'vitest';
 import { buildResearchToolGuide } from '../src/solver/researchToolGuide';
+import { materializeResearchToolHelp } from '../src/solver/researchToolHelp';
 
 const access = {
   root: '/repo',
   worktree: "/work/a member's copy",
   tools: "/host/tool's cli.ts",
   retrievalRoot: '/corpus',
+  environment: {},
 };
 const base = {
   receiptDigest: 'r',
@@ -49,4 +54,27 @@ it('offers an owned Lean file when no target is available and omits the example 
   const readOnly = guide(['notes.md', 'Library/Pinned.lean']);
   expect(readOnly.leanCheckCommand).toBeUndefined();
   expect(readOnly.help.build()!.text).not.toMatch(/^bun .* check-lean /mu);
+});
+
+it('lists tactic-probe in the local tool help only when the worker has a Pantograph manifest', () => {
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-os-tool-guide-'));
+  const readHelp = (environment: NodeJS.ProcessEnv) => {
+    const { help } = buildResearchToolGuide(
+      { ...base, targets: [] },
+      { ...access, worktree, environment },
+      'environment',
+    );
+    materializeResearchToolHelp({ toolHelp: help.build() }, worktree);
+    return fs.readFileSync(path.join(worktree, '.scratch/theoremos-help.md'), 'utf8');
+  };
+  try {
+    expect(readHelp({})).not.toContain('tactic-probe');
+    expect(readHelp({ DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST: '' })).not.toContain('tactic-probe');
+    const text = readHelp({ DEEPSCIENTIST_MATH_PANTOGRAPH_MANIFEST: '/backend/pantograph.json' });
+    expect(text).toContain('## tactic-probe');
+    expect(text).toContain('--suggest');
+    expect(text).toMatch(/advisory[^\n]*editable Lean file[^\n]*check-lean/u);
+  } finally {
+    fs.rmSync(worktree, { recursive: true, force: true });
+  }
 });

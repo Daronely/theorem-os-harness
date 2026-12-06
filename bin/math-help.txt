@@ -15,6 +15,7 @@ theorem-os <command> [arguments]
   knowledge            Build and query previously checked theorem sources
   hub                  Export frozen results and import private HuggingMath drafts
   check-lean           Check changed Lean files with bounded diagnostics
+  tactic-probe         Try local Lean tactics against one warm goal (requires Pantograph)
   checkpoint           Save the acknowledgment requested by the active host
   check-finite         Replay finite Boolean constraints and return witnesses
   kernel-certificate   Generate chunked decide +kernel certificate modules

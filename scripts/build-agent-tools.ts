@@ -40,6 +40,7 @@ export async function buildAgentTools(
     absWorkingDir: root,
     entryPoints: {
       math: 'scripts/mathematics/agentTools.ts',
+      // The source CLI and the bundle share the command registry in bin/math.ts.
       ...Object.fromEntries(Object.entries(agentToolCommands).filter(([name]) => !migrated.has(name))),
     },
     // ESM for the commands' top-level await; bundled CommonJS dependencies still need require for node: modules.

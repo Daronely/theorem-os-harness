@@ -21,12 +21,13 @@ const commands = [
   'library',
   'checkpoint',
   'search-lean',
+  'tactic-probe',
 ];
 const fixture = path.resolve('examples/finite/old-b1-nine-constraints.json');
 const builder = path.resolve('scripts/build-agent-tools.ts');
 const native = process.env.THEOREMOS_TEST_AGENT_BINARY;
 const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-const nativeCommands = new Set(native ? commands : []);
+const nativeCommands = new Set(native ? commands.filter(command => command !== 'tactic-probe') : []);
 let directory = '';
 let tools = '';
 // Exercise relative paths away from the checkout; the build also rejects external runtime imports.
@@ -58,8 +59,8 @@ describe('bundled Agent commands', () => {
       [
         ...commands.map(command => command + (nativeCommands.has(command) ? '.native' : '.mjs')),
         'math.mjs',
-        ...(addon && !native ? ['theoremos-process.node'] : []),
-        ...(native ? ['math.native'] : []),
+        ...(addon ? ['theoremos-process.node'] : []),
+        ...(native ? ['math.native', 'bun'] : []),
       ].sort(),
     );
   }, 90_000);
@@ -126,14 +127,15 @@ describe('bundled Agent commands', () => {
   });
 
   it('gives every command its usage and refuses names it does not have', () => {
-    for (const command of commands) {
+    for (const command of native ? nativeCommands : commands) {
       const help = run(command, '--help');
       expect(help.status, `${command}: ${help.stderr}`).toBe(0);
       expect(help.stdout).toContain(`theorem-os ${command}`);
     }
     const unknown = run('benchmark');
     expect(unknown.status).toBe(1);
-    for (const command of commands) expect(unknown.stderr + unknown.stdout).toContain(command);
+    for (const command of native ? nativeCommands : commands)
+      expect(unknown.stderr + unknown.stdout).toContain(command);
     expect(run('../check-finite').status).toBe(1);
   });
 
@@ -144,10 +146,19 @@ describe('bundled Agent commands', () => {
     expect(help.stdout).not.toMatch(/delivery:|adopt|theoremos_team/iu);
   });
 
-  it.skipIf(!native)('dispatches all worker commands without the Bun runtime or process addon', () => {
-    expect(fs.existsSync(path.join(tools, 'bun'))).toBe(false);
-    expect(fs.existsSync(path.join(tools, 'theoremos-process.node'))).toBe(false);
-    for (const command of commands) {
+  it('dispatches tactic-probe help from math.mjs', () => {
+    const help = spawnSync('bun', [path.join(tools, 'math.mjs'), 'tactic-probe', '--help'], {
+      cwd: directory,
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('Usage: theorem-os tactic-probe');
+    expect(help.stdout).toContain('Results are advisory');
+  });
+
+  it.skipIf(!native)('dispatches migrated worker commands with an empty PATH', () => {
+    for (const command of nativeCommands) {
       const help = spawnSync(path.join(tools, 'math.native'), [command, '--help'], {
         cwd: directory,
         encoding: 'utf8',

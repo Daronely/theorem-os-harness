@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { PANTOGRAPH_MANIFEST_ENV } from '../math/pantographSession';
 import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import type { ContextAccess } from './modules/context';
 import type { SolverProblem } from './problem';
@@ -46,6 +47,7 @@ export function buildResearchToolGuide(
     | 'root'
     | 'tools'
     | 'worktree'
+    | 'environment'
     | 'retrievalRoot'
     | 'corpusFile'
     | 'knowledgeFile'
@@ -98,6 +100,15 @@ export function buildResearchToolGuide(
       'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.',
     '',
   );
+  if (access.environment[PANTOGRAPH_MANIFEST_ENV])
+    help.section(
+      'tactic-probe',
+      `${command} tactic-probe --worktree ${quote(access.worktree)} --file ${quote(file ?? 'OWNED_FILE.lean')} ` +
+        "--declaration 'NAME' --tactic 'rfl' --tactic 'simp' --suggest --brief\n" +
+        'Try independent tactic branches from one warm Lean goal. Use --help for multi-step branches and explicit goal types. ' +
+        'Probe results are advisory. Save the tactics you want to use in an editable Lean file and verify the saved proof with check-lean.',
+      '',
+    );
   if (access.corpusFile)
     help.section(
       'lean-search',
