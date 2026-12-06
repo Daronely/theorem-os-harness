@@ -16,6 +16,8 @@ import { assertResearchHarnessCurrent, bindResearchHarness } from '../src/runtim
 import { nativeFileWatchFixture } from './helpers/nativeFileWatchFixture';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 
+const hasBwrap = process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap');
+
 describe('Codex app-server adapter without provider calls', () => {
   let root: string;
   let options: MathAgentOptions;
@@ -31,6 +33,15 @@ ${nativeFileWatchFixture}
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+if (process.env.THEOREM_OS_FIXTURE_READ_MODEL_CATALOG) {
+  const config = fs.readFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), 'utf8');
+  const configuredCatalog = JSON.parse(/^model_catalog_json\\s*=\\s*(.+)$/m.exec(config)[1]);
+  const catalog = fs.readFileSync(path.resolve(process.env.CODEX_HOME, configuredCatalog), 'utf8');
+  let sibling = '';
+  try { sibling = fs.readFileSync(path.join(process.env.CODEX_HOME, '..', 'auth.json'), 'utf8'); }
+  catch (error) { if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error; }
+  fs.writeFileSync(path.join(process.env.CODEX_HOME, 'catalog-access.json'), JSON.stringify({ catalog, sibling }));
+}
 fs.writeFileSync(process.env.CODEX_HOME + '/provider-environment.json', JSON.stringify({
   deepseekKeyPresent: Boolean(process.env.DEEPSEEK_API_KEY), unrelatedSecretPresent: Boolean(process.env.UNRELATED_FIXTURE_SECRET),
 }));
@@ -288,6 +299,53 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       await Promise.all(opened.flatMap(result => (result.status === 'fulfilled' ? [result.value.close()] : [])));
     }
   });
+
+  it.skipIf(!hasBwrap).each(['absolute', 'relative'])(
+    'loads a %s model catalog in an isolated CLI session while masking sibling files',
+    async spelling => {
+      const home = path.join(root, 'home');
+      const profile = path.join(home, '.config', 'deepscientist', 'math-sol-codex');
+      const workspace = path.join(root, 'work');
+      const nativeProfile = path.join(profile, 'runtime');
+      const catalog = path.join(profile, 'models.json');
+      const secret = path.join(profile, 'auth.json');
+      const configFile = path.join(profile, 'config.toml');
+      const config = `model_catalog_json = ${JSON.stringify(spelling === 'absolute' ? catalog : 'models.json')}\n`;
+      fs.mkdirSync(profile, { recursive: true });
+      fs.mkdirSync(workspace);
+      fs.writeFileSync(configFile, config);
+      fs.writeFileSync(catalog, '{"models":[]}');
+      fs.writeFileSync(secret, 'fixture secret');
+      vi.stubEnv('HOME', home);
+
+      session = await createCodexMathSession({
+        ...options,
+        profile,
+        workspace,
+        isolateProcess: true,
+        environment: { PATH: process.env.PATH, THEOREM_OS_FIXTURE_READ_MODEL_CATALOG: '1' },
+      });
+
+      expect(JSON.parse(fs.readFileSync(path.join(nativeProfile, 'catalog-access.json'), 'utf8'))).toEqual({
+        catalog: '{"models":[]}',
+        sibling: '',
+      });
+      const calls = fs
+        .readFileSync(path.join(nativeProfile, 'calls.jsonl'), 'utf8')
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      const { config: threadConfig } = calls.find(call => call.method === 'thread/start').params;
+      expect(threadConfig.model_catalog_json).toBe(catalog);
+      expect(threadConfig['permissions.math-worker.filesystem'][catalog]).toBe('none');
+      expect(session.isolationReceipt).toMatchObject({
+        readOnlyFiles: [catalog],
+        hiddenRoots: expect.arrayContaining([secret]),
+      });
+      expect(session.isolationReceipt).not.toHaveProperty('privateRun');
+      expect(fs.readFileSync(configFile, 'utf8')).toBe(config);
+    },
+  );
 
   it('does not expose the host library configuration path to the agent process', async () => {
     vi.stubEnv('THEOREMOS_LIBRARY_HOST_CONFIG', '/host/private/library-config.json');
@@ -1138,7 +1196,6 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     for (const directory of [workspace, path.join(nativeProfile, 'tmp')]) fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(profile, 'config.toml'), '');
     fs.writeFileSync(environmentFile, '{}');
-    const hasBwrap = process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap');
     session = await createCodexMathSession({
       ...options,
       workspace,

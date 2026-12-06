@@ -299,6 +299,10 @@ async function openCodexMathSession(
         onUsageIncomplete: options.onUsageIncomplete,
       })
     : undefined;
+  const modelCatalog =
+    !isolated && typeof profileConfig.model_catalog_json === 'string'
+      ? path.resolve(options.profile, profileConfig.model_catalog_json)
+      : undefined;
   // Credentials enter only the provider process, after preparing solver-visible environments.
   let loopback: { baseUrl?: string; apiKey: string; close(): Promise<void> } | undefined;
   let environment: NodeJS.ProcessEnv;
@@ -320,14 +324,17 @@ async function openCodexMathSession(
       const snapshot = path.join(nativeProfile, `.config-${randomUUID()}.toml`);
       try {
         let config = frozenConfig;
-        if (useResponsesRelay) {
-          const clean = structuredClone(profileConfig),
-            selected = { ...object(provider) } as ReturnType<typeof parseToml>;
-          delete selected.auth;
-          selected.env_key = RELAY_CAPABILITY_ENV;
-          clean.model_providers = { ...object(clean.model_providers), [providerId]: selected } as ReturnType<
-            typeof parseToml
-          >;
+        if (useResponsesRelay || (modelCatalog && profileConfig.model_catalog_json !== modelCatalog)) {
+          const clean = structuredClone(profileConfig);
+          if (useResponsesRelay) {
+            const selected = { ...object(provider) } as ReturnType<typeof parseToml>;
+            delete selected.auth;
+            selected.env_key = RELAY_CAPABILITY_ENV;
+            clean.model_providers = { ...object(clean.model_providers), [providerId]: selected } as ReturnType<
+              typeof parseToml
+            >;
+          }
+          if (modelCatalog) clean.model_catalog_json = modelCatalog;
           config = stringifyToml(clean);
         }
         fs.writeFileSync(snapshot, config, { flag: 'wx', mode: 0o600 });
@@ -388,25 +395,19 @@ async function openCodexMathSession(
                   [`model_providers.${providerId}.base_url`]: loopback?.baseUrl ?? provider.base_url,
                 }
               : {}),
-            ...(typeof profileConfig.model_catalog_json === 'string'
-              ? { model_catalog_json: profileConfig.model_catalog_json }
-              : {}),
           }
         : {};
+    if (modelCatalog) providerSettings.model_catalog_json = modelCatalog;
     delete environment.THEOREMOS_LIBRARY_HOST_CONFIG;
     // Old executables may still be selected through a frozen profile.
     delete environment.THEOREMOS_HOST_AGENT_CONTROL;
     options.signal?.throwIfAborted();
     const privateRunReadFiles: string[] = [];
+    const readOnlyFiles: string[] = [];
     if (options.privateRunRoot) {
-      // These are the worker's sanitized Lean projection and frozen model metadata.
+      // The worker reads the sanitized Lean projection without reopening its parent.
       const environmentFile = environment.DEEPSCIENTIST_MATH_ENV_FILE;
       if (environmentFile?.endsWith('.json')) privateRunReadFiles.push(environmentFile);
-      if (!isolated && typeof providerSettings.model_catalog_json === 'string') {
-        const catalog = path.resolve(options.profile, providerSettings.model_catalog_json);
-        privateRunReadFiles.push(catalog);
-        providerSettings.model_catalog_json = catalog;
-      }
       // Establish the private parents before the thread freezes its shell permissions.
       for (const name of ['sessions', 'archived_sessions', '.state']) {
         const directory = path.join(nativeProfile, name);
@@ -418,7 +419,12 @@ async function openCodexMathSession(
       fs.closeSync(fs.openSync(sessionIndex, 'a', 0o600));
       environment.CODEX_SQLITE_HOME = path.join(nativeProfile, '.state');
     }
-    const launchOptions = { ...options, profile: nativeProfile, environment, privateRunReadFiles };
+    if (modelCatalog) {
+      if (options.privateRunRoot && isMathPathWithin(options.privateRunRoot, modelCatalog))
+        privateRunReadFiles.push(modelCatalog);
+      else readOnlyFiles.push(modelCatalog);
+    }
+    const launchOptions = { ...options, profile: nativeProfile, environment, privateRunReadFiles, readOnlyFiles };
     const leanEnvironmentHealth = await runHarnessLeanHealthCheck(launchOptions);
     if (leanEnvironmentHealth) options.onActivity?.({ event: 'lean_environment_ready', health: leanEnvironmentHealth });
     processLaunch = options.isolateProcess
@@ -900,13 +906,9 @@ async function openCodexMathSession(
                 [
                   ...(options.hiddenRoots ?? []),
                   ...(options.privateRunRoot
-                    ? [
-                        ...hostPrivateRoots([path.join(nativeProfile, 'tmp')], [], [nativeProfile]),
-                        ...(typeof providerSettings.model_catalog_json === 'string'
-                          ? [providerSettings.model_catalog_json]
-                          : []),
-                      ]
+                    ? hostPrivateRoots([path.join(nativeProfile, 'tmp')], [], [nativeProfile])
                     : []),
+                  ...(modelCatalog ? [modelCatalog] : []),
                 ],
                 // Codex puts its arg0 helpers (apply_patch) under CODEX_HOME/tmp and on the shell PATH; they link to the launcher.
                 hostPrivateRoots([options.workspace, path.join(nativeProfile, 'tmp')], shellReadRoots),

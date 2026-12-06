@@ -422,7 +422,7 @@ export function prepareHarnessProcess(
     | 'isolatedWorkspaceParent'
     | 'privateRunRoot'
     | 'readOnlyWorkspace'
-  > & { privateRunReadFiles?: readonly string[] },
+  > & { privateRunReadFiles?: readonly string[]; readOnlyFiles?: readonly string[] },
   executable: string,
   arguments_: readonly string[],
   infoDescriptor?: number,
@@ -463,6 +463,19 @@ export function prepareHarnessProcess(
     assertMathCanonicalPath(file);
     if (!fs.statSync(file).isFile()) throw new Error('math_harness_private_run_file_invalid');
   }
+  const readOnlyFiles = [...new Set(options.readOnlyFiles)].filter(
+    file => !beneathBind(file) && !privateRunReadFiles.includes(file),
+  );
+  for (const file of readOnlyFiles) {
+    try {
+      assertMathCanonicalPath(file);
+      if (fs.statSync(file).isFile()) continue;
+    } catch {
+      // Reject missing, inaccessible or noncanonical paths as well.
+    }
+    throw new Error('math_harness_read_only_file_invalid');
+  }
+  const boundReadFiles = [...privateRunReadFiles, ...readOnlyFiles];
   function beneathBind(root: string) {
     return [options.workspace, options.profile].some(
       directory => directory !== root && isMathPathWithin(directory, root),
@@ -490,15 +503,13 @@ export function prepareHarnessProcess(
   const socketRoots = hostSocketRoots([
     options.workspace,
     options.profile,
-    ...privateRunReadFiles,
+    ...boundReadFiles,
     ...readable,
     ...(lock ? [lock] : []),
   ]);
   for (const root of [...socketRoots, ...(options.hiddenRoots ?? [])]) {
     assertMathCanonicalPath(root);
-    if (
-      [options.workspace, options.profile, ...privateRunReadFiles].some(directory => isMathPathWithin(root, directory))
-    )
+    if ([options.workspace, options.profile, ...boundReadFiles].some(directory => isMathPathWithin(root, directory)))
       throw new Error('math_harness_hidden_root_conflict');
     if (privateRunRoot && isMathPathWithin(privateRunRoot, root) && !beneathBind(root)) {
       if (lock && isMathPathWithin(root, lock)) throw new Error('math_harness_lean_lock_invalid');
@@ -527,7 +538,7 @@ export function prepareHarnessProcess(
     : [];
   // Home allowlist: only the launch's own directories and the toolchain its environment names stay readable.
   for (const root of hostPrivateRoots(
-    [options.workspace, options.profile, ...privateRunReadFiles, ...launched, ...(lock ? [lock] : [])],
+    [options.workspace, options.profile, ...boundReadFiles, ...launched, ...(lock ? [lock] : [])],
     readable,
   ))
     if (!hidden.some(parent => isMathPathWithin(parent, root))) hidden.push(root);
@@ -577,7 +588,7 @@ export function prepareHarnessProcess(
     options.profile,
   );
   if (options.readOnlyWorkspace) args.push('--bind', scratch, scratch);
-  for (const file of privateRunReadFiles) args.push('--ro-bind', file, file);
+  for (const file of boundReadFiles) args.push('--ro-bind', file, file);
   mountMasks(insideMasks);
   if (lock) {
     assertMathCanonicalPath(lock);
@@ -595,6 +606,7 @@ export function prepareHarnessProcess(
       backend: 'bwrap',
       writableDirectories: [options.readOnlyWorkspace ? scratch : options.workspace, options.profile],
       hiddenRoots: masks,
+      ...(readOnlyFiles.length ? { readOnlyFiles } : {}),
       ...(privateRunRoot
         ? {
             privateRun: {

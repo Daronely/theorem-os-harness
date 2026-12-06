@@ -15,6 +15,8 @@ import {
   type HarnessProcessIdentity,
 } from '../src/runtime/harnessProcess';
 
+const hasBwrap = process.platform === 'linux' && fs.existsSync('/usr/bin/bwrap');
+
 function processIdentity(pid: number): HarnessProcessIdentity {
   const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
   return {
@@ -263,6 +265,57 @@ describe('shared native harness process isolation', () => {
     );
     expect(hostCredentialRoots([home], [home])).toEqual([]);
     expect(hostCredentialRoots([], ['/', '', 'relative'])).toEqual([]);
+  });
+
+  it.skipIf(!hasBwrap)('binds only the requested read-only file from a home credential store', () => {
+    const home = path.join(root, 'home');
+    const store = path.join(home, '.config', 'provider');
+    const catalog = path.join(store, 'models.json');
+    const secret = path.join(store, 'token');
+    fs.mkdirSync(store, { recursive: true });
+    fs.writeFileSync(catalog, 'fixture catalog');
+    fs.writeFileSync(secret, 'fixture secret');
+    const workspaceFile = path.join(workspace, 'proof.lean');
+    fs.writeFileSync(workspaceFile, 'proof');
+    vi.stubEnv('HOME', home);
+    try {
+      const launch = prepareHarnessProcess(
+        { workspace, profile, readOnlyFiles: [catalog, workspaceFile, catalog] },
+        process.execPath,
+        [
+          '-e',
+          `const fs = require('node:fs');
+          const catalog = ${JSON.stringify(catalog)};
+          if (fs.readFileSync(catalog, 'utf8') !== 'fixture catalog') process.exit(7);
+          try { fs.appendFileSync(catalog, 'bad'); process.exit(8); }
+          catch (error) { if (error.code !== 'EROFS') throw error; }
+          try { if (fs.readFileSync(${JSON.stringify(secret)}, 'utf8')) process.exit(9); }
+          catch (error) { if (!['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) throw error; }
+          fs.appendFileSync(${JSON.stringify(workspaceFile)}, ' draft');`,
+        ],
+      );
+      const result = spawnSync(launch.command, launch.args, { env: launch.env, encoding: 'utf8', timeout: 10_000 });
+      expect(result.status, result.stderr).toBe(0);
+      expect(launch.isolationReceipt.readOnlyFiles).toEqual([catalog]);
+      expect(fs.readFileSync(workspaceFile, 'utf8')).toBe('proof draft');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.skipIf(!hasBwrap)('rejects invalid read-only files and conflicts with explicitly hidden roots', () => {
+    const file = path.join(outside, 'models.json');
+    const symlink = path.join(outside, 'link.json');
+    fs.writeFileSync(file, '{}');
+    fs.symlinkSync(file, symlink);
+    for (const invalid of [outside, path.join(outside, 'missing.json'), symlink]) {
+      expect(() => prepareHarnessProcess({ workspace, profile, readOnlyFiles: [invalid] }, '/bin/true', [])).toThrow(
+        'math_harness_read_only_file_invalid',
+      );
+    }
+    expect(() =>
+      prepareHarnessProcess({ workspace, profile, readOnlyFiles: [file], hiddenRoots: [outside] }, '/bin/true', []),
+    ).toThrow('math_harness_hidden_root_conflict');
   });
 
   it('hides unlisted home files from shell children while its PATH, toolchain and launch roots stay readable', () => {
