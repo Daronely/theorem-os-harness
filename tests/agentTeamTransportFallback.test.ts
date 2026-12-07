@@ -32,6 +32,7 @@ function fixture(
     setWaiting?: (waiting: boolean) => void;
     remainingMs?: () => number;
     maxTotalTokens?: number;
+    onTailStop?: () => void;
   },
 ) {
   const { problem, workspace, directory } = localExample('agent-team-transport-');
@@ -83,7 +84,11 @@ function fixture(
   const run = () =>
     runResearchLead({
       state,
-      access: { environment: {}, researchSkill, retrievalRoot: directory },
+      access: {
+        environment: { PATH: ['/usr/bin', path.join(workspace, '.scratch/bin')].join(path.delimiter) },
+        researchSkill,
+        retrievalRoot: directory,
+      },
       modules: {
         ...directSolverModules,
         M1: { ...directSolverModules.M1, open: start },
@@ -106,6 +111,7 @@ function fixture(
       maxTurns,
       maxTurnMs: Infinity,
       maxTotalTokens: settings?.maxTotalTokens ?? 0,
+      onTailStop: settings?.onTailStop,
       ...(settings?.setWaiting
         ? {
             executionBudget: {
@@ -184,6 +190,11 @@ describe('shared team recovery', () => {
         expect(options.sharedProofTeam).toBeDefined();
         expect(options.threadId).toBeUndefined();
         expect(options.workspace).toBe(f.state.worktree);
+        if (process.platform !== 'win32') {
+          const shimDirectory = path.join(f.state.worktree, '.scratch/bin');
+          expect(options.environment?.PATH?.split(path.delimiter)).toEqual([shimDirectory, '/usr/bin']);
+          expect(fs.statSync(path.join(shimDirectory, 'check-lean')).mode & 0o777).toBe(0o755);
+        }
         expect(options.turnCheckpointMs).toBe(turnCheckpointMs);
         expect(options.turnTimeoutMs).toBeUndefined();
         let lastError: string | undefined;
@@ -223,6 +234,51 @@ describe('shared team recovery', () => {
       turns: 2,
       agentTeam: { transport: 'codex-shared' },
     });
+  });
+});
+
+describe('shared team tail stop', () => {
+  it.each([
+    { name: 'one no-op in the tail', afterTurn3: 30_000, expectedTurns: 3, noOpTurns: 1 },
+    { name: 'two no-ops after a checkpoint', afterTurn3: 90_001, expectedTurns: 4, noOpTurns: 2 },
+    { name: 'continued progress in the tail', afterTurn3: 30_000, editOnTurn3: true, expectedTurns: 5 },
+  ])('handles $name', async ({ afterTurn3, editOnTurn3, expectedTurns, noOpTurns }) => {
+    let remainingMs = 900_000;
+    const onTailStop = vi.fn();
+    const f = fixture(
+      async () => ({
+        threadId: 'native-lead',
+        close: async () => {},
+        interrupt: async () => {},
+        stopForFreeze: async () => ({ status: 'stopped' }),
+        run: async (_message, _id, workspace, started) => {
+          const turn = f.state.turns;
+          started(`native-turn-${turn}`);
+          const notes = path.join(workspace, 'RESEARCH.md');
+          if (turn === 1) {
+            remainingMs = 93_000;
+            return 'checkpoint';
+          }
+          if (turn === 2) fs.writeFileSync(notes, 'Saved the verified argument and remaining obstruction.\n');
+          if (turn === 3) remainingMs = afterTurn3;
+          if (editOnTurn3 && turn >= 3) fs.appendFileSync(notes, `Verified experiment ${turn}.\n`);
+          return 'completed';
+        },
+      }),
+      undefined,
+      5,
+      { remainingMs: () => remainingMs, setWaiting: vi.fn(), onTailStop },
+    );
+    expect(await f.run()).toBeUndefined();
+    expect(f.state.turns).toBe(expectedTurns);
+    expect(f.emit).toHaveBeenCalledWith('turn_checkpoint', expect.objectContaining({ turn: 1 }));
+    const stops = f.emit.mock.calls.filter(([event]) => event === 'research_tail_stopped');
+    expect(stops).toEqual(
+      noOpTurns
+        ? [['research_tail_stopped', { workerId: 'solver', remainingMs, consecutiveNoOpTurns: noOpTurns }]]
+        : [],
+    );
+    expect(onTailStop).toHaveBeenCalledTimes(noOpTurns ? 1 : 0);
   });
 });
 

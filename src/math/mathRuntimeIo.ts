@@ -127,14 +127,16 @@ function durableFileMatches(file: string, identity: string): boolean {
 }
 
 /** Atomically replace `file` with `contents`; an unchanged, unreplaced output is not rewritten. */
-export function writeMathTextDurable(file: string, contents: string, mode: 0o600 | 0o400 = 0o600): void {
+export function writeMathTextDurable(file: string, contents: string, mode: MathTextFileMode = 0o600): void {
   replaceMathTextDurable(file, contents, mode);
 }
+
+type MathTextFileMode = 0o600 | 0o400 | 0o755;
 
 function replaceMathTextDurable(
   file: string,
   contents: string,
-  mode: 0o600 | 0o400,
+  mode: MathTextFileMode,
   storage?: CheckpointStorage,
 ): string {
   const digest = mathDigest(contents);
@@ -151,7 +153,7 @@ function replaceMathTextDurable(
   return identity;
 }
 
-function commitMathText(file: string, contents: string, mode: 0o600 | 0o400): string {
+function commitMathText(file: string, contents: string, mode: MathTextFileMode): string {
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   const descriptor = fs.openSync(
     temporary,

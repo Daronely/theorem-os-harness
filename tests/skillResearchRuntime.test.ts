@@ -13,6 +13,7 @@ import { runResearchLead, type WorkerAccess } from '../src/solver/research';
 import { DeclarationArtifactCheckError } from '../src/solver/declarationArtifacts';
 import { VerificationCheckpointError, withVerificationCheckpoints } from '../src/solver/verificationCheckpoint';
 import { VerifierFailureError } from '../src/solver/verifierFailure';
+import { currentWorkerProject } from '../src/solver/workerProject';
 import { deferred } from './helpers/async';
 import { captureLeanCompletion } from './helpers/leanCompletion';
 import { localExample, solverState } from './helpers/solver';
@@ -245,8 +246,19 @@ describe('skill research runtime', () => {
     const stopped = deferred<{ status: 'stopped' }>();
     const current = fixture(
       [
-        run => fs.appendFileSync(run.source, '\n-- saved draft\n'),
         (run, options) => {
+          fs.appendFileSync(run.source, '\n-- saved draft\n');
+          if (process.platform !== 'win32') {
+            const shimDirectory = path.join(run.workspace, '.scratch', 'bin');
+            expect(options.environment?.PATH?.split(path.delimiter)[0]).toBe(shimDirectory);
+            expect(fs.existsSync(path.join(shimDirectory, 'check-lean'))).toBe(true);
+            fs.rmSync(path.dirname(shimDirectory), { recursive: true });
+          }
+        },
+        (run, options) => {
+          if (process.platform !== 'win32')
+            expect(fs.existsSync(path.join(run.workspace, '.scratch', 'bin', 'check-lean'))).toBe(true);
+          expect(currentWorkerProject(run.workspace)).toBe(path.dirname(run.source));
           expect(fs.readFileSync(run.source, 'utf8')).toContain('-- saved draft');
           expect(git(run.workspace, ['rev-parse', 'HEAD'])).toBe(run.problem.baseCommit);
           expect(run.stops).not.toHaveBeenCalled();

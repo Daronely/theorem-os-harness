@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeMathTextDurable } from '../math/mathRuntimeIo';
 import { PANTOGRAPH_MANIFEST_ENV } from '../math/pantographSession';
+import { assertMathCanonicalPath } from '../math/paths';
 import { DECLARATION_INDEX_FILE } from './declarationIndex';
 import type { ContextAccess } from './modules/context';
 import type { SolverProblem } from './problem';
@@ -17,6 +19,28 @@ export const researchToolRoots = (root: string, tools?: string) => [
   root,
   ...(tools ? [path.dirname(path.resolve(root, tools))] : []),
 ];
+
+export function materializeWorkerToolShims(
+  worktree: string,
+  toolCommand: string,
+  { searchLean, tacticProbe }: { searchLean: boolean; tacticProbe: boolean },
+): void {
+  if (process.platform === 'win32') return;
+  const directory = path.join(worktree, '.scratch', 'bin');
+  assertMathCanonicalPath(directory);
+  fs.mkdirSync(directory, { recursive: true });
+  assertMathCanonicalPath(directory);
+  for (const [name, enabled] of Object.entries({
+    'check-lean': true,
+    'search-lean': searchLean,
+    'tactic-probe': tacticProbe,
+  })) {
+    const file = path.join(directory, name);
+    assertMathCanonicalPath(file);
+    if (enabled) writeMathTextDurable(file, `#!/bin/sh\nexec ${toolCommand} ${name} "$@"\n`, 0o755);
+    else fs.rmSync(file, { force: true });
+  }
+}
 
 export function researchLeanHealthCheck(root: string, project: string, tools?: string) {
   const arguments_ = ['--workspace', project, '--health', '--timeout-seconds', '0'];
@@ -75,6 +99,8 @@ export function buildResearchToolGuide(
   const file =
     problem.targets.find(target => editable.has(target.proofPath))?.proofPath ?? editable.values().next().value;
   const targetFiles = [...new Set(problem.targets.map(target => target.proofPath))];
+  const shortCommand = (example: string) =>
+    process.platform === 'win32' ? '' : `Short PATH command from worktree root: ${example}\n`;
   const leanCheckCommand =
     file &&
     (workspaceMode === 'solo'
@@ -88,7 +114,8 @@ export function buildResearchToolGuide(
   help.section(
     'lean',
     (file && leanCheckCommand
-      ? `${leanCheckCommand}\n` +
+      ? shortCommand(`check-lean --file ${quote(file)} --brief`) +
+        `${leanCheckCommand}\n` +
         (workspaceMode === 'shared-team'
           ? `This example checks ${quote(path.join(problem.projectRelative, file))}. Select your assigned files for local checks. `
           : `Edit ${quote(path.join(problem.projectRelative, file))} from the worktree root; pass ${quote(file)} to --file. `)
@@ -100,25 +127,34 @@ export function buildResearchToolGuide(
       'Save useful probe results and exact diagnostics with source references in RESEARCH.md for continuation.',
     '',
   );
-  if (access.environment[PANTOGRAPH_MANIFEST_ENV])
+  if (access.environment[PANTOGRAPH_MANIFEST_ENV]) {
+    const probeArgs =
+      `--file ${quote(file ?? 'OWNED_FILE.lean')} ` +
+      "--declaration 'NAME' --tactic 'rfl' --tactic 'simp' --suggest --brief";
     help.section(
       'tactic-probe',
-      `${command} tactic-probe --worktree ${quote(access.worktree)} --file ${quote(file ?? 'OWNED_FILE.lean')} ` +
-        "--declaration 'NAME' --tactic 'rfl' --tactic 'simp' --suggest --brief\n" +
+      shortCommand(`tactic-probe ${probeArgs}`) +
+        `${command} tactic-probe --worktree ${quote(access.worktree)} ${probeArgs}\n` +
         'Try independent tactic branches from one warm Lean goal. Use --help for multi-step branches and explicit goal types. ' +
         'Probe results are advisory. Save the tactics you want to use in an editable Lean file and verify the saved proof with check-lean.',
       '',
     );
-  if (access.corpusFile)
+  }
+  if (access.corpusFile) {
+    const searchArgs = "--query 'THEOREM_NAME_OR_DESCRIPTION' --goal 'EXACT_LEAN_GOAL_AND_CONTEXT'";
+    const workspace = `--workspace ${quote(access.retrievalRoot)}`;
+    const shortWorkspace =
+      path.join(access.worktree, problem.projectRelative) === access.retrievalRoot ? '' : workspace + ' ';
     help.section(
       'lean-search',
-      `${command} search-lean --workspace ${quote(access.retrievalRoot)} ` +
-        `--corpus ${quote(access.corpusFile)} --query 'THEOREM_NAME_OR_DESCRIPTION' --goal 'EXACT_LEAN_GOAL_AND_CONTEXT'\n` +
+      shortCommand(`search-lean ${shortWorkspace}${searchArgs}`) +
+        `${command} search-lean ${workspace} --corpus ${quote(access.corpusFile)} ${searchArgs}\n` +
         'Up to eight --query arguments share one scan. Try the Lean identifier, a common theorem name, or words from its statement. ' +
         'A result with application "symm" suggests applying .symm after supplying the theorem arguments. ' +
         'Inspect each promising candidate and test it against the current Lean goal.',
       '',
     );
+  }
   if (access.knowledgeFile) {
     const catalog = `--catalog ${quote(access.knowledgeFile)} --sha256 ${quote(access.knowledgeDigest!)}`;
     help.section(

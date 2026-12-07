@@ -246,7 +246,10 @@ export function harnessReadRoots(
         add(entry);
         continue;
       }
-      addProgramDirectory(path.resolve(entry));
+      const directory = path.resolve(entry);
+      addProgramDirectory(directory);
+      // Worker shims live inside the bound checkout. Worker-created sibling links grant no host reads.
+      if (directories.some(workspace => directory === path.resolve(workspace, '.scratch', 'bin'))) continue;
       // A user's own program directory links to installations elsewhere; system directories are already readable.
       try {
         if (uid !== undefined && fs.statSync(entry).uid !== uid) continue;

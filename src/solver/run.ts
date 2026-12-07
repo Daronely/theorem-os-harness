@@ -849,6 +849,7 @@ export async function runSolver(
         },
       };
       emit('solve_started', { budgetMs: maxRunMs, maxTurnMs });
+      let tailStopped = false;
       const winner = await withVerificationCheckpoints(
         {
           environmentDigest: state.environmentDigest,
@@ -875,6 +876,9 @@ export async function runSolver(
             maxTurnMs,
             maxTotalTokens,
             proofTimeoutMs,
+            onTailStop: () => {
+              tailStopped = true;
+            },
             save,
             emit,
           }),
@@ -900,7 +904,7 @@ export async function runSolver(
       const { status, code } = (owner?.conclude ?? concludeRun)({
         aborted: signal.aborted,
         evaluation: String(evaluation.status),
-        limited: Boolean(state.tokenBudget?.reason),
+        limited: tailStopped || Boolean(state.tokenBudget?.reason),
       });
       const result = {
         ...runResultFields(stateFile, state, clock),

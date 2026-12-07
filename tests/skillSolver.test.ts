@@ -13,6 +13,7 @@ import { localExample } from './helpers/solver';
 import { bindResearchHarness } from '../src/runtime/researchHarness';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
 import * as connectivity from '../src/runtime/codexConnectivity';
+import { ExecutionDeadline } from '../src/runtime/executionDeadline';
 
 vi.mock('../src/math/mathBuildManifest', async original => ({
   ...(await original<typeof import('../src/math/mathBuildManifest')>()),
@@ -292,6 +293,43 @@ describe('opt-in skill research CLI and pinned identity', () => {
       expect(open).not.toHaveBeenCalled();
     },
   );
+
+  it('reports a shared team tail stop as a run limit with time remaining', async () => {
+    let remainingMs = 900_000;
+    vi.spyOn(ExecutionDeadline.prototype, 'remainingMs').mockImplementation(() => remainingMs);
+    let turn = 0;
+    const openWriter: typeof directSolverModules.M1.open = async () => ({
+      threadId: 'offline-tail-stop',
+      close: async () => {},
+      interrupt: async () => {},
+      stopForFreeze: async () => ({ status: 'stopped' }),
+      run: async (_message, id, workspace, started) => {
+        started(id);
+        turn++;
+        if (turn === 1) return 'checkpoint';
+        if (turn === 2) fs.writeFileSync(path.join(workspace, 'RESEARCH.md'), 'The original targets remain open.\n');
+        if (turn === 3) remainingMs = 30_000;
+        return 'completed';
+      },
+    });
+    const flags = [
+      ...args.filter(arg => arg !== '--startup-only'),
+      '--agent-team',
+      '3',
+      '--max-run-seconds',
+      '900',
+      '--max-turns',
+      '8',
+      '--codex',
+      process.execPath,
+    ];
+    expect(await runSolver(flags, root, { ...modules, M1: { ...modules.M1, open: openWriter } })).toBe(4);
+    expect(state().turns).toBe(3);
+    expect(JSON.parse(fs.readFileSync(output, 'utf8'))).toMatchObject({
+      status: 'limit_reached',
+      evaluator: { status: 'skipped' },
+    });
+  });
 
   it('rejects the Westlake Chat bridge before saving a shared team run', async () => {
     const profile = path.join(example.directory, 'westlake-profile');

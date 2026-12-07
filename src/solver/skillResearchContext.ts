@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { mathematicsRuntimeInstruction } from '../math/mathRuntimeEnvironment';
 import { mathToolGuide } from '../math/mathTools';
+import { PANTOGRAPH_MANIFEST_ENV } from '../math/pantographSession';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
 import type { MathAgentOptions } from '../runtime/agentSession';
 import type { SolverRunState } from './archive';
@@ -142,6 +143,11 @@ export function prepareSkillResearchContext(
     ? 'Read the User expert cards section of .scratch/theoremos-help.md when selecting expertise. Include the relevant card reference and guidance in the assignment.\n\n'
     : '';
   const preferred = delegation?.mode === 'team' ? delegation.preferredProfiles : undefined;
+  const pathTools = [
+    'check-lean',
+    ...(access.corpusFile ? ['search-lean'] : []),
+    ...(access.environment[PANTOGRAPH_MANIFEST_ENV] ? ['tactic-probe'] : []),
+  ];
   const preferenceInstruction = preferred?.length
     ? 'User-preferred member profiles: ' +
       eligibleAgentTeamProfiles(path.dirname(skill.path))
@@ -172,6 +178,7 @@ export function prepareSkillResearchContext(
     !planningOnly &&
       leanCheckCommand &&
       'Check a first attempt early and use Lean’s goals and errors to revise it:\n' + leanCheckCommand,
+    process.platform !== 'win32' && `From the worktree root, use ${pathTools.join(', ')} directly on PATH.`,
     planningOnly
       ? ''
       : sharedTeam

@@ -413,6 +413,7 @@ describe('shared native harness process isolation', () => {
       cache = path.join(home, 'mathlib-cache');
     const gitdir = path.join(home, 'repo/.git/worktrees/work'),
       unlisted = path.join(home, 'unlisted');
+    const shimDirectory = path.join(workspace, '.scratch', 'bin');
     for (const directory of [
       bin,
       release,
@@ -421,6 +422,7 @@ describe('shared native harness process isolation', () => {
       cache,
       gitdir,
       unlisted,
+      shimDirectory,
       path.join(workspace, '.lake/packages'),
     ])
       fs.mkdirSync(directory, { recursive: true });
@@ -431,12 +433,15 @@ describe('shared native harness process isolation', () => {
     fs.symlinkSync(path.join(npm, '@scope/cli/cli.js'), path.join(bin, 'cli'));
     fs.symlinkSync(cache, path.join(workspace, '.lake/packages/mathlib'));
     fs.symlinkSync(unlisted, path.join(workspace, '.lake/packages/other'));
+    const unlistedProgram = path.join(unlisted, 'program');
+    fs.writeFileSync(unlistedProgram, '');
+    fs.symlinkSync(unlistedProgram, path.join(shimDirectory, 'worker-link'));
     fs.writeFileSync(path.join(workspace, '.git'), `gitdir: ${gitdir}\n`);
     fs.writeFileSync(path.join(gitdir, 'commondir'), '../..\n');
     fs.writeFileSync(path.join(gitdir, 'gitdir'), path.join(workspace, '.git') + '\n');
     const roots = harnessReadRoots(
       {
-        PATH: `${bin}:${path.join(root, 'opt/tool/bin')}:/usr/bin`,
+        PATH: `${shimDirectory}:${bin}:${path.join(root, 'opt/tool/bin')}:/usr/bin`,
         LEAN_PATH: path.join(home, 'lean-path'),
         DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'conf/math.env'),
         [HARNESS_READ_ROOTS_ENV]: `${path.join(home, 'granted')}:relative`,
@@ -455,6 +460,8 @@ describe('shared native harness process isolation', () => {
     expect(roots).toEqual(
       expect.arrayContaining([
         bin,
+        shimDirectory,
+        path.dirname(shimDirectory),
         path.join(bin, 'codex'),
         path.join(current, 'bin/codex'),
         release,
@@ -477,7 +484,7 @@ describe('shared native harness process isolation', () => {
       ]),
     );
     // Neither a home nor its `.local` counts as an installation prefix; a workspace link grants nothing.
-    for (const personal of [home, path.join(home, '.local'), '/', 'relative', unlisted])
+    for (const personal of [home, path.join(home, '.local'), '/', 'relative', unlisted, unlistedProgram])
       expect(roots).not.toContain(personal);
     // A read root's top-level links are followed; deeper links are not scanned.
     const deps = path.join(home, 'deps'),

@@ -10,6 +10,7 @@ import { VerifierFailureError, verifierFailureDiagnostic } from './verifierFailu
 import { readMathBuildManifest } from '../math/mathBuildManifest';
 import { MathGitError } from '../math/mathGit';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
+import { PANTOGRAPH_MANIFEST_ENV } from '../math/pantographSession';
 import type { SolverRunState } from './archive';
 import { commitSolverSources, committedSource, git, pinSolverResearchSkill } from './problem';
 import { tryOriginalProofByTactics } from './originalProofTactics';
@@ -65,7 +66,13 @@ import { DECLARATION_SUBMISSION_FILE } from './declarationArtifacts';
 import { softSliceSettings, type SoftSliceSettings } from './softSlice';
 import { materializeResearchToolHelp } from './researchToolHelp';
 import { assertActiveResearchState } from './researchRetirement';
-import { researchLeanHealthCheck, researchToolRoots } from './researchToolGuide';
+import {
+  materializeWorkerToolShims,
+  researchLeanHealthCheck,
+  researchToolCommand,
+  researchToolRoots,
+} from './researchToolGuide';
+import { defaultWorkerWorktree, writeWorkerProject } from './workerProject';
 
 export type WorkerAccess = {
   environment: NodeJS.ProcessEnv;
@@ -104,10 +111,13 @@ export async function runResearchLead(input: {
   executionBudget?: { remainingMs(): number; setWaiting(waiting: boolean): void };
   softSlice?: SoftSliceSettings;
   drive?: ResearchDriver;
+  onTailStop?: () => void;
   save: () => void;
   emit: (event: string, details?: Record<string, unknown>) => void;
 }): Promise<{ worktree: string; check: ProofCheck } | undefined> {
   const { state, access, modules, save } = input;
+  const remainingRunMs = () => input.executionBudget?.remainingMs() ?? Math.max(0, input.deadline - Date.now());
+  const initialRunBudgetMs = remainingRunMs();
   const milestoneSettings = softSliceSettings(input.softSlice ?? {});
   const { worktree, problem } = state;
   const workerId = 'solver';
@@ -230,7 +240,7 @@ export async function runResearchLead(input: {
   if (input.signal.aborted) abort();
   const budget = () => ({
     maxTurns: input.maxTurns,
-    remainingMs: input.executionBudget?.remainingMs() ?? Math.max(0, input.deadline - Date.now()),
+    remainingMs: remainingRunMs(),
     aborted: signal.aborted,
   });
   let winner: { worktree: string; check: ProofCheck } | undefined;
@@ -251,8 +261,32 @@ export async function runResearchLead(input: {
     let sessionInstructions: string | undefined;
     let closing: Promise<void> | undefined;
     let retries = 0;
+    let previousFreezeCommit: string | undefined;
+    let consecutiveNoOpResearchTurns = 0;
+    let sawCheckpoint = false;
     let lastCheck: ProofCheck | undefined;
     const emit = (event: string, details = {}) => input.emit(event, { workerId, ...details });
+    const shimDirectory = path.join(worktree, '.scratch', 'bin');
+    const workerEnvironment: NodeJS.ProcessEnv = {
+      ...access.environment,
+      DEEPSCIENTIST_MATH_WORKER_ID: workerId,
+      DEEPSCIENTIST_MATH_WORKER_WORKTREE: worktree,
+      ...(process.platform !== 'win32'
+        ? {
+            PATH: [
+              shimDirectory,
+              ...((access.environment.PATH ?? process.env.PATH)?.split(path.delimiter) ?? []).filter(
+                entry => entry !== shimDirectory,
+              ),
+            ].join(path.delimiter),
+          }
+        : {}),
+    };
+    const toolCommand = researchToolCommand(input.root, modules.M4.tools);
+    const shimCapabilities = {
+      searchLean: Boolean(access.corpusFile),
+      tacticProbe: Boolean(workerEnvironment[PANTOGRAPH_MANIFEST_ENV]),
+    };
     const singleHandoff = sharedTeam
       ? undefined
       : new SingleSolverProofHandoff(
@@ -321,7 +355,6 @@ export async function runResearchLead(input: {
         skillMode && !fullSkillWorkflow
           ? buildSkillResearchContext(problem, state, { ...contextAccess, researchSkill: access.researchSkill! })
           : modules.M4.build(problem, state, contextAccess);
-      materializeResearchToolHelp(currentContext, worktree);
       return { ...currentContext };
     };
     let feedbackCheck: ProofCheck | undefined;
@@ -465,11 +498,7 @@ export async function runResearchLead(input: {
             proofProjectRoot: project,
             ...(singleHandoff ? { completedOutput: singleHandoff.output } : {}),
             workspace: worktree,
-            environment: {
-              ...access.environment,
-              DEEPSCIENTIST_MATH_WORKER_ID: workerId,
-              DEEPSCIENTIST_MATH_WORKER_WORKTREE: worktree,
-            },
+            environment: workerEnvironment,
             model: state.model,
             effort: state.effort,
             threadId: state.threadId,
@@ -529,6 +558,9 @@ export async function runResearchLead(input: {
     ): Promise<'ready' | DispatchOutcome> => {
       // A new session validates its launch inputs immediately before opening, including retries.
       if (session) access.assertHarnessCurrent?.();
+      materializeResearchToolHelp(currentContext, worktree);
+      if (!defaultWorkerWorktree(worktree)) writeWorkerProject(worktree, problem.projectRelative);
+      materializeWorkerToolShims(worktree, toolCommand, shimCapabilities);
       usage.resetTurn();
       turnContext = {
         digest: mathDigest(
@@ -1073,6 +1105,7 @@ export async function runResearchLead(input: {
         state.check = undefined;
         retries = 0;
         liveDraft = true;
+        consecutiveNoOpResearchTurns = 0;
         save();
         emit('research_draft_saved', { originalProblemAcceptance: 'not-assessed' });
         return 'draft';
@@ -1096,15 +1129,18 @@ export async function runResearchLead(input: {
       if (turn !== 'failed') {
         retries = 0;
       }
-      if (turn === 'checkpoint')
+      if (turn === 'checkpoint') {
+        sawCheckpoint = true;
         emit('turn_checkpoint', {
           turn: state.turns,
           ...(reason ? { reason } : {}),
         });
+      }
       if (turn === 'failed')
         emit('turn_failed', { reason: researchFailureReason(turnError), ...(diagnostic ? { diagnostic } : {}) });
       const sourceError = sourceFeedback();
       if (sourceError) {
+        consecutiveNoOpResearchTurns = 0;
         state.check = undefined;
         save();
         emit('source_rejected', { reason: sourceError });
@@ -1120,6 +1156,11 @@ export async function runResearchLead(input: {
       }
       if (skillMode) {
         const { commit, wholeProofReady } = await skillProofLifecycle!.freezeSources();
+        consecutiveNoOpResearchTurns =
+          !wholeProofReady && turn === 'completed' && previousFreezeCommit === commit
+            ? consecutiveNoOpResearchTurns + 1
+            : 0;
+        previousFreezeCommit = commit;
         // An unfinished research turn can publish useful helpers without repeatedly
         // compiling every original hole. Ordinary diagnostics remain advisory.
         if (!wholeProofReady) {
@@ -1210,17 +1251,31 @@ export async function runResearchLead(input: {
           case 'recover':
             await resumeSkillProofWork();
             return { after: 'recover', winner: Boolean(winner) };
-          case 'admit':
+          case 'admit': {
             if (state.phase === 'checking') {
               state.phase = 'running';
               save();
             }
-            return {
-              after: 'admit',
-              tokens: dispatchAllowed(),
-              turns: state.turns < input.maxTurns,
-              time: budget().remainingMs > 0,
-            };
+            const tokens = dispatchAllowed();
+            const turns = state.turns < input.maxTurns;
+            const { remainingMs } = budget();
+            if (
+              sharedTeam &&
+              tokens &&
+              turns &&
+              remainingMs > 0 &&
+              state.turns >= 2 &&
+              Number.isFinite(initialRunBudgetMs) &&
+              consecutiveNoOpResearchTurns >= 1 &&
+              (remainingMs <= Math.min(45_000, Math.floor(initialRunBudgetMs * 0.1)) ||
+                (sawCheckpoint && consecutiveNoOpResearchTurns >= 2))
+            ) {
+              emit('research_tail_stopped', { remainingMs, consecutiveNoOpTurns: consecutiveNoOpResearchTurns });
+              input.onTailStop?.();
+              return { after: 'admit', tokens, turns, time: false };
+            }
+            return { after: 'admit', tokens, turns, time: remainingMs > 0 };
+          }
           case 'dispatch': {
             const result = await dispatchTurn();
             if (typeof result !== 'string') dispatchedTurn = result;
