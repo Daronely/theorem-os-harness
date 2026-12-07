@@ -4,14 +4,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formalVerificationToolIdentity } from '../src/math/verifier';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 describe('formal verification tool identity', () => {
   let root: string, tools: string, project: string, env: NodeJS.ProcessEnv;
   const executable = (file: string, body = '#!/bin/sh\nexit 71\n') => {

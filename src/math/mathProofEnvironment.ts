@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from './nativeProcess';
 import { closeMathProcess, trackMathProcessSession } from './mathProcess';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -203,8 +202,6 @@ export function resolveMathProofEnvironment(
   // (device, inode, metadata and project configuration are verified below).
   const expectedPath = mapping?.rootPath ?? hostPath;
   const verify = () => {
-    if (nativeProcess)
-      return nativeProcess.verifySealedProofEnvironment(projectRoot, descriptor, expectedPath, Boolean(mapping));
     if (!mapping && processStartTime(descriptor.pid) !== descriptor.startTime)
       throw new Error('Sealed proof environment process identity changed.');
     const stat = fs.statSync(expectedPath, { bigint: true });
@@ -281,25 +278,6 @@ export async function acquireMathProofEnvironmentLease(
         ? 'Proof environment lease deadline exceeded.'
         : 'Proof environment lease handshake timed out.',
     );
-  if (nativeProcess) {
-    const lease = new nativeProcess.ProofEnvironmentLease();
-    const close = () => lease.close();
-    signal?.addEventListener('abort', close, { once: true });
-    try {
-      await lease.acquire(socketPath, descriptor.leaseToken, timeoutMs);
-      environment.verify();
-      signal?.throwIfAborted();
-      return Object.freeze({ packagesRoot: environment.packagesRoot, release: async () => close() });
-    } catch (error) {
-      close();
-      if (error instanceof Error && error.message === 'Proof environment lease handshake timed out.')
-        throw timeoutError();
-      if (signal?.aborted) throw new DOMException('Proof environment lease cancelled.', 'AbortError');
-      throw error;
-    } finally {
-      signal?.removeEventListener('abort', close);
-    }
-  }
   const socket = net.createConnection(socketPath);
   try {
     socket.once('connect', () => socket.write(`${JSON.stringify({ token: descriptor.leaseToken })}\n`));

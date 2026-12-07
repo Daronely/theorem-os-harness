@@ -224,11 +224,3 @@ describe.skipIf(!lean)('host conditional projection elaborators', { timeout: 60_
     expect(result.output).toContain('Host conditional premise has a different dependency type');
   });
 });
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});

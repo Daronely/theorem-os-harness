@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { nativeProcess } from './nativeProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -166,7 +165,6 @@ function contextCommands(
 /** Bind the actual generator text, including the two shared collectors and full proof-aware type export. */
 export function leanKnowledgeCollectorIdentity(version: LeanKnowledgeCollectorVersion = currentCollectorVersion) {
   collectorVersion(version);
-  if (nativeProcess) return nativeProcess.knowledgeCollectorIdentity(version);
   const source = canonicalMathJson({
     fullType: fullTypeCommands('__ROOT__', '__FULL_TYPE__', version),
     references: leanReferenceCommands(
@@ -204,7 +202,6 @@ export function leanKnowledgeQuery(
     )
   )
     throw new Error('math_knowledge_enrichment_module_invalid');
-  if (nativeProcess && index <= 0xffffffff) return nativeProcess.knowledgeCollectorQuery(root, modules, index, version);
   const prefix = `KnowledgeEnrichment${index}`,
     contextOutput = `.lake/${prefix}-context.json`,
     typeOutput = `.lake/${prefix}-type.json`,

@@ -70,24 +70,6 @@ afterEach(() => {
 });
 const workspace = () => path.join(directory, 'workspace');
 const effective = () => resolveAutoLibraryBase('parent', 'openai-math', workspace())!;
-// File-system spies affect the reference implementation only. Exercise the native writer in
-// separate processes so the kernel can interrupt a write or choose a concurrent winner.
-function publishNative(key: string, value: unknown, limited = false) {
-  const program =
-    'const m={exports:{}}; process.dlopen(m,process.env.THEOREMOS_TEST_PROCESS_ADDON); m.exports.hostRegistryEvidence(...JSON.parse(process.argv[1]));';
-  const argumentsJson = JSON.stringify([
-    fixture.configPath,
-    workspace(),
-    'records',
-    key,
-    canonicalLibraryJson(value),
-    true,
-  ]);
-  const args = ['-e', program, argumentsJson];
-  return limited
-    ? promisify(execFile)('bash', ['-c', 'ulimit -f 1 && trap "" XFSZ && exec "$@"', 'writer', 'node', ...args])
-    : promisify(execFile)('node', args);
-}
 function record(overrides: Partial<AutoLibraryRecord> = {}) {
   const base = effective();
   const visible = base
@@ -513,16 +495,6 @@ describe('host-authorized Auto composition', () => {
     ).rejects.toThrow('--workspace is required');
   });
   it('recovers publication after interrupted writes and never replaces a different authorization', async () => {
-    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
-      const tooLarge = { text: 'x'.repeat(8192) };
-      await expect(publishNative('fault', tooLarge, true)).rejects.toThrow(/File too large|SIGXFSZ/);
-      expect(hostAutoEvidence('records', 'fault', tooLarge, workspace())).toBe(false);
-      expect(hostAutoEvidence('records', 'fault', tooLarge, workspace(), true)).toBe(true);
-      expect(() => hostAutoEvidence('records', 'fault', { other: true }, workspace(), true)).toThrow(
-        'authorization_changed',
-      );
-      return;
-    }
     const original = fs.writeFileSync;
     const write = vi.spyOn(fs, 'writeFileSync').mockImplementation(((file: any, data: any, ...args: any[]) => {
       if (typeof file === 'number') {
@@ -541,19 +513,6 @@ describe('host-authorized Auto composition', () => {
     expect(hostAutoEvidence('records', 'fault', { complete: true }, workspace())).toBe(true);
   });
   it('keeps an identical concurrent publication and rejects a different winner', async () => {
-    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
-      await Promise.all([publishNative('race', { complete: true }), publishNative('race', { complete: true })]);
-      const values = [{ complete: true }, { complete: false }];
-      const results = await Promise.allSettled(values.map(value => publishNative('race-other', value)));
-      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
-      for (const [index, result] of results.entries()) {
-        if (result.status === 'rejected') expect(String(result.reason)).toContain('authorization_changed');
-        expect(hostAutoEvidence('records', 'race-other', values[index], workspace())).toBe(
-          result.status === 'fulfilled',
-        );
-      }
-      return;
-    }
     const rename = fs.renameSync;
     const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
       fs.cpSync(from.toString(), to.toString(), { recursive: true });
@@ -822,12 +781,4 @@ describe('Auto request and recovery', () => {
     expect(JSON.parse(fs.readFileSync(path.join(build, 'state.json'), 'utf8')).error).toBe('auto_library_pool_changed');
     expect(openSession).not.toHaveBeenCalled();
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

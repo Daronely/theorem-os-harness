@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import { isSimpleLeanName, leanNameWithoutRoot, maskLeanComments, maskLeanCommentsAndStrings } from './leanSyntax';
 
 /** Convert a pasted declaration signature to a type term. Lean still checks the type and universe parameters. */
@@ -6,7 +5,6 @@ export function parseLeanDeclarationType(
   type: string,
   declarationNames: readonly string[],
 ): { type: string; universes?: string[] } {
-  if (nativeProcess) return nativeProcess.parseLeanDeclarationType(type, declarationNames);
   const masked = maskLeanCommentsAndStrings(type);
   const first = masked.search(/\S/u);
   if (first < 0) return { type };

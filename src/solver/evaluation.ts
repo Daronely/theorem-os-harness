@@ -1,5 +1,4 @@
 import { MATH_PROOF_ENVIRONMENT_ENV } from '../math/mathProofEnvironment';
-import { nativeProcess } from '../math/nativeProcess';
 import { runMathematicsSandboxedCommand, type MathematicsSandboxCommandResult } from '../math/verifier';
 import { runPersistedLeanEvalOfficialGate } from '../math/leanEvalBootstrap';
 import { checkSolverProof, type ProofCheck } from './modules/evidence';
@@ -52,14 +51,6 @@ export function evaluatorExecutionFailure(result: Execution): string | undefined
 
 function evaluationPolicy(problem: SolverProblem, receipt: ProofCheck, external: boolean): FinalEvaluationPolicy {
   const official = problem.kind === 'lean-eval';
-  if (nativeProcess)
-    return new nativeProcess.SolverEvaluation(
-      problem.baseCommit,
-      receipt.commit,
-      receipt.sourceDigest,
-      external,
-      official,
-    );
   return {
     head(head) {
       if (head !== problem.baseCommit && head !== receipt.commit) throw new Error('math_main_workspace_changed');

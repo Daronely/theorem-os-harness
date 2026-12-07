@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { deliveryDetails, parseMathResponse, type DeliveryRecord } from '../src/solver/deliveries';
-import {
-  prepareResearchDelivery,
-  ResearchAdmissionError,
-  type ResearchAdmissionScope,
-} from '../src/solver/researchAdmission';
+import type { DeliveryRecord } from '../src/solver/deliveries';
+import { prepareResearchDelivery, type ResearchAdmissionScope } from '../src/solver/researchAdmission';
 import { bindMathematicalGap, type MathematicalGap } from '../src/solver/mathematicalGaps';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 
@@ -93,9 +89,9 @@ describe('research response selection', () => {
     ).toMatchObject({ status: 'rejected', code: 'math_math-result_requires_one_block', issues: [{ path: '$' }] });
   });
   it('retains ambiguity rejection for two legacy response candidates', () => {
-    expect(() =>
-      parseMathResponse(fence('math', finding) + '\n' + fence('json', finding), 'math-result', {}, 'summary'),
-    ).toThrow('requires_one_block');
+    expect(
+      prepareResearchDelivery({ kind: 'notes', text: fence('math', finding) + '\n' + fence('json', finding) }, scope()),
+    ).toMatchObject({ status: 'rejected', code: 'math_math-result_requires_one_block' });
   });
   it('does not turn malformed explicit JSON or inherited plan control into prose', () => {
     for (const text of [
@@ -112,15 +108,6 @@ describe('research response selection', () => {
       code: 'math_research_delivery_invalid',
       issues: [{ path: 'summary' }],
     });
-  });
-  it('leaves other control parsers strict and keeps explicit bindings visible for host validation', () => {
-    expect(
-      parseMathResponse(fence('math', { commit: 'wrong', summary: 'Review' }), 'math-review', { commit: 'assigned' })
-        .commit,
-    ).toBe('wrong');
-    expect(() => parseMathResponse(fence('math', finding) + '\n' + fence('json', finding), 'math-review')).toThrow(
-      'requires_one_block',
-    );
   });
 });
 
@@ -181,7 +168,7 @@ describe('research delivery admission', () => {
   ])('rejects invalid research finding %#', value => {
     expect(admit(value).status).toBe('rejected');
   });
-  it('keeps complete summaries and all supporting fields for artifact validation', () => {
+  it('retains complete summaries and all supporting fields in admitted findings', () => {
     const value = {
       ...finding,
       summary: 'x'.repeat(64001),
@@ -190,7 +177,6 @@ describe('research delivery admission', () => {
     };
     const result = admit(value);
     expect(result).toMatchObject({ status: 'admitted', finding: value });
-    if (result.status === 'admitted') expect(deliveryDetails(result.finding).summary).toHaveLength(3000);
   });
   it.each(['premises', 'remainingObligations'])('reports invalid %s field paths', field => {
     expect(admit({ ...finding, [field]: [42] })).toMatchObject({
@@ -251,15 +237,6 @@ describe('research delivery admission', () => {
       status: 'rejected',
       code: 'math_delivery_invalid:gap_dependency',
     });
-  });
-  it('preserves field issues on errors consumed by the existing rejection code classifier', () => {
-    const outcome = admit({ ...finding, mathematicalGap: { ...gap(), previousDeliveryId: 'missing' } });
-    expect(outcome.status).toBe('rejected');
-    if (outcome.status !== 'rejected') throw new Error('Expected admission rejection');
-    const error = new ResearchAdmissionError(outcome);
-    expect(error.message.split(/[\n:]/u, 1)[0]).toBe('math_delivery_invalid');
-    expect(error.issues).toEqual(outcome.issues);
-    expect(error.recovery).toBe('correct-and-resubmit');
   });
   it('does not infer immutable scope for an old previous delivery', () => {
     const current = scope();

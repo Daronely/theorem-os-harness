@@ -25,14 +25,11 @@ const commands = [
 ];
 const fixture = path.resolve('examples/finite/old-b1-nine-constraints.json');
 const builder = path.resolve('scripts/build-agent-tools.ts');
-const native = process.env.THEOREMOS_TEST_AGENT_BINARY;
-const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-const nativeCommands = new Set(native ? commands.filter(command => command !== 'tactic-probe') : []);
 let directory = '';
 let tools = '';
 // Exercise relative paths away from the checkout; the build also rejects external runtime imports.
 const run = (...args: string[]) =>
-  spawnSync(native ? path.join(tools, 'math.native') : 'bun', native ? args : [path.join(tools, 'math.mjs'), ...args], {
+  spawnSync('bun', [path.join(tools, 'math.mjs'), ...args], {
     cwd: directory,
     encoding: 'utf8',
     timeout: 20_000,
@@ -43,26 +40,12 @@ describe('bundled Agent commands', () => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-os-agent-tools-'));
     tools = path.join(directory, 'tools');
     fs.mkdirSync(tools);
-    const buildArgs = [
-      builder,
-      '--out',
-      tools,
-      ...(native ? ['--rust-tools', native] : []),
-      ...(addon ? ['--native-process', addon] : []),
-    ];
-    const built = spawnSync('bun', buildArgs, {
+    const built = spawnSync('bun', [builder, '--out', tools], {
       encoding: 'utf8',
       timeout: 60_000,
     });
     expect(built.status, built.stderr).toBe(0);
-    expect(JSON.parse(built.stdout).files).toEqual(
-      [
-        ...commands.map(command => command + (nativeCommands.has(command) ? '.native' : '.mjs')),
-        'math.mjs',
-        ...(addon ? ['theoremos-process.node'] : []),
-        ...(native ? ['math.native', 'bun'] : []),
-      ].sort(),
-    );
+    expect(JSON.parse(built.stdout).files).toEqual([...commands.map(command => command + '.mjs'), 'math.mjs'].sort());
   }, 90_000);
   afterAll(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -98,20 +81,6 @@ describe('bundled Agent commands', () => {
     expect(fs.readdirSync(parent)).toEqual(['checkout']);
   });
 
-  it.runIf(addon && !native)('requires the sealed process module for source-only bundles', () => {
-    const file = path.join(tools, 'theoremos-process.node');
-    expect(fs.statSync(file).mode & 0o222).toBe(0);
-    expect(run('hub', '--help').status).toBe(0);
-    fs.chmodSync(file, 0o644);
-    try {
-      const failed = run('hub', '--help');
-      expect(failed.status).toBe(1);
-      expect(failed.stderr).toContain('math_native_process_digest_invalid');
-    } finally {
-      fs.chmodSync(file, 0o444);
-    }
-  });
-
   it('runs without the application and answers as bin/math.ts does', () => {
     for (const file of fs.readdirSync(tools).filter(file => file.endsWith('.mjs')))
       expect(fs.readFileSync(path.join(tools, file), 'utf8')).not.toContain(process.cwd());
@@ -127,19 +96,18 @@ describe('bundled Agent commands', () => {
   });
 
   it('gives every command its usage and refuses names it does not have', () => {
-    for (const command of native ? nativeCommands : commands) {
+    for (const command of commands) {
       const help = run(command, '--help');
       expect(help.status, `${command}: ${help.stderr}`).toBe(0);
       expect(help.stdout).toContain(`theorem-os ${command}`);
     }
     const unknown = run('benchmark');
     expect(unknown.status).toBe(1);
-    for (const command of native ? nativeCommands : commands)
-      expect(unknown.stderr + unknown.stdout).toContain(command);
+    for (const command of commands) expect(unknown.stderr + unknown.stdout).toContain(command);
     expect(run('../check-finite').status).toBe(1);
   });
 
-  it.skipIf(native)('describes candidate tagging as advisory in the bundled check-lean help', () => {
+  it('describes candidate tagging as advisory in the bundled check-lean help', () => {
     const help = run('check-lean', '--help');
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toMatch(/--candidate[^\n]*advisory/u);
@@ -155,18 +123,6 @@ describe('bundled Agent commands', () => {
     expect(help.status, help.stderr).toBe(0);
     expect(help.stdout).toContain('Usage: theorem-os tactic-probe');
     expect(help.stdout).toContain('Results are advisory');
-  });
-
-  it.skipIf(!native)('dispatches migrated worker commands with an empty PATH', () => {
-    for (const command of nativeCommands) {
-      const help = spawnSync(path.join(tools, 'math.native'), [command, '--help'], {
-        cwd: directory,
-        encoding: 'utf8',
-        env: { ...process.env, PATH: '' },
-      });
-      expect(help.status, help.stderr).toBe(0);
-      expect(help.stdout).toContain('theorem-os ' + command);
-    }
   });
 
   it('reads uninstalled library modules without checkout access and queues host installation requests', () => {
@@ -208,25 +164,22 @@ describe('bundled Agent commands', () => {
     const sourceBytes = fs.readFileSync(catalog.file);
     const object = path.join(path.dirname(catalog.file), 'objects', mathDigest(source) + '.lean');
     const command = (...args: string[]) =>
-      native
-        ? run('library', ...args, '--worktree', worktree)
-        : spawnSync(
-            'node',
-            [
-              '--permission',
-              ...(addon ? ['--allow-addons'] : []),
-              `--allow-fs-read=${directory}`,
-              `--allow-fs-write=${worktree}`,
-              '--input-type=module',
-              '--eval',
-              'const command = await import(process.argv[1]); console.log(JSON.stringify(command.main(process.argv.slice(2))));',
-              path.join(tools, 'library.mjs'),
-              ...args,
-              '--worktree',
-              worktree,
-            ],
-            { cwd: directory, encoding: 'utf8', timeout: 20_000 },
-          );
+      spawnSync(
+        'node',
+        [
+          '--permission',
+          `--allow-fs-read=${directory}`,
+          `--allow-fs-write=${worktree}`,
+          '--input-type=module',
+          '--eval',
+          'const command = await import(process.argv[1]); console.log(JSON.stringify(command.main(process.argv.slice(2))));',
+          path.join(tools, 'library.mjs'),
+          ...args,
+          '--worktree',
+          worktree,
+        ],
+        { cwd: directory, encoding: 'utf8', timeout: 20_000 },
+      );
     const searched = command('search', '--query', 'Demo.identity');
     expect(searched.status, searched.stderr).toBe(0);
     expect(JSON.parse(searched.stdout)).toMatchObject({

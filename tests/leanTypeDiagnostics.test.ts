@@ -11,9 +11,6 @@ import { MAX_LEAN_EXPECTED_TYPE_BYTES } from '../src/math/leanSyntax';
 import { mathLocalModuleBuildOrder } from '../src/math/mathConstructionSources';
 import { runLeanProcess } from '../src/math/mathProcess';
 import { mathDigest } from '../src/math/mathRuntimeIo';
-import { TaskTypePreflightCache } from '../src/solver/taskTypePreflight';
-import type { SolverProblem } from '../src/solver/problem';
-import type { CooperativeTask } from '../src/solver/tasks';
 import { newestLeanBinary } from './helpers/lean';
 
 const { run } = vi.hoisted(() => ({ run: vi.fn() }));
@@ -141,27 +138,8 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
   it('preflights a type at the declaration byte limit and rejects one byte more before Lean', async () => {
     const type = 'True /-' + 'é'.repeat((MAX_LEAN_EXPECTED_TYPE_BYTES - Buffer.byteLength('True /- -/')) / 2) + ' -/';
     expect(Buffer.byteLength(type)).toBe(MAX_LEAN_EXPECTED_TYPE_BYTES);
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type,
-    };
-    const problem = { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem;
-    const { result } = await new TaskTypePreflightCache().check({
-      task,
-      problem,
-      dependencies: [],
-      projectRoot: root,
-      environmentDigest: 'test-environment',
-      env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-      timeoutMs: 30_000,
-    });
-    expect(result.status, result.reason).toBe('elaborated');
+    const result = await check(type);
+    expect(result.status, result.stdout + result.stderr).toBe('elaborated');
     expect(result.type).toBe('True');
     const commands = run.mock.calls.length;
     await expect(check(type.replace(' -/', 'x -/'))).rejects.toThrow('math_type_diagnostics_input_invalid');
@@ -210,180 +188,6 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
     expect(result.diagnosticArtifacts.every(reference => fs.existsSync(path.join(root, reference.path)))).toBe(true);
   });
 
-  it('reuses a real successful query after proof-only edits without starting another sandbox command', async () => {
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type: 'Box -> Nat',
-    };
-    const problem = { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem;
-    const cache = new TaskTypePreflightCache(),
-      input = {
-        task,
-        problem,
-        dependencies: [],
-        projectRoot: root,
-        // This standalone Lean fixture has no packages; do not import a host's mutable cache settings.
-        environmentDigest: 'test-environment',
-        env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-        timeoutMs: Infinity,
-      };
-    const first = await cache.check(input),
-      commands = run.mock.calls.length;
-    expect(first.result.status, first.result.reason).toBe('elaborated');
-    expect(commands).toBeGreaterThan(0);
-    const file = path.join(root, 'Submission.lean');
-    fs.writeFileSync(
-      file,
-      fs.readFileSync(file, 'utf8').replace('exact nonexistent_proof', '-- proof-only edit\n  exact True.intro'),
-    );
-    const next = await cache.check(input);
-    expect(run).toHaveBeenCalledTimes(commands);
-    expect(first.current()).toBe(false);
-    expect(next.current()).toBe(true);
-    expect(next.result).toMatchObject({
-      status: 'elaborated',
-      type: 'Terms.Box \u2192 Nat',
-      artifact: first.result.artifact,
-      proofAcceptance: 'not-assessed',
-      projectionReuse: { originInputDigest: first.result.inputDigest },
-    });
-    expect(next.result.inputDigest).not.toBe(first.result.inputDigest);
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, first.result.artifact!.path), 'utf8'));
-    expect(next.result.projectionReuse).toMatchObject({
-      originSourceDigest: manifest.sourceDigest,
-      projectionDigest: manifest.projectionDigest,
-    });
-    expect(next.result.projectionReuse!.sourceDigest).not.toBe(manifest.sourceDigest);
-  });
-
-  it('defers a valid same-file private type instead of rejecting it from an imported query', async () => {
-    fs.writeFileSync(
-      path.join(root, 'Submission.lean'),
-      'namespace Geometry\nsection\n' +
-        'private def Hidden := Nat\nend\n' +
-        'theorem original : ∀ n : Hidden, n = n := fun n => Eq.refl n\nend Geometry\n',
-    );
-    const actual = await runLeanProcess(lean!, ['--json', 'Submission.lean'], {
-      cwd: root,
-      env: process.env,
-      timeoutMs: 30_000,
-    });
-    expect(actual.exitCode, actual.stdout + actual.stderr).toBe(0);
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type: '∀ n : Hidden, n = n',
-    };
-    const result = await new TaskTypePreflightCache().check({
-      task,
-      problem: { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem,
-      projectRoot: root,
-      dependencies: [],
-      environmentDigest: 'test-environment',
-      env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-      timeoutMs: 30_000,
-    });
-    expect(result.result).toMatchObject({
-      status: 'deferred',
-      reason: expect.stringContaining('private-context-not-reproducible'),
-    });
-    expect(run).toHaveBeenCalled();
-  });
-
-  it.each([
-    [
-      'namespace Types\nprivate def Hidden := Nat\ndef Public := Nat\nend Types\nopen Types hiding Public',
-      '∀ n : Hidden, n = n',
-      'fun n => Eq.refl n',
-    ],
-    ['private inductive Hidden where\n  | mk : Hidden', 'Hidden.mk = Hidden.mk', 'rfl'],
-    ['private structure Hidden where\n  value : Nat', 'Hidden.mk 0 = Hidden.mk 0', 'rfl'],
-    ['private structure Hidden where\n  value : Nat', 'Hidden.value (Hidden.mk 0) = 0', 'rfl'],
-  ])('defers valid private lookup context for %s', async (declaration, type, proof) => {
-    fs.writeFileSync(
-      path.join(root, 'Submission.lean'),
-      `namespace Geometry\n${declaration}\n` + `theorem original : ${type} := ${proof}\nend Geometry\n`,
-    );
-    const actual = await runLeanProcess(lean!, ['--json', 'Submission.lean'], {
-      cwd: root,
-      env: process.env,
-      timeoutMs: 30_000,
-    });
-    expect(actual.exitCode, actual.stdout + actual.stderr).toBe(0);
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type,
-    };
-    const result = await new TaskTypePreflightCache().check({
-      task,
-      problem: { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem,
-      projectRoot: root,
-      dependencies: [],
-      environmentDigest: 'test-environment',
-      env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-      timeoutMs: 30_000,
-    });
-    expect(result.result).toMatchObject({
-      status: 'deferred',
-      reason: expect.stringContaining('private-context-not-reproducible'),
-    });
-  });
-
-  it('keeps a missing type invalid when an open hides a public member matching an unrelated namespace', async () => {
-    fs.writeFileSync(
-      path.join(root, 'Submission.lean'),
-      'namespace Geometry\nnamespace Types\n' +
-        'def Other := Nat\nend Types\nnamespace Other\nprivate def Hidden := Nat\nend Other\n' +
-        'open Types hiding Other\ntheorem original : True := True.intro\nend Geometry\n',
-    );
-    const actual = await runLeanProcess(lean!, ['--json', 'Submission.lean'], {
-      cwd: root,
-      env: process.env,
-      timeoutMs: 30_000,
-    });
-    expect(actual.exitCode, actual.stdout + actual.stderr).toBe(0);
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type: '∀ n : Hidden, n = n',
-    };
-    const result = await new TaskTypePreflightCache().check({
-      task,
-      problem: { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem,
-      projectRoot: root,
-      dependencies: [],
-      environmentDigest: 'test-environment',
-      env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-      timeoutMs: 30_000,
-    });
-    expect(result.result).toMatchObject({
-      status: 'invalid',
-      reason: expect.stringContaining('Unknown identifier `Hidden`'),
-    });
-  });
-
   it.each(['invocation', 'signal'] as const)('does not export a completed type after %s cancellation', async mode => {
     const previous = run.getMockImplementation()!,
       controller = new AbortController();
@@ -412,58 +216,6 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
     expect(manifest.diagnostics.aborted).toBe(true);
   });
 
-  it('does not seed exact or projection caching from a cancelled Lean success export', async () => {
-    const previous = run.getMockImplementation()!;
-    let cancelled = false;
-    run.mockImplementation(async input => {
-      const result = await previous(input);
-      if (!cancelled && input.args.at(-1).includes('TypeDiagnostic.lean') && result.exitCode === 0) {
-        cancelled = true;
-        return { ...result, aborted: true };
-      }
-      return result;
-    });
-    const task: CooperativeTask = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Prove helper',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Geometry.helper',
-      proofPath: 'Submission.lean',
-      type: 'True',
-    };
-    const cache = new TaskTypePreflightCache(),
-      input = {
-        task,
-        problem: { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem,
-        projectRoot: root,
-        dependencies: [],
-        environmentDigest: 'test-environment',
-        env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-        timeoutMs: 30_000,
-      };
-    const first = await cache.check(input),
-      commands = run.mock.calls.length;
-    expect(first.result.status).toBe('unavailable');
-    const retry = await cache.check(input);
-    expect(retry.result.status).toBe('elaborated');
-    expect(retry.result.projectionReuse).toBeUndefined();
-    expect(run.mock.calls.length).toBeGreaterThan(commands);
-    expect(retry.result.artifact).not.toEqual(first.result.artifact);
-    const successfulCommands = run.mock.calls.length;
-    fs.writeFileSync(
-      path.join(root, 'Submission.lean'),
-      fs
-        .readFileSync(path.join(root, 'Submission.lean'), 'utf8')
-        .replace('exact nonexistent_proof', 'exact True.intro'),
-    );
-    const projected = await cache.check(input);
-    expect(run).toHaveBeenCalledTimes(successfulCommands);
-    expect(projected.result.artifact).toEqual(retry.result.artifact);
-    expect(projected.result.projectionReuse?.originInputDigest).toBe(retry.result.inputDigest);
-  });
-
   it('accepts explicit Nat binders before proof work', async () => {
     const explicit = await check('\u2200 (a : Nat \u2192 Nat) (n : Nat), a (n + 1) = a (n + 1)');
     expect(explicit.status, explicit.stdout + explicit.stderr).toBe('elaborated');
@@ -472,36 +224,9 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
   it.each(['(U : Nat) : U = U', '(U : Nat) (h : U = U) : U = U'])(
     'rejects a declaration-header fragment when the term parser expects end of input: %s',
     async type => {
-      const task: CooperativeTask = {
-        id: 'helper',
-        kind: 'lemma',
-        objective: 'Prove helper',
-        dependsOn: [],
-        revision: 0,
-        theoremName: 'Geometry.helper',
-        proofPath: 'Submission.lean',
-        type,
-      };
-      const input = {
-        task,
-        problem: { targets: [{ theoremName: 'Geometry.original', proofPath: 'Submission.lean' }] } as SolverProblem,
-        projectRoot: root,
-        dependencies: [],
-        environmentDigest: 'test-environment',
-        env: { DEEPSCIENTIST_MATH_ENV_FILE: path.join(root, 'fixture.env') },
-        timeoutMs: 30_000,
-      };
-      const cache = new TaskTypePreflightCache(),
-        first = await cache.check(input);
-      expect(first.result).toMatchObject({
-        status: 'invalid',
-        reason: expect.stringContaining('expected end of input'),
-        proofAcceptance: 'not-assessed',
-      });
-      expect(task.type).toBe(type);
-      const commands = run.mock.calls.length;
-      expect((await cache.check(input)).result).toEqual(first.result);
-      expect(run).toHaveBeenCalledTimes(commands);
+      const result = await check(type);
+      expect(result).toMatchObject({ status: 'failed', proofAcceptance: 'not-assessed' });
+      expect(result.stdout + result.stderr).toContain('expected end of input');
     },
   );
 
@@ -642,12 +367,4 @@ describe.skipIf(!lean)('local Lean closed-type preflight', () => {
       }),
     ).rejects.toThrow('math_type_diagnostics_source_changed');
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

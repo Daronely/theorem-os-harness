@@ -31,7 +31,6 @@ import {
   projectMathematicsRuntimeEnvironment,
   resolveMathematicsRuntimeEnvironment,
 } from '../math/mathRuntimeEnvironment';
-import { nativeProcess } from '../math/nativeProcess';
 import { formalizationRoleWorkspace } from '../math/formalizationRoleWorkspace';
 import { getLeanTaskEnvironment } from '../math/leanTaskEnvironment';
 import { assertMathRetrievalCorpus } from '../math/mathRetrievalCorpus';
@@ -279,9 +278,7 @@ function summarizeRun(
   request: FormalizationRequest,
   state: State,
 ): ReturnType<typeof summarizeHostedRun> {
-  return nativeProcess
-    ? (nativeProcess.summarizeFormalizationRun(directory, request, state) as ReturnType<typeof summarizeHostedRun>)
-    : summarizeHostedRun(directory, request, state);
+  return summarizeHostedRun(directory, request, state);
 }
 
 function formalizationResultFiles(directory: string, request: FormalizationRequest) {
@@ -531,7 +528,6 @@ const refutationRejection = (refuted: FormalizationRefutationProbe[]) =>
     .join('\n\n');
 
 export function readFormalizationState(directory: string): State | undefined {
-  if (nativeProcess) return (nativeProcess.readFormalizationState(directory) ?? undefined) as State | undefined;
   const file = path.join(directory, 'state.json');
   assertMathCanonicalPath(file);
   return fs.existsSync(file) ? (stateSchema.parse(JSON.parse(readMathText(file, 8_000_000))) as State) : undefined;
@@ -1363,16 +1359,6 @@ export async function runFormalization(directory: string, root: string, options:
           const round = state.activeRound!;
           const publication = round.publication!;
           const staging = path.join(directory, round.directory, publication.directory);
-          if (nativeProcess) {
-            lease.assertHeld();
-            return nativeProcess.publishFormalizationRound(
-              directory,
-              staging,
-              requestDigest,
-              state.rounds,
-              publication.evidenceSha256,
-            );
-          }
           const destination = path.join(directory, 'artifact');
           assertMathCanonicalPath(destination);
           const published = fs.existsSync(destination);

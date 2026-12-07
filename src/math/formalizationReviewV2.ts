@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { nativeProcess } from './nativeProcess';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
 import {
   formalizationEvaluationInputDigest,
@@ -93,10 +92,6 @@ export function assertReviewStatementObservation(
   contextProtocol?: LeanStatementContextProtocol,
 ): ReviewStatementObservation {
   const observation = evaluationObservationSchema.parse(value) as ReviewStatementObservation;
-  if (nativeProcess) {
-    nativeProcess.evaluationObservation(input, environment, observation, contextProtocol);
-    return observation;
-  }
   if (
     observation.caseId !== input.caseId ||
     observation.inputDigest !== formalizationEvaluationInputDigest(input) ||
@@ -172,7 +167,6 @@ export function structuredReviewRecheckReasons(
   input: StructuredReviewInput,
   review: StructuredSemanticReview,
 ): string[] {
-  if (nativeProcess) return nativeProcess.evaluationRecheckReasons(input, review);
   const reasons = new Set<string>();
   if (review.verdict === 'unknown') reasons.add('unresolved-review');
   if (review.verdict === 'changes_requested') reasons.add('proposed-rejection');
@@ -199,15 +193,6 @@ export function assertReviewBacktranslation(
   observation: ReviewStatementObservation,
   value: unknown,
 ): FormalizationTranslation {
-  if (nativeProcess) {
-    try {
-      return nativeProcess.evaluationTranslation(observation, value);
-    } catch (cause) {
-      if (cause instanceof Error && cause.message.startsWith('formalization_eval_invalid:'))
-        formalizationTranslationSchema.parse(value);
-      throw cause;
-    }
-  }
   const translation = formalizationTranslationSchema.parse(value);
   if (
     translation.snapshotDigest !== observation.snapshotDigest ||

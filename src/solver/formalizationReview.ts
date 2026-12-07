@@ -1,7 +1,6 @@
 import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFiles } from './workflowSession';
 import { completedWorkflowOutput, nativeWorkflowOutputInstructions, usesNativeWorkflowOutput } from './workflowOutput';
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -223,14 +222,10 @@ export async function runFormalizationReview(
             attempts: [],
             receipts: {},
           });
-      if (nativeProcess)
-        state = nativeProcess.recoverEvaluationReview(1, state, requestDigest, [...inputById.keys()]) as typeof state;
-      else {
-        if (state.requestDigest !== requestDigest) throw new Error('formalization_review_state_changed');
-        for (const attempt of state.attempts) {
-          if (!inputById.has(attempt.caseId)) throw new Error('formalization_review_state_changed');
-          if (attempt.status === 'opening' || attempt.status === 'running') attempt.status = 'interrupted';
-        }
+      if (state.requestDigest !== requestDigest) throw new Error('formalization_review_state_changed');
+      for (const attempt of state.attempts) {
+        if (!inputById.has(attempt.caseId)) throw new Error('formalization_review_state_changed');
+        if (attempt.status === 'opening' || attempt.status === 'running') attempt.status = 'interrupted';
       }
       const completed = new Map<string, FormalizationSemanticReview>();
       const receiptDirectory = path.join(runDirectory, 'receipts');
@@ -240,15 +235,6 @@ export async function runFormalizationReview(
       const expectedSchemaText = (input: FormalizationEvaluationReviewerInput) =>
         canonicalMathJson(formalizationSemanticReviewOutputSchema(input)) + '\n';
       const checkWorkspace = (workspace: string, input: FormalizationEvaluationReviewerInput) => {
-        if (nativeProcess)
-          return nativeProcess.evaluationRoleWorkspace(
-            workspace,
-            expectedInputText(input),
-            instructions,
-            expectedSchemaText(input),
-            false,
-            1_000_000,
-          );
         if (
           frozenText(path.join(workspace, 'INPUT.json'), 1_000_000) !== expectedInputText(input) ||
           frozenText(path.join(workspace, 'ROLE.md'), 256_000) !== instructions ||
@@ -347,21 +333,10 @@ export async function runFormalizationReview(
         const id = crypto.randomUUID(),
           relative = 'roles/' + id,
           workspace = path.join(runDirectory, relative);
-        if (nativeProcess)
-          nativeProcess.evaluationRoleWorkspace(
-            workspace,
-            expectedInputText(input),
-            instructions,
-            expectedSchemaText(input),
-            true,
-            1_000_000,
-          );
-        else {
-          fs.mkdirSync(workspace, { mode: 0o700 });
-          writeMathFrozen(path.join(workspace, 'INPUT.json'), expectedInputText(input));
-          writeMathFrozen(path.join(workspace, 'ROLE.md'), instructions);
-          writeMathFrozen(path.join(workspace, 'OUTPUT.schema.json'), expectedSchemaText(input));
-        }
+        fs.mkdirSync(workspace, { mode: 0o700 });
+        writeMathFrozen(path.join(workspace, 'INPUT.json'), expectedInputText(input));
+        writeMathFrozen(path.join(workspace, 'ROLE.md'), instructions);
+        writeMathFrozen(path.join(workspace, 'OUTPUT.schema.json'), expectedSchemaText(input));
         const outputFile = path.join(workspace, 'OUTPUT.json');
         const attempt: Attempt = {
           id,
@@ -375,11 +350,7 @@ export async function runFormalizationReview(
         save();
         options.onEvent?.({ event: 'started', caseId: input.caseId });
         const updateUsage = (usage?: Record<string, unknown>) => {
-          if (nativeProcess) {
-            const updated = nativeProcess.evaluationReviewUsage(attempt, undefined, usage) as Attempt;
-            attempt.usage = updated.usage;
-            attempt.usageIncomplete = updated.usageIncomplete;
-          } else if (usage) attempt.usage = usage;
+          if (usage) attempt.usage = usage;
           else attempt.usageIncomplete = true;
           save();
         };
@@ -437,8 +408,7 @@ export async function runFormalizationReview(
               instructions,
               expectedSchemaText(input),
             );
-          if (nativeProcess) nativeProcess.evaluationReviewThread(state.attempts, attempt.id, session.threadId);
-          else if (
+          if (
             !session.threadId ||
             state.attempts.some(other => other !== attempt && other.threadId === session!.threadId)
           )

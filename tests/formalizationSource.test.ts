@@ -5,14 +5,6 @@ import {
   hasErasedFormalizationProofs,
 } from '../src/math/formalizationSource';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 const source = [
   'import Mathlib',
   'namespace FormalizationFixture',

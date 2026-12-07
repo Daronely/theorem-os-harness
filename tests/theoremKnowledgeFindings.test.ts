@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { writeSolverRunState, type SolverRunState } from '../src/solver/archive';
-import { deliveryDetails, parseMathResponse, type DeliveryRecord } from '../src/solver/deliveries';
+import { parseMathResponse, type DeliveryRecord } from '../src/solver/deliveries';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 import {
   buildTheoremKnowledge,
@@ -24,9 +24,7 @@ import {
 } from '../src/solver/theoremKnowledgeFindings';
 import { importKnowledgeRuns } from './helpers/nativeKnowledgeImport';
 import { copyKnowledgeSnapshot, readKnowledgeCatalog, writePackedKnowledge } from '../src/solver/theoremKnowledgeStore';
-import { recordRouteBlockers, validateBlockerProposals } from '../src/solver/routeControl';
 import { prepareResearchDelivery } from '../src/solver/researchAdmission';
-import { captureResearchBasis, settleResearch } from '../src/solver/researchRecords';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -204,15 +202,12 @@ function proofFindingFixture(kind: 'lemma' | 'goal' = 'lemma', status: TaskRecor
       id,
     );
     const commit = git('rev-parse', 'HEAD');
-    const basis = captureResearchBasis(task, {
-      ...identity,
-      sourceDigest: mathDigest('dispatch inputs'),
-      tasks: f.state.cooperation!.tasks,
-      deliveries: f.state.cooperation!.deliveries,
-    });
     const delivery: DeliveryRecord = {
       ...f.delivery,
-      ...deliveryDetails(admitted.finding),
+      summary: admitted.finding.summary,
+      evidenceRefs: admitted.finding.evidenceRefs as string[],
+      remainingObligations: admitted.finding.remainingObligations as string[],
+      mathematicalGap: admitted.finding.mathematicalGap,
       id,
       producer: assignment.workerId,
       taskId: task.id,
@@ -222,7 +217,25 @@ function proofFindingFixture(kind: 'lemma' | 'goal' = 'lemma', status: TaskRecor
       findingDigest: mathDigest(finding),
       commit,
       mathematicalGapScope: admitted.mathematicalGapScope,
-      researchRecord: settleResearch({ id, assignment, basis, commit, finding, complete: false }),
+      researchRecord: {
+        schema: 'theorem-os.research-record.v1',
+        id,
+        taskId: task.id,
+        taskDigest: assignment.taskDigest,
+        assignmentKey: 'fixture-proof-worker',
+        seedCommit: assignment.seedCommit,
+        commit,
+        basis: {
+          schema: 'theorem-os.research-basis.v1',
+          taskId: task.id,
+          taskDigest: assignment.taskDigest,
+          sourceDigest: mathDigest('archived dispatch inputs'),
+          ...identity,
+          dependencies: [{ taskId: f.dependency.id, taskDigest: taskVersion(f.dependency), deliveries: [] }],
+        },
+        findingDigest: mathDigest(finding),
+        complete: false,
+      },
     };
     f.state.cooperation!.deliveries!.push(delivery);
     return delivery;
@@ -278,30 +291,30 @@ describe('explicit advisory route finding import', () => {
   });
 
   it('retains recorded obstruction scopes and reconsideration conditions as advisory metadata', () => {
-    const f = fixture(),
-      tasks = f.state.cooperation!.tasks;
-    const proposals = validateBlockerProposals(
-      [
-        {
-          mechanism: 'Nonuniform constant',
-          scope: 'The finite density bridge at n=1',
-          evidenceRefs: ['RESEARCH.md'],
-          reopenOn: [{ kind: 'contract-changed' }, { kind: 'dependency-checked', taskId: 'core' }],
+    const f = fixture();
+    f.state.cooperation!.blockers = [
+      {
+        id: 'blocker_archive_fixture',
+        taskId: f.task.id,
+        groupId: 'main',
+        taskDigest: taskVersion(f.task),
+        mechanism: 'Nonuniform constant',
+        scope: 'The finite density bridge at n=1',
+        evidenceStatus: 'advisory',
+        evidenceRefs: ['RESEARCH.md'],
+        reopenOn: [{ kind: 'contract-changed' }, { kind: 'dependency-checked', taskId: 'core' }],
+        basis: {
+          contractDigest: mathDigest('archived contract'),
+          environmentDigest: f.state.environmentDigest,
+          dependencies: { core: { contractDigest: mathDigest('archived core contract') } },
         },
-      ],
-      f.task,
-      tasks,
-    );
-    f.state.cooperation!.blockers = [];
-    recordRouteBlockers(
-      f.state.cooperation!.blockers,
-      proposals,
-      f.task,
-      tasks,
-      f.state.environmentDigest,
-      f.state.problem.receiptDigest,
-      1,
-    );
+        fingerprint: mathDigest('archived blocker'),
+        count: 1,
+        status: 'open',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
     const imported = f.importFinding();
     expect(imported.findings?.[0]).toMatchObject({
       obstructions: [

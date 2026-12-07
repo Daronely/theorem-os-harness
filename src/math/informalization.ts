@@ -1,5 +1,4 @@
 import labels from './informalizationLabels.json';
-import { nativeProcess } from './nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -237,7 +236,6 @@ export function assertInformalizationFormalizationBinding(
 
 /** Freeze the proof's project-local import closure; the run never reads the source project again. */
 export function prepareInformalization(directory: string, input: InformalizationPreparation): InformalizationRequest {
-  if (nativeProcess) return nativeProcess.prepareInformalization(directory, input);
   directory = path.resolve(directory);
   assertMathCanonicalPath(directory);
   if (fs.existsSync(directory)) throw new Error('informalization_directory_exists');
@@ -348,7 +346,6 @@ export function readInformalizationRequest(directory: string): {
   sources: InformalizationSource[];
   formalization?: FormalizationEvidence;
 } {
-  if (nativeProcess) return nativeProcess.readInformalization(directory);
   const file = path.join(path.resolve(directory), 'request.json');
   assertMathCanonicalPath(file);
   const request = informalizationRequestSchema.parse(JSON.parse(readMathText(file, 16_000_000)));
@@ -618,12 +615,6 @@ export function informalizationBatches(
   outline: InformalizationOutline,
   limits: InformalizationRequest['batching'],
 ): InformalizationBatch[] {
-  if (nativeProcess)
-    return nativeProcess.informalizationBatches(
-      outline.units.map(({ name, source }) => ({ name, bytes: Buffer.byteLength(source) })),
-      limits.maxUnits,
-      limits.maxSourceBytes,
-    );
   const groups: string[][] = [];
   let current: string[] = [],
     bytes = 0;
@@ -982,7 +973,6 @@ export function informalizationWriterSubmissionRejections(input: Informalization
 export function informalizationAuditRejections(input: InformalizationAuditInput, value: unknown): string[] {
   const parsed = auditOutputSchema(input.alignment, input.outlinePolicy).safeParse(value);
   if (!parsed.success) return issues(parsed.error);
-  if (nativeProcess) return nativeProcess.informalizationAuditRejections(input, parsed.data);
   const output: InformalizationAuditOutput = parsed.data,
     problems: string[] = [];
   if (output.inputDigest !== input.inputDigest) problems.push('inputDigest must equal INPUT.inputDigest');
@@ -1050,17 +1040,15 @@ const routeVerdictOf = (audit: object) =>
 const goalsInconsistent = (step: InformalizationAuditOutput['sections'][number]['steps'][number]) =>
   'goals' in step && step.goals === 'inconsistent';
 export const informalizationAuditApproved = (audit: InformalizationAuditOutput) =>
-  nativeProcess
-    ? nativeProcess.informalizationAuditApproved(audit)
-    : audit.overview.verdict !== 'inconsistent' &&
-      routeVerdictOf(audit)?.verdict !== 'inconsistent' &&
-      audit.sections.every(
-        section =>
-          section.statement.verdict === 'faithful' &&
-          summaryVerdictOf(section)?.verdict !== 'mismatch' &&
-          !section.omissions.length &&
-          section.steps.every(step => step.verdict === 'justified' && !goalsInconsistent(step)),
-      );
+  audit.overview.verdict !== 'inconsistent' &&
+  routeVerdictOf(audit)?.verdict !== 'inconsistent' &&
+  audit.sections.every(
+    section =>
+      section.statement.verdict === 'faithful' &&
+      summaryVerdictOf(section)?.verdict !== 'mismatch' &&
+      !section.omissions.length &&
+      section.steps.every(step => step.verdict === 'justified' && !goalsInconsistent(step)),
+  );
 const clip = (value: string, max: number) => (value.length > max ? value.slice(0, max) + '…' : value);
 /** Writer feedback from every non-approving finding, attributed to its auditor. */
 export function informalizationAuditFeedback(
@@ -1166,7 +1154,6 @@ export type InformalizationRenderInput = {
 
 /** Deterministic Markdown; definitions first, then lemmas in dependency order, the main theorem's proof last. */
 export function renderInformalization(input: InformalizationRenderInput): string {
-  if (nativeProcess) return nativeProcess.renderInformalization(input);
   const label = labels[input.language],
     { outline } = input;
   const sections = new Map(input.sections.map(section => [section.declaration, section]));
@@ -1360,14 +1347,6 @@ const evidenceMetrics = (outline: InformalizationOutline, sections: readonly Inf
 
 /** Re-derive every host check from the evidence alone; returns the Markdown it binds. */
 export function assertInformalizationEvidence(value: unknown): { evidence: InformalizationEvidence; markdown: string } {
-  if (nativeProcess) {
-    try {
-      return nativeProcess.verifyInformalizationEvidence(value);
-    } catch (cause) {
-      informalizationEvidenceSchema.parse(value);
-      throw cause;
-    }
-  }
   const evidence = informalizationEvidenceSchema.parse(value),
     { outline } = evidence;
   if (

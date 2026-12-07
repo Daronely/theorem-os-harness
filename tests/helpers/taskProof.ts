@@ -1,11 +1,9 @@
 import type { TaskProof } from '../../src/solver/cooperativeProof';
-import { markTaskAcceptance, taskVersion, type TaskRecord } from '../../src/solver/tasks';
-import { setTaskStatus } from '../../src/solver/taskLifecycle';
+import { taskVersion, type TaskRecord } from '../../src/solver/tasks';
 
 type Options = {
   uses?: readonly TaskRecord[];
   statementOnly?: boolean;
-  accept?: boolean;
   receiptId?: string;
   result?: object;
   sourceCommit?: string;
@@ -16,14 +14,12 @@ type Options = {
 
 /**
  * Marks `item` integrated with a passed kernel-verified proof at commit 'canonical' (projection 'projection').
- * `uses` become task inputs and proof references (statement references when `statementOnly`); `accept` records
- * a fresh acceptance. Defaults: receipt `receipt-<id>`, source commit 'canonical', environment 'environment'.
+ * `uses` become task inputs and proof references (statement references when `statementOnly`). Defaults: receipt `receipt-<id>`, source commit 'canonical', environment 'environment'.
  */
 export function integratedProof(item: TaskRecord, options: Options = {}): TaskProof {
   const {
     uses = [],
     statementOnly = false,
-    accept = true,
     receiptId = `receipt-${item.task.id}`,
     sourceCommit = 'canonical',
     environmentDigest = 'environment',
@@ -54,7 +50,6 @@ export function integratedProof(item: TaskRecord, options: Options = {}): TaskPr
       proof: statementOnly ? [] : used(),
     },
   } as TaskProof);
-  setTaskStatus(item, 'integrated', 'reconstructed');
-  if (accept) markTaskAcceptance(proof);
+  (item as { status: TaskRecord['status'] }).status = 'integrated';
   return proof;
 }

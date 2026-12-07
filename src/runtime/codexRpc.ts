@@ -1,8 +1,5 @@
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
-import { getSystemErrorName } from 'node:util';
-import { constants as osConstants } from 'node:os';
-import { nativeProcess } from '../math/nativeProcess';
 import {
   closeMathProcess,
   confirmMathProcessStopped,
@@ -20,17 +17,12 @@ export const codexObject = (value: unknown): CodexMessage => {
 
 /** One persistent Codex app-server; all protocol traffic stays on stdio. */
 export class CodexRpc {
-  private child?: ChildProcessByStdio<Writable | null, Readable | null, Readable>;
-  private nativeChild?: InstanceType<NonNullable<typeof nativeProcess>['CodexChild']>;
-  private readonly nativeInput?: InstanceType<NonNullable<typeof nativeProcess>['CodexStdin']>;
-  private readonly requests = nativeProcess && new nativeProcess.CodexRequests();
+  private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
   private nextId = 0;
   private pending = new Map<
     number,
-    { method?: string; resolve: (result: CodexMessage) => void; reject: (error: Error) => void; cleanup: () => void }
+    { method: string; resolve: (result: CodexMessage) => void; reject: (error: Error) => void; cleanup: () => void }
   >();
-  private readonly outputDrained: Promise<void>;
-  private nativeOutput?: InstanceType<NonNullable<typeof nativeProcess>['CodexStdout']>;
   private failure?: Error;
   private closing?: Promise<void>;
   readonly processIdentity: Promise<HarnessProcessIdentity | undefined>;
@@ -90,8 +82,7 @@ export class CodexRpc {
           const error = message.error ? codexObject(message.error) : undefined;
           const result = error ? undefined : codexObject(message.result ?? {});
           // A malformed reply above must fail this call along with the rest of the transport.
-          const method = this.requests ? this.requests.take(message.id) : call.method;
-          if (method == null) throw new Error('math_codex_untracked_request');
+          const { method } = call;
           this.pending.delete(message.id);
           call.cleanup();
           const code =
@@ -137,96 +128,11 @@ export class CodexRpc {
         start = newline + 1;
       }
     };
-    let nativeIdentity: Promise<HarnessProcessIdentity> | undefined;
-    let finishOutput = () => {};
-    this.outputDrained = nativeProcess
-      ? new Promise<void>(resolve => {
-          finishOutput = resolve;
-        })
-      : Promise.resolve();
-    try {
-      this.nativeOutput =
-        nativeProcess &&
-        new nativeProcess.CodexStdout((frames, eof, tooLarge, errno) => {
-          if (!this.child && !this.nativeChild) return;
-          for (const frame of frames) {
-            if (this.failure) break;
-            receive(frame);
-          }
-          if (!eof) return;
-          finishOutput();
-          if (tooLarge) fail('frame_too_large');
-          else if (errno) fail('stdout_error:code=' + getSystemErrorName(-errno));
-          else void this.close();
-        });
-      this.nativeInput =
-        nativeProcess &&
-        new nativeProcess.CodexStdin(errno => {
-          if (!this.closing)
-            this.fail(new Error('math_codex_transport_closed:stdin_error:code=' + getSystemErrorName(-errno)));
-        });
-      const childEnvironment = { ...environment, CODEX_HOME: profile };
-      if (nativeProcess && this.nativeInput && this.nativeOutput) {
-        try {
-          let onIdentity: ((result: { identity?: HarnessProcessIdentity; error?: string }) => void) | undefined;
-          if (launch?.infoDescriptor !== undefined) {
-            nativeIdentity = new Promise((resolve, reject) => {
-              onIdentity = result =>
-                result.identity
-                  ? resolve(result.identity)
-                  : reject(new Error(result.error ?? 'math_harness_process_identity_unavailable'));
-            });
-            void nativeIdentity.catch(() => {});
-          }
-          this.nativeChild = new nativeProcess.CodexChild(
-            launch?.command ?? executable,
-            childEnvironment,
-            this.nativeInput,
-            this.nativeOutput,
-            (code, signal) => {
-              const signame =
-                signal &&
-                Object.keys(osConstants.signals).find(
-                  s => osConstants.signals[s as keyof typeof osConstants.signals] === signal,
-                );
-              void this.close();
-              void this.outputDrained.then(() =>
-                fail(`process_exit:code=${code ?? 'none'}:signal=${signame ?? 'none'}`),
-              );
-            },
-            launch && {
-              args: launch.args,
-              descriptors: launch.inheritedFds ?? [],
-              infoDescriptor: launch.infoDescriptor,
-            },
-            onIdentity,
-          );
-        } catch (cause) {
-          const errno = /^math_codex_spawn_errno:(\d+)$/u.exec((cause as Error).message);
-          if (errno)
-            throw new Error('math_codex_transport_closed:spawn_error:code=' + getSystemErrorName(-Number(errno[1])));
-          throw cause;
-        }
-      } else {
-        this.child = spawn(launch?.command ?? executable, launch?.args ?? ['app-server', '--listen', 'stdio://'], {
-          env: childEnvironment,
-          stdio: [this.nativeInput?.childFd() ?? 'pipe', this.nativeOutput?.childFd() ?? 'pipe', 'pipe', ...extras],
-          detached: process.platform !== 'win32',
-        }) as ChildProcessByStdio<Writable | null, Readable | null, Readable>;
-      }
-    } catch (error) {
-      this.nativeInput?.close();
-      finishOutput();
-      this.nativeOutput?.close();
-      throw error;
-    } finally {
-      this.nativeInput?.spawned();
-      this.nativeOutput?.spawned();
-    }
-    if (!this.child) {
-      this.processIdentity = nativeIdentity ?? Promise.resolve(undefined);
-      return;
-    }
+    this.child = spawn(launch?.command ?? executable, launch?.args ?? ['app-server', '--listen', 'stdio://'], {
+      env: { ...environment, CODEX_HOME: profile },
+      stdio: ['pipe', 'pipe', 'pipe', ...extras],
+      detached: process.platform !== 'win32',
+    }) as ChildProcessByStdio<Writable, Readable, Readable>;
     trackMathProcessSession(this.child);
     const infoDescriptor = launch?.infoDescriptor;
     this.processIdentity =
@@ -241,23 +147,21 @@ export class CodexRpc {
       void this.close();
     });
     this.child.once('close', (code, signal) => {
-      void this.outputDrained.then(() => fail(`process_exit:code=${code ?? 'none'}:signal=${signal ?? 'none'}`));
+      queueMicrotask(() => fail(`process_exit:code=${code ?? 'none'}:signal=${signal ?? 'none'}`));
     });
-    this.child.stdin?.on('error', error => fail(`stdin_error:code=${errorCode(error)}`));
+    this.child.stdin.on('error', error => fail(`stdin_error:code=${errorCode(error)}`));
     // EOF ends the response transport even if its process is still alive. Let close
     // report the actual exit code after draining all frames, rather than racing it.
-    this.child.stdout?.once('end', () => {
+    this.child.stdout.once('end', () => {
       void this.close();
     });
-    this.child.stdout?.on('data', onData);
+    this.child.stdout.on('data', onData);
   }
 
   private fail(error: Error): void {
     if (this.failure) return;
     this.failure = error;
-    const ids = this.requests ? this.requests.fail() : this.pending.keys();
-    for (const id of ids) {
-      const call = this.pending.get(id)!;
+    for (const call of this.pending.values()) {
       call.cleanup();
       call.reject(error);
     }
@@ -270,16 +174,15 @@ export class CodexRpc {
   private write(message: CodexMessage): void {
     if (this.failure) throw this.failure;
     const json = JSON.stringify(message);
-    if (this.nativeInput) this.nativeInput.write(json);
-    else this.child!.stdin!.write(json + '\n');
+    this.child.stdin.write(json + '\n');
   }
 
   request(method: string, params: CodexMessage, signal?: AbortSignal): Promise<CodexMessage> {
     if (this.failure) return Promise.reject(this.failure);
     if (signal?.aborted) return Promise.reject(signal.reason);
     // Continue draining buffered replies and usage, but never dispatch work to a closing writer.
-    const id = this.requests ? this.requests.open(method) : this.closing ? null : ++this.nextId;
-    if (id == null) return Promise.reject(new Error('math_codex_transport_closed:closing'));
+    if (this.closing) return Promise.reject(new Error('math_codex_transport_closed:closing'));
+    const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (!this.pending.has(id)) return;
@@ -291,14 +194,13 @@ export class CodexRpc {
       };
       const retire = () => {
         cleanup();
-        this.requests?.take(id);
         this.pending.delete(id);
       };
       const abort = () => {
         retire();
         reject(signal!.reason);
       };
-      this.pending.set(id, { method: this.requests ? undefined : method, resolve, reject, cleanup });
+      this.pending.set(id, { method, resolve, reject, cleanup });
       signal?.addEventListener('abort', abort, { once: true });
       try {
         this.write({ id, method, params });
@@ -310,35 +212,18 @@ export class CodexRpc {
   }
 
   async initialize(experimental = false): Promise<void> {
-    await this.request(
-      'initialize',
-      nativeProcess?.codexInitialize(experimental) ?? {
-        clientInfo: { name: 'deepscientist-math', version: '0.1.0' },
-        capabilities: experimental ? { experimentalApi: true } : null,
-      },
-    );
+    await this.request('initialize', {
+      clientInfo: { name: 'deepscientist-math', version: '0.1.0' },
+      capabilities: experimental ? { experimentalApi: true } : null,
+    });
     this.write({ method: 'initialized' });
   }
 
   close(): Promise<void> {
-    this.requests?.close();
-    if (!this.closing) {
-      this.closing = (this.nativeChild?.stop() ?? closeMathProcess(this.child!)).then(async () => {
-        // A TERM handler may deliver the last usage and completion before it closes its stdio.
-        this.nativeInput?.close();
-        const fallback = this.nativeOutput && setTimeout(() => this.nativeOutput?.close(), 3000);
-        try {
-          await this.outputDrained;
-        } finally {
-          clearTimeout(fallback);
-          this.nativeOutput?.close();
-        }
-      });
-    }
-    return this.closing;
+    return (this.closing ??= closeMathProcess(this.child));
   }
   async confirmStopped(): Promise<MathProcessStopReceipt> {
-    const receipt = await (this.nativeChild?.confirm() ?? confirmMathProcessStopped(this.child!));
+    const receipt = await confirmMathProcessStopped(this.child);
     if (receipt.status !== 'stopped') return receipt;
     try {
       // An isolated writer must have reported its identity even on a clean launcher exit.

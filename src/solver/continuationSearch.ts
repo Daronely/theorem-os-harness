@@ -6,7 +6,6 @@ import {
   type ContinuationSnapshot,
 } from './continuationInput';
 import type { ContextSection } from './contextCompiler';
-import type { CooperativeAction } from './tasks';
 import type { SolverProblem } from './problem';
 import { splitsSurrogate } from './textPage';
 
@@ -379,16 +378,6 @@ export function continuationReferenceSection(
   return { id: `continuation-references:${snapshot.digest}`, kind: 'continuation', text: text(count), priority: 7 };
 }
 
-/** Mathematical text of the current responsibility; reviews and assembly receive no automatic references. */
-export function referenceQuery(
-  problem: SolverProblem,
-  taskText: string,
-  action?: CooperativeAction,
-): string | undefined {
-  if (action?.kind === 'task')
-    return [action.task.objective, action.task.informalStatement, action.task.theoremName, action.task.type]
-      .filter(Boolean)
-      .join('\n');
-  if (action && action.kind !== 'lead') return undefined;
+export function referenceQuery(problem: SolverProblem, taskText: string): string {
   return [taskText, ...problem.targets.map(target => target.theoremName)].join('\n');
 }

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MAX_DELIVERY_LINE_BYTES, readDeliveryLines, readMathResponse } from '../src/solver/deliveries';
+import { MAX_DELIVERY_LINE_BYTES, readDeliveryLines } from '../src/solver/deliveries';
 import { readMathText } from '../src/math/mathRuntimeIo';
 
 const roots: string[] = [];
@@ -17,20 +17,6 @@ afterEach(() => {
 });
 
 describe('solver input boundaries', () => {
-  it('rejects linked research inputs while accepting ordinary Markdown', () => {
-    const root = temp(),
-      workspace = path.join(root, 'workspace');
-    fs.mkdirSync(workspace);
-    const outside = path.join(root, 'outside.md'),
-      response = path.join(workspace, 'RESEARCH.md');
-    fs.writeFileSync(outside, '{"summary":"outside"}');
-    fs.symlinkSync(outside, response);
-    expect(() => readMathResponse(workspace, 'math-result')).toThrow('missing_or_too_large');
-    fs.unlinkSync(response);
-    fs.writeFileSync(response, '# Research\nA useful explanation.');
-    expect(readMathResponse(workspace, 'math-result', {}, 'summary').summary).toContain('useful explanation');
-  });
-
   it('rejects oversized and invalid UTF-8 inputs', () => {
     const file = path.join(temp(), 'input');
     fs.writeFileSync(file, '数'.repeat(30));
@@ -130,9 +116,8 @@ describe('solver input boundaries', () => {
 
   it.skipIf(process.platform === 'win32')('rejects FIFOs without waiting for a writer', () => {
     const root = temp(),
-      file = path.join(root, 'RESEARCH.md');
+      file = path.join(root, 'PLAN.jsonl');
     expect(spawnSync('mkfifo', [file], { timeout: 1000 }).status).toBe(0);
     expect(() => readDeliveryLines(file, 0)).toThrow('math_delivery_log_invalid');
-    expect(() => readMathResponse(root, 'math-result')).toThrow('missing_or_too_large');
   });
 });

@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { nativeProcess } from '../math/nativeProcess';
 import {
   canonicalMathJson,
   mathDigest,
@@ -101,8 +100,6 @@ function packedView(resolved: string, text: string, digest: string, manifest: Pa
     Object.defineProperty(sources, sourceDigest, {
       enumerable: true,
       get: () => {
-        if (nativeProcess)
-          return nativeProcess.readKnowledgeObject(resolved, manifest.objectsDirectory, sourceDigest, identity.bytes);
         objectsRoot(resolved, manifest);
         return readSource(root, sourceDigest, identity.bytes);
       },
@@ -118,12 +115,9 @@ function packedView(resolved: string, text: string, digest: string, manifest: Pa
     ...(manifest.routeFindings ? { routeFindings: manifest.routeFindings } : {}),
   };
   validateKnowledgeMetadata(base, manifest.sources);
-  if (nativeProcess) nativeProcess.inspectKnowledgeObjects(resolved, manifest.objectsDirectory, manifest.sources);
-  else {
-    objectsRoot(resolved, manifest);
-    for (const [sourceDigest, identity] of Object.entries(manifest.sources))
-      inspectSource(root, sourceDigest, identity.bytes);
-  }
+  objectsRoot(resolved, manifest);
+  for (const [sourceDigest, identity] of Object.entries(manifest.sources))
+    inspectSource(root, sourceDigest, identity.bytes);
   return { base, digest, text, format: 'v2' as const };
 }
 
@@ -163,17 +157,14 @@ export function writePackedKnowledge(file: string, base: TheoremKnowledgeBase, o
   const text = canonicalMathJson(manifest) + '\n';
   if (Buffer.byteLength(text) > maxBytes) throw new Error('math_knowledge_packed_too_large');
   parseManifest(text);
-  if (nativeProcess) nativeProcess.writeKnowledgeObjects(resolved, objectsDirectory, text, checked.sources);
-  else {
-    fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
-    assertMathCanonicalPath(path.dirname(resolved));
-    fs.mkdirSync(root, { mode: 0o700 });
-    for (const [sourceDigest, source] of Object.entries(checked.sources))
-      writeFrozen(path.join(root, sourceDigest), source);
-    syncMathDirectory(root);
-    writeFrozen(resolved, text);
-    syncMathDirectory(path.dirname(resolved));
-  }
+  fs.mkdirSync(path.dirname(resolved), { recursive: true, mode: 0o700 });
+  assertMathCanonicalPath(path.dirname(resolved));
+  fs.mkdirSync(root, { mode: 0o700 });
+  for (const [sourceDigest, source] of Object.entries(checked.sources))
+    writeFrozen(path.join(root, sourceDigest), source);
+  syncMathDirectory(root);
+  writeFrozen(resolved, text);
+  syncMathDirectory(path.dirname(resolved));
   return { file: resolved, sha256: mathDigest(text), format: 'v2' as const, ...theoremKnowledgeStats(checked) };
 }
 

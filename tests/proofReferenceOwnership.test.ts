@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskProof } from '../src/solver/cooperativeProof';
-import { taskDependenciesReady } from '../src/solver/modules/search';
+import { createRecordedTaskSettlement } from '../src/solver/progress';
 import type { ProofReferences } from '../src/solver/proofReferences';
-import { markTaskReferences, taskReferenceDependencies, taskVersion, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 
 const helper = 'Submission/Helpers.lean';
 const node = (id: string, name = id, dependsOn: string[] = []): TaskRecord => ({
@@ -60,13 +60,12 @@ const proof = (
     startedAt: 1,
     checkedAt: 2,
     durationMs: 1,
-    results: [],
+    results: [{ status: 'kernel_verified', targetCommit: 'checked', receiptId: 'receipt' }],
   },
 });
 function attach(record: TaskRecord, dependencies: TaskRecord[], actualReferences: ProofReferences) {
   actualReferences.tasks = dependencies.map(({ task }) => ({ taskId: task.id, taskDigest: taskVersion(task) }));
   record.integratedCheck = proof(record, actualReferences);
-  markTaskReferences(record.integratedCheck);
 }
 
 describe('saved proof reference dependencies', () => {
@@ -78,41 +77,9 @@ describe('saved proof reference dependencies', () => {
       const actualReferences = references(consumer, { [scope]: [{ file: helper, name: producer.task.theoremName! }] });
       attach(consumer, [producer], actualReferences);
       expect(actualReferences.tasks).toEqual([{ taskId: 'producer', taskDigest: taskVersion(producer.task) }]);
-      expect(taskDependenciesReady(consumer.task, [producer, consumer])).toBe(true);
+      expect(createRecordedTaskSettlement([producer, consumer]).settled(consumer)).toBe(true);
       producer.task = { ...producer.task, revision: producer.task.revision + 1 };
-      expect(taskDependenciesReady(consumer.task, [producer, consumer])).toBe(false);
+      expect(createRecordedTaskSettlement([producer, consumer]).settled(consumer)).toBe(false);
     },
   );
-
-  it('continues to reject cycles formed by actual references', () => {
-    const first = node('first'),
-      second = node('second'),
-      tasks = [first, second];
-    attach(first, [second], references(first, { proof: [{ file: helper, name: second.task.theoremName! }] }));
-    attach(second, [first], references(second, { statement: [{ file: helper, name: first.task.theoremName! }] }));
-    expect(tasks.every(record => !taskDependenciesReady(record.task, tasks))).toBe(true);
-  });
-
-  it('preserves the declared dependency fallback for whole-module fingerprints', () => {
-    const producer = node('producer'),
-      consumer = node('consumer', 'consumer', ['producer']);
-    producer.status = 'blocked';
-    const actualReferences = references(consumer, {
-      proof: [{ file: helper, name: 'Submission.Helpers.generated._proof_1' }],
-    });
-    actualReferences.inputs.push({ file: helper, digest: 'whole-module' });
-    attach(consumer, [], actualReferences);
-    expect(taskReferenceDependencies(consumer)).toBeUndefined();
-    expect(taskDependenciesReady(consumer.task, [producer, consumer])).toBe(false);
-  });
-
-  it('does not let restored reference metadata bypass an unchecked declared dependency', () => {
-    const producer = node('producer'),
-      consumer = node('consumer', 'consumer', ['producer']);
-    producer.status = 'blocked';
-    const actualReferences = { ...references(consumer), tasks: [] };
-    consumer.integratedCheck = proof(consumer, actualReferences);
-    expect(taskReferenceDependencies(consumer)).toBeUndefined();
-    expect(taskDependenciesReady(consumer.task, [producer, consumer])).toBe(false);
-  });
 });

@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { inspectLeanSource } from '../math/leanSource';
 import { canonicalMathJson, mathDigest, writeMathJsonDurable } from '../math/mathRuntimeIo';
-import { nativeProcess } from '../math/nativeProcess';
 import { assertMathAgentSkillsCurrent, type MathAgentSkill } from '../runtime/agentSkills';
 import type { SolverRunState } from './archive';
 import {
@@ -21,13 +20,6 @@ import { VerificationCheckpointError } from './verificationCheckpoint';
 import { VerifierFailureError } from './verifierFailure';
 
 export function savedProofCanResume(state: SolverRunState, reviewAllowed: boolean) {
-  if (nativeProcess)
-    return nativeProcess.savedProofRecovery(
-      reviewAllowed,
-      Boolean(state.pendingResearchFreeze),
-      Boolean(state.check?.passed),
-      state.phase,
-    );
   return (
     reviewAllowed &&
     !state.pendingResearchFreeze &&
@@ -63,12 +55,6 @@ export function createSkillProofLifecycle(input: {
     save();
   };
   const nextRecovery = () => {
-    if (nativeProcess)
-      return nativeProcess.nextProofRecovery(
-        Boolean(state.pendingResearchFreeze),
-        Boolean(state.pendingDeclarationCheck),
-        Boolean(state.pendingProofCheck),
-      );
     if (state.pendingResearchFreeze) return 'freeze';
     if (state.pendingDeclarationCheck) return 'declarations';
     return state.pendingProofCheck ? 'proof' : 'done';
@@ -114,23 +100,12 @@ export function createSkillProofLifecycle(input: {
     const digest = pending?.commit === commit && requested ? mathDigest(fs.readFileSync(requestFile)) : undefined;
     const completed = pending?.phase === 'completed';
     let action: 'check' | 'cleanup' | 'none';
-    if (nativeProcess)
-      action = nativeProcess.declarationRecovery(
-        commit,
-        pending?.commit,
-        pending?.requestDigest,
-        completed,
-        requested,
-        digest,
-      );
-    else {
-      if (
-        pending &&
-        (pending.commit !== commit || (!requested && !completed) || (requested && pending.requestDigest !== digest))
-      )
-        throw new Error('math_declaration_checkpoint_identity_changed');
-      action = completed ? 'cleanup' : requested ? 'check' : 'none';
-    }
+    if (
+      pending &&
+      (pending.commit !== commit || (!requested && !completed) || (requested && pending.requestDigest !== digest))
+    )
+      throw new Error('math_declaration_checkpoint_identity_changed');
+    action = completed ? 'cleanup' : requested ? 'check' : 'none';
     if (action === 'cleanup') {
       // Completion is durable before removal; resume finishes cleanup without
       // repeating a check or trusting the worker-editable feedback file.

@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import { z } from 'zod';
 import { canonicalMathProblemStatementPayloads, type MathProblemContract } from './contracts';
@@ -239,14 +238,6 @@ export function bootstrapLeanTask(
   input: LeanTaskInput,
   hostLibrary?: Readonly<{ artifacts: LibraryReleaseArtifacts; policy: LibraryTaskPolicy }>,
 ): LeanTaskReceipt {
-  if (nativeProcess)
-    return nativeProcess.bootstrapLeanTask(
-      workspace,
-      JSON.stringify(inputSchema.parse(input)),
-      process.env,
-      hostLibrary?.artifacts,
-      hostLibrary?.policy,
-    );
   const inspected = inspectInput(input);
   const environment = getLeanTaskEnvironment(inspected.environment ?? 'standard');
   if (libraryHostConfigPath() && (hostLibrary || inspected.libraryPack !== undefined))
@@ -346,7 +337,6 @@ export function bootstrapLeanTask(
 
 /** The initial Git tree and seed message remain authoritative when a receipt is edited. */
 export function readLeanTaskReceipt(file: string): LeanTaskReceipt {
-  if (nativeProcess) return nativeProcess.authenticatedLeanTaskReceipt(file, process.env);
   file = path.resolve(file);
   assertRegularFile(file);
   // The receipt repeats the source in its contract beside one declaration record per declaration.

@@ -27,7 +27,7 @@ import {
   solverProofImports,
   type SolverProblem,
 } from '../src/solver/problem';
-import { parseCooperationPlan, taskVersion, type CooperativeTask } from '../src/solver/tasks';
+import { type CooperativeTask } from '../src/solver/tasks';
 import { temporaryDirectory } from './helpers/files';
 import { newestLeanBinary } from './helpers/lean';
 
@@ -764,33 +764,6 @@ describe('frozen library modules in solver problems', () => {
       );
     }
   });
-
-  it('keeps plans out of library files and points name collisions at the library', () => {
-    const helper = {
-      id: 'helper',
-      kind: 'lemma',
-      objective: 'Square',
-      theoremName: 'Submission.helper',
-      type: '2 * 2 = 4',
-    };
-    const target = {
-      id: 'goal',
-      kind: 'goal',
-      objective: 'Close',
-      theoremName: 'Submission.bound',
-      dependsOn: ['helper'],
-    };
-    expect(parseCooperationPlan(problem, { tasks: [helper, target] }).tasks[0]!.proofPath).toBe('Submission.lean');
-    expect(() => parseCooperationPlan(problem, { tasks: [{ ...helper, proofPath: lib }, target] })).toThrow(
-      /^math_plan_frozen_proof_path: .*Submission\/Library modules are frozen host libraries/u,
-    );
-    expect(() =>
-      parseCooperationPlan(problem, { tasks: [{ ...helper, theoremName: 'Submission.two_mul_two' }, target] }),
-    ).toThrow(`"libraryFile":"${lib}"}. This name is already proved in a frozen Submission/Library module`);
-    expect(() =>
-      parseCooperationPlan(problem, { tasks: [{ ...helper, theoremName: 'Submission.bound' }, target] }),
-    ).toThrow('A helper must not reuse the final name component of a frozen declaration.');
-  });
 });
 
 describe('library module guidance in research prompts', () => {
@@ -808,52 +781,20 @@ describe('library module guidance in research prompts', () => {
     },
     contract: { formalStatement: 'theorem main : True := by sorry', assumptions: [] },
   } as unknown as SolverProblem;
-  const lemma: CooperativeTask = {
-    id: 'api',
-    kind: 'lemma',
-    objective: 'Basic API',
-    theoremName: 'Submission.helper',
-    type: 'True',
-    proofPath: 'Submission.lean',
-    dependsOn: [],
-    revision: 0,
-  };
-  const build = (task?: CooperativeTask) =>
-    buildResearchContext(
-      problem,
-      { cooperation: { tasks: [{ task: lemma, status: 'pending', attempts: 0 }] } } as unknown as SolverRunState,
-      {
-        root: '/runtime',
-        worktree: '/proof',
-        environment: {},
-        taskText: 'Prove it',
-        retrievalRoot: '/library',
-        maxOptionalContextBytes: 0,
-        frozenContexts: { 'Submission.lean': '' },
-        assignment: task
-          ? {
-              kind: 'task',
-              task,
-              assignment: {
-                taskId: task.id,
-                taskDigest: taskVersion(task),
-                workerId: 'worker',
-                seedCommit: 'fixed-commit',
-              },
-            }
-          : { kind: 'lead', seedCommit: 'fixed-commit' },
-      },
-    );
+  const build = () =>
+    buildResearchContext(problem, {} as SolverRunState, {
+      root: '/runtime',
+      worktree: '/proof',
+      environment: {},
+      taskText: 'Prove it',
+      retrievalRoot: '/library',
+      maxOptionalContextBytes: 0,
+      frozenContexts: { 'Submission.lean': '' },
+    });
 
   it('keeps frozen libraries read-only while retaining import guidance', () => {
-    const lead = build();
-    expect(lead.instructions).toContain(
-      'Leave all Lean source files, imports and environment configuration unchanged.',
-    );
-    expect(lead.instructions).toContain('Edit only /proof/RESEARCH.md, /proof/.scratch/plan.json.');
-    expect(lead.instructions).toContain('Save RESEARCH.md and delivery logs at these exact worktree-root paths');
-    const prover = build(lemma);
-    expect(prover.instructions).toContain('Edit only /proof/Submission.lean, /proof/RESEARCH.md,');
+    const prover = build();
+    expect(prover.instructions).toContain('Edit only /proof/Submission.lean, /proof/RESEARCH.md.');
     expect(prover.instructions).toContain(
       `${lib} is a frozen host library that Lean rechecked before this run: import the module that holds a declaration`,
     );
@@ -869,15 +810,6 @@ describe('library module guidance in research prompts', () => {
     );
     expect(prover.message).not.toContain('frozen-context:');
     expect(prover.message).not.toContain('two_mul_two');
-    expect(lead.instructions).not.toContain(`/proof/${lib}`);
     expect(prover.instructions).not.toContain(`/proof/${lib}`);
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

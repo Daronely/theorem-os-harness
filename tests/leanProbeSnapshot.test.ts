@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listLeanProbePackageInputs, readLeanProbeSnapshotFile } from '../src/math/leanProbeSnapshot';
 
 describe('Lean dependency snapshots', () => {
@@ -183,12 +183,4 @@ describe('Lean dependency snapshots', () => {
       }),
     ).toThrow('math_path_invalid');
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

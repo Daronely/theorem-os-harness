@@ -94,11 +94,9 @@ export function installedLibraryRetrievals(input: InstalledLibraryRetrievalInput
       .filter(retrieval => retrieval.sectionId.startsWith('knowledge-application-hints:'))
       .flatMap(retrieval => retrieval.candidateIds),
   );
-  const text = [
-    input.action?.kind === 'task' ? input.action.task.objective : '',
-    input.taskText ?? '',
-    problem.contract.informalStatement,
-  ].join('\n');
+  const text = [input.action?.task.objective ?? '', input.taskText ?? '', problem.contract.informalStatement].join(
+    '\n',
+  );
   const names = qualifiedLeanReferences(text),
     requested = new Set(names);
   const byName = new Map(
@@ -131,9 +129,7 @@ export function installedLibraryRetrievals(input: InstalledLibraryRetrievalInput
       };
     });
   const target =
-    input.forApplication && input.action?.kind === 'task'
-      ? taskKnowledgeSearchTarget(problem, input.action.task)?.goal
-      : undefined;
+    input.forApplication && input.action ? taskKnowledgeSearchTarget(problem, input.action.task)?.goal : undefined;
   if (!target) return retrievals;
   const entries = new Map(library.base.entries.map(entry => [entry.id, entry]));
   retrievals = retrievals.map(retrieval => {

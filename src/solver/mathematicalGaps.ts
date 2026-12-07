@@ -1,14 +1,6 @@
-import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import type { DeliveryRecord } from './deliveries';
 import { plannedTaskDependencyIds } from './modules/search';
-import {
-  isAdvisoryTask,
-  taskGroup,
-  taskReferenceDependencies,
-  taskVersion,
-  type CooperativeTask,
-  type TaskRecord,
-} from './tasks';
+import { isAdvisoryTask, taskGroup, taskVersion, type CooperativeTask, type TaskRecord } from './tasks';
 import type { MathematicalGap, NextCheck } from './mathematicalGapContract';
 export { mathematicalGapSchema, type MathematicalGap } from './mathematicalGapContract';
 export type MathematicalGapScope = Readonly<{
@@ -42,14 +34,13 @@ export function nextCheckExecutionMatchesTask(check: NextCheck, target: Cooperat
 }
 
 /** A public source does not publish a private consumer's contract or an executable target's inputs. */
-export function mathematicalGapVisible(delivery: DeliveryRecord, state: GapState, viewer?: CooperativeTask): boolean {
+function mathematicalGapVisible(delivery: DeliveryRecord, state: GapState, viewer: CooperativeTask): boolean {
   if (!delivery.mathematicalGap && !delivery.mathematicalGapScope) return true;
   const scope = delivery.mathematicalGapScope;
   if (!scope || !delivery.mathematicalGap) return false;
-  const visible = (task: CooperativeTask) =>
-    !viewer || taskGroup(task) === taskGroup(viewer) || task.sharing !== 'group';
+  const visible = (task: CooperativeTask) => taskGroup(task) === taskGroup(viewer) || task.sharing !== 'group';
   const check = delivery.mathematicalGap.nextCheck;
-  if (viewer && check?.execution) {
+  if (check?.execution) {
     const targetId =
       check.targetTaskId ??
       (check.execution.kind === 'proof-search'
@@ -112,8 +103,7 @@ export function bindMathematicalGap(
       throw new Error('math_delivery_invalid:gap_previous');
   }
   const nodes = new Map(state.tasks.map(node => [node.task.id, node]));
-  const ids = (node: TaskRecord) =>
-    taskReferenceDependencies(node)?.map(reference => reference.taskId) ?? plannedTaskDependencyIds(node, state.tasks);
+  const ids = (node: TaskRecord) => plannedTaskDependencyIds(node, state.tasks);
   const sourceNode = nodes.get(source.id),
     visited = new Set([source.id]);
   const pending = [
@@ -137,7 +127,6 @@ export function bindMathematicalGap(
 export function mathematicalGaps(
   state: GapState,
   identity: { problemReceiptDigest: string; environmentDigest: string },
-  viewer?: CooperativeTask,
 ) {
   const nodes = new Map(state.tasks.map(node => [node.task.id, node.task]));
   return (state.deliveries ?? []).flatMap(delivery => {
@@ -146,7 +135,6 @@ export function mathematicalGaps(
     if (
       !gap ||
       !scope ||
-      !mathematicalGapVisible(delivery, state, viewer) ||
       scope.problemReceiptDigest !== identity.problemReceiptDigest ||
       delivery.taskDigest !== taskVersion(scope.source) ||
       gap.consumer.taskDigest !== taskVersion(scope.consumer)
@@ -175,145 +163,4 @@ export function mathematicalGaps(
       },
     ];
   });
-}
-
-export const MATHEMATICAL_GAP_ENTRY_MAX_BYTES = 8 * 1024;
-export const MATHEMATICAL_GAP_CONTEXT_MAX_BYTES = 32 * 1024;
-const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
-function preview(value: string, maxBytes: number) {
-  if (jsonBytes(value) <= maxBytes) return value;
-  let lower = 0,
-    upper = Math.min(value.length, maxBytes),
-    end = 0;
-  while (lower <= upper) {
-    const middle = Math.floor((lower + upper) / 2);
-    if (jsonBytes(value.slice(0, middle)) <= maxBytes) {
-      end = middle;
-      lower = middle + 1;
-    } else upper = middle - 1;
-  }
-  if (end && /[\uD800-\uDBFF]/u.test(value[end - 1]!)) end--;
-  return {
-    preview: value.slice(0, end),
-    complete: false as const,
-    bytes: Buffer.byteLength(value),
-    sha256: mathDigest(value),
-  };
-}
-function gapEntry(item: ReturnType<typeof mathematicalGaps>[number], textBytes: number) {
-  const { scope } = item;
-  const descriptions = {
-    previousGap: preview(item.previousGap, textBytes),
-    reduced: preview(item.reduced, textBytes),
-    remaining: preview(item.remaining, textBytes),
-    evidenceScope: preview(item.evidenceScope, textBytes),
-  };
-  const reconsiderWhen = item.reconsiderWhen.slice(0, 4).map(value => preview(value, 256));
-  const evidenceRefs = item.evidenceRefs.slice(0, 4).map(value => preview(value, 256));
-  const dependencies = scope.dependencies.slice(0, 4);
-  const execution = item.nextCheck?.execution;
-  const executionPreview =
-    execution?.kind === 'application'
-      ? {
-          ...execution,
-          expression: preview(execution.expression, textBytes),
-          expectedType: preview(execution.expectedType, textBytes),
-          context: {
-            file: preview(execution.context.file, 256),
-            declaration: preview(execution.context.declaration, 256),
-          },
-        }
-      : execution && {
-          ...execution,
-          ...(execution.checkpoint
-            ? { checkpoint: { ...execution.checkpoint, path: preview(execution.checkpoint.path, 256) } }
-            : {}),
-        };
-  const nextCheck = item.nextCheck && {
-    ...item.nextCheck,
-    objective: preview(item.nextCheck.objective, textBytes),
-    expectedEvidence: preview(item.nextCheck.expectedEvidence, textBytes),
-    ...(executionPreview ? { execution: executionPreview } : {}),
-  };
-  const executionComplete =
-    !executionPreview ||
-    (executionPreview.kind === 'application'
-      ? typeof executionPreview.expression === 'string' &&
-        typeof executionPreview.expectedType === 'string' &&
-        Object.values(executionPreview.context).every(value => typeof value === 'string')
-      : !executionPreview.checkpoint || typeof executionPreview.checkpoint.path === 'string');
-  const checkComplete =
-    !nextCheck ||
-    (typeof nextCheck.objective === 'string' && typeof nextCheck.expectedEvidence === 'string' && executionComplete);
-  const complete =
-    Object.values(descriptions).every(value => typeof value === 'string') &&
-    reconsiderWhen.every(value => typeof value === 'string') &&
-    item.reconsiderWhen.length === reconsiderWhen.length &&
-    evidenceRefs.every(value => typeof value === 'string') &&
-    item.evidenceRefs.length === evidenceRefs.length &&
-    scope.dependencies.length === dependencies.length &&
-    checkComplete;
-  return {
-    deliveryId: item.deliveryId,
-    consumer: item.consumer,
-    previousDeliveryId: item.previousDeliveryId,
-    ...(nextCheck ? { nextCheck } : {}),
-    ...descriptions,
-    reconsiderWhen,
-    evidenceRefs,
-    dependencies,
-    complete,
-    omittedRetryConditions: item.reconsiderWhen.length - reconsiderWhen.length,
-    omittedEvidenceRefs: item.evidenceRefs.length - evidenceRefs.length,
-    omittedDependencies: scope.dependencies.length - dependencies.length,
-    evidenceRefsDigest: mathDigest(canonicalMathJson(item.evidenceRefs)),
-    dependenciesDigest: mathDigest(canonicalMathJson(scope.dependencies)),
-    scopeStatus: item.scopeStatus,
-    evidence: item.evidence,
-    findingDigest: item.findingDigest,
-    commit: item.commit,
-    createdAt: item.createdAt,
-    scopeDigest: mathDigest(canonicalMathJson(scope)),
-    source: { taskId: scope.source.id, taskDigest: taskVersion(scope.source) },
-    environmentDigest: scope.environmentDigest,
-    read: { file: 'COOPERATION.json', collection: 'mathematicalGaps', deliveryId: item.deliveryId },
-  };
-}
-
-/** Keep the latest gap per original and route in mandatory context, with full immutable retrieval handles. */
-export function mathematicalGapContext(entries: ReturnType<typeof mathematicalGaps>) {
-  const latest = new Map<string, (typeof entries)[number]>();
-  for (const item of entries) latest.set(canonicalMathJson([item.consumer.taskId, taskGroup(item.scope.source)]), item);
-  const selected = [...latest.values()]
-    .sort((a, b) => b.createdAt - a.createdAt || a.deliveryId.localeCompare(b.deliveryId))
-    .slice(0, 8);
-  const shown: ReturnType<typeof gapEntry>[] = [];
-  const packet = (items: typeof shown) => ({
-    total: entries.length,
-    shown: items.length,
-    complete: latest.size === items.length && items.every(item => item.complete),
-    omittedRoutes: latest.size - items.length,
-    omittedForBudget: selected.length - items.length,
-    maxBytes: MATHEMATICAL_GAP_CONTEXT_MAX_BYTES,
-    entries: items,
-  });
-  for (const item of selected) {
-    let display = gapEntry(item, 1024);
-    if (jsonBytes(display) > MATHEMATICAL_GAP_ENTRY_MAX_BYTES) display = gapEntry(item, 512);
-    if (
-      jsonBytes(display) <= MATHEMATICAL_GAP_ENTRY_MAX_BYTES &&
-      jsonBytes(packet([...shown, display])) <= MATHEMATICAL_GAP_CONTEXT_MAX_BYTES
-    )
-      shown.push(display);
-  }
-  return packet(shown);
-}
-
-/** Full and same-thread dispatches carry the same bounded gap evidence, not just its retrieval ids. */
-export function mathematicalGapContextText(entries: ReturnType<typeof mathematicalGaps>) {
-  return entries.length
-    ? 'Persistent mathematical gaps (advisory; historical-scope reports require review of changed inputs; ' +
-        'complete records remain in COOPERATION.json):\n' +
-        JSON.stringify(mathematicalGapContext(entries))
-    : '';
 }

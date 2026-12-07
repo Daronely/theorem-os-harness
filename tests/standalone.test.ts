@@ -152,7 +152,7 @@ describe('standalone build identity', () => {
     fs.chmodSync(f.file, 0o400);
     expect(() => readMathBuildManifest(f.file, f.root, f.bundleRoot)).toThrow('math_build_manifest_invalid');
   });
-  function buildCheckout(addon?: string) {
+  function buildCheckout() {
     const directory = temp();
     const root = path.join(directory, 'source');
     const state = path.join(directory, 'state');
@@ -161,7 +161,7 @@ describe('standalone build identity', () => {
       fs.cpSync(path.resolve(name), path.join(root, name), { recursive: true });
     fs.symlinkSync(fs.realpathSync('node_modules'), path.join(root, 'node_modules'), 'dir');
     const rebuild = () =>
-      spawnSync('bun', ['scripts/build.ts', '--state-root', state, ...(addon ? ['--native-process', addon] : [])], {
+      spawnSync('bun', ['scripts/build.ts', '--state-root', state], {
         cwd: root,
         encoding: 'utf8',
         timeout: 15_000,
@@ -176,20 +176,6 @@ describe('standalone build identity', () => {
     expect(bundleCount).toBe(1);
     return { root, state, rebuild, buildManifestRef, bundleRoot };
   }
-
-  it.runIf(process.platform === 'linux')('checks the solver copy of the packaged native addon', () => {
-    const addon = path.join(temp(), 'native-fixture.node');
-    fs.writeFileSync(addon, 'native payload fixture');
-    const { root, buildManifestRef, bundleRoot } = buildCheckout(addon);
-    const solverAddon = path.join(bundleRoot, 'theoremos-process.node');
-    const verify = () => readMathBuildManifest(buildManifestRef, root, bundleRoot, 'runtime');
-    expect(verify().bundleRoot).toBe(bundleRoot);
-
-    fs.unlinkSync(solverAddon);
-    expect(verify).toThrow('math_build_artifact_changed');
-    fs.writeFileSync(solverAddon, 'differing native bytes', { mode: 0o444 });
-    expect(verify).toThrow('math_build_artifact_changed');
-  });
 
   it('seeds a continuation through the frozen solver despite unrelated source changes', () => {
     const { root, buildManifestRef } = buildCheckout();

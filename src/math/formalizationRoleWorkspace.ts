@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalMathJson, mathDigest, readMathFile, readMathText, writeMathFrozen } from './mathRuntimeIo';
-import { nativeProcess } from './nativeProcess';
 import { assertMathCanonicalPath, isMathPathWithin } from './paths';
 
 export type RoleContract = {
@@ -22,7 +21,6 @@ export function formalizationRoleWorkspace(
   instructions: string,
   schema: string,
 ): FormalizationRoleWorkspace {
-  if (nativeProcess) return new nativeProcess.FormalizationRoleWorkspace(input, instructions, schema);
   return {
     contract: () => ({
       schema: 'theorem-os.formalization-role-contract.v1',

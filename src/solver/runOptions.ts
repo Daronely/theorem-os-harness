@@ -1,7 +1,6 @@
 import { parseArgs } from 'node:util';
 import { canonicalMathJson } from '../math/mathRuntimeIo';
 import { requireCodexHarness } from '../runtime/researchHarness';
-import { nativeProcess } from '../math/nativeProcess';
 import type { SolverRunState } from './archive';
 import { legacyCollaborationRetired } from './researchRetirement';
 import { DEFAULT_TEAM_AGENTS, MIN_TEAM_AGENTS, MAX_TEAM_AGENTS } from './teamCapacity';
@@ -63,7 +62,6 @@ function raw(args: string[]) {
 }
 export type RunValues = ReturnType<typeof raw>;
 export function parseRunOptions(args: string[], entryPoint: string): RunValues {
-  if (nativeProcess) return nativeProcess.parseSolverOptions(args, entryPoint);
   const values = raw(args);
   if (values.help) return values;
   requireCodexHarness(values.harness ?? 'codex');
@@ -116,25 +114,6 @@ export function resolveRunStrategy(
   modelSpecified: boolean,
   customModules = false,
 ): Strategy {
-  if (nativeProcess)
-    return nativeProcess.solverStrategy(
-      values,
-      savedConfiguration && {
-        coordination: savedConfiguration.coordination,
-        agentHarness: { id: savedConfiguration.agentHarness?.id },
-        model: savedConfiguration.model,
-        researchMode: savedConfiguration.researchMode,
-        researchSkill: { loading: savedConfiguration.researchSkill?.loading },
-        commonResearchSkill: savedConfiguration.commonResearchSkill,
-        researchDelegation: {
-          mode: savedConfiguration.researchDelegation?.mode,
-          maxAgents: savedConfiguration.researchDelegation?.maxAgents,
-        },
-        researchSkillWorkflow: savedConfiguration.researchSkillWorkflow,
-      },
-      modelSpecified,
-      customModules,
-    );
   if (
     savedConfiguration?.commonResearchSkill ||
     values['skill-delegation'] === 'read-only' ||
@@ -201,12 +180,6 @@ export function resolveRunStrategy(
   };
 }
 export function resolveRunLimits(values: RunValues, strategy: Strategy, savedApproval: boolean) {
-  if (nativeProcess) {
-    const limits = nativeProcess.solverLimits(values, strategy, savedApproval);
-    for (const key of ['maxRunMs', 'proofTimeoutMs', 'preparationMs', 'maxTurnMs', 'maxTurns', 'evaluatorMs'] as const)
-      if (limits[key] === 0) limits[key] = Infinity;
-    return limits;
-  }
   const required = (key: keyof RunValues) => {
     const v = values[key];
     if (typeof v !== 'string' || !v.trim()) throw new Error(`--${key} is required`);
@@ -284,7 +257,6 @@ export function frozenRunConfiguration(state: SolverRunState, input: FrozenInput
     worktree: state.worktree,
     identity: savedIdentity,
   };
-  if (nativeProcess) return nativeProcess.solverFrozenConfiguration(saved, { ...input, identity: expectedIdentity });
   const equal = (a: unknown, b: unknown) => canonicalMathJson(a ?? null) === canonicalMathJson(b ?? null);
   if (!equal(saved.agentHarness, input.agentHarness)) throw new Error('math_resume_harness_identity_changed');
   if (

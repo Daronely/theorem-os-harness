@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,16 +38,6 @@ function readPrivateFile(file: string, maxBytes: number): Buffer {
 
 /** Host-private disk cache. Each run still receives its own unlinked image and mount. */
 export function openMathProofEnvironmentCache(root: string) {
-  if (nativeProcess) {
-    const cache = nativeProcess.openProofImageCache(root);
-    return {
-      read: (fingerprint: string) => cache.read(fingerprint) ?? undefined,
-      imagePath: (entry: MathProofEnvironmentCacheEntry) => cache.imagePath(entry),
-      createImagePath: (fingerprint: string) => cache.createImagePath(fingerprint),
-      publish: (entry: MathProofEnvironmentCacheEntry) => cache.publish(entry),
-      invalidate: (fingerprint: string) => cache.invalidate(fingerprint),
-    };
-  }
   assertMathCanonicalPath(root);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(root);

@@ -3,12 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_EXAMPLE_PROOF } from '../src/math/localExample';
 import type { MathematicsVerifierBatchRequest } from '../src/math/verifier';
-import {
-  checkTaskProof,
-  checkTaskProofs,
-  createTaskSourceProjector,
-  TaskProofCache,
-} from '../src/solver/cooperativeProof';
+import { checkTaskProof, checkTaskProofs, createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { committedSource, commitSolverSources, type SolverProblem } from '../src/solver/problem';
 import { taskVersion, type CooperativeTask, type TaskAssignment } from '../src/solver/tasks';
 import { localExample } from './helpers/solver';
@@ -29,7 +24,7 @@ vi.mock('../src/math/mathProofEnvironment', async original => ({
 
 describe('compact single-task proof checks', () => {
   let directory: string, workspace: string, file: string, problem: SolverProblem;
-  let env: NodeJS.ProcessEnv, controller: AbortController, cache: TaskProofCache;
+  let env: NodeJS.ProcessEnv, controller: AbortController;
   const task: CooperativeTask = {
     id: 'helper',
     kind: 'lemma',
@@ -72,7 +67,6 @@ describe('compact single-task proof checks', () => {
       Infinity,
       [],
       'environment',
-      cache,
     );
   const verified = (request: MathematicsVerifierBatchRequest) =>
     receiptBatch(request, {
@@ -90,7 +84,6 @@ describe('compact single-task proof checks', () => {
     fs.writeFileSync(envFile, '');
     env = { PATH: '/usr/bin:/bin', DEEPSCIENTIST_MATH_ENV_FILE: envFile };
     controller = new AbortController();
-    cache = new TaskProofCache();
     host.verify.mockReset().mockImplementation(async request => verified(request));
   });
   afterEach(() => {
@@ -113,18 +106,6 @@ describe('compact single-task proof checks', () => {
       preserved: proof.changes,
     })(task, []);
     expect(hostProjection.get('Submission.lean')).toBe(projected);
-  });
-
-  it('reuses the same kernel artifact after unrelated inherited helpers are appended', async () => {
-    const first = write(source()),
-      initial = await check(first);
-    const second = write(source('lemma another : True := by trivial\n\n'));
-    const next = await check(second);
-    expect(second).not.toBe(first);
-    expect(host.verify).toHaveBeenCalledOnce();
-    expect(next.verification).toEqual(initial.verification);
-    expect(next.projectionReuse).toBeDefined();
-    expect(next.sourceDigest).not.toBe(initial.sourceDigest);
   });
 
   it('keeps changed sibling declarations in the independent check', async () => {
@@ -192,19 +173,10 @@ describe('compact single-task proof checks', () => {
       controller.signal,
       Infinity,
       'environment',
-      cache,
     );
     expect(proofs.every(proof => proof.passed && !proof.projectionMode)).toBe(true);
     expect(host.verify).toHaveBeenCalledOnce();
     expect(host.verify.mock.calls[0]![0].items).toHaveLength(2);
     expect(checkedSource(host.verify.mock.calls[0]![0])).toContain('lemma expensive');
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

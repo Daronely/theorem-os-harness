@@ -167,19 +167,23 @@ describe('pinned PutnamBench proof tasks', () => {
     expect(blobs.some(args => args.at(-1)!.includes('informal_solution'))).toBe(false);
   });
 
-  it('distinguishes answer holes from proof regions that existing source guards freeze', () => {
+  it('accepts editable proof holes and excludes holes in frozen definitions or commands', () => {
     const fixture = repository({
       putnam_1962_a1:
         'import Mathlib\ndef answer : Nat := by\n  sorry\ntheorem putnam_1962_a1 : answer = 0 := by\n  sorry\n',
       putnam_1962_a2: 'import Mathlib\ndef answer : Nat := _\ntheorem putnam_1962_a2 : answer = 0 := by\n  sorry\n',
       putnam_1962_a3: 'import Mathlib\ntheorem putnam_1962_a3 : True :=\nsorry\n',
-      putnam_1962_a4: sourceFor('putnam_1962_a4'),
+      putnam_1962_a4: sourceFor('putnam_1962_a4') + '#check (show True from sorry)\n',
+      putnam_1962_a5: sourceFor('putnam_1962_a5'),
     });
     const catalog = readPutnamBenchCatalog(fixture.root);
-    expect(catalog.problems.map(problem => problem.id)).toEqual(['putnam_1962_a4']);
+    expect(catalog.problems.map(problem => problem.id)).toEqual(['putnam_1962_a3', 'putnam_1962_a5']);
     expect(catalog.excludedCounts).toEqual({ answer_definition_placeholder: 2, proof_region_not_editable: 1 });
     expect(() => readPutnamBenchProblem(fixture.root, 'putnam_1962_a1')).toThrow(
       'putnam_bench_problem_ineligible:answer_definition_placeholder',
+    );
+    expect(() => readPutnamBenchProblem(fixture.root, 'putnam_1962_a4')).toThrow(
+      'putnam_bench_problem_ineligible:proof_region_not_editable',
     );
   });
 

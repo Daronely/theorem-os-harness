@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import { autoBuildAdmission, autoBuildOperation, nextAutoBuildStep } from './autoLibraryControl';
 import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFiles } from './workflowSession';
 import fs from 'node:fs';
@@ -977,7 +976,7 @@ async function build(context: {
           'planner-input',
           JSON.stringify(raw),
         )
-      : nativeProcess?.autoLibraryPlannerInput(JSON.stringify(raw));
+      : undefined;
     const input =
       nativeInput ??
       autoLibraryPlannerInput({

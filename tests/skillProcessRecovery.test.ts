@@ -118,9 +118,6 @@ const recoveryPhases = [
   'whole-proof-accepted',
 ] as const;
 let runtimeRoot: string, runtimeManifest: string;
-const nativeAddon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-let nativeBytes: Buffer | undefined,
-  nativeDefine: Record<string, string> = {};
 beforeAll(() => {
   // The mutable development worktree is never built into or used as a fake manifest.
   // Freeze private real source and the four normal bundles for both owner processes.
@@ -137,12 +134,6 @@ beforeAll(() => {
   const startedAt = new Date().toISOString(),
     source = mathBuildSource(runtimeRoot);
   const bundleRoot = path.join(runtimeRoot, 'out/main');
-  if (nativeAddon) {
-    nativeBytes = fs.readFileSync(nativeAddon);
-    nativeDefine = { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(mathDigest(nativeBytes)) };
-    fs.mkdirSync(bundleRoot, { recursive: true });
-    fs.writeFileSync(path.join(bundleRoot, 'theoremos-process.node'), nativeBytes, { mode: 0o444, flag: 'wx' });
-  }
   buildSync({
     entryPoints: Object.fromEntries(
       ['runMathProof', 'searchLean', 'checkLean'].map((name, index) => [
@@ -154,7 +145,7 @@ beforeAll(() => {
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    define: { ...tacticBatteryCacheTestDefines(path.join(runtimeRoot, 'tactic-battery-cache')), ...nativeDefine },
+    define: tacticBatteryCacheTestDefines(path.join(runtimeRoot, 'tactic-battery-cache')),
     nodePaths: [path.join(sourceRoot, 'node_modules')],
     loader: { '.py': 'text', '.lean': 'text' },
     logLevel: 'silent',
@@ -283,8 +274,6 @@ describe.skipIf(process.platform !== 'linux')('skill mode across actual owner pr
         }),
       );
       const executable = path.join(root, 'owner.mjs');
-      if (nativeBytes)
-        fs.writeFileSync(path.join(root, 'theoremos-process.node'), nativeBytes, { mode: 0o444, flag: 'wx' });
       buildSync({
         stdin: { contents: owner, resolveDir: repo, loader: 'ts' },
         outfile: executable,
@@ -292,7 +281,7 @@ describe.skipIf(process.platform !== 'linux')('skill mode across actual owner pr
         platform: 'node',
         format: 'esm',
         loader: { '.py': 'text', '.lean': 'text' },
-        define: { ...tacticBatteryCacheTestDefines(path.join(root, 'tactic-battery-cache')), ...nativeDefine },
+        define: tacticBatteryCacheTestDefines(path.join(root, 'tactic-battery-cache')),
         nodePaths: [path.join(process.cwd(), 'node_modules')],
         banner: {
           js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); const __dirname = import.meta.dirname;",

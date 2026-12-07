@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { canonicalMathJson, createMathJsonCheckpointWriter } from '../src/math/mathRuntimeIo';
+import { canonicalMathJson, createMathJsonCheckpointWriter, mathDigest } from '../src/math/mathRuntimeIo';
 import { readSolverRunState, writeSolverRunState, type SolverRunState } from '../src/solver/archive';
-import { captureResearchBasis, settleResearch } from '../src/solver/researchRecords';
+import type { ResearchBasis, ResearchRecord } from '../src/solver/researchRecords';
 import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 
 const task: CooperativeTask = {
@@ -20,28 +20,35 @@ describe('research completion archive schema', () => {
   let root: string, state: SolverRunState;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'research-archive-'));
-    const basis = captureResearchBasis(task, {
+    const basis: ResearchBasis = {
+      schema: 'theorem-os.research-basis.v1',
       problemReceiptDigest: 'fixture-receipt',
       environmentDigest: 'fixture-environment',
       sourceDigest: 'fixture-source',
-      tasks: [],
-    });
-    const assignment = {
       taskId: task.id,
       taskDigest: taskVersion(task),
+      dependencies: [],
+    };
+    const assignment = {
+      taskId: task.id,
+      taskDigest: basis.taskDigest,
       seedCommit: 'fixture-seed',
       workerId: 'researcher',
       assignmentId: 'fixture-assignment',
-      researchBasis: basis,
+      researchBasis: structuredClone(basis),
     };
-    const completion = settleResearch({
+    const completion: ResearchRecord = {
+      schema: 'theorem-os.research-record.v1',
       id: 'publication',
-      assignment,
-      basis,
+      taskId: assignment.taskId,
+      taskDigest: assignment.taskDigest,
+      assignmentKey: 'fixture-assignment-key',
+      seedCommit: assignment.seedCommit,
       commit: 'fixture-delivery',
-      finding,
+      basis,
+      findingDigest: mathDigest(finding),
       complete: true,
-    })!;
+    };
     state = {
       schema: 'deepscientist.math.solver.v1',
       runId: 'fixture',
@@ -87,6 +94,54 @@ describe('research completion archive schema', () => {
     writeSolverRunState(file, state);
     return readSolverRunState(file);
   };
+
+  it('retains archived goal progress and its proposed next checks', () => {
+    const goalProgress = {
+      schema: 'theoremos.goal-progress.v1',
+      problemReceiptDigest: state.problem.receiptDigest,
+      sequence: 2,
+      goals: [
+        {
+          key: 'original',
+          proofPath: 'Main.lean',
+          theoremName: 'original',
+          activeMs: 100,
+          observedAt: 200,
+          active: false,
+          seenEvidence: [],
+          closed: false,
+          coreActiveMs: 80,
+          coreFrontier: [{ taskId: 'helper', taskDigest: 'saved-task', contractDigest: 'saved-contract' }],
+        },
+      ],
+      pending: { id: 'review-2', at: 200, goalKeys: ['original'], goalIds: ['original'] },
+      decisions: [
+        {
+          id: 'review-1',
+          at: 100,
+          reason: 'Check the induction step.',
+          goalKeys: ['original'],
+          nextChecks: [
+            {
+              action: 'construction-check',
+              targetTaskId: 'helper',
+              objective: 'Check the base case.',
+              expectedEvidence: 'A Lean diagnostic.',
+            },
+          ],
+        },
+      ],
+    } as const;
+    const file = path.join(root, 'state.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        ...state,
+        cooperation: { ...state.cooperation, goalProgress },
+      }),
+    );
+    expect(readSolverRunState(file).cooperation!.goalProgress).toEqual(goalProgress);
+  });
 
   it('keeps canonical checkpoint bytes across no-op saves, in-place edits and file replacement', () => {
     const file = path.join(root, 'state.json');

@@ -86,7 +86,7 @@ describe('evaluator failure attribution in persisted run results', () => {
   });
 
   it('permits unlimited preparation past an hour without arming an overflowing timer or dispatching a model', async () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
     const timers = vi.spyOn(globalThis, 'setTimeout');
     host.prepare.mockImplementation(async ({ timeoutMs, signal }) => {
       expect(timeoutMs).toBe(Infinity);
@@ -105,7 +105,7 @@ describe('evaluator failure attribution in persisted run results', () => {
   });
 
   it.each([1, 2_147_484])('interrupts preparation at its explicit %s-second deadline', async seconds => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
     let observed: { timeoutMs: number; abortedBeforeDeadline: boolean; abortedAtDeadline: boolean } | undefined;
     host.prepare.mockImplementation(async ({ timeoutMs, signal }) => {
       await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);

@@ -1,6 +1,5 @@
 import { mathConstructionImports, mathConstructionImportSpans } from '../math/mathConstructionSources';
 import { maskLeanCommentsAndStrings } from '../math/leanSyntax';
-import { nativeProcess } from '../math/nativeProcess';
 import { conditionalProjection, type ConditionalDependency } from './conditionalProjection';
 import { declarationStartWithDoc } from './taskDeclarationStart';
 import { solverProofImports, type SolverSourceConstraints } from './problem';
@@ -21,10 +20,6 @@ export type TaskFileProjection = {
 
 /** Render an immutable snapshot using the declaration identities resolved by the projector. */
 export function renderTaskFile(problem: SolverSourceConstraints, source: string, edits: TaskFileProjection): string {
-  if (nativeProcess) {
-    const { trustedFiles, sourceImports, declarations } = problem;
-    return nativeProcess.renderTaskFile({ trustedFiles, sourceImports, declarations }, source, edits);
-  }
   for (const { start, end, replacement } of edits.commands) {
     // Preserve UTF-16 offsets, including notation tokens outside the BMP.
     const text =

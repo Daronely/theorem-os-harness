@@ -1,5 +1,4 @@
 import { reportedTotalTokens, type TokenBudget } from './usageBudget';
-import { nativeProcess } from '../math/nativeProcess';
 
 /** Limits are cumulative across every turn of the same task, including yields and resumes. */
 export type AgentTeamAllowance = Readonly<{ tokens?: number; turns?: number }>;
@@ -28,41 +27,6 @@ const remaining = (limit: number | undefined, used: number) =>
  * With no finite host token or turn allowance, saved local caps and reserves stay historical.
  */
 export function projectAgentTeamBudget(input: AgentTeamBudgetInput) {
-  if (nativeProcess) {
-    const taskUsage = input.task ? input.taskUsage?.[input.task.id] : undefined;
-    return nativeProcess.projectTeamBudget({
-      tokenBudget: input.tokenBudget,
-      maxTurns: Number.isFinite(input.maxTurns) ? input.maxTurns : undefined,
-      turns: input.turns,
-      reserveTokens: input.leadReserve?.tokens ?? 0,
-      reserveTurns: input.leadReserve?.turns ?? 0,
-      taskId: input.task?.id,
-      taskTokenLimit: input.task?.budget?.tokens,
-      taskTurnLimit: input.task?.budget?.turns,
-      taskTurns: input.task?.turns ?? 0,
-      taskTokens: taskUsage === undefined ? 0 : (reportedTotalTokens(taskUsage) ?? undefined),
-      taskUsageUnavailable: Boolean(input.taskUsageUnavailable),
-    });
-  }
-  return projectTeamBudgetTs(input);
-}
-
-export type NativeTeamBudgetInput = {
-  tokenBudget: TokenBudget;
-  maxTurns?: number;
-  turns: number;
-  reserveTokens: number;
-  reserveTurns: number;
-  taskId?: string;
-  taskTokenLimit?: number;
-  taskTurnLimit?: number;
-  taskTurns: number;
-  taskTokens?: number;
-  taskUsageUnavailable: boolean;
-};
-export type AgentTeamBudgetProjection = ReturnType<typeof projectTeamBudgetTs>;
-
-function projectTeamBudgetTs(input: AgentTeamBudgetInput) {
   const allocationEnabled = input.tokenBudget.maxTotalTokens > 0 || Number.isFinite(input.maxTurns);
   const taskBudget = allocationEnabled ? input.task?.budget : undefined;
   const leadReserve = {
@@ -110,3 +74,5 @@ function projectTeamBudgetTs(input: AgentTeamBudgetInput) {
       : {}),
   };
 }
+
+export type AgentTeamBudgetProjection = ReturnType<typeof projectAgentTeamBudget>;

@@ -100,20 +100,14 @@ export function writeMathJsonDurable(file: string, value: unknown, mode: 0o600 |
   writeMathTextDurable(file, canonicalMathJson(value), mode);
 }
 
-type CheckpointStorage = {
-  matches: typeof durableFileMatches;
-  replace: (file: string, contents: string) => string;
-};
-
 /** Keep one detached checkpoint for frequently saved mutable state. The cached bytes still need the same file identity. */
-export function createMathJsonCheckpointWriter(storage?: CheckpointStorage): (file: string, value: unknown) => void {
-  const matches = storage?.matches ?? durableFileMatches;
+export function createMathJsonCheckpointWriter(): (file: string, value: unknown) => void {
   let last: { file: string; snapshot: unknown; identity: string } | undefined;
   return (file, value) => {
     const previous = last?.file === file ? last : undefined;
     const snapshot = checkpointJson(value, previous?.snapshot);
-    if (previous && snapshot === previous.snapshot && matches(file, previous.identity)) return;
-    const identity = replaceMathTextDurable(file, JSON.stringify(snapshot), 0o600, storage);
+    if (previous && snapshot === previous.snapshot && durableFileMatches(file, previous.identity)) return;
+    const identity = replaceMathTextDurable(file, JSON.stringify(snapshot), 0o600);
     last = { file, snapshot, identity };
   };
 }
@@ -133,21 +127,12 @@ export function writeMathTextDurable(file: string, contents: string, mode: MathT
 
 type MathTextFileMode = 0o600 | 0o400 | 0o755;
 
-function replaceMathTextDurable(
-  file: string,
-  contents: string,
-  mode: MathTextFileMode,
-  storage?: CheckpointStorage,
-): string {
+function replaceMathTextDurable(file: string, contents: string, mode: MathTextFileMode): string {
   const digest = mathDigest(contents);
   const previous = durableWrites.get(file);
-  if (
-    previous?.digest === digest &&
-    previous.mode === mode &&
-    (storage?.matches ?? durableFileMatches)(file, previous.identity)
-  )
+  if (previous?.digest === digest && previous.mode === mode && durableFileMatches(file, previous.identity))
     return previous.identity;
-  const identity = storage ? storage.replace(file, contents) : commitMathText(file, contents, mode);
+  const identity = commitMathText(file, contents, mode);
   if (durableWrites.size >= 128) durableWrites.delete(durableWrites.keys().next().value!);
   durableWrites.set(file, { digest, mode, identity });
   return identity;
@@ -261,7 +246,6 @@ export async function withMathRuntimeLease<T>(
   input: Readonly<{
     lockPath: string;
     flockExecutable: string;
-    inheritedDescriptor?: number;
     shared?: boolean;
     waitMs?: number;
     signal?: AbortSignal;
@@ -273,9 +257,11 @@ export async function withMathRuntimeLease<T>(
   const directory = path.dirname(input.lockPath);
   if (fs.realpathSync(directory) !== directory || !fs.lstatSync(directory).isDirectory())
     throw new Error('math_runtime_integrity');
-  const descriptor =
-    input.inheritedDescriptor ??
-    fs.openSync(input.lockPath, fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
+  const descriptor = fs.openSync(
+    input.lockPath,
+    fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW,
+    0o600,
+  );
   const lockStat = fs.fstatSync(descriptor);
   if (!lockStat.isFile() || lockStat.nlink !== 1 || (lockStat.mode & 0o777) !== 0o600) {
     fs.closeSync(descriptor);

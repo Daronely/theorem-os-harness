@@ -13,11 +13,10 @@ import {
   installedLibraryRetrievals,
   readInstalledLibrarySnapshot,
 } from '../src/solver/installedLibraryContext';
-import * as knowledgeApplications from '../src/solver/knowledgeApplications';
 import { buildResearchContext, finalizeResearchDispatch, type ContextAccess } from '../src/solver/modules/context';
 import { readSolverProblem } from '../src/solver/problem';
 import { libraryKnowledgeCandidates } from '../src/solver/theoremKnowledgeLibrary';
-import { leadPlanDeliveryFile, taskVersion, type CooperativeAction, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type CooperativeAction, type TaskRecord } from '../src/solver/tasks';
 import { temporaryDirectory } from './helpers/files';
 
 const roots: string[] = [];
@@ -84,7 +83,6 @@ function fixture(options: { source?: string; sources?: Record<string, string> } 
     retrievalRoot: receipt.projectRoot,
     environment: {},
     taskText: 'Prove the addition identity.',
-    assignment: action,
     installedLibrary: library,
   };
   const state = { problem, cooperation, environmentDigest } as SolverRunState;
@@ -104,10 +102,10 @@ describe('installed library retrieval in actual task context', () => {
         context = finalizeResearchDispatch(buildResearchContext(f.problem, f.state, f.access), { continuation });
       expect(packets(context.message)).toHaveLength(1);
       expect(packets(context.message)[0]).toMatchObject({
-        searchSource: 'closed-task-type',
+        searchSource: 'frozen-source-header',
         evidence: 'current-frozen-source',
         requiresFreshApplicationCheck: true,
-        consumer: { taskId: 'bridge', taskDigest: taskVersion(f.record.task) },
+        consumer: { theoremName: 'Original.target', proofPath: 'Submission.lean' },
       });
       expect(packets(context.message)[0].candidates[0]).toMatchObject({
         name: 'Frozen.Arithmetic.add_comm',
@@ -130,8 +128,6 @@ describe('installed library retrieval in actual task context', () => {
           required: false,
         }),
       );
-      expect(f.record.status).toBe('pending');
-      expect(f.record.integratedCheck).toBeUndefined();
     },
   );
 
@@ -168,9 +164,7 @@ describe('installed library retrieval in actual task context', () => {
         {
           authority: 'advisory-lean-process',
           consumer: {
-            taskId: 'bridge',
-            taskDigest: taskVersion(f.record.task),
-            theoremName: 'Original.bridge',
+            theoremName: 'Original.target',
             proofPath: 'Submission.lean',
           },
           goalText: 'xs : List Nat\n⊢ xs.reverse.reverse = xs',
@@ -240,15 +234,17 @@ describe('installed library retrieval in actual task context', () => {
       expect(retrievals[0].searchCandidateIds?.filter(id => id === named.id)).toHaveLength(1);
       expect(retrievals[0].searchCandidateIds).toContain(ordinaryFirst);
       expect(retrievals[0].searchInputDigest).not.toBe(baseline[0].searchInputDigest);
-      const context = finalizeResearchDispatch(
-        buildResearchContext(problem, { ...f.state, problem }, { ...f.access, assignment: action, taskText }),
-        { continuation: true },
-      );
-      expect(packets(context.message)[0].candidates[0]).toMatchObject({
-        name,
-        import: 'import Submission.Library.Lists.Reverse',
-      });
-      expect(packets(context.message)[0].candidates.length).toBeLessThanOrEqual(3);
+      if (origin !== 'assigned-objective') {
+        const context = finalizeResearchDispatch(
+          buildResearchContext(problem, { ...f.state, problem }, { ...f.access, taskText }),
+          { continuation: true },
+        );
+        expect(packets(context.message)[0].candidates[0]).toMatchObject({
+          name,
+          import: 'import Submission.Library.Lists.Reverse',
+        });
+        expect(packets(context.message)[0].candidates.length).toBeLessThanOrEqual(3);
+      }
     },
   );
 
@@ -768,16 +764,8 @@ describe('installed library retrieval in actual task context', () => {
     },
   );
 
-  it('keeps relevant imports ahead of old findings, while honoring a zero optional context budget', () => {
+  it('omits installed recommendations when the optional context budget is zero', () => {
     const f = fixture();
-    f.state.cooperation!.history = [
-      { task: { ...f.record.task, id: 'old_bridge' }, finding: 'old route notes '.repeat(300), producer: 'researcher' },
-    ];
-    const context = buildResearchContext(f.problem, f.state, { ...f.access, maxOptionalContextBytes: 4200 });
-    expect(packets(context.message)).toHaveLength(1);
-    expect(context.manifest!.omitted).toContainEqual(
-      expect.objectContaining({ id: expect.stringMatching(/^history:/u), reason: 'optional-budget' }),
-    );
     const omitted = buildResearchContext(f.problem, f.state, { ...f.access, maxOptionalContextBytes: 0 });
     expect(packets(omitted.message)).toHaveLength(0);
     expect(omitted.manifest!.omitted).toContainEqual(
@@ -786,111 +774,7 @@ describe('installed library retrieval in actual task context', () => {
         reason: 'optional-budget',
       }),
     );
-    expect(omitted.message).toContain(JSON.stringify(type));
-  });
-
-  it.each(['review', 'assemble'] as const)('does not add installed candidates to %s dispatches', kind => {
-    const f = fixture();
-    const action = { kind } as CooperativeAction;
-    expect(
-      installedLibraryContextSections({
-        problem: f.problem,
-        cooperation: f.state.cooperation,
-        action,
-        library: f.library,
-        taskText: 'Use Frozen.Arithmetic.add_comm.',
-        environmentDigest,
-      }),
-    ).toEqual([]);
-  });
-
-  it('keeps complete pinned knowledge and library reads available to a fixed reviewer without proof-writing instructions', () => {
-    const f = fixture(),
-      history = { ...f.library, digest: mathDigest('review-historical-catalog') };
-    const assignment: CooperativeAction = {
-      kind: 'review',
-      seedCommit: f.problem.baseCommit,
-      sourceDigest: mathDigest('fixed-review-candidate'),
-    };
-    const context = finalizeResearchDispatch(
-      buildResearchContext(
-        f.problem,
-        { ...f.state, knowledgeDigest: history.digest },
-        {
-          ...f.access,
-          assignment,
-          knowledgeFile: path.join(f.root, 'historical.json'),
-          knowledgeDigest: history.digest,
-          knowledgeSnapshot: history,
-          libraryCatalog: { file: path.join(f.root, 'library-catalog.json'), digest: f.library.digest },
-        },
-      ),
-      { continuation: true },
-    );
-    expect(context.instructions).toContain('knowledge get --catalog');
-    expect(context.instructions).toContain('knowledge source --catalog');
-    expect(context.instructions).toContain(path.join(f.root, 'historical.json'));
-    expect(context.instructions).toContain(history.digest);
-    expect(context.instructions).toContain("--field 'FIELD_NAME' --offset OFFSET");
-    expect(context.instructions).toContain('following nextOffset until truncated:false');
-    expect(context.instructions).toContain('library search --worktree');
-    expect(context.instructions).toContain('library get --worktree');
-    expect(context.instructions).toContain('Follow source.nextOffset with --offset until source.complete is true');
-    expect(context.instructions).toContain('Do not adapt, import or redeclare them during review');
-    expect(context.instructions).toContain('do not import, request or copy modules during review');
-    expect(context.instructions).not.toContain('library request --worktree');
-    expect(context.instructions).not.toContain('adapt only needed declarations');
-    expect(context.instructions).not.toContain('you may add import Mathlib or any pinned Mathlib.* import');
-    expect(context.instructions).not.toContain('Add helpers in owned modules');
-    expect(context.instructions.split('\n').find(line => line.startsWith('Edit only '))).toBe(
-      `Edit only ${path.join(f.receipt.workspaceRoot, 'RESEARCH.md')}.`,
-    );
-    expect(packets(context.message)).toEqual([]);
-    expect(context.continuationMessage).toBeUndefined();
-  });
-
-  it('keeps candidate and adaptation hints out of real final-candidate reviews, including continuations', () => {
-    const f = fixture(),
-      task = { ...f.record.task, kind: 'research' as const, reviewScope: 'final-candidate' as const };
-    const action: CooperativeAction = {
-      ...f.action,
-      kind: 'task',
-      task,
-      assignment: { ...f.action.assignment, taskDigest: taskVersion(task) },
-    };
-    f.state.cooperation!.tasks = [{ ...f.record, task }];
-    const applications = vi.spyOn(knowledgeApplications, 'knowledgeApplicationContextSections').mockReturnValue([
-      {
-        id: 'knowledge-application:historical',
-        kind: 'sources',
-        text: 'Historical adaptation must stay outside fixed review.',
-      },
-    ]);
-    for (const assignment of [
-      action,
-      { kind: 'review', seedCommit: f.problem.baseCommit, sourceDigest: mathDigest('fixed-proof') },
-      { kind: 'assemble', seedCommit: f.problem.baseCommit },
-    ] as CooperativeAction[]) {
-      const context = buildResearchContext(
-        f.problem,
-        { ...f.state, knowledgeDigest: f.library.digest },
-        {
-          ...f.access,
-          assignment,
-          taskText: 'Use Frozen.Arithmetic.add_comm.',
-          knowledgeFile: path.join(f.root, 'catalog.json'),
-          knowledgeDigest: f.library.digest,
-          knowledgeSnapshot: f.library,
-        },
-      );
-      for (const continuation of [false, true]) {
-        const dispatch = finalizeResearchDispatch(context, { continuation });
-        expect(packets(dispatch.message)).toEqual([]);
-        expect(dispatch.message).not.toContain('Saved theorem candidates');
-        expect(dispatch.message).not.toContain('Historical adaptation must stay outside fixed review.');
-      }
-    }
-    expect(applications).not.toHaveBeenCalled();
+    expect(omitted.message).toContain(`theorem target : ${type}`);
   });
 
   it('bounds local candidate packets even for very large source headers', () => {

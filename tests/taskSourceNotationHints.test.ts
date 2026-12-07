@@ -3,7 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
-import { createTaskSourceProjector, projectedGoalInputs } from '../src/solver/cooperativeProof';
+import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { readSolverProblem } from '../src/solver/problem';
 import type { CooperativeTask, TaskRecord } from '../src/solver/tasks';
 import { temporaryDirectory } from './helpers/files';
@@ -51,7 +51,7 @@ function fixture(source: string, theoremName = 'NotationHint.target') {
     expect(result.status, result.output).toBe(0);
     expect(result.output).not.toContain('sorryAx');
   };
-  return { source, records, task, project, native, accepted };
+  return { source, task, project, native, accepted };
 }
 
 describe('original input discovery through notation', () => {
@@ -77,20 +77,9 @@ describe('original input discovery through notation', () => {
     expect(hints[0]!.consumer.declaration.name).toBe('NotationHint.target');
     expect(hints[0]!.path[0]!.name).toBe('NotationHint.target');
     expect(hints[0]!.path.at(-1)!.name).toBe('NotationHint.first');
-    const inputs = projectedGoalInputs(f.project, f.task, f.records);
-    expect(inputs.map(node => node.task.theoremName)).toEqual(['NotationHint.first']);
-    // Discovery does not grant acceptance to this still-pending original input.
-    expect(inputs[0]!.status).toBe('pending');
-    expect(inputs[0]!.integratedCheck).toBeUndefined();
+
     expect(f.native(f.project(f.task, []).get('Submission.lean')!).status).not.toBe(0);
-    f.accepted(
-      f
-        .project(
-          f.task,
-          inputs.map(node => node.task.theoremName!),
-        )
-        .get('Submission.lean')!,
-    );
+    f.accepted(f.project(f.task, ['NotationHint.first']).get('Submission.lean')!);
   });
 
   it('follows an unscoped global notation outside the namespace where it was declared', () => {
@@ -110,16 +99,8 @@ describe('original input discovery through notation', () => {
     );
     f.accepted(f.source);
     expect(f.project.dependencyHints(f.task, []).map(hint => hint.root.name)).toEqual(['Producer.first']);
-    const inputs = projectedGoalInputs(f.project, f.task, f.records);
-    expect(inputs.map(node => node.task.theoremName)).toEqual(['Producer.first']);
-    f.accepted(
-      f
-        .project(
-          f.task,
-          inputs.map(node => node.task.theoremName!),
-        )
-        .get('Submission.lean')!,
-    );
+
+    f.accepted(f.project(f.task, ['Producer.first']).get('Submission.lean')!);
   });
 
   it('keeps overloaded syntax out of unambiguous dependency hints', () => {
@@ -137,10 +118,6 @@ describe('original input discovery through notation', () => {
     );
     f.accepted(f.source);
     expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records).map(node => node.task.theoremName)).toEqual([
-      'NotationHint.first',
-      'NotationHint.second',
-    ]);
     expect(f.native(f.project(f.task, []).get('Submission.lean')!).status).not.toBe(0);
     f.accepted(f.project(f.task, ['NotationHint.first', 'NotationHint.second']).get('Submission.lean')!);
   });
@@ -164,7 +141,6 @@ describe('original input discovery through notation', () => {
     );
     f.accepted(f.source);
     expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records)).toEqual([]);
     f.accepted(f.project(f.task, []).get('Submission.lean')!);
   });
 
@@ -182,9 +158,6 @@ describe('original input discovery through notation', () => {
     );
     f.accepted(f.source);
     expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records).map(node => node.task.theoremName)).toEqual([
-      'NotationHint.first',
-    ]);
   });
 
   it('ignores notation names mentioned only in strings and comments', () => {
@@ -200,15 +173,6 @@ describe('original input discovery through notation', () => {
     );
     f.accepted(f.source);
     expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records)).toEqual([]);
     f.accepted(f.project(f.task, []).get('Submission.lean')!);
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

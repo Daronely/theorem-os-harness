@@ -6,11 +6,9 @@ import { WebResearchAssets } from '../apps/web/researchAssets';
 import { WebStorage } from '../apps/web/storage';
 import type { WorkerInput } from '../apps/web/shared';
 import { webExpertCardArguments } from '../apps/web/worker';
-import { readMathAgentSkill } from '../src/runtime/agentSkills';
-import { resolveAgentTeamProfiles } from '../src/solver/agentTeamProfiles';
 import { readPersonalExperts } from '../src/solver/personalExperts';
 
-it('passes a private release from web selection to the assigned profile only, with no legacy policy', async () => {
+it('passes a private release from web selection to the shared team expert card catalogue', async () => {
   const owner = 'fixture-owner',
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'web-expert-handoff-'));
   const assets = new WebResearchAssets(new WebStorage(directory));
@@ -49,14 +47,15 @@ it('passes a private release from web selection to the assigned profile only, wi
     const [flag, file] = webExpertCardArguments(directory, { input, researchConfiguration });
     expect(flag).toBe('--skill-expert-cards-file');
     const frozen = readPersonalExperts(file!)!;
-    const skill = readMathAgentSkill(path.resolve('skills/theoremos-research/SKILL.md'));
-    const assignment = resolveAgentTeamProfiles(skill, 'Profiles: researcher, asset:' + item.id, frozen.cards);
-    expect(assignment.section.text).toContain(knowledge);
-    expect(assignment.section.text).not.toContain('Use the legacy selector.');
-    expect(assignment.evidence.sources).toContainEqual(
-      expect.objectContaining({ profileId: 'asset:' + item.id, assetVersion: 'v1', releaseDigest: ref.digest }),
-    );
-    expect(resolveAgentTeamProfiles(skill, 'Profiles: engineer', frozen.cards).section.text).not.toContain(knowledge);
+    expect(frozen.cards).toEqual([
+      expect.objectContaining({
+        assetId: item.id,
+        version: 'v1',
+        digest: ref.digest,
+        knowledge: expect.stringContaining(knowledge),
+      }),
+    ]);
+    expect(frozen.cards[0]!.knowledge).not.toContain('Use the legacy selector.');
   } finally {
     await assets.close();
     fs.rmSync(directory, { recursive: true, force: true });

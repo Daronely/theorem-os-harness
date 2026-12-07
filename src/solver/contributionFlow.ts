@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import type { SolverRunState } from './archive';
 import type { TaskProof } from './cooperativeProof';
 import type { ProofCheck } from './modules/evidence';
@@ -207,7 +206,6 @@ export function buildResearchContributionFlow(state: SolverRunState, journal?: C
     environmentDigest: state.environmentDigest,
     proofRoutes: archive?.proofRoutes,
   });
-  if (nativeProcess) return nativeProcess.buildContributionFlow(state, journal, continuation) as SourceContributionFlow;
   return sourceContributionFlow(state, journal, continuation);
 }
 

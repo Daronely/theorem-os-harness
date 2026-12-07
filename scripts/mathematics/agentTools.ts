@@ -11,18 +11,16 @@ import { fileURLToPath } from 'node:url';
 const self = fileURLToPath(import.meta.url),
   directory = path.dirname(self);
 const [command, ...args] = process.argv.slice(2);
-const stem = command && /^[a-z][a-z-]*$/u.test(command) ? path.join(directory, command) : '';
-const native = Boolean(command !== 'math' && stem && fs.existsSync(stem + '.native'));
-const file = stem && stem + (native ? '.native' : '.mjs');
+const file = command && /^[a-z][a-z-]*$/u.test(command) ? path.join(directory, command + '.mjs') : '';
 if (!file || !fs.existsSync(file) || file === self) {
   const known = fs
     .readdirSync(directory)
-    .filter(name => (name.endsWith('.mjs') || name.endsWith('.native')) && !['math.mjs', 'math.native'].includes(name))
+    .filter(name => name.endsWith('.mjs') && name !== 'math.mjs')
     .map(name => path.basename(name, path.extname(name)));
   console.error(`${command ? `Unknown command: ${command}\n` : ''}Commands: ${known.sort().join(', ')}`);
   process.exitCode = command && !['help', '--help', '-h'].includes(command) ? 1 : 0;
 } else {
-  const child = spawn(native ? file : process.execPath, native ? args : [file, ...args], {
+  const child = spawn(process.execPath, [file, ...args], {
     cwd: process.cwd(),
     env: process.env,
     stdio: 'inherit',

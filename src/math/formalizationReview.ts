@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { nativeProcess } from './nativeProcess';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
 import {
   formalizationEvaluationInputDigest,
@@ -45,15 +44,6 @@ export function assertFormalizationSemanticReview(
   input: FormalizationEvaluationReviewerInput,
   value: unknown,
 ): FormalizationSemanticReview {
-  if (nativeProcess) {
-    try {
-      return nativeProcess.evaluationLegacyOutput(input, value);
-    } catch (cause) {
-      if (cause instanceof Error && cause.message.startsWith('formalization_eval_invalid:'))
-        formalizationSemanticReviewSchema.parse(value);
-      throw cause;
-    }
-  }
   const output = formalizationSemanticReviewSchema.parse(value);
   if (output.caseId !== input.caseId || output.inputDigest !== formalizationEvaluationInputDigest(input))
     throw new Error('formalization_review_output_identity_mismatch');

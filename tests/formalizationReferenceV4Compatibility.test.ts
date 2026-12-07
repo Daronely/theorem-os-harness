@@ -1,4 +1,3 @@
-import './helpers/nativeReferenceAddon';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';

@@ -1,5 +1,3 @@
-import type { CooperativeTask } from './tasks';
-
 /**
  * A lemma over a finite index range, `∀ i : Nat, lo ≤ i → i < hi → predicate i`. The host splits the range into
  * consecutive member lemmas of `chunk` indices and assembles the family proof from them, so a large case table
@@ -134,24 +132,4 @@ export function expandTaskFamilies(rawTasks: readonly unknown[], error: FamilyEr
     };
     return [parent, ...members];
   });
-}
-
-/** The Lead-facing graph: members are derivable from their family task, so they and their ids are omitted. */
-export function collapseTaskFamilies(tasks: readonly CooperativeTask[]): CooperativeTask[] {
-  const families = new Map(tasks.filter(task => task.family).map(task => [task.id, task]));
-  return tasks
-    .filter(task => !task.familyMember || !families.has(task.familyMember))
-    .map(task =>
-      !task.family ? task : { ...task, dependsOn: task.dependsOn.filter(id => !isMemberIdOf(task.id, id)) },
-    );
-}
-
-/** The family task deriving member `id`, found among parents only, so it also works on a collapsed graph. */
-export function familyParent(tasks: readonly CooperativeTask[], id: string): CooperativeTask | undefined {
-  return tasks.find(
-    task =>
-      task.family &&
-      isMemberIdOf(task.id, id) &&
-      Number(id.slice(task.id.length + 2)) < familyRanges(task.family).length,
-  );
 }

@@ -10,14 +10,6 @@ import {
 } from '../src/math/mathProofEnvironment';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 let directory: string, project: string, env: NodeJS.ProcessEnv, server: net.Server;
 const sockets: net.Socket[] = [];
 
@@ -92,15 +84,6 @@ it.each([
 ])(
   'attributes a lease timeout to its governing deadline: $kind ($remaining ms)',
   async ({ remaining, timer, kind }) => {
-    if (process.env.THEOREMOS_TEST_PROCESS_ADDON) {
-      // Rust uses a monotonic clock and a real socket. Exercise its deadline without JS fake timers.
-      const deadline = Date.now() + (kind === 'handshake' ? remaining : Math.min(100, remaining));
-      await expect(acquireMathProofEnvironmentLease(project, env, undefined, deadline)).rejects.toMatchObject({
-        name: 'MathProofEnvironmentLeaseTimeoutError',
-        kind,
-      });
-      return;
-    }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
     const pending = acquireMathProofEnvironmentLease(project, env, undefined, 1000 + remaining);

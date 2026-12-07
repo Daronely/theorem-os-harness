@@ -1,5 +1,4 @@
 import { mathConstructionImports } from '../math/mathConstructionSources';
-import { nativeProcess } from '../math/nativeProcess';
 import { isSimpleLeanName } from '../math/leanSyntax';
 
 export type OpenBinding = { namespace: string; excluded?: string[]; aliases?: { from: string; to: string }[] };
@@ -30,22 +29,6 @@ type SourceEntry = {
   opens: { namespace: string; command: string; startOffset: number; endOffset: number; local: boolean }[];
 };
 export function taskOpenBindings<T extends SourceEntry>(sourceSnapshot: Map<string, string>, declarations: T[]) {
-  if (nativeProcess) {
-    const index = nativeProcess.projectionOpens(
-      Object.fromEntries(sourceSnapshot),
-      declarations.map(({ file, namespace, qualifiedName, opens }) => ({ file, namespace, qualifiedName, opens })),
-    );
-    return {
-      visible: new Map(Object.entries(index.visible).map(([file, files]) => [file, new Set(files)])),
-      openedBindings: new Map(declarations.map((item, idx) => [item, index.opened[idx]!])),
-      restrictedOpens: new Map(
-        Object.entries(index.restricted).map(([file, items]) => [
-          file,
-          new Map(items.map(item => [item.startOffset, item])),
-        ]),
-      ),
-    };
-  }
   const visible = new Map(
     [...sourceSnapshot.keys()].map(file => {
       const files = new Set([file]);

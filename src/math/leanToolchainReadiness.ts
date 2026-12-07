@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { limitMathOutput } from './mathProcess';
-import { nativeProcess } from './nativeProcess';
 import { mathDigest } from './mathRuntimeIo';
 
 export type LeanToolchainReadinessStatus = 'ready' | 'unavailable' | 'invalid';
@@ -93,14 +92,6 @@ export function checkResolvedLeanToolchainReadiness(
     request.timeoutMs === Infinity
       ? Infinity
       : Math.max(250, Math.min(180_000, request.timeoutMs ?? DEFAULT_TIMEOUT_MS));
-  if (nativeProcess)
-    return Object.freeze(
-      nativeProcess.leanToolchainReadiness(
-        projectRoot,
-        request.env,
-        Number.isFinite(timeoutMs) ? timeoutMs : undefined,
-      ),
-    );
   const base = { projectRoot };
   if (!projectRoot) {
     return result({ ...base, status: 'invalid', diagnostics: 'Lean project root is required' });

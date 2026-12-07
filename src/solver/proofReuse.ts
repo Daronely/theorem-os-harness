@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
@@ -65,40 +64,8 @@ export const hasLeanSourceDiagnostic = (output: string): boolean =>
       message.column !== undefined,
   );
 
-/** Omit events and unrelated receipt fields from the native decision input. */
-export function verificationFailureInput({ status, targetCommit, results }: MathematicsVerifierBatchResult) {
-  return {
-    status,
-    targetCommit,
-    results: results.map(
-      ({
-        status,
-        targetCommit,
-        error,
-        stdoutPreview,
-        stderrPreview,
-        sorryCount,
-        admitCount,
-        axioms,
-        cleanupError,
-      }) => ({
-        status,
-        targetCommit,
-        error,
-        stdoutPreview,
-        stderrPreview,
-        sorryCount,
-        admitCount,
-        axioms,
-        cleanupError,
-      }),
-    ),
-  };
-}
-
 /** A batch can aggregate to failed while another target timed out or was blocked. */
 export function hasDeterministicLeanFailure(verification: MathematicsVerifierBatchResult): boolean {
-  if (nativeProcess) return nativeProcess.deterministicLeanFailure(verificationFailureInput(verification));
   return (
     verification.status === 'failed' &&
     verification.results.some(result => result.status === 'failed') &&
@@ -133,7 +100,6 @@ export function hasDeterministicLeanFailure(verification: MathematicsVerifierBat
 
 /** Lean itself reported exhausting a fixed sandbox limit; a batch failure does not identify one member. */
 export function hasLeanResourceLimitFailure(verification: MathematicsVerifierBatchResult): boolean {
-  if (nativeProcess) return nativeProcess.leanResourceLimitFailure(verificationFailureInput(verification));
   return (
     verification.status === 'failed' &&
     verification.results.some(

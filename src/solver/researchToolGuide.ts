@@ -10,10 +10,8 @@ import { ResearchToolHelpBuilder } from './researchToolHelp';
 
 const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-export const isNativeToolBundle = (tools: string) => tools.endsWith('.native');
-
 export const researchToolCommand = (root: string, tools?: string) =>
-  tools && isNativeToolBundle(tools) ? quote(tools) : `bun ${quote(tools ?? path.join(root, 'bin/math.ts'))}`;
+  `bun ${quote(tools ?? path.join(root, 'bin/math.ts'))}`;
 /** What an isolated shell must read to run {@link researchToolCommand}. */
 export const researchToolRoots = (root: string, tools?: string) => [
   root,
@@ -44,8 +42,6 @@ export function materializeWorkerToolShims(
 
 export function researchLeanHealthCheck(root: string, project: string, tools?: string) {
   const arguments_ = ['--workspace', project, '--health', '--timeout-seconds', '0'];
-  if (tools && isNativeToolBundle(tools)) return { executable: tools, arguments: ['check-lean', ...arguments_] };
-
   const packaged = path.join(root, 'out/main/agent-tools');
   const legacy = path.join(root, 'out/main/check-lean.js');
   const command =
@@ -77,22 +73,12 @@ export function buildResearchToolGuide(
     | 'knowledgeFile'
     | 'knowledgeDigest'
     | 'libraryCatalog'
-    | 'assignment'
   >,
   environmentDigest: string,
-  workspaceMode: 'solo' | 'shared-team' | 'other' = 'other',
+  workspaceMode?: 'solo' | 'shared-team',
 ) {
   const command = researchToolCommand(access.root, access.tools);
   const help = new ResearchToolHelpBuilder();
-  if (workspaceMode !== 'shared-team' && access.assignment?.kind === 'lead')
-    help.section(
-      'Lead plan submission',
-      `Save one plan or revision in .scratch/plan.json. Omit progressReview on the initial plan.\n` +
-        `Publish for immediate host intake: ${command} plan-apply --publish --file .scratch/plan.json\n` +
-        `To save the plan in RESEARCH.md for intake on return: ${command} plan-apply --file .scratch/plan.json\n` +
-        'Both validate the draft. Live publication binds the current dispatch automatically.',
-      '',
-    );
   const editable = new Set(
     problem.ownedFiles.filter(file => file.endsWith('.lean') && !Object.hasOwn(problem.frozenFiles ?? {}, file)),
   );
@@ -106,7 +92,7 @@ export function buildResearchToolGuide(
     (workspaceMode === 'solo'
       ? `${command} check-lean --worktree . ${(targetFiles.length ? targetFiles : [file]).map(name => '--file ' + quote(name)).join(' ')} --timeout-seconds 0 --brief`
       : `${command} check-lean --worktree ${quote(access.worktree)} --file ${quote(file)} --timeout-seconds 0`);
-  const longCommandSummary = help.section(
+  help.section(
     'long-commands',
     longCommandGuidance,
     'Use a pollable session and saved progress for a long calculation.',
@@ -193,5 +179,5 @@ export function buildResearchToolGuide(
       'Their exact input formats are available from their existing --help commands.',
     '',
   );
-  return { command, help, leanCheckCommand, longCommandSummary };
+  return { command, help, leanCheckCommand };
 }

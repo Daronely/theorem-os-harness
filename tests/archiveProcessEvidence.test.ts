@@ -181,7 +181,7 @@ afterEach(() => {
 });
 describe('process archive enrichment', () => {
   it('reads a hash-bound referenced snapshot and updates only process content and its manifest checksum', () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-process-evidence-'));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-archive-process-evidence-'));
     temporary.push(directory);
     const archive = path.join(directory, 'campaign'),
       destination = path.join(directory, 'published');
@@ -234,7 +234,7 @@ describe('process archive enrichment', () => {
   });
 
   it('keeps checked evidence in a normal import and replaces a stale accepted-run snapshot with current native evidence', () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-process-import-'));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'theoremos-archive-process-import-'));
     temporary.push(directory);
     const campaign = path.join(directory, 'campaign'),
       destination = path.join(directory, 'published');

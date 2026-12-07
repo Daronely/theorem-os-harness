@@ -1,17 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertMathCanonicalPath } from '../math/paths';
-import { mathDigest, readMathText } from '../math/mathRuntimeIo';
+import { mathDigest } from '../math/mathRuntimeIo';
 import type { ProofCheck } from './modules/evidence';
 import type { ProofReferences } from './proofReferences';
 import type { DeliveryArtifactManifest } from './deliveryArtifacts';
 import type { CooperativeTask } from './tasks';
 import type { KnowledgeUse } from './knowledgeUsage';
 import type { ResearchRecord } from './researchRecords';
-import { proofSearchCheckpointReferenceSchema, type ProofSearchCheckpointReference } from './proofSearchRecords';
-import { mathematicalGapSchema, type MathematicalGap, type MathematicalGapScope } from './mathematicalGaps';
-import { checkOutcomeSchema, type CheckOutcome, type NextCheckScope } from './nextCheckContract';
-import { researchSourceUseSchema, type ResearchSourceUse } from './researchReferences';
+import type { ProofSearchCheckpointReference } from './proofSearchRecords';
+import type { MathematicalGap, MathematicalGapScope } from './mathematicalGaps';
+import type { CheckOutcome, NextCheckScope } from './nextCheckContract';
+import type { ResearchSourceUse } from './researchReferences';
 
 // Long-lived task graphs can exceed a short prompt's display allowance. Keep the
 // complete host response bounded by the committed-source reader's byte allowance.
@@ -45,25 +45,6 @@ export function appendDeliveryEvent(worktree: string, file: string, event: unkno
   }
 }
 
-/** JSON for host decisions, optional Markdown for explanations; legacy fences remain readable. */
-export function readMathResponse(
-  worktree: string,
-  legacyFence: string,
-  bindings: Record<string, unknown> = {},
-  textField?: string,
-): any {
-  const file = path.join(worktree, 'RESEARCH.md');
-  const errorPrefix = `math_${legacyFence}`;
-  let text: string;
-  try {
-    assertMathCanonicalPath(file);
-    text = readMathText(file, MAX_RESEARCH_NOTES_BYTES).trim();
-  } catch {
-    throw new Error(`${errorPrefix}_missing_or_too_large`);
-  }
-  return parseMathResponse(text, legacyFence, bindings, textField);
-}
-
 /** A research control response is explicit; JSON used to explain mathematics stays prose. */
 function researchResponse(text: string, textField?: string): unknown {
   const blocks = [...text.matchAll(/```([a-z-]+)\s*\n([\s\S]*?)\n```/gu)];
@@ -94,116 +75,18 @@ function researchResponse(text: string, textField?: string): unknown {
   return textField && text ? { [textField]: text } : undefined;
 }
 
-const planKeys = /"(?:tasks|groups|proofRoutes|dispatchNonce|baseVersion|upsert|remove)"\s*:/u;
-const noteFences = /```([a-z-]+)\s*\n([\s\S]*?)\n```/gu;
-/** A fence carries Lead control JSON, not illustrative mathematical JSON. */
-function isPlanFence(label: string, body: string): boolean {
-  if (label === 'math-plan') return true;
-  if (!['math', 'json'].includes(label) || !body.trimStart().startsWith('{')) return false;
-  try {
-    const value = JSON.parse(body);
-    return (
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      (Object.keys(value).some(key => planKeys.test(JSON.stringify(key) + ':')) || value.kind === 'plan')
-    );
-  } catch {
-    return planKeys.test(body);
-  }
-}
-
-/** Select the Lead control object without counting illustrative mathematical JSON as a plan. */
-function planResponseBody(text: string): string | undefined {
-  const blocks = [...text.matchAll(noteFences)];
-  const explicit = blocks.filter(block => block[1] === 'math-plan');
-  if (explicit.length > 1) throw new Error('math_math-plan_requires_one_block');
-  if (explicit.length) return explicit[0][2];
-  if (/```math-[a-z-]+\s*\n/u.test(text)) throw new Error('math_math-plan_requires_one_block');
-  if (text.startsWith('{')) return text;
-  const legacy = blocks.filter(block => isPlanFence(block[1], block[2]));
-  if (legacy.length > 1) throw new Error('math_math-plan_requires_one_block');
-  return legacy[0]?.[2];
-}
-
-/** An explicit but malformed response still needs host validation and feedback. */
-export function hasPlanResponse(notes: string): boolean {
-  try {
-    return planResponseBody(notes.trim()) !== undefined;
-  } catch {
-    return true;
-  }
-}
-
-/** Save one plan block while keeping the surrounding mathematical notes. */
-export function replacePlanInNotes(source: string, json: string): string {
-  const fence = '```math-plan\n' + json + '\n```';
-  const bare = source.trim();
-  if (bare.startsWith('{') && isPlanFence('json', bare)) {
-    try {
-      JSON.parse(bare);
-      return fence + '\n';
-    } catch {
-      /* Preserve incomplete text. */
-    }
-  }
-  let replaced = false;
-  const notes = source.replace(noteFences, (block, label: string, body: string) => {
-    if (!isPlanFence(label, body)) return block;
-    if (replaced) return '';
-    replaced = true;
-    return fence;
-  });
-  return replaced ? notes : fence + '\n' + (source ? '\n' + source : '');
-}
-
 /** The same parser also reads immutable checkpoint text without consulting a live workspace. */
 export function parseMathResponse(
   text: string,
-  legacyFence: string,
+  legacyFence: 'math-result',
   bindings: Record<string, unknown> = {},
   textField?: string,
 ): any {
   const errorPrefix = `math_${legacyFence}`;
-  text = text.trim();
-  if (legacyFence === 'math-result' || legacyFence === 'math-plan') {
-    const body = legacyFence === 'math-plan' ? planResponseBody(text) : undefined;
-    const value =
-      legacyFence === 'math-result'
-        ? researchResponse(text, textField)
-        : body === undefined
-          ? undefined
-          : JSON.parse(body);
-    if (value === undefined) throw new Error(errorPrefix + '_requires_one_block');
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('math_response_invalid');
-    return { ...bindings, ...value };
-  }
-  const blocks = [
-    ...text.matchAll(new RegExp('```(?:math|json|' + legacyFence + ')\\s*\\n([\\s\\S]*?)\\n```', 'gu')),
-  ].filter(block => !textField || block[1].trimStart().startsWith('{'));
-  if (blocks.length > 1) throw new Error(`${errorPrefix}_requires_one_block`);
-  // A different control response is not an ordinary Markdown finding.
-  if (textField && !blocks.length && /```math-[a-z-]+\s*\n/u.test(text))
-    throw new Error(`${errorPrefix}_requires_one_block`);
-  const value = text.startsWith('{')
-    ? JSON.parse(text)
-    : blocks.length === 1
-      ? JSON.parse(blocks[0][1])
-      : textField && text
-        ? { [textField]: text }
-        : undefined;
+  const value = researchResponse(text.trim(), textField);
   if (value === undefined) throw new Error(`${errorPrefix}_requires_one_block`);
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('math_response_invalid');
   return { ...bindings, ...value };
-}
-
-export function advisoryEvidenceRefs(value: unknown): string[] {
-  return (Array.isArray(value) ? value : [value]).filter((ref): ref is string => typeof ref === 'string');
-}
-
-export function reviewVerdict(value: unknown, errorCode: string): 'accepted' | 'changes_requested' {
-  if (value !== 'accepted' && value !== 'changes_requested') throw new Error(errorCode);
-  return value;
 }
 
 /** One versioned record for hints, conditional sketches, proofs, reviews and failures. */
@@ -261,69 +144,6 @@ export function deliveryFinding(record: DeliveryRecord, nodeFinding?: string): s
   return record.kind === 'research' && typeof finding === 'string' && record.findingDigest === mathDigest(finding)
     ? finding
     : undefined;
-}
-
-export function researchFindingRequestsDecision(record: DeliveryRecord, nodeFinding?: string): boolean {
-  if (record.leadDecisionRequested) return true;
-  try {
-    const finding = JSON.parse(deliveryFinding(record, nodeFinding) ?? 'null');
-    return finding?.needsDecision === true || finding?.conclusion === 'refuted';
-  } catch {
-    return false;
-  }
-}
-
-export function deliveryDetails(
-  value: any,
-): Pick<DeliveryRecord, 'summary' | 'evidenceRefs'> &
-  Partial<
-    Pick<
-      DeliveryRecord,
-      | 'statement'
-      | 'premises'
-      | 'remainingObligations'
-      | 'mathematicalGap'
-      | 'sourceUses'
-      | 'checkOutcome'
-      | 'searchCheckpoint'
-    >
-  > {
-  const strings = (items: unknown) => Array.isArray(items) && items.every(item => typeof item === 'string');
-  if (
-    !value ||
-    (value.summary !== undefined && typeof value.summary !== 'string') ||
-    (value.statement !== undefined && (typeof value.statement !== 'string' || !value.statement.trim())) ||
-    (value.premises !== undefined && !strings(value.premises)) ||
-    (value.remainingObligations !== undefined && !strings(value.remainingObligations)) ||
-    (value.mathematicalGap !== undefined && !mathematicalGapSchema.safeParse(value.mathematicalGap).success) ||
-    (value.checkOutcome !== undefined && !checkOutcomeSchema.safeParse(value.checkOutcome).success) ||
-    (value.searchCheckpoint !== undefined &&
-      (value.kind !== 'progress' || !proofSearchCheckpointReferenceSchema.safeParse(value.searchCheckpoint).success)) ||
-    (value.sourceUses !== undefined &&
-      (!Array.isArray(value.sourceUses) ||
-        value.sourceUses.length > 32 ||
-        value.sourceUses.some((item: unknown) => !researchSourceUseSchema.safeParse(item).success)))
-  )
-    throw new Error('math_delivery_invalid');
-  const summary = value.summary ?? '';
-  // The raw response remains in RESEARCH.md; a long advisory note does not invalidate its verdict or evidence.
-  return {
-    summary: summary.length <= 3000 ? summary : summary.slice(0, 2999).replace(/[\uD800-\uDBFF]$/u, '') + '…',
-    evidenceRefs: advisoryEvidenceRefs(value.evidenceRefs),
-    ...(value.statement === undefined ? {} : { statement: value.statement }),
-    ...(value.premises === undefined ? {} : { premises: value.premises }),
-    ...(value.remainingObligations === undefined ? {} : { remainingObligations: value.remainingObligations }),
-    ...(value.mathematicalGap === undefined
-      ? {}
-      : { mathematicalGap: mathematicalGapSchema.parse(value.mathematicalGap) }),
-    ...(value.checkOutcome === undefined ? {} : { checkOutcome: checkOutcomeSchema.parse(value.checkOutcome) }),
-    ...(value.searchCheckpoint === undefined
-      ? {}
-      : { searchCheckpoint: proofSearchCheckpointReferenceSchema.parse(value.searchCheckpoint) }),
-    ...(value.sourceUses === undefined
-      ? {}
-      : { sourceUses: value.sourceUses.map((item: unknown) => researchSourceUseSchema.parse(item)) }),
-  };
 }
 
 type DeliveryLogEntry = {

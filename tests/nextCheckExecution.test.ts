@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { DeliveryRecord } from '../src/solver/deliveries';
-import { prepareGoalProgressDecision, type GoalProgressState } from '../src/solver/goalProgress';
+import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
 import { mathematicalGapSchema, nextCheckSchema, type NextCheck } from '../src/solver/mathematicalGapContract';
-import { bindMathematicalGap, mathematicalGapContext, mathematicalGaps } from '../src/solver/mathematicalGaps';
-import { nextCheckRecordSchema } from '../src/solver/nextCheckContract';
-import { bindCheckOutcome, currentNextCheck, nextCheckContextText, proposedNextChecks } from '../src/solver/nextChecks';
+import { bindMathematicalGap } from '../src/solver/mathematicalGaps';
+import { nextCheckRecordSchema, type NextCheckRecord } from '../src/solver/nextCheckContract';
 import type { ProofSearchRecord } from '../src/solver/proofSearchRecords';
 import { prepareResearchDelivery } from '../src/solver/researchAdmission';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
@@ -96,7 +95,7 @@ function fixture(check: NextCheck = { ...baseCheck, execution: application() }, 
     mathematicalGap: gap,
     mathematicalGapScope: bindMathematicalGap(gap, author, { tasks: nodes }, identity),
   };
-  return { tasks: nodes, deliveries: [delivery], proofSearchRecords: {} as Record<string, ProofSearchRecord> };
+  return { tasks: nodes, deliveries: [delivery] };
 }
 
 function checkpointRecord(): ProofSearchRecord {
@@ -119,6 +118,45 @@ function checkpointRecord(): ProofSearchRecord {
   };
 }
 
+function savedCheck(state: ReturnType<typeof fixture>, seed?: ProofSearchRecord) {
+  const delivery = state.deliveries[0]!;
+  const check = delivery.mathematicalGap!.nextCheck!;
+  const gapScope = delivery.mathematicalGapScope!;
+  const target = state.tasks.find(node => node.task.id === helper.id)!.task;
+  const worker: CooperativeTask = {
+    id: 'saved-check',
+    kind: 'research',
+    reviewScope: 'feasibility',
+    revision: 0,
+    dependsOn: [author.id, helper.id, goal.id],
+    objective: check.objective,
+  };
+  const record: NextCheckRecord = {
+    id: '2'.repeat(64),
+    gapDeliveryId: delivery.id,
+    taskId: worker.id,
+    taskDigest: taskVersion(worker),
+    check,
+    scope: {
+      ...identity,
+      parent: { taskId: author.id, taskDigest: taskVersion(author) },
+      target: { taskId: target.id, taskDigest: taskVersion(target) },
+      consumer: { taskId: goal.id, taskDigest: taskVersion(goal) },
+      dependencies: gapScope.dependencies,
+      gapScopeDigest: mathDigest(canonicalMathJson(gapScope)),
+      sourceDigest: delivery.sourceDigest,
+      sourceCommit: delivery.commit,
+      ...(check.execution ? { executionContext: application().context } : {}),
+      ...(seed ? { executionBasisDigest: seed.basisDigest } : {}),
+    },
+    status: 'pending',
+    createdAt: 2,
+    ...(seed ? { proofSearchSeed: seed } : {}),
+  };
+  const node: TaskRecord = { task: worker, status: 'pending', attempts: 0, nextCheckId: record.id };
+  return { record, node };
+}
+
 describe('machine-readable scoped next checks', () => {
   it('keeps legacy checks readable and accepts only the two data-only execution shapes', () => {
     expect(nextCheckSchema.parse(baseCheck)).toEqual(baseCheck);
@@ -132,50 +170,9 @@ describe('machine-readable scoped next checks', () => {
     ])
       expect(nextCheckSchema.safeParse({ ...baseCheck, execution }).success).toBe(false);
     const state = fixture(baseCheck),
-      proposed = proposedNextChecks(state, identity, 2)[0]!;
+      proposed = savedCheck(state);
     expect(proposed.record.scope.executionContext).toBeUndefined();
     expect(nextCheckRecordSchema.parse(JSON.parse(JSON.stringify(proposed.record)))).toEqual(proposed.record);
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
-  });
-
-  it('binds an application to the existing target and preserves advisory acceptance after serialization', () => {
-    const state = fixture(),
-      proposed = proposedNextChecks(state, identity, 2)[0]!;
-    expect(proposed.record.scope).toMatchObject({
-      target: { taskId: helper.id, taskDigest: taskVersion(helper) },
-      executionContext: application().context,
-      sourceCommit: 'c'.repeat(40),
-      sourceDigest: 'd'.repeat(64),
-    });
-    expect(proposed.node.task).toMatchObject({
-      kind: 'research',
-      reviewScope: 'feasibility',
-      dependsOn: [author.id, helper.id, goal.id],
-    });
-    expect(proposed.node.task.objective).toContain("theorem-os check-lean --worktree . --file 'Helpers.lean'");
-    expect(proposed.node.task.objective).toContain(
-      "--context 'Helpers.member' --type 'True' --expression 'True.intro'",
-    );
-    const record = nextCheckRecordSchema.parse(JSON.parse(JSON.stringify(proposed.record)));
-    const scoped = { ...state, tasks: [...state.tasks, proposed.node], nextChecks: [record] };
-    const result = bindCheckOutcome(
-      { checkId: record.id, conclusion: 'supporting', summary: 'The selected type elaborated.', evidenceRefs: [] },
-      proposed.node.task,
-      { taskId: record.taskId, taskDigest: record.taskDigest, workerId: 'check-worker', seedCommit: 'c'.repeat(40) },
-      scoped,
-      identity,
-    );
-    expect(result).toEqual(record.scope);
-    expect(scoped.tasks.every(node => !node.proof && !node.integratedCheck && node.status === 'pending')).toBe(true);
-  });
-
-  it('quotes exact Lean bytes in the suggested application command without a shell execution field', () => {
-    const expression = "by exact name' -- $(literal) `literal`";
-    const state = fixture({ ...baseCheck, execution: application({ expression }) });
-    const proposed = proposedNextChecks(state, identity, 2)[0]!;
-    expect(proposed.record.check.execution).toMatchObject({ expression });
-    expect(proposed.node.task.objective).toContain("--expression 'by exact name'\"'\"' -- $(literal) `literal`'");
-    expect(proposed.node.task.objective).toContain('advisory type elaboration only');
   });
 
   it('rejects another declaration, stale task contract and non-lemma search targets through normal admission', () => {
@@ -217,21 +214,16 @@ describe('machine-readable scoped next checks', () => {
   it('resolves a proof-search target without a duplicate targetTaskId and freezes its dependency closure', () => {
     const { targetTaskId: _target, ...check } = baseCheck;
     const state = fixture({ ...check, execution: search() }),
-      proposed = proposedNextChecks(state, identity, 2)[0]!;
+      proposed = savedCheck(state);
     expect(proposed.record.scope.target.taskId).toBe(helper.id);
     expect(proposed.record.scope.dependencies).toEqual([
       { taskId: helper.id, taskDigest: taskVersion(helper) },
       { taskId: input.id, taskDigest: taskVersion(input) },
     ]);
     expect(proposed.record.scope.executionContext).toEqual(application().context);
-    expect(proposed.node.task.objective).toContain('replay using the pinned runtime');
-    expect(proposed.node.task.objective).not.toContain('theorem-os proof-search');
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
-    state.tasks[2] = { ...state.tasks[2]!, task: { ...input, type: 'False' } };
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(false);
   });
 
-  it('requires an adopted checkpoint basis and ignores the host versus worker path difference', () => {
+  it('reads saved proof-search seed references and the separate worker checkpoint identity', () => {
     const retained = checkpointRecord();
     const state = fixture({
       ...baseCheck,
@@ -241,91 +233,22 @@ describe('machine-readable scoped next checks', () => {
         checkpoint: { path: '.lake/proof-search/basis/1.json', digest: retained.checkpoint.digest },
       }),
     });
-    expect(proposedNextChecks(state, identity, 2)).toEqual([]);
-    state.proofSearchRecords[helper.id] = retained;
-    const proposed = proposedNextChecks(state, identity, 2)[0]!;
-    expect(proposed.record.scope.executionBasisDigest).toBe(retained.basisDigest);
-    expect(proposed.node.task.objective).toContain('"node":"' + '7'.repeat(64) + '"');
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
-    const sameBytes = structuredClone(state);
-    const execution = sameBytes.deliveries[0]!.mathematicalGap!.nextCheck!.execution!;
-    if (execution.kind !== 'proof-search') throw new Error('missing proof-search fixture');
-    execution.checkpoint!.path = '/another-worker/.lake/proof-search/basis/1.json';
-    expect(proposedNextChecks(sameBytes, identity, 2)[0]!.record.id).toBe(proposed.record.id);
-    const advanced = { ...retained, generation: 2, checkpoint: { path: '/host/new.json', digest: '4'.repeat(64) } };
-    state.proofSearchRecords[helper.id] = advanced;
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
-    expect(proposedNextChecks(state, identity, 3)).toEqual([]);
-    state.proofSearchRecords[helper.id] = { ...advanced, basisDigest: '5'.repeat(64) };
-    expect(currentNextCheck(proposed.record, state, identity)).toBe(true);
-    expect(currentNextCheck({ ...proposed.record, proofSearchSeed: undefined }, state, identity)).toBe(false);
-  });
-
-  it('does not use a worker-reported basis, stale checkpoint or wrong environment to schedule a continuation', () => {
-    const retained = checkpointRecord();
-    for (const [execution, record] of [
-      [search({ basis: '0'.repeat(64) }), retained],
-      [search({ checkpoint: { path: 'checkpoint.json', digest: '0'.repeat(64) } }), retained],
-      [search({ node: '1'.repeat(64) }), { ...retained, environmentDigest: '0'.repeat(64) }],
-      [search({ node: '1'.repeat(64) }), { ...retained, taskDigest: '0'.repeat(64) }],
-    ] as const) {
-      const state = fixture({ ...baseCheck, execution });
-      state.proofSearchRecords[helper.id] = record;
-      expect(proposedNextChecks(state, identity, 2)).toEqual([]);
-    }
-  });
-
-  it('pins a requested independent checkpoint without replacing the owner history', () => {
-    const owner = checkpointRecord();
-    const independent = {
-      ...owner,
-      history: '6'.repeat(64),
-      checkpoint: { ...owner.checkpoint, digest: '7'.repeat(64) },
-    };
-    const state = fixture({ ...baseCheck, execution: search({ checkpoint: independent.checkpoint }) });
-    state.proofSearchRecords[helper.id] = owner;
-    state.proofSearchRecords['previous-check'] = independent;
-    const { record } = proposedNextChecks(state, identity, 3)[0]!;
-    expect(record.proofSearchSeed).toBe(independent);
-    expect(state.proofSearchRecords[helper.id]).toBe(owner);
-    expect(currentNextCheck(record, state, identity)).toBe(true);
-  });
-
-  it('expires executable checks on target, source, environment or bound context changes', () => {
-    const original = fixture(),
-      { record } = proposedNextChecks(original, identity, 2)[0]!;
-    const changedSource = structuredClone(original);
-    changedSource.deliveries[0]!.sourceDigest = '0'.repeat(64);
-    expect(currentNextCheck(record, changedSource, identity)).toBe(false);
-    const changedTarget = structuredClone(original);
-    changedTarget.tasks[1] = { ...changedTarget.tasks[1]!, task: { ...helper, theoremName: 'Helpers.changed' } };
-    expect(currentNextCheck(record, changedTarget, identity)).toBe(false);
-    expect(currentNextCheck(record, original, { ...identity, environmentDigest: '0'.repeat(64) })).toBe(false);
-    expect(
-      currentNextCheck({ ...record, scope: { ...record.scope, executionContext: undefined } }, original, identity),
-    ).toBe(false);
-    expect(currentNextCheck(record, original, identity)).toBe(true);
-  });
-
-  it('retains ordinary family-member contracts without adding a new task language', () => {
-    const member: CooperativeTask = { ...helper, familyMember: 'family' };
-    const state = fixture({ ...baseCheck, execution: search({ taskDigest: taskVersion(member) }) }, [
-      goal,
-      member,
-      input,
-      author,
-    ]);
-    const proposed = proposedNextChecks(state, identity, 2)[0]!;
-    expect(proposed.record.scope.target).toEqual({ taskId: member.id, taskDigest: taskVersion(member) });
-    expect(state.tasks[1]!.task).toEqual(member);
-    expect(proposed.node.task.kind).toBe('research');
-    expect(proposed.node.task.type).toBeUndefined();
+    const proposed = savedCheck(state, retained);
+    const restored = nextCheckRecordSchema.parse(JSON.parse(JSON.stringify(proposed.record)));
+    expect(restored.scope.executionBasisDigest).toBe(retained.basisDigest);
+    expect(restored.proofSearchSeed).toEqual(retained);
+    expect(restored.check.execution).toEqual(
+      search({
+        basis: retained.basisDigest,
+        node: '7'.repeat(64),
+        checkpoint: { path: '.lake/proof-search/basis/1.json', digest: retained.checkpoint.digest },
+      }),
+    );
   });
 
   it('rejects conditional helper search while retaining advisory application checks', () => {
     const conditional: CooperativeTask = { ...helper, conditional: true };
     const state = fixture({ ...baseCheck, execution: application() }, [goal, conditional, input, author]);
-    expect(proposedNextChecks(state, identity, 2)).toHaveLength(1);
     const check = { ...baseCheck, execution: search({ taskDigest: taskVersion(conditional) }) };
     const admission = prepareResearchDelivery(
       {
@@ -348,77 +271,20 @@ describe('machine-readable scoped next checks', () => {
       },
     );
     expect(admission).toMatchObject({ status: 'rejected', code: 'math_delivery_invalid:gap_next_check_target' });
-    state.deliveries[0]!.mathematicalGap!.nextCheck = check;
-    expect(proposedNextChecks(state, identity, 2)).toEqual([]);
   });
 
-  it('checks the same execution contract when Lead supplies a goal-progress direction', () => {
-    const state: GoalProgressState = {
-      schema: 'theoremos.goal-progress.v1',
-      problemReceiptDigest: identity.problemReceiptDigest,
-      sequence: 1,
-      goals: [
-        {
-          key: 'goal-key',
-          proofPath: goal.proofPath!,
-          theoremName: goal.theoremName!,
-          taskId: goal.id,
-          activeMs: 100,
-          observedAt: 100,
-          active: true,
-          seenEvidence: [],
-          closed: false,
-        },
-      ],
-      pending: { id: 'review-1', at: 100, goalKeys: ['goal-key'], goalIds: [goal.id] },
-    };
-    const plan = { tasks: [goal, helper, input, author], groups: [] };
-    const decision = {
-      id: 'review-1',
-      reason: 'Check the missing membership step.',
-      nextChecks: [{ ...baseCheck, execution: application() }],
-    };
-    expect(prepareGoalProgressDecision(decision, state, plan).nextChecks[0]!.taskDigest).toBe(taskVersion(helper));
-    expect(() =>
-      prepareGoalProgressDecision(
-        {
-          ...decision,
-          nextChecks: [
-            {
-              ...baseCheck,
-              execution: application({ context: { file: 'Other.lean', declaration: helper.theoremName! } }),
-            },
-          ],
-        },
-        state,
-        plan,
-      ),
-    ).toThrow('math_plan_progress_review_task_unavailable');
-    expect(state.goals[0]!.activeMs).toBe(100);
-    expect(state.goals[0]!.seenEvidence).toEqual([]);
-  });
-
-  it('keeps large execution details in full records while limiting mandatory previews', () => {
-    const state = fixture({
-      ...baseCheck,
-      execution: application({ expression: '界'.repeat(12000), expectedType: '型'.repeat(12000) }),
-    });
-    const { record } = proposedNextChecks(state, identity, 2)[0]!;
-    const packet = mathematicalGapContext(mathematicalGaps(state, identity));
-    expect(packet.entries).toHaveLength(1);
-    expect(packet.entries[0]!.complete).toBe(false);
-    expect(Buffer.byteLength(JSON.stringify(packet))).toBeLessThanOrEqual(packet.maxBytes);
-    const text = nextCheckContextText([record], record.taskId);
-    expect(Buffer.byteLength(text)).toBeLessThan(8000);
-    expect(text).toContain('"complete":false');
-    expect(text).toContain('COOPERATION.json');
-    expect(record.check.execution).toMatchObject({ expression: '界'.repeat(12000) });
-  });
-
-  it('does not expose private execution inputs through an otherwise public gap', () => {
+  it('rejects linking to a historical gap with an execution target private to another group', () => {
     const privateHelper: CooperativeTask = { ...helper, sharing: 'group' };
     const state = fixture({ ...baseCheck, execution: application() }, [goal, privateHelper, input, author]);
-    expect(mathematicalGaps(state, identity, author)).toHaveLength(1);
-    expect(mathematicalGaps(state, identity, { ...author, id: 'other-research', groupId: 'other' })).toEqual([]);
+    const previous = state.deliveries[0]!;
+    const followUp = mathematicalGapSchema.parse({
+      ...previous.mathematicalGap,
+      nextCheck: undefined,
+      previousDeliveryId: previous.id,
+    });
+    expect(() => bindMathematicalGap(followUp, author, state, identity)).not.toThrow();
+    expect(() =>
+      bindMathematicalGap(followUp, { ...author, id: 'other-research', groupId: 'other' }, state, identity),
+    ).toThrow('math_delivery_invalid:gap_previous');
   });
 });

@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stringify as stringifyToml } from 'smol-toml';
-import { isNativeToolBundle } from '../../src/solver/researchToolGuide';
 import { prepareWebProblem } from './formalizationSeed';
 import { classifyWebError, classifyWebResult } from './failure';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
@@ -538,11 +537,8 @@ async function main(watchdog: ReturnType<typeof createWebHostDisconnectWatchdog>
     // Without the bundle the shells would need the application itself, so the run stops rather than expose it.
     if (!fs.existsSync(tools) || isMathPathWithin(root, fs.realpathSync(tools)))
       throw new Error('math_agent_tools_unavailable');
-    // Native deployments can supply their own dispatcher. The packaged TypeScript copy is bound to this build.
-    if (!isNativeToolBundle(tools)) {
-      if ('agentTools' in build && path.basename(tools) !== 'math.mjs') throw new Error('math_agent_tools_unavailable');
-      assertMathBuildAgentTools(build, path.dirname(path.resolve(tools)));
-    }
+    if ('agentTools' in build && path.basename(tools) !== 'math.mjs') throw new Error('math_agent_tools_unavailable');
+    assertMathBuildAgentTools(build, path.dirname(path.resolve(tools)));
     const modules = webSolverModules(
       request,
       {

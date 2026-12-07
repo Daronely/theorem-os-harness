@@ -10,7 +10,6 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { nativeProcess } from './nativeProcess';
 
 export const MATH_PROCESS_OUTPUT_LIMIT = 12_000;
 
@@ -80,11 +79,6 @@ export function limitMathOutput(
 }
 
 export const stopMathProcess = (child: ChildProcess, signal: NodeJS.Signals): void => {
-  if (nativeProcess && child.pid && (signal === 'SIGTERM' || signal === 'SIGKILL')) {
-    const ticks = sessionExitTicks.get(child);
-    if (!childExited(child) || ticks !== undefined) nativeProcess.signal(child.pid, signal, ticks);
-    return;
-  }
   if (process.platform !== 'win32' && child.pid) {
     try {
       process.kill(-child.pid, signal);
@@ -121,12 +115,6 @@ const trackedExitWithoutClock = new WeakSet<ChildProcess>();
 const childExited = (child: ChildProcess) => typeof child.exitCode === 'number' || typeof child.signalCode === 'string';
 const noteSessionExit = (child: ChildProcess): void => {
   if (sessionExitTicks.has(child)) return;
-  if (nativeProcess) {
-    const ticks = nativeProcess.exitTicks();
-    if (typeof ticks === 'number') sessionExitTicks.set(child, ticks);
-    else trackedExitWithoutClock.add(child);
-    return;
-  }
   // /proc/uptime and /proc/<pid>/stat starttime share the boot clock; Linux USER_HZ is 100.
   // Parse centiseconds as digits: 329484.29 * 100 is 32948428.99... in floating point.
   let uptime: RegExpExecArray | null = null;
@@ -205,14 +193,8 @@ const killSessionMembers = (child: ChildProcess, members: readonly SessionMember
   }
 };
 
-/** Native cleanup pins each verified member with a pidfd before signalling it. */
 function sweepExitedSession(child: ChildProcess): number | null {
   if (!childExited(child) || !child.pid) return 0;
-  if (nativeProcess) {
-    const ticks = sessionExitTicks.get(child);
-    if (ticks === undefined) return trackedExitWithoutClock.has(child) ? null : 0;
-    return nativeProcess.sweep(child.pid, ticks);
-  }
   const members = leakedSessionMembers(child);
   if (!members) return null;
   killSessionMembers(child, members);
@@ -241,7 +223,6 @@ function mathProcessNamespaceState(identity: MathProcessNamespace): 'stopped' | 
 function reapMathProcessNamespace(child: ChildProcess, force = false): void {
   const identity = namespaceWatches.get(child)?.value;
   if (!identity || (!force && !childExited(child))) return;
-  if (nativeProcess) return nativeProcess.reap(identity);
   if (mathProcessNamespaceState(identity) !== 'active') return;
   try {
     process.kill(identity.pid, 'SIGKILL');
@@ -355,19 +336,14 @@ export async function confirmMathProcessStopped(
   for (;;) {
     const exited = typeof child.exitCode === 'number' || typeof child.signalCode === 'string';
     let group: 'absent' | 'active';
-    if (nativeProcess) {
-      const state = nativeProcess.probe(child.pid!);
-      if (state === 'unavailable') return { status: 'unconfirmed', reason: 'process-group-unavailable' };
-      group = state;
-    } else
-      try {
-        process.kill(-child.pid!, 0);
-        group = 'active';
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
-          return { status: 'unconfirmed', reason: 'process-group-unavailable' };
-        group = 'absent';
-      }
+    try {
+      process.kill(-child.pid!, 0);
+      group = 'active';
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH')
+        return { status: 'unconfirmed', reason: 'process-group-unavailable' };
+      group = 'absent';
+    }
     const members = exited && group === 'absent' ? sweepExitedSession(child) : 0;
     const namespace = namespaceStopState(child);
     if (exited && group === 'absent' && members === 0 && namespace === 'stopped') return { status: 'stopped' };

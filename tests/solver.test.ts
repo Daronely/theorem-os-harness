@@ -35,7 +35,6 @@ import type { MathAgentOptions, MathAgentSession } from '../src/runtime/codexSes
 import { prepareDeepSeekProfile } from '../src/runtime/deepseek';
 import { prepareWestlakeProfile } from '../src/runtime/westlake';
 import { prepareSub2apiProfile } from '../src/runtime/sub2api';
-import { readCooperationPlan } from '../src/solver/cooperationShared';
 import {
   parseCooperationPlan,
   taskVersion,
@@ -44,21 +43,11 @@ import {
   type CooperativeTask,
   type RouteGroup,
 } from '../src/solver/tasks';
-import { leadWakePending } from '../src/solver/leadWakes';
 import { canonicalMathJson } from '../src/math/mathRuntimeIo';
-import { deliveryDetails, readDeliveryLines, readMathResponse } from '../src/solver/deliveries';
-import {
-  assertStatementSnapshot,
-  captureStatementContexts,
-  isStatementAction,
-  readBacktranslation,
-  statementSnapshot,
-  writeStatementSnapshot,
-} from '../src/solver/statementReview';
+import { parseMathResponse, readDeliveryLines } from '../src/solver/deliveries';
 import { parseLeanStatementContexts } from '../src/math/leanStatementContext';
 import { captureProofReferences, proofReferencesUnchanged } from '../src/solver/proofReferences';
 import {
-  applyTaskChanges,
   checkTaskProof,
   checkTaskProofs,
   createTaskSourceProjector,
@@ -71,12 +60,11 @@ import {
   inspectScopedLeanDeclarations,
   leanDeclarationContextCommands,
 } from '../src/math/leanSource';
-import { recordRouteBlockers, refreshRouteBlockers } from '../src/solver/routeControl';
-import { freshlyAccepted, type TaskRecord } from '../src/solver/tasks';
+import { type TaskRecord } from '../src/solver/tasks';
 import { buildTheoremKnowledge, writeTheoremKnowledge } from '../src/solver/theoremKnowledge';
 import { readKnowledgeCatalog, writePackedKnowledge } from '../src/solver/theoremKnowledgeStore';
 import { buildRunInspection } from '../src/solver/inspection';
-import { createTaskConnectionCheck } from '../src/solver/taskConnections';
+import { archivedConnectionCheck } from './helpers/taskConnection';
 import { deferred } from './helpers/async';
 import { bootstrapLeanTask, leanTaskId } from '../src/math/leanTask';
 import { writeLibraryHostFixture } from './helpers/libraryHostFixture';
@@ -1623,7 +1611,7 @@ describe('isolated solver and host acceptance', () => {
     expect(host.verify).not.toHaveBeenCalled();
   });
 
-  it('checks and merges only the body of a configured original definition goal', async () => {
+  it('checks only the body of a configured original definition goal', async () => {
     const { source, task } = configureDefinitionGoal();
     const candidate = source.replace('C : Nat := by sorry', 'C : Nat := 7');
     fs.writeFileSync(path.join(project, 'Submission.lean'), candidate);
@@ -1658,14 +1646,6 @@ describe('isolated solver and host acceptance', () => {
         after: 'noncomputable def C : Nat := 7\n',
       },
     ]);
-    await withSolverWorktree(workspace, problem.baseCommit, async checkout => {
-      const file = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      const peer = 'lemma peer : True := by trivial\n';
-      fs.writeFileSync(file, source.replace('theorem first', peer + 'theorem first'));
-      applyTaskChanges(problem, checkout, proof.changes);
-      expect(fs.readFileSync(file, 'utf8')).toBe(candidate.replace('theorem first', peer + 'theorem first'));
-      expect(() => assertSolverSources(problem, checkout)).not.toThrow();
-    });
   });
 
   it('checks an exact original definition using a host-bound unfinished typed input', async () => {
@@ -1681,7 +1661,6 @@ describe('isolated solver and host acceptance', () => {
       revision: 0,
     };
     const task = { ...originalTask, dependsOn: [helper.id] };
-    const tasks: TaskRecord[] = [helper, task].map(task => ({ task, status: 'pending', attempts: 0 }));
     const assignment = {
       taskId: task.id,
       taskDigest: taskVersion(task),
@@ -1691,7 +1670,7 @@ describe('isolated solver and host acceptance', () => {
     };
     const dispatched = {
       ...assignment,
-      connectionCheck: createTaskConnectionCheck(task, assignment, tasks, {
+      connectionCheck: archivedConnectionCheck(assignment, {
         environmentDigest: 'fixture',
         problemReceiptDigest: problem.receiptDigest,
       }),
@@ -1961,15 +1940,7 @@ describe('isolated solver and host acceptance', () => {
     problem = readSolverProblem(workspace, problem.activeProblemPath);
     fs.writeFileSync(path.join(project, helper), 'import ChallengeDeps\n');
     if (cycle) expect(() => assertSolverSources(problem, workspace)).toThrow('math_local_module_import_cycle');
-    else {
-      expect(() => assertSolverSources(problem, workspace)).not.toThrow();
-      fs.writeFileSync(path.join(project, helper), '');
-      applyTaskChanges(problem, workspace, [], [{ file: helper, module: 'ChallengeDeps' }]);
-      expect(fs.readFileSync(path.join(project, helper), 'utf8')).toBe('import ChallengeDeps\n');
-      expect(() => applyTaskChanges(problem, workspace, [], [{ file: helper, module: 'Solution' }])).toThrow(
-        'math_task_source_outside_scope',
-      );
-    }
+    else expect(() => assertSolverSources(problem, workspace)).not.toThrow();
   });
 
   it('passes the frozen import policy to model-side diagnostic constraints', async () => {
@@ -2779,32 +2750,6 @@ describe('isolated solver and host acceptance', () => {
       writePlan(options.workspace, planTasks());
       return;
     }
-    if (isStatementAction(action)) {
-      fs.writeFileSync(
-        path.join(options.workspace, 'RESEARCH.md'),
-        '```' +
-          (action.kind === 'backtranslate' ? 'math-backtranslation' : 'math-statement-review') +
-          '\n' +
-          JSON.stringify({
-            reviewId: action.reviewId,
-            snapshotDigest: action.snapshotDigest,
-            ...(action.kind === 'backtranslate'
-              ? {
-                  mathematics: 'The proposition True holds.',
-                  assumptions: [],
-                  definitions: [],
-                  evidenceRefs: ['STATEMENT.json'],
-                }
-              : {
-                  verdict: 'accepted',
-                  summary: 'The fixed translation agrees with the intended proposition.',
-                  evidenceRefs: ['STATEMENT.json'],
-                }),
-          }) +
-          '\n```',
-      );
-      return;
-    }
     if (action.kind === 'review') {
       fs.writeFileSync(
         path.join(options.workspace, 'RESEARCH.md'),
@@ -2872,8 +2817,8 @@ describe('isolated solver and host acceptance', () => {
         revision: 0,
       })),
     ];
-    writePlan(workspace, tasks, groups);
-    const plan = readCooperationPlan(problem, workspace);
+
+    const plan = parseCooperationPlan(problem, { tasks, groups });
     expect(plan.tasks).toHaveLength(33);
     expect(plan.groups).toEqual(groups);
     expect(plan.tasks[0]).toMatchObject(tasks[0]);
@@ -2954,81 +2899,15 @@ describe('isolated solver and host acceptance', () => {
           : task,
     );
 
-  it('prefers an explicit research response and rejects ambiguous legacy blocks', () => {
-    const file = path.join(workspace, 'RESEARCH.md');
-    fs.writeFileSync(file, '```math\n{"summary":"first"}\n```\n```math-result\n{"summary":"second"}\n```');
-    expect(readMathResponse(workspace, 'math-result').summary).toBe('second');
-    expect(readMathResponse(workspace, 'math-result', {}, 'summary').summary).toBe('second');
-    fs.writeFileSync(file, '```math\n{"summary":"first"}\n```\n```json\n{"summary":"second"}\n```');
-    expect(() => readMathResponse(workspace, 'math-result')).toThrow('requires_one_block');
-    expect(() => readMathResponse(workspace, 'math-result', {}, 'summary')).toThrow('requires_one_block');
-    fs.writeFileSync(file, '```math\n{"commit":"wrong-version","summary":"first"}\n```');
-    expect(readMathResponse(workspace, 'math-review', { commit: 'assigned-version' }).commit).toBe('wrong-version');
-  });
-
   it('does not parse an inherited plan fence as Markdown research findings', () => {
     writePlan(workspace, planTasks());
-    expect(() => readMathResponse(workspace, 'math-result', {}, 'summary')).toThrow('requires_one_block');
-    fs.writeFileSync(
-      path.join(workspace, 'RESEARCH.md'),
-      '# Findings\nUse True.intro.\n\n```lean\nexact True.intro\n```',
-    );
-    expect(readMathResponse(workspace, 'math-result', {}, 'summary').summary).toContain('Use True.intro.');
-  });
-
-  it('bounds a 3007-character advisory summary without discarding its verdict, evidence or raw response', () => {
-    const value = {
-      verdict: 'changes_requested',
-      summary: 'x'.repeat(3007),
-      evidenceRefs: ['STATEMENT.json'],
-      remainingObligations: ['Resolve the coefficient'],
-    };
-    const raw = '```math\n' + JSON.stringify(value) + '\n```';
-    fs.writeFileSync(path.join(workspace, 'RESEARCH.md'), raw);
-    const response = readMathResponse(workspace, 'math-statement-review');
-    const details = deliveryDetails(response);
-    expect(response.verdict).toBe('changes_requested');
-    expect(details.summary).toHaveLength(3000);
-    expect(details.evidenceRefs).toEqual(value.evidenceRefs);
-    expect(details.remainingObligations).toEqual(value.remainingObligations);
-    expect(fs.readFileSync(path.join(workspace, 'RESEARCH.md'), 'utf8')).toBe(raw);
-    expect(deliveryDetails({ ...value, evidenceRefs: [123, 'STATEMENT.json'] }).evidenceRefs).toEqual([
-      'STATEMENT.json',
-    ]);
-    expect(() => deliveryDetails({ ...value, remainingObligations: [123] })).toThrow('math_delivery_invalid');
-    fs.writeFileSync(path.join(workspace, 'RESEARCH.md'), 'x'.repeat(64001));
-    expect(readMathResponse(workspace, 'math-result', {}, 'summary').summary).toHaveLength(64001);
-    fs.writeFileSync(path.join(workspace, 'RESEARCH.md'), JSON.stringify({ ...value, summary: 'x'.repeat(100000) }));
-    expect(deliveryDetails(readMathResponse(workspace, 'math-statement-review')).summary).toHaveLength(3000);
-  });
-
-  it('preserves long mathematical explanations, premises and obligations without field quotas', () => {
-    const mathematics = 'x'.repeat(8001),
-      assumptions = ['y'.repeat(2001), ...Array(32).fill('A')];
-    const value = {
-      mathematics,
-      assumptions,
-      definitions: assumptions,
-      statement: mathematics,
-      premises: assumptions,
-      remainingObligations: assumptions,
-      evidenceRefs: 'STATEMENT.json',
-    };
-    fs.writeFileSync(path.join(workspace, 'RESEARCH.md'), JSON.stringify(value));
-    const response = readMathResponse(workspace, 'math-backtranslation');
-    expect(readBacktranslation(response)).toEqual({
-      mathematics,
-      assumptions,
-      definitions: assumptions,
-      evidenceRefs: ['STATEMENT.json'],
-    });
-    expect(deliveryDetails(response)).toEqual({
-      summary: '',
-      statement: mathematics,
-      premises: assumptions,
-      remainingObligations: assumptions,
-      evidenceRefs: ['STATEMENT.json'],
-    });
+    expect(() =>
+      parseMathResponse(fs.readFileSync(path.join(workspace, 'RESEARCH.md'), 'utf8'), 'math-result', {}, 'summary'),
+    ).toThrow('requires_one_block');
+    expect(
+      parseMathResponse('# Findings\nUse True.intro.\n\n```lean\nexact True.intro\n```', 'math-result', {}, 'summary')
+        .summary,
+    ).toContain('Use True.intro.');
   });
 
   it('identifies changed inherited helper parameters and permits newly named helpers', () => {
@@ -3062,238 +2941,6 @@ describe('isolated solver and host acceptance', () => {
     ]);
   });
 
-  it('merges prerequisite moves before an original goal without discarding peer additions', async () => {
-    const file = path.join(project, 'Submission.lean');
-    const helper = 'lemma prerequisite : True := by trivial\n';
-    const seed = original.replace('end Submission', helper + 'end Submission');
-    fs.writeFileSync(file, seed);
-    const seedCommit = commitSolverSources(problem, workspace);
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-    };
-    const candidate = original
-      .replace('theorem first', helper + 'theorem first')
-      .replace('first : True := by sorry', 'first : True := by exact prerequisite');
-    fs.writeFileSync(file, candidate);
-    const changes = taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, { seedCommit });
-    await withSolverWorktree(workspace, seedCommit, async checkout => {
-      const mergedFile = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      fs.writeFileSync(mergedFile, seed.replace('end Submission', 'lemma peer : True := by trivial\nend Submission'));
-      applyTaskChanges(problem, checkout, changes);
-      const merged = fs.readFileSync(mergedFile, 'utf8');
-      expect(merged.indexOf('lemma prerequisite')).toBeLessThan(merged.indexOf('theorem first'));
-      expect(merged).toContain('first : True := by exact prerequisite');
-      expect(merged).toContain('lemma peer : True := by trivial');
-      applyTaskChanges(problem, checkout, changes);
-      expect(fs.readFileSync(mergedFile, 'utf8')).toBe(merged);
-    });
-  });
-
-  it('moves an original goal with its document comment after existing helpers and preserves peer additions', async () => {
-    const file = path.join(project, 'Submission.lean');
-    const documentation =
-      '/-- The original goal remains unchanged.\nA nested /- explanatory comment -/ belongs to this declaration.\nThe proof may use checked helpers. -/\n';
-    const frozen = original.replace('theorem first', documentation + 'theorem first');
-    fs.writeFileSync(file, frozen);
-    git(workspace, ['add', '--', 'generated/p/Submission.lean']);
-    commitFixture(workspace, 'Freeze the documented original goal');
-    problem = readSolverProblem(workspace, problem.activeProblemPath);
-    const helpers = 'lemma prerequisite : True := by trivial\nlemma closing : True := prerequisite\n';
-    const seed = frozen.replace('theorem second', helpers + 'theorem second');
-    fs.writeFileSync(file, seed);
-    const seedCommit = commitSolverSources(problem, workspace);
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-    };
-    const proved = 'theorem first : True := by exact closing\n';
-    const candidate = frozen.replace(
-      documentation + 'theorem first : True := by sorry\n',
-      helpers + documentation + proved,
-    );
-    fs.writeFileSync(file, candidate);
-    const changes = taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, { seedCommit });
-    expect(changes).toContainEqual(expect.objectContaining({ name: 'first', afterName: 'closing' }));
-    await withSolverWorktree(workspace, seedCommit, async checkout => {
-      const mergedFile = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      fs.writeFileSync(mergedFile, seed.replace('end Submission', 'lemma peer : True := by trivial\nend Submission'));
-      applyTaskChanges(problem, checkout, changes);
-      const merged = fs.readFileSync(mergedFile, 'utf8');
-      expect(merged).toContain(documentation + proved);
-      expect(merged.indexOf('lemma closing')).toBeLessThan(merged.indexOf(documentation));
-      expect(merged).toContain('lemma peer : True := by trivial');
-      expect(merged.split(documentation)).toHaveLength(2);
-      expect(() => assertSolverSources(problem, checkout)).not.toThrow();
-      applyTaskChanges(problem, checkout, changes);
-      expect(fs.readFileSync(mergedFile, 'utf8')).toBe(merged);
-    });
-    expect(host.createSession).not.toHaveBeenCalled();
-  });
-
-  it('keeps an original goal document comment attached when discharging a later conditional input', async () => {
-    const file = path.join(project, 'Submission.lean');
-    const documentation =
-      '/-- The original goal remains unchanged.\nIts checked input may arrive later.\nThis documentation belongs to the goal. -/\n';
-    const frozen = original.replace('theorem first', documentation + 'theorem first');
-    fs.writeFileSync(file, frozen);
-    git(workspace, ['add', '--', 'generated/p/Submission.lean']);
-    commitFixture(workspace, 'Freeze a documented conditional consumer');
-    problem = readSolverProblem(workspace, problem.activeProblemPath);
-    const seedCommit = problem.baseCommit;
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: ['prerequisite'],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-      conditional: true,
-    };
-    const input: CooperativeTask = {
-      id: 'prerequisite',
-      kind: 'lemma',
-      objective: 'Prove the input',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.prerequisite',
-      type: 'True',
-    };
-    const proved = 'theorem first : True := by exact prerequisite\n';
-    fs.writeFileSync(file, frozen.replace('theorem first : True := by sorry\n', proved));
-    const changes = taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, { seedCommit });
-    expect(changes.every(change => !change.afterName)).toBe(true);
-    await withSolverWorktree(workspace, seedCommit, async checkout => {
-      const mergedFile = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      fs.writeFileSync(
-        mergedFile,
-        frozen.replace(
-          'theorem second',
-          'lemma prerequisite : True := by trivial\nlemma peer : True := by trivial\ntheorem second',
-        ),
-      );
-      applyTaskChanges(problem, checkout, changes, [], [input]);
-      const merged = fs.readFileSync(mergedFile, 'utf8');
-      expect(merged).toContain(documentation + proved);
-      expect(merged.indexOf('lemma prerequisite')).toBeLessThan(merged.indexOf(documentation));
-      expect(merged).toContain('lemma peer : True := by trivial');
-      expect(() => assertSolverSources(problem, checkout)).not.toThrow();
-      applyTaskChanges(problem, checkout, changes, [], [input]);
-      expect(fs.readFileSync(mergedFile, 'utf8')).toBe(merged);
-    });
-    expect(host.createSession).not.toHaveBeenCalled();
-  });
-
-  it('inserts a new helper before an original goal document comment without stealing its documentation', async () => {
-    const file = path.join(project, 'Submission.lean');
-    const documentation =
-      '/-- The original goal remains unchanged.\nThis is the original statement documentation.\nIt must stay attached to the goal. -/\n';
-    const frozen = original.replace('theorem first', documentation + 'theorem first');
-    fs.writeFileSync(file, frozen);
-    git(workspace, ['add', '--', 'generated/p/Submission.lean']);
-    commitFixture(workspace, 'Freeze a documented helper insertion anchor');
-    problem = readSolverProblem(workspace, problem.activeProblemPath);
-    const seedCommit = problem.baseCommit;
-    const helper = 'lemma prerequisite : True := by trivial\n';
-    fs.writeFileSync(file, frozen.replace(documentation, helper + documentation));
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-    };
-    const changes = taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, { seedCommit });
-    expect(changes).toMatchObject([{ name: 'prerequisite', beforeName: 'first' }]);
-    await withSolverWorktree(workspace, seedCommit, async checkout => {
-      const mergedFile = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      fs.writeFileSync(mergedFile, frozen.replace('end Submission', 'lemma peer : True := by trivial\nend Submission'));
-      applyTaskChanges(problem, checkout, changes);
-      const merged = fs.readFileSync(mergedFile, 'utf8');
-      expect(merged).toContain(helper + documentation + 'theorem first');
-      expect(merged).toContain('lemma peer : True := by trivial');
-      expect(() => assertSolverSources(problem, checkout)).not.toThrow();
-      applyTaskChanges(problem, checkout, changes);
-      expect(fs.readFileSync(mergedFile, 'utf8')).toBe(merged);
-    });
-    expect(host.createSession).not.toHaveBeenCalled();
-  });
-
-  it('keeps a helper added at the end of a namespace block in that block when a later block opens another namespace', async () => {
-    const helper = 'Submission/Helpers.lean';
-    const seed =
-      'namespace Submission.Helpers\ndef base : Nat := 2\nend Submission.Helpers\n\n' +
-      'namespace Submission.Helpers.Spec\ndef Statement : Prop := Submission.Helpers.base = 2\nend Submission.Helpers.Spec\n';
-    fs.mkdirSync(path.join(project, 'Submission'));
-    fs.writeFileSync(path.join(project, helper), seed);
-    const receipt = JSON.parse(fs.readFileSync(problem.activeProblemPath, 'utf8'));
-    receipt.solverOwnedFiles.push(helper);
-    fs.writeFileSync(problem.activeProblemPath, JSON.stringify(receipt));
-    git(workspace, ['add', '--', `generated/p/${helper}`]);
-    commitFixture(workspace, 'Owned helper module with a later specification namespace');
-    problem = readSolverProblem(workspace, problem.activeProblemPath);
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-    };
-    const lemmas = 'lemma base_eq : base = 2 := rfl\nlemma base_pos : 0 < base := by rw [base_eq]; decide\n';
-    fs.writeFileSync(
-      path.join(project, helper),
-      seed.replace('end Submission.Helpers\n\n', lemmas + 'end Submission.Helpers\n\n'),
-    );
-    const changes = taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, {
-      seedCommit: problem.baseCommit,
-    });
-    expect(changes).toMatchObject([
-      { name: 'base_eq', afterName: 'base' },
-      { name: 'base_pos', afterName: 'base_eq' },
-    ]);
-    await withSolverWorktree(workspace, problem.baseCommit, async checkout => {
-      const file = path.join(checkout, problem.projectRelative, helper);
-      fs.writeFileSync(
-        file,
-        seed.replace('def base : Nat := 2\n', 'def base : Nat := 2\nlemma peer : True := by trivial\n'),
-      );
-      applyTaskChanges(problem, checkout, changes);
-      const source = fs.readFileSync(file, 'utf8');
-      expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName)).toEqual([
-        'Submission.Helpers.base',
-        'Submission.Helpers.base_eq',
-        'Submission.Helpers.base_pos',
-        'Submission.Helpers.peer',
-        'Submission.Helpers.Spec.Statement',
-      ]);
-      applyTaskChanges(problem, checkout, changes);
-      expect(fs.readFileSync(file, 'utf8')).toBe(source);
-      // A replayed insertion is not a move: a later peer helper anchored on the same sibling keeps its place.
-      applyTaskChanges(problem, checkout, [
-        { file: helper, name: 'later', after: 'lemma later : True := by trivial\n', afterName: 'base' },
-      ]);
-      const withLater = fs.readFileSync(file, 'utf8');
-      applyTaskChanges(problem, checkout, changes);
-      expect(fs.readFileSync(file, 'utf8')).toBe(withLater);
-    });
-  });
-
   it('rejects a typed task check whose exact declaration name is absent instead of crashing the type query', async () => {
     fs.writeFileSync(
       path.join(project, 'Submission.lean'),
@@ -3319,57 +2966,7 @@ describe('isolated solver and host acceptance', () => {
     expect(host.verify).not.toHaveBeenCalled();
   });
 
-  it('merges independent helpers inside an initially empty namespace', async () => {
-    const helper = 'Submission/Helpers.lean';
-    const empty = 'import Mathlib.Data.Nat.Basic\n\nnamespace Submission.Helpers\n\nend Submission.Helpers\n';
-    fs.mkdirSync(path.join(project, 'Submission'));
-    fs.writeFileSync(path.join(project, helper), empty);
-    const receipt = JSON.parse(fs.readFileSync(problem.activeProblemPath, 'utf8'));
-    receipt.solverOwnedFiles.push(helper);
-    fs.writeFileSync(problem.activeProblemPath, JSON.stringify(receipt));
-    git(workspace, ['add', '--', `generated/p/${helper}`]);
-    commitFixture(workspace, 'Owned helper module');
-    problem = readSolverProblem(workspace, problem.activeProblemPath);
-    const task: CooperativeTask = {
-      id: 'first',
-      kind: 'goal',
-      objective: 'Prove the first target',
-      dependsOn: [],
-      revision: 0,
-      proofPath: 'Submission.lean',
-      theoremName: 'Submission.first',
-    };
-    const changes = [
-      'lemma a : True := by trivial\nlemma b : True := by trivial\n',
-      'lemma peer : True := by trivial\n',
-    ].map(proof => {
-      fs.writeFileSync(
-        path.join(project, helper),
-        empty.replace('end Submission.Helpers', proof + 'end Submission.Helpers'),
-      );
-      return taskChanges(problem, workspace, commitSolverSources(problem, workspace), task, {
-        seedCommit: problem.baseCommit,
-      });
-    });
-    await withSolverWorktree(workspace, problem.baseCommit, async checkout => {
-      for (const change of changes) applyTaskChanges(problem, checkout, change);
-      const file = path.join(checkout, problem.projectRelative, helper);
-      const source = fs.readFileSync(file, 'utf8');
-      expect(inspectScopedLeanDeclarations(source).map(item => item.qualifiedName)).toEqual([
-        'Submission.Helpers.a',
-        'Submission.Helpers.b',
-        'Submission.Helpers.peer',
-      ]);
-      expect(leanDeclarationContextCommands(source, 'Submission.Helpers.a').before).toEqual([
-        'namespace Submission.Helpers',
-      ]);
-      expect(source).toContain('import Mathlib.Data.Nat.Basic');
-      for (const change of changes) applyTaskChanges(problem, checkout, change);
-      expect(fs.readFileSync(file, 'utf8')).toBe(source);
-    });
-  });
-
-  it('checks and merges proof-only repairs and new helpers across owned files while protecting statements', async () => {
+  it('checks proof-only repairs and new helpers across owned files while protecting statements', async () => {
     const helper = 'Submission/Helpers.lean',
       module = 'Mathlib.Data.Nat.Basic';
     const seed =
@@ -3414,10 +3011,6 @@ describe('isolated solver and host acceptance', () => {
       [helper, 'kept'],
       [helper, 'support'],
     ]);
-    await withSolverWorktree(workspace, seedCommit, async checkout => {
-      applyTaskChanges(problem, checkout, proof.changes, proof.imports);
-      expect(fs.readFileSync(path.join(checkout, problem.projectRelative, helper), 'utf8')).toBe(source);
-    });
     for (const modified of [
       source.replace('lemma kept : True', 'lemma kept (h : True) : True'),
       source.replace('generatedValue : Nat := 2', 'generatedValue : Nat := 3'),
@@ -3561,7 +3154,7 @@ describe('isolated solver and host acceptance', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe(source);
   });
 
-  it('retains added Mathlib imports when checking and merging a helper proof', async () => {
+  it('retains added Mathlib imports when checking a helper proof', async () => {
     configureCooperation();
     const task = planTasks()[0],
       module = 'Mathlib.Analysis.SpecialFunctions.Trigonometric.InverseDeriv';
@@ -3588,18 +3181,6 @@ describe('isolated solver and host acceptance', () => {
     );
     expect(proof.passed).toBe(true);
     expect(proof.imports).toEqual([{ file: 'Submission.lean', module }]);
-    await withSolverWorktree(workspace, problem.baseCommit, async checkout => {
-      const file = path.join(checkout, problem.projectRelative, 'Submission.lean');
-      fs.writeFileSync(file, original.replace('theorem first', 'lemma peer : True := by trivial\ntheorem first'));
-      applyTaskChanges(problem, checkout, proof.changes, proof.imports);
-      const source = fs.readFileSync(file, 'utf8');
-      expect(source).toContain(`import ${module}`);
-      expect(source).toContain('lemma a : True := by trivial');
-      expect(source).toContain('lemma peer : True := by trivial');
-      expect(source).toContain('theorem first : True := by sorry');
-      applyTaskChanges(problem, checkout, proof.changes, proof.imports);
-      expect(fs.readFileSync(file, 'utf8')).toBe(source);
-    });
   });
 
   it('keeps per-target receipts and closed types when batching identical proof projections', async () => {
@@ -3700,8 +3281,8 @@ describe('isolated solver and host acceptance', () => {
       if (flaw === 'concurrency') groups[1] = { ...groups[1], maxConcurrent: 0 };
       if (flaw === 'duplicate') groups.push(groups[0]);
       if (flaw === 'budget') groups[1] = { ...groups[1], maxTurns: -1 };
-      writePlan(workspace, tasks, groups);
-      expect(() => readCooperationPlan(problem, workspace)).toThrow(/math_plan/u);
+
+      expect(() => parseCooperationPlan(problem, { tasks, groups })).toThrow(/math_plan/u);
     },
   );
 
@@ -3712,8 +3293,8 @@ describe('isolated solver and host acceptance', () => {
     if (flaw === 'duplicate') tasks.push({ ...tasks[2], id: 'duplicate' });
     if (flaw === 'coverage') tasks.pop();
     if (flaw === 'target') tasks[2] = { ...tasks[2], theoremName: 'Submission.changed' };
-    writePlan(workspace, tasks);
-    expect(() => readCooperationPlan(problem, workspace)).toThrow(/math_plan/u);
+
+    expect(() => parseCooperationPlan(problem, { tasks })).toThrow(/math_plan/u);
   });
 
   const cooperationState = () => JSON.parse(fs.readFileSync(`${output}.runtime/state.json`, 'utf8')).cooperation;
@@ -3727,357 +3308,6 @@ describe('isolated solver and host acceptance', () => {
       JSON.stringify({ taskId: action.task.id, taskDigest: action.assignment.taskDigest, evidenceRefs: [], ...value }) +
         '\n',
     );
-
-  const statementTasks = () => {
-    const tasks = planTasks();
-    tasks[0] = { ...tasks[0], statementReview: true, informalStatement: 'INTENT_SECRET: the proposition True holds.' };
-    return tasks;
-  };
-
-  const configureStatementReferenceReports = () => {
-    const prepare = host.prepare.getMockImplementation()!;
-    host.prepare.mockImplementation(async input => {
-      const result = await prepare(input);
-      for (const file of input.files)
-        if (/^StatementContext[0-9a-f]+\.lean$/u.test(file)) {
-          const report = path.join(
-            input.projectRoot,
-            '.lake',
-            file.replace('StatementContext', 'statement-context-').replace('.lean', '.json'),
-          );
-          const contexts = JSON.parse(fs.readFileSync(report, 'utf8'));
-          for (const context of contexts) Object.assign(context.context, { references: { statement: [], proof: [] } });
-          fs.writeFileSync(report, JSON.stringify(contexts));
-        }
-      return result;
-    });
-  };
-
-  it.each(['nonempty-metadata', 'linked-metadata', 'unexpected-directory'])(
-    'rejects unsafe or unexpected statement snapshot entries (%s)',
-    entry => {
-      const task = statementTasks()[0],
-        reviewWorkspace = path.join(directory, 'blind');
-      const snapshot = statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', []);
-      const review = { workspace: reviewWorkspace, files: writeStatementSnapshot(reviewWorkspace, snapshot) } as any;
-      if (entry === 'linked-metadata')
-        fs.symlinkSync(path.join(reviewWorkspace, 'definitions'), path.join(reviewWorkspace, '.codex'));
-      else {
-        const extra = path.join(reviewWorkspace, entry === 'nonempty-metadata' ? '.codex' : 'extra');
-        fs.mkdirSync(extra);
-        if (entry === 'nonempty-metadata') fs.writeFileSync(path.join(extra, 'unexpected.txt'), 'Unexpected content');
-      }
-      expect(() => assertStatementSnapshot(review)).toThrow('math_statement_snapshot_changed');
-    },
-  );
-
-  it('builds formal-only snapshots that bind definitions and helper dependencies but ignore goal scheduling', () => {
-    const tasks = statementTasks(),
-      snapshot = () =>
-        statementSnapshot(problem, tasks[2], workspace, git(workspace, ['rev-parse', 'HEAD']), 'fixed-env', [
-          { task: tasks[0], taskDigest: taskVersion(tasks[0]) },
-        ]);
-    const before = snapshot();
-    expect(before.definitions.find(definition => definition.file === 'Submission.lean')!.source).toContain(
-      'namespace Submission\ndef fixed : Nat := 2\ntheorem first : True\nend Submission',
-    );
-    fs.writeFileSync(
-      path.join(project, 'Submission.lean'),
-      original.replaceAll('by sorry', 'by trivial /- PROOF_SECRET -/'),
-    );
-    commitSolverSources(problem, workspace);
-    expect(snapshot().snapshotDigest).toBe(before.snapshotDigest);
-    expect(JSON.stringify(snapshot())).not.toContain('PROOF_SECRET');
-    expect(JSON.stringify(snapshot())).not.toContain('INTENT_SECRET');
-    const helperSnapshot = () =>
-      statementSnapshot(problem, tasks[1], workspace, git(workspace, ['rev-parse', 'HEAD']), 'fixed-env', [
-        { task: tasks[0], taskDigest: taskVersion(tasks[0]) },
-      ]);
-    const helperBefore = helperSnapshot();
-    tasks[0] = { ...tasks[0], revision: 1 };
-    expect(snapshot().snapshotDigest).toBe(before.snapshotDigest);
-    expect(helperSnapshot().snapshotDigest).toBe(helperBefore.snapshotDigest);
-    expect(helperSnapshot().input.dependencies[0]!.taskDigest).toBe(taskVersion(tasks[0]));
-    tasks[0] = { ...tasks[0], revision: 0 };
-    fs.writeFileSync(
-      path.join(project, 'Submission.lean'),
-      original.replace('theorem first', 'def additional : Nat := 3\ntheorem first'),
-    );
-    commitSolverSources(problem, workspace);
-    expect(snapshot().snapshotDigest).not.toBe(before.snapshotDigest);
-  });
-
-  it('binds Lean-resolved imported names and definitions to the blind snapshot and detects tampering', () => {
-    const task = statementTasks()[2];
-    const context = {
-      type: 'NNReal.pi / NNReal.sqrt 2',
-      constants: [
-        {
-          name: 'NNReal.pi',
-          module: 'Mathlib.Analysis.SpecialFunctions.Trigonometric.Basic',
-          type: 'NNReal',
-          definition: '⟨Real.pi, ⋯⟩',
-        },
-        {
-          name: 'NNReal.sqrt',
-          module: 'Mathlib.Analysis.Real.Sqrt',
-          type: 'NNReal ≃o NNReal',
-          definition: 'OrderIso.symm (OrderIso.pow 2 ⋯)',
-        },
-      ],
-      omitted: [],
-    };
-    const snapshot = statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', [], context);
-    expect(snapshot.input.elaboration).toEqual(context);
-    expect(
-      statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', [], {
-        ...context,
-        type: 'Real.pi / Real.sqrt 2',
-      }).snapshotDigest,
-    ).not.toBe(snapshot.snapshotDigest);
-    const reviewWorkspace = path.join(directory, 'blind');
-    const review = { workspace: reviewWorkspace, files: writeStatementSnapshot(reviewWorkspace, snapshot) } as any;
-    expect(() => assertStatementSnapshot(review)).not.toThrow();
-    fs.appendFileSync(path.join(reviewWorkspace, 'STATEMENT.json'), ' ');
-    expect(() => assertStatementSnapshot(review)).toThrow('math_statement_snapshot_changed');
-    expect(() => parseLeanStatementContexts(JSON.stringify([{ id: task.id, context }]), ['different-task'])).toThrow(
-      'math_statement_elaboration_invalid',
-    );
-  });
-
-  it('captures pending statement references before a helper declaration or proof exists', () => {
-    const task = statementTasks()[0],
-      context = { type: 'True', constants: [], omitted: [], references: { statement: [], proof: [] } };
-    const snapshot = statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', [], context);
-    expect(snapshot.references).toMatchObject({ scope: 'statement', statementType: 'True', inputs: [] });
-    expect(snapshot.definitions.find(definition => definition.file === task.proofPath)!.source).not.toContain(
-      'lemma a',
-    );
-    fs.writeFileSync(
-      path.join(project, 'Submission.lean'),
-      original.replace('theorem first', 'def unrelated : Nat := 3\ntheorem first'),
-    );
-    const commit = commitSolverSources(problem, workspace);
-    expect(proofReferencesUnchanged(problem, workspace, commit, snapshot.references!, 'fixed-env')).toBe(true);
-    expect(statementSnapshot(problem, task, workspace, commit, 'fixed-env', [], context).snapshotDigest).not.toBe(
-      snapshot.snapshotDigest,
-    );
-    expect(
-      statementSnapshot(problem, { ...task, type: 'False' }, workspace, commit, 'fixed-env', [], {
-        ...context,
-        type: 'False',
-      }).references?.statementType,
-    ).toBe('False');
-    expect(proofReferencesUnchanged(problem, workspace, commit, snapshot.references!, 'changed-env')).toBe(false);
-  });
-
-  it('binds the fresh local definition closure of a pending type and falls back for unknown declarations', () => {
-    const file = path.join(project, 'Submission.lean');
-    const source = original.replace(
-      'theorem first',
-      'def inner : Nat := 2\ndef selected : Nat := inner\ndef unrelated : Nat := 0\ntheorem first',
-    );
-    fs.writeFileSync(file, source);
-    const commit = commitSolverSources(problem, workspace),
-      task = { ...statementTasks()[0], type: 'Submission.selected = 2' };
-    const context = {
-      type: 'Eq Nat Submission.selected 2',
-      constants: [],
-      omitted: ['imported definition traversal bound reached'],
-      references: {
-        statement: [
-          { name: 'Submission.selected', file: 'Submission.lean' },
-          { name: 'Submission.inner', file: 'Submission.lean' },
-        ],
-        proof: [],
-      },
-    };
-    const snapshot = statementSnapshot(problem, task, workspace, commit, 'fixed-env', [], context);
-    expect(snapshot.references?.inputs.map(input => input.name)).toEqual(['inner', 'selected']);
-    fs.writeFileSync(file, source.replace('unrelated : Nat := 0', 'unrelated : Nat := 1'));
-    expect(
-      proofReferencesUnchanged(
-        problem,
-        workspace,
-        commitSolverSources(problem, workspace),
-        snapshot.references!,
-        'fixed-env',
-      ),
-    ).toBe(true);
-    fs.writeFileSync(file, source.replace('inner : Nat := 2', 'inner : Nat := 3'));
-    expect(
-      proofReferencesUnchanged(
-        problem,
-        workspace,
-        commitSolverSources(problem, workspace),
-        snapshot.references!,
-        'fixed-env',
-      ),
-    ).toBe(false);
-    fs.writeFileSync(file, source);
-    const unknown = statementSnapshot(problem, task, workspace, commit, 'fixed-env', [], {
-      ...context,
-      references: { statement: [{ name: '_private.Submission.0.generated', file: 'Submission.lean' }], proof: [] },
-    }).references!;
-    expect(unknown.inputs.some(input => input.file === 'Submission.lean' && !input.name)).toBe(true);
-    fs.writeFileSync(file, source.replace('unrelated : Nat := 0', 'unrelated : Nat := 2'));
-    expect(
-      proofReferencesUnchanged(problem, workspace, commitSolverSources(problem, workspace), unknown, 'fixed-env'),
-    ).toBe(false);
-  });
-
-  it.each(['import', 'notation', 'instance', 'structure'])(
-    'preserves pending statement context invalidation for %s changes',
-    change => {
-      const task = statementTasks()[0],
-        context = { type: 'True', constants: [], omitted: [], references: { statement: [], proof: [] } };
-      const references = statementSnapshot(
-        problem,
-        task,
-        workspace,
-        problem.baseCommit,
-        'fixed-env',
-        [],
-        context,
-      ).references!;
-      const additions: Record<string, string> = {
-        import: 'import Mathlib.Data.Nat.Basic\n',
-        notation: 'notation "truth" => True\n',
-        instance: 'instance custom : Inhabited Nat := ⟨3⟩\n',
-        structure: 'structure Extra where\n  value : Nat\n',
-      };
-      fs.writeFileSync(path.join(project, 'Submission.lean'), additions[change] + original);
-      git(workspace, ['add', 'generated/p/Submission.lean']);
-      commitFixture(workspace, 'Fingerprint context changes');
-      expect(
-        proofReferencesUnchanged(problem, workspace, git(workspace, ['rev-parse', 'HEAD']), references, 'fixed-env'),
-      ).toBe(false);
-    },
-  );
-
-  it('does not infer an empty local closure from legacy or invalid statement exports', () => {
-    const task = statementTasks()[0],
-      context = { type: 'True', constants: [], omitted: [] };
-    expect(
-      statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', [], context).references,
-    ).toBeUndefined();
-    const parse = (references: unknown) =>
-      parseLeanStatementContexts(JSON.stringify([{ id: task.id, context: { ...context, references } }]), [task.id]);
-    expect(parse({ statement: [], proof: [] }).get(task.id)?.references).toEqual({ statement: [], proof: [] });
-    expect(() => parse({ statement: [], proof: [{ name: 'proof', file: 'Submission.lean' }] })).toThrow(
-      'math_statement_elaboration_invalid',
-    );
-    expect(() => parse({ statement: [{ name: '', file: 'Submission.lean' }], proof: [] })).toThrow(
-      'math_statement_elaboration_invalid',
-    );
-    expect(() =>
-      parse({ statement: Array.from({ length: 257 }, () => ({ name: 'a', file: 'Submission.lean' })), proof: [] }),
-    ).toThrow('math_statement_elaboration_invalid');
-    expect(
-      statementSnapshot(problem, task, workspace, problem.baseCommit, 'fixed-env', [], {
-        ...context,
-        references: { statement: [{ name: 'outside', file: '../outside.lean' }], proof: [] },
-      }).references,
-    ).toBeUndefined();
-    expect(
-      captureProofReferences(
-        problem,
-        workspace,
-        problem.baseCommit,
-        { name: task.theoremName!, file: task.proofPath! },
-        { statement: [], proof: [] },
-        'fixed-env',
-        undefined,
-        'True',
-      ),
-    ).toBeUndefined();
-  });
-
-  it('elaborates pending types together without theorem proof bodies and releases the projection on failure', async () => {
-    const tasks = statementTasks().filter(task => task.statementReview),
-      prepare = host.prepare.getMockImplementation()!;
-    fs.writeFileSync(path.join(project, 'lake-manifest.json'), JSON.stringify({ packages: [] }));
-    git(workspace, ['add', 'generated/p/lake-manifest.json']);
-    commitFixture(workspace, 'Pin package manifest');
-    const receiptFile = path.join(workspace, 'active-problem.json'),
-      receipt = JSON.parse(fs.readFileSync(receiptFile, 'utf8'));
-    receipt.trustedFiles.push('lake-manifest.json');
-    fs.writeFileSync(receiptFile, JSON.stringify(receipt));
-    problem = readSolverProblem(workspace, receiptFile);
-    let projection = '';
-    host.prepare.mockImplementationOnce(async input => {
-      projection = input.projectRoot;
-      expect(projection).not.toBe(project);
-      expect(JSON.parse(fs.readFileSync(path.join(projection, '.lake/package-overrides.json'), 'utf8'))).toEqual({
-        schemaVersion: '1.2.0',
-        packages: [],
-      });
-      expect(fs.readFileSync(path.join(projection, 'Submission.lean'), 'utf8')).not.toContain('PROOF_SECRET');
-      expect(fs.readFileSync(path.join(projection, 'Submission.lean'), 'utf8')).toContain('by sorry');
-      const query = fs.readFileSync(path.join(projection, input.files[0]), 'utf8');
-      expect(query).toContain('Lean.getConstInfo');
-      expect(query).toContain('Lean.Meta.ppExpr root.type');
-      expect(query).not.toContain('root.value');
-      expect(query).not.toContain('INTENT_SECRET');
-      return prepare(input);
-    });
-    fs.writeFileSync(
-      path.join(project, 'Submission.lean'),
-      original.replaceAll('by sorry', 'by trivial /- PROOF_SECRET -/'),
-    );
-    const commit = commitSolverSources(problem, workspace);
-    const contexts = await captureStatementContexts(problem, tasks, workspace, commit, {}, undefined, 1000);
-    expect([...contexts.keys()]).toEqual(tasks.map(task => task.id));
-    expect(fs.existsSync(projection)).toBe(false);
-    expect(fs.readFileSync(path.join(project, 'Submission.lean'), 'utf8')).toContain('PROOF_SECRET');
-    host.prepare.mockImplementationOnce(async input => {
-      projection = input.projectRoot;
-      return { exitCode: 1, stderr: 'type mismatch' };
-    });
-    await expect(captureStatementContexts(problem, tasks, workspace, commit, {}, undefined, 1000)).rejects.toThrow(
-      'math_statement_elaboration_failed',
-    );
-    expect(fs.existsSync(projection)).toBe(false);
-    expect(host.verify).not.toHaveBeenCalled();
-  });
-
-  it('preserves failed projection inputs and full diagnostics while showing the first error', async () => {
-    const warnings = 'Submission.lean:1:1: warning: declaration uses `sorry`\n'.repeat(60);
-    host.prepare.mockImplementationOnce(async () => ({
-      exitCode: 1,
-      stdout: warnings + 'Submission.lean:80:4: error: unexpected token\nexpected a term\n',
-      stderr: 'additional diagnostics',
-    }));
-    await expect(
-      captureStatementContexts(
-        problem,
-        statementTasks().filter(task => task.statementReview),
-        workspace,
-        problem.baseCommit,
-        {},
-        undefined,
-        1000,
-      ),
-    ).rejects.toThrow(
-      'math_statement_elaboration_failed\nSubmission.lean:80:4: error: unexpected token\nexpected a term',
-    );
-    const diagnosticsRoot = path.join(path.dirname(workspace), 'statement-diagnostics');
-    const reportDirectory = path.join(diagnosticsRoot, fs.readdirSync(diagnosticsRoot)[0]);
-    const manifest = JSON.parse(fs.readFileSync(path.join(reportDirectory, 'manifest.json'), 'utf8'));
-    expect(manifest).toMatchObject({
-      status: 'advisory-unverified',
-      problemReceiptDigest: problem.receiptDigest,
-      commit: problem.baseCommit,
-      exitCode: 1,
-    });
-    expect(fs.readFileSync(path.join(reportDirectory, 'stdout.log'), 'utf8')).toContain(warnings);
-    expect(fs.readFileSync(path.join(reportDirectory, 'stderr.log'), 'utf8')).toBe('additional diagnostics');
-    expect(fs.readFileSync(path.join(reportDirectory, 'project/Submission.lean'), 'utf8')).toContain('by sorry');
-    expect(manifest.files.some((file: any) => file.path.endsWith(manifest.query))).toBe(true);
-    for (const file of manifest.files)
-      expect(mathDigest(fs.readFileSync(path.join(reportDirectory, file.path)))).toBe(file.digest);
-    expect(host.verify).not.toHaveBeenCalled();
-  });
 
   const configureReferenceReports = (extra: Record<string, string[]> = {}) => {
     const verify = host.verify.getMockImplementation()!;
@@ -5506,12 +4736,4 @@ describe('isolated solver and host acceptance', () => {
     expect(await runSolver([...changed, '--resume'], directory)).toBe(1);
     expect(fs.readFileSync(output, 'utf8')).toBe(receipt);
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

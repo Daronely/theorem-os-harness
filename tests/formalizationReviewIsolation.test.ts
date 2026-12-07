@@ -3,14 +3,6 @@ import { assertFormalizationReviewIsolation } from '../src/solver/formalizationR
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 const input = '{"fixture":"role input"}',
   instructions = 'Review the original faithfully.',
   schema = '{"type":"object"}';

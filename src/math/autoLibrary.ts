@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -130,7 +129,6 @@ export function inspectAutoLibrarySource(input: {
     Buffer.from(source, 'utf8').toString('utf8') !== source
   )
     return ['source must be UTF-8 text without control characters'];
-  if (nativeProcess) return nativeProcess.inspectAutoModule(name, source, [...input.libraryModules], input.allowSorry);
   try {
     for (const span of mathConstructionImportSpans(source)) {
       const imported = plainName(span.name);

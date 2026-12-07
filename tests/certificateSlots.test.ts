@@ -10,10 +10,9 @@ import { KERNEL_COMPUTE_LIBRARY } from '../src/math/kernelComputeLibrary';
 import { LEAN_EVAL_BENCHMARK_COMMIT } from '../src/math/leanEvalCatalogAdapter';
 import { hashMathFormalSourceDeclaration } from '../src/math/leanSource';
 import { mathDigest } from '../src/math/mathRuntimeIo';
-import { applyTaskChanges, taskChanges } from '../src/solver/cooperativeProof';
+import { taskChanges } from '../src/solver/cooperativeProof';
 import type { SolverRunState } from '../src/solver/archive';
 import { buildResearchContext } from '../src/solver/modules/context';
-import { taskVersion } from '../src/solver/tasks';
 import {
   assertSolverSources,
   commitSolverSources,
@@ -125,7 +124,7 @@ describe('kernel certificates in owned slot modules', () => {
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it('freezes the library, allows owned-module imports and replays a generated certificate onto the seed', () => {
+  it('freezes the library, allows owned-module imports and records generated declarations', () => {
     expect(problem.ownedFiles).toEqual(['Submission.lean', CERTIFICATE_KERNEL_MODULE, part1, part2]);
     expect(problem.declarations[CERTIFICATE_KERNEL_MODULE]!.length).toBe(20);
     expect(problem.declarations[part1]).toEqual([]);
@@ -175,12 +174,6 @@ describe('kernel certificates in owned slot modules', () => {
     ]);
 
     const delivered = Object.fromEntries(problem.ownedFiles.map(file => [file, read(file)]));
-    for (const file of problem.ownedFiles)
-      write(file, committedSource(workspace, problem.baseCommit, `generated/p/${file}`));
-    applyTaskChanges(problem, workspace, changes, imports);
-    const lines = (source: string) => source.split('\n').filter(line => line.trim());
-    for (const file of problem.ownedFiles) expect(lines(read(file))).toEqual(lines(delivered[file]!));
-
     write(part1, 'import Submission\n' + read(part1));
     expect(() => assertSolverSources(problem, workspace)).toThrow('math_local_module_import_cycle');
     write(part1, delivered[part1]!);
@@ -192,20 +185,10 @@ describe('kernel certificates in owned slot modules', () => {
   });
 
   it.skipIf(!lean)(
-    'compiles the replayed slot modules and the bridged goal with the standard axioms',
+    'compiles the generated slot modules and the bridged goal with the standard axioms',
     () => {
       writeKernelCertificate(project, planKernelCertificate(spec, KERNEL_COMPUTE_LIBRARY));
       write('Submission.lean', 'import Submission.Certificates.Part02\n' + original.replace('by sorry', proof));
-      const commit = commitSolverSources(problem, workspace);
-      const changes = taskChanges(problem, workspace, commit, goal, { seedCommit: problem.baseCommit });
-      const imports = [
-        { file: 'Submission.lean', module: 'Submission.Certificates.Part02' },
-        { file: part1, module: 'Submission.Certificates.Kernel' },
-        { file: part2, module: 'Submission.Certificates.Part01' },
-      ];
-      for (const file of problem.ownedFiles)
-        write(file, committedSource(workspace, problem.baseCommit, `generated/p/${file}`));
-      applyTaskChanges(problem, workspace, changes, imports);
       const build = path.join(directory, 'build');
       const run = (file: string, output?: string) =>
         spawnSync(lean!, [...(output ? ['-R', project, '-o', output] : []), file], {
@@ -244,55 +227,22 @@ describe('certificate slot guidance in research prompts', () => {
       declarations: Object.fromEntries(owned.map(file => [file, []])),
       contract: { formalStatement: 'theorem main : True := by sorry', assumptions: [] },
     }) as unknown as SolverProblem;
-  const lemma: CooperativeTask = {
-    id: 'bridge',
-    kind: 'lemma',
-    objective: 'Bridge the certificate',
-    theoremName: 'Submission.bridge',
-    type: 'True',
-    proofPath: 'Helper.lean',
-    dependsOn: [],
-    revision: 0,
-  };
-  const build = (problem: SolverProblem, task?: CooperativeTask) =>
-    buildResearchContext(
-      problem,
-      { cooperation: { tasks: [{ task: lemma, status: 'pending', attempts: 0 }] } } as unknown as SolverRunState,
-      {
-        root: '/runtime',
-        worktree: '/proof',
-        environment: {},
-        taskText: 'Prove it',
-        retrievalRoot: '/library',
-        maxOptionalContextBytes: 0,
-        frozenContexts: Object.fromEntries(problem.ownedFiles.map(file => [file, ''])),
-        assignment: task
-          ? {
-              kind: 'task',
-              task,
-              assignment: {
-                taskId: task.id,
-                taskDigest: taskVersion(task),
-                workerId: 'worker',
-                seedCommit: 'fixed-commit',
-              },
-            }
-          : { kind: 'lead', seedCommit: 'fixed-commit' },
-      },
-    ).instructions;
+  const build = (problem: SolverProblem) =>
+    buildResearchContext(problem, {} as SolverRunState, {
+      root: '/runtime',
+      worktree: '/proof',
+      environment: {},
+      taskText: 'Prove it',
+      retrievalRoot: '/library',
+      maxOptionalContextBytes: 0,
+      frozenContexts: Object.fromEntries(problem.ownedFiles.map(file => [file, ''])),
+    }).instructions;
 
-  it('collapses certificate parts and keeps the frozen kernel out of planning and edits', () => {
-    const lead = build(fixture(ownedFiles));
-    expect(lead).toContain('Edit only /proof/RESEARCH.md, /proof/.scratch/plan.json.');
-    expect(lead).toContain('Leave all Lean source files, imports and environment configuration unchanged.');
-    expect(lead).toContain(
-      'Choose proofPath from ["Helper.lean","Submission.lean"]; workers generate Submission/Certificates modules',
-    );
-    expect(lead).toContain('"proofPath":"Helper.lean"');
-    const worker = build(fixture(ownedFiles), lemma);
+  it('collapses certificate parts and keeps the frozen kernel out of edits', () => {
+    const worker = build(fixture(ownedFiles));
     expect(worker).toContain(
       'Edit only /proof/Helper.lean, /proof/Submission.lean, the 3 certificate modules ' +
-        `/proof/${parts[0]} … /proof/${parts[2]}, /proof/RESEARCH.md, `,
+        `/proof/${parts[0]} … /proof/${parts[2]}, /proof/RESEARCH.md.`,
     );
     expect(worker).toContain(`kernel-certificate --json 'SPEC' --workspace '/proof'`);
     expect(worker).toContain(`"kernelModule":"${CERTIFICATE_KERNEL_MODULE}"`);
@@ -302,8 +252,7 @@ describe('certificate slot guidance in research prompts', () => {
     expect(worker.split('\n').find(line => line.startsWith('Edit only '))).not.toContain(CERTIFICATE_KERNEL_MODULE);
 
     const plain = build(fixture(['Submission.lean']));
-    expect(plain).toContain('Edit only /proof/RESEARCH.md, /proof/.scratch/plan.json.');
-    expect(plain).toContain('Choose proofPath from ["Submission.lean"]; goals infer');
+    expect(plain).toContain('Edit only /proof/Submission.lean, /proof/RESEARCH.md.');
     expect(plain).not.toContain('kernel-certificate');
   });
 });

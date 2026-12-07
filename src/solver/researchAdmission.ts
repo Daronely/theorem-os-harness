@@ -7,9 +7,7 @@ import {
 } from './mathematicalGaps';
 import { type CooperativeTask, type TaskAssignment, type TaskRecord } from './tasks';
 import { researchReferenceIssues, type ResearchSourceUse } from './researchReferences';
-import { checkOutcomeSchema, type CheckOutcome, type NextCheckRecord, type NextCheckScope } from './nextCheckContract';
-import { bindCheckOutcome } from './nextChecks';
-import type { ProofSearchRecord } from './proofSearchRecords';
+import { checkOutcomeSchema, type CheckOutcome } from './nextCheckContract';
 import { RouteBlockerValidationError, validateBlockerProposals } from './routeControl';
 
 export type ResearchSubmission =
@@ -20,8 +18,6 @@ export type ResearchAdmissionScope = Readonly<{
   identity: Readonly<{ problemReceiptDigest: string; environmentDigest: string }>;
   tasks: readonly TaskRecord[];
   deliveries?: readonly DeliveryRecord[];
-  nextChecks?: readonly NextCheckRecord[];
-  proofSearchRecords?: Readonly<Record<string, ProofSearchRecord>>;
 }>;
 export type ResearchFinding = Record<string, unknown> & {
   taskId: string;
@@ -38,7 +34,6 @@ export type ResearchAdmission =
       status: 'admitted';
       finding: ResearchFinding;
       mathematicalGapScope?: MathematicalGapScope;
-      checkOutcomeScope?: NextCheckScope;
     }>
   | Readonly<{
       status: 'rejected';
@@ -46,18 +41,6 @@ export type ResearchAdmission =
       issues: readonly ResearchAdmissionIssue[];
       recovery: 'correct-and-resubmit' | 'assignment-superseded';
     }>;
-
-/** Carries correctable field feedback through the existing delivery rejection paths. */
-export class ResearchAdmissionError extends Error {
-  readonly issues: readonly ResearchAdmissionIssue[];
-  readonly recovery: 'correct-and-resubmit' | 'assignment-superseded';
-  constructor(readonly admission: Extract<ResearchAdmission, { status: 'rejected' }>) {
-    super(admission.code);
-    this.name = 'ResearchAdmissionError';
-    this.issues = admission.issues;
-    this.recovery = admission.recovery;
-  }
-}
 
 const rejection = (code: string, path: string, message: string): ResearchAdmission => ({
   status: 'rejected',
@@ -189,7 +172,6 @@ export function prepareResearchDelivery(input: ResearchSubmission, scope: Resear
       return { status: 'rejected', code: error.message, issues: [issue], recovery: 'correct-and-resubmit' };
     }
   }
-  let checkOutcomeScope: NextCheckScope | undefined;
   if (finding.checkOutcome !== undefined) {
     const parsed = checkOutcomeSchema.safeParse(finding.checkOutcome);
     if (!parsed.success)
@@ -202,34 +184,15 @@ export function prepareResearchDelivery(input: ResearchSubmission, scope: Resear
           message: issue.message,
         })),
       };
-    try {
-      checkOutcomeScope = bindCheckOutcome(parsed.data, scope.source, scope.assignment, scope, scope.identity);
-    } catch (error) {
-      if (!(error instanceof Error) || error.message !== 'math_delivery_invalid:check_outcome_scope') throw error;
-      return rejection(
-        error.message,
-        'checkOutcome.checkId',
-        'Use the pending check assigned to this task in COOPERATION.json.nextChecks; changed inputs require a new scoped check.',
-      );
-    }
-    if (value.conclusion !== undefined && value.conclusion !== parsed.data.conclusion)
-      return rejection('math_research_delivery_invalid', 'conclusion', 'Match the scoped checkOutcome conclusion.');
-    finding.checkOutcome = parsed.data;
-    finding.conclusion = parsed.data.conclusion;
-    finding.needsDecision = true;
-  } else if (
-    input.kind === 'notes' &&
-    scope.nextChecks?.some(record => record.taskId === scope.source.id && record.status === 'pending')
-  )
     return rejection(
-      'math_research_delivery_invalid',
-      'checkOutcome',
-      'Complete this scoped investigation with checkOutcome; use inconclusive when the requested inference remains unknown.',
+      'math_delivery_invalid:check_outcome_scope',
+      'checkOutcome.checkId',
+      'Use the pending check assigned to this task in COOPERATION.json.nextChecks; changed inputs require a new scoped check.',
     );
+  }
   return {
     status: 'admitted',
     finding: finding as ResearchFinding,
     ...(mathematicalGapScope ? { mathematicalGapScope } : {}),
-    ...(checkOutcomeScope ? { checkOutcomeScope } : {}),
   };
 }

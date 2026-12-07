@@ -104,11 +104,3 @@ describe('compiled statement identity before semantic approval', () => {
     expect(() => assertFormalizationCompiledCandidate(changed)).toThrow();
   });
 });
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!path) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, path);
-  return { nativeProcess: handle.exports };
-});

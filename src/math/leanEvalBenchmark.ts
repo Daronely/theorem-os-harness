@@ -1,5 +1,4 @@
 /** Explicit historical benchmark support; the default campaign pin is unchanged. */
-import { nativeProcess } from './nativeProcess';
 import { parse as parseToml } from 'smol-toml';
 import { LEAN_EVAL_BENCHMARK_COMMIT } from './leanEvalCatalogAdapter';
 import { canonicalMathJson, mathDigest } from './mathRuntimeIo';
@@ -21,7 +20,6 @@ export function leanEvalBenchmarkCommit(profile?: string, mode?: 'official' | 'b
 /** Project the one pinned generator lock to a generated Mathlib-only task.
  * This is not a general dependency-pruning API: all root bytes are pinned. */
 export function historicalLeanEvalManifest(rootLock: string, lakefile: string, toolchain: string): string {
-  if (nativeProcess) return nativeProcess.historicalLeanEvalManifest(rootLock, lakefile, toolchain);
   if (mathDigest(rootLock) !== LEAN_EVAL_4341_ROOT_LOCK_SHA256)
     throw new Error('lean_eval_historical_root_lock_changed');
   if (toolchain.trim() !== 'leanprover/lean4:v4.34.1') throw new Error('lean_eval_historical_toolchain_changed');

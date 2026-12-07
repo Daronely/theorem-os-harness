@@ -1,4 +1,3 @@
-// Reference implementation for source checkouts that do not load a packaged addon.
 import { z } from 'zod';
 import { canonicalMathJson } from '../math/mathRuntimeIo';
 

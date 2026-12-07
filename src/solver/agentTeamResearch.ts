@@ -1,10 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { mathGitBytes, mathGitText } from '../math/mathGit';
-import { nativeProcess } from '../math/nativeProcess';
-import { canonicalMathJson, mathDigest, readMathText, syncMathDirectory, writeMathFrozen } from '../math/mathRuntimeIo';
-import { assertMathCanonicalPath, isMathPathWithin } from '../math/paths';
+import { canonicalMathJson, mathDigest, readMathText } from '../math/mathRuntimeIo';
+import { assertMathCanonicalPath } from '../math/paths';
 import type { SolverRunState } from './archive';
 
 export type AgentTeamResearchState = Pick<SolverRunState, 'runId' | 'environmentDigest'> & {
@@ -102,72 +100,6 @@ function validateArtifact(value: unknown, state: AgentTeamResearchState): Artifa
   )
     return fail('artifact_changed');
   return artifact;
-}
-
-/** Read only the root note blob in this exact commit; uncommitted notes never enter a delivery. */
-function committedNotes(worktree: string, commit: string): Artifact['notes'] {
-  const options = { maxBuffer: Infinity, errorMessage: 'math_agent_team_research_source_unavailable' };
-  if (mathGitText(worktree, ['cat-file', '-t', commit], options) !== 'commit') return fail('commit_invalid');
-  const entry = mathGitText(worktree, ['ls-tree', '--full-tree', '-z', commit, '--', 'RESEARCH.md'], options);
-  if (!entry) return null;
-  const match = /^(100644|100755) blob ([a-f0-9]{40}|[a-f0-9]{64})\tRESEARCH\.md\0$/u.exec(entry);
-  if (!match) return fail('notes_not_regular_file');
-  const bytes = mathGitBytes(worktree, ['cat-file', 'blob', match[2]], options);
-  let text: string;
-  try {
-    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return fail('notes_invalid_utf8');
-  }
-  return { file: 'RESEARCH.md', sha256: mathDigest(bytes), bytes: bytes.length, text };
-}
-
-/** Host evidence is complete and immutable; it carries no Lean acceptance or declaration receipt. */
-export function saveAgentTeamResearchArtifact(input: {
-  directory: string;
-  state: AgentTeamResearchState;
-  agentId: string;
-  taskId: string;
-  worktree: string;
-  commit: string;
-  summary: string;
-  status: AgentTeamResearchArtifactStatus;
-}): AgentTeamResearchArtifactReference {
-  if (nativeProcess) {
-    const { state, ...checkpoint } = input;
-    return nativeProcess.saveTeamResearchCheckpoint({ ...checkpoint, ...identityOf(state) });
-  }
-  commitHash.parse(input.commit);
-  agentId.parse(input.agentId);
-  taskId.parse(input.taskId);
-  assertMathCanonicalPath(input.directory);
-  assertMathCanonicalPath(input.worktree);
-  if (isMathPathWithin(input.worktree, input.directory)) return fail('evidence_inside_source_workspace');
-  const record = {
-    schema: 'theorem-os.agent-team-research-artifact.v1' as const,
-    id: '',
-    ...identityOf(input.state),
-    agentId: input.agentId,
-    taskId: input.taskId,
-    commit: input.commit,
-    summary: input.summary,
-    status: input.status,
-    advisory: true as const,
-    originalProblemAcceptance: 'not-assessed' as const,
-    notes: committedNotes(input.worktree, input.commit),
-  };
-  const artifact = validateArtifact({ ...record, id: recordId(record) }, input.state);
-  fs.mkdirSync(input.directory, { recursive: true, mode: 0o700 });
-  const file = path.join(input.directory, `${artifact.id}.json`);
-  assertMathCanonicalPath(file);
-  const text = canonicalMathJson(artifact);
-  if (fs.existsSync(file)) {
-    if (readMathText(file) !== text) return fail('artifact_changed');
-  } else {
-    writeMathFrozen(file, text);
-    syncMathDirectory(input.directory);
-  }
-  return referenceOf(artifact, file);
 }
 
 function readArtifact(reference: AgentTeamResearchArtifactReference, state: AgentTeamResearchState) {

@@ -1,40 +1,5 @@
 import { expect, it } from 'vitest';
 import { mathToolsUsageInstruction, type MathTools } from '../src/math/mathTools';
-import type { SolverRunState } from '../src/solver/archive';
-import type { CooperationState } from '../src/solver/cooperationShared';
-import { buildResearchContext, finalizeResearchDispatch } from '../src/solver/modules/context';
-import type { SolverProblem } from '../src/solver/problem';
-import { taskVersion, type CooperativeAction, type CooperativeTask } from '../src/solver/tasks';
-
-const formal = 'theorem target : True := by sorry';
-const problem = {
-  projectRelative: 'generated/problem',
-  ownedFiles: ['Submission.lean'],
-  declarations: { 'Submission.lean': [{ name: 'target', header: 'theorem target : True' }] },
-  targets: [{ proofPath: 'Submission.lean', theoremName: 'target' }],
-  receiptDigest: 'problem',
-  baseCommit: 'fixed',
-  contract: { formalStatement: formal, assumptions: [] },
-} as unknown as SolverProblem;
-const goal: CooperativeTask = {
-  id: 'goal',
-  kind: 'goal',
-  objective: 'Prove target.',
-  dependsOn: [],
-  revision: 0,
-  proofPath: 'Submission.lean',
-  theoremName: 'target',
-  type: 'True',
-};
-const research: CooperativeTask = {
-  id: 'question',
-  kind: 'research',
-  objective: 'Check the exact construction.',
-  consumerGoalIds: ['goal'],
-  dependsOn: [],
-  revision: 0,
-  researchSource: 'public-literature',
-};
 const worktree = "/proof/worker's directory";
 const tools: MathTools = {
   root: '/tools',

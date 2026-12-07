@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { readSolverProblem } from '../src/solver/problem';
 import type { CooperativeTask, TaskRecord } from '../src/solver/tasks';
-import { createTaskSourceProjector, projectedGoalInputs } from '../src/solver/cooperativeProof';
+import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { temporaryDirectory } from './helpers/files';
 import { newestLeanBinary } from './helpers/lean';
 
@@ -87,35 +87,19 @@ function fixture(source: string, theoremName = 'NotationContext.target') {
   return { directory, receipt, workspace, problem, source, records, task, project, native, accepted };
 }
 
-// Missing API returns no candidates so the baseline fails on the actual discovery gap.
-function possible(
-  f: ReturnType<typeof fixture>,
-  retained: readonly string[] = [],
-  conditions: readonly CooperativeTask[] = [],
-) {
-  const project = f.project as typeof f.project & {
-    possibleContextGoals?: (
-      task: CooperativeTask,
-      retained: readonly string[],
-      conditions: readonly CooperativeTask[],
-    ) => readonly { file: string; name: string }[];
-  };
-  return project.possibleContextGoals?.(f.task, retained, conditions) ?? [];
-}
-
 describe('conservative notation context without invented dependency hints', () => {
-  it.each(cases)('finds quotation context for $id without claiming an unambiguous dependency', ({ lines }) => {
-    const f = fixture(sourceFor(lines));
-    f.accepted(f.source);
-    const unretained = f.native(f.project(f.task, []).get('Submission.lean')!);
-    expect(unretained.status, unretained.output).not.toBe(0);
-    f.accepted(f.project(f.task, [root.name]).get('Submission.lean')!);
-    expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(possible(f)).toEqual([expect.objectContaining(root)]);
-    expect(projectedGoalInputs(f.project, f.task, f.records).map(node => node.task.theoremName)).toEqual([root.name]);
-    expect(possible(f, [root.name])).toEqual([]);
-    expect(f.records.find(node => node.task.theoremName === root.name)?.status).toBe('pending');
-  });
+  it.each(cases)(
+    'checks explicitly retained quotation context for $id without claiming an unambiguous dependency',
+    ({ lines }) => {
+      const f = fixture(sourceFor(lines));
+      f.accepted(f.source);
+      const unretained = f.native(f.project(f.task, []).get('Submission.lean')!);
+      expect(unretained.status, unretained.output).not.toBe(0);
+      f.accepted(f.project(f.task, [root.name]).get('Submission.lean')!);
+      expect(f.project.dependencyHints(f.task, [])).toEqual([]);
+      expect(f.records.find(node => node.task.theoremName === root.name)?.status).toBe('pending');
+    },
+  );
 
   it('does not recover an expired local notation', () => {
     const f = fixture(
@@ -128,9 +112,7 @@ describe('conservative notation context without invented dependency hints', () =
       ]),
     );
     f.accepted(f.source);
-    expect(possible(f)).toEqual([]);
     expect(f.project.dependencyHints(f.task, [])).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records)).toEqual([]);
     f.accepted(f.project(f.task, []).get('Submission.lean')!);
   });
 
@@ -150,8 +132,6 @@ describe('conservative notation context without invented dependency hints', () =
       'Live.target',
     );
     f.accepted(f.source);
-    expect(possible(f)).toEqual([]);
-    expect(projectedGoalInputs(f.project, f.task, f.records)).toEqual([]);
     f.accepted(f.project(f.task, []).get('Submission.lean')!);
   });
 
@@ -175,73 +155,10 @@ describe('conservative notation context without invented dependency hints', () =
       dependsOn: [],
       revision: 0,
     };
-    expect(possible(f, [], [condition])).toEqual([expect.objectContaining(root)]);
-    expect(projectedGoalInputs(f.project, f.task, f.records, [condition]).map(node => node.task.theoremName)).toEqual([
-      root.name,
-    ]);
     const projected = f.project(f.task, [root.name], [condition]).get('Submission.lean')!;
     expect(projected).not.toContain('theorem assumed');
     expect(projected).toContain('theorem target : theorem_os_conditional_type%');
     expect(projected).toContain('∀ n : choice, n = n');
     f.accepted(projected);
-    expect(possible(f, [], [])).not.toEqual(possible(f, [root.name], [condition]));
   });
-
-  it('isolates returned context and keeps changed conditions, retained goals and targets separate', () => {
-    const f = fixture(
-      sourceFor([
-        'theorem second : True := by trivial',
-        'def firstType : Type := by have := first; exact Nat',
-        'def secondType : Type := by have := second; exact Nat',
-        'local notation "choice" => firstType',
-        'local notation (priority := high) "choice" => Nat',
-        'local notation "otherChoice" => secondType',
-        'local notation (priority := high) "otherChoice" => Nat',
-        'theorem target : True := by trivial',
-        'theorem otherTarget : otherChoice = Nat := by rfl',
-      ]),
-    );
-    const condition: CooperativeTask = {
-      id: 'assumed',
-      kind: 'lemma',
-      objective: 'Prove the frozen condition.',
-      theoremName: 'NotationContext.assumed',
-      proofPath: 'Submission.lean',
-      type: '∀ n : choice, n = n',
-      dependsOn: [],
-      revision: 0,
-    };
-    expect(f.project.possibleContextGoals(f.task, [])).toEqual([]);
-    const initial = f.project.possibleContextGoals(f.task, [], [condition]);
-    const expected = structuredClone(initial);
-    expect(expected).toEqual([expect.objectContaining(root)]);
-    initial[0]!.name = 'NotationContext.forged';
-    initial[0]!.declarationDigest = 'forged';
-    expect(f.project.possibleContextGoals(structuredClone(f.task), [], [structuredClone(condition)])).toEqual(expected);
-    expect(f.project.dependencyHints(f.task, [], [condition])).toEqual([]);
-    const retained = [root.name];
-    expect(f.project.possibleContextGoals(f.task, retained, [condition])).toEqual([]);
-    condition.type = '∀ n : otherChoice, n = n';
-    condition.revision++;
-    expect(f.project.possibleContextGoals(f.task, retained, [condition]).map(item => item.name)).toEqual([
-      'NotationContext.second',
-    ]);
-    retained.push('NotationContext.second');
-    expect(f.project.possibleContextGoals(f.task, retained, [condition])).toEqual([]);
-    retained.length = 0;
-    expect(f.project.possibleContextGoals(f.task, retained, [condition]).map(item => item.name)).toEqual([
-      'NotationContext.second',
-    ]);
-    const other = f.records.find(node => node.task.theoremName === 'NotationContext.otherTarget')!.task;
-    expect(f.project.possibleContextGoals(other, []).map(item => item.name)).toEqual(['NotationContext.second']);
-    expect(f.project.possibleContextGoals(f.task, [])).toEqual([]);
-  });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

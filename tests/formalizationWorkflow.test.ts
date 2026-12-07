@@ -4,7 +4,6 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { nativeProcess } from '../src/math/nativeProcess';
 import * as sandboxRuntime from '../src/runtime/formalizationSandbox';
 import {
   assertFormalizationCompiledCandidate,
@@ -1655,7 +1654,6 @@ describe('planned formalization and unanimous review protocol', () => {
         distinctModelConfigurations: 5,
       },
     });
-    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(e)).toBe(true);
     expect(e.snapshot.targets[0].context.semantic).toEqual(agent.seen[2].input.targets[0].context.semantic);
     expect(e.snapshot.targets[0].context.structures).toEqual({
       schema: 'theorem-os.lean-statement-structures.v1',
@@ -1775,7 +1773,6 @@ describe('planned formalization and unanimous review protocol', () => {
     expect(instructions('compare-reviewer-1')).not.toContain('INPUT.exemplars');
     const evidence = readFormalizationArtifact(path.join(f.directory, 'artifact'));
     expect(() => assertFormalizationEvidence(evidence)).not.toThrow();
-    if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(evidence)).toBe(true);
     for (const role of ['plan', 'generate'] as const) {
       const tampered = structuredClone(evidence);
       const input = role === 'plan' ? tampered.workflow!.plan.input : tampered.generation.input;
@@ -2230,10 +2227,6 @@ describe('lean-refutation-v1 falsification gate', () => {
       await runFormalization(f.directory, f.root, { openSession: agent.open, elaborate, refute: checked.refute }),
     ).toMatchObject({ status: 'approved', rounds: 1, firstCandidateApproved: true });
     const byRole = Object.fromEntries(agent.seen.map(item => [item.role, item]));
-    if (nativeProcess)
-      expect(
-        nativeProcess.validateFormalizationEvidence(readFormalizationArtifact(path.join(f.directory, 'artifact'))),
-      ).toBe(true);
     expect(byRole.refute.input).toMatchObject({
       schema: 'theorem-os.formalization-refutation-input.v1',
       targets: [{ name: 'addition', type: 'forall (n : Nat), n + 0 = n' }],
@@ -2394,12 +2387,4 @@ describe('lean-refutation-v1 falsification gate', () => {
     expect(agent.seen.map(item => item.role)).not.toContain('refute');
     expect(readMathText(path.join(agent.seen[1]!.config.workspace, 'ROLE.md'))).not.toContain('lean-refutation-v1');
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!path) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, path);
-  return { nativeProcess: handle.exports };
 });

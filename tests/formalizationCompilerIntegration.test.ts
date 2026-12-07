@@ -1,19 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { elaborateFormalization } from '../src/solver/formalizationElaboration';
 import { getLeanTaskEnvironment } from '../src/math/leanTaskEnvironment';
 import { leanStatementContextCommands } from '../src/math/leanStatementContext';
 import { mathDigest, canonicalMathJson } from '../src/math/mathRuntimeIo';
-
-vi.mock('../src/math/nativeProcess', async original => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return original();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
 
 const bin = path.join(
   os.homedir(),
@@ -21,14 +13,14 @@ const bin = path.join(
   getLeanTaskEnvironment('standard').toolchain.replaceAll('/', '--').replace(':', '---'),
   'bin',
 );
-const enabled = process.env.THEOREMOS_TEST_PROCESS_ADDON && fs.existsSync(path.join(bin, 'lean'));
-describe.skipIf(!enabled)('sandboxed native formalization compiler', () => {
+const enabled = fs.existsSync(path.join(bin, 'lean'));
+describe.skipIf(!enabled)('sandboxed Lean formalization compiler', () => {
   let directory: string;
   afterEach(() => {
     if (directory) fs.rmSync(directory, { recursive: true, force: true });
   });
   const setup = () => {
-    directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'native-authoring-compiler-')));
+    directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'formalization-compiler-')));
     const env = {
       PATH: bin + ':/usr/bin:/bin',
       HOME: os.homedir(),
@@ -66,7 +58,7 @@ describe.skipIf(!enabled)('sandboxed native formalization compiler', () => {
       artifactRecords: expect.any(Array),
     });
   }, 90_000);
-  it('cancels the native compiler and writes a failure record', async () => {
+  it('cancels the compiler and writes a failure record', async () => {
     const options = setup(),
       controller = new AbortController();
     const attempt = path.join(directory, 'cancelled');

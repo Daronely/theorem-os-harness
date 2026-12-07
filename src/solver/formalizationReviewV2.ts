@@ -1,7 +1,6 @@
 import { assertWorkflowSessionSupported, openWorkflowSession, workflowProfileFiles } from './workflowSession';
 import { completedWorkflowOutput, nativeWorkflowOutputInstructions, usesNativeWorkflowOutput } from './workflowOutput';
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -398,15 +397,11 @@ export async function runStructuredFormalizationReview(
             receipts: {},
             caseErrors: {},
           });
-      if (nativeProcess)
-        state = nativeProcess.recoverEvaluationReview(2, state, requestDigest, [...inputById.keys()]) as typeof state;
-      else {
-        if (state.requestDigest !== requestDigest) throw new Error('formalization_review_request_changed');
-        for (const attempt of state.attempts)
-          if (['opening', 'running'].includes(attempt.status)) attempt.status = 'interrupted';
-        const threadIds = state.attempts.flatMap(attempt => (attempt.threadId ? [attempt.threadId] : []));
-        if (new Set(threadIds).size !== threadIds.length) throw new Error('formalization_review_thread_reused');
-      }
+      if (state.requestDigest !== requestDigest) throw new Error('formalization_review_request_changed');
+      for (const attempt of state.attempts)
+        if (['opening', 'running'].includes(attempt.status)) attempt.status = 'interrupted';
+      const threadIds = state.attempts.flatMap(attempt => (attempt.threadId ? [attempt.threadId] : []));
+      if (new Set(threadIds).size !== threadIds.length) throw new Error('formalization_review_thread_reused');
       for (const name of ['roles', 'role-receipts', 'observations', 'receipts', 'elaboration'])
         fs.mkdirSync(path.join(runDirectory, name), { mode: 0o700, recursive: true });
       const completed = new Map<string, Receipt>(),
@@ -466,7 +461,6 @@ export async function runStructuredFormalizationReview(
           throw new Error('formalization_review_request_changed');
       };
       const checkAttemptEvidence = (attempt: Attempt) => {
-        if (nativeProcess) return nativeProcess.checkEvaluationTurns(runDirectory, attempt);
         if (
           attempt.turns &&
           (!attempt.turns.length ||
@@ -501,15 +495,6 @@ export async function runStructuredFormalizationReview(
           key = input.caseId + ':' + role;
         const receiptFile = path.join(runDirectory, 'role-receipts', input.caseId + '-' + role + '.json');
         const checkWorkspace = (workspace: string) => {
-          if (nativeProcess)
-            return nativeProcess.evaluationRoleWorkspace(
-              workspace,
-              inputText,
-              instructions,
-              schemaText,
-              false,
-              8_000_000,
-            );
           if (
             frozenText(path.join(workspace, 'INPUT.json')) !== inputText ||
             frozenText(path.join(workspace, 'ROLE.md')) !== instructions ||
@@ -519,43 +504,30 @@ export async function runStructuredFormalizationReview(
         };
         if (fs.existsSync(receiptFile)) {
           let attempt: Attempt, output: T;
-          if (nativeProcess) {
-            const restored = nativeProcess.recoverEvaluationRole(
-              runDirectory,
-              { requestDigest, caseId: input.caseId, role },
-              payload,
-              instructions,
-              schema,
-            );
-            attempt = restored.attempt as Attempt;
-            output = validate(restored.output);
-            if (restored.outputDigest !== digest(output)) throw new Error('formalization_review_receipt_changed');
-          } else {
-            const receipt = roleReceiptSchema.parse(JSON.parse(frozenText(receiptFile)));
-            const previousAttempt = receipt.attempt,
-              workspace = path.join(runDirectory, previousAttempt.workspace);
-            attempt = previousAttempt;
-            if (
-              receipt.requestDigest !== requestDigest ||
-              receipt.caseId !== input.caseId ||
-              receipt.role !== role ||
-              receipt.inputDigest !== roleInputDigest ||
-              attempt.inputDigest !== roleInputDigest ||
-              attempt.caseId !== input.caseId ||
-              attempt.role !== role ||
-              attempt.status !== 'completed' ||
-              !attempt.threadId ||
-              !attempt.turnId ||
-              !['completed', 'submitted'].includes(attempt.sessionStatus ?? '')
-            )
-              throw new Error('formalization_review_receipt_changed');
-            checkAttemptEvidence(attempt);
-            checkWorkspace(workspace);
-            const outputText = frozenText(path.join(workspace, 'OUTPUT.json'));
-            output = validate(JSON.parse(outputText));
-            if (receipt.outputDigest !== digest(output) || receipt.outputFileSha256 !== mathDigest(outputText))
-              throw new Error('formalization_review_receipt_changed');
-          }
+          const receipt = roleReceiptSchema.parse(JSON.parse(frozenText(receiptFile)));
+          const previousAttempt = receipt.attempt,
+            workspace = path.join(runDirectory, previousAttempt.workspace);
+          attempt = previousAttempt;
+          if (
+            receipt.requestDigest !== requestDigest ||
+            receipt.caseId !== input.caseId ||
+            receipt.role !== role ||
+            receipt.inputDigest !== roleInputDigest ||
+            attempt.inputDigest !== roleInputDigest ||
+            attempt.caseId !== input.caseId ||
+            attempt.role !== role ||
+            attempt.status !== 'completed' ||
+            !attempt.threadId ||
+            !attempt.turnId ||
+            !['completed', 'submitted'].includes(attempt.sessionStatus ?? '')
+          )
+            throw new Error('formalization_review_receipt_changed');
+          checkAttemptEvidence(attempt);
+          checkWorkspace(workspace);
+          const outputText = frozenText(path.join(workspace, 'OUTPUT.json'));
+          output = validate(JSON.parse(outputText));
+          if (receipt.outputDigest !== digest(output) || receipt.outputFileSha256 !== mathDigest(outputText))
+            throw new Error('formalization_review_receipt_changed');
           if (production)
             assertFormalizationReviewIsolation(
               attempt.isolationReceipt,
@@ -576,14 +548,10 @@ export async function runStructuredFormalizationReview(
         const id = crypto.randomUUID(),
           relative = 'roles/' + id,
           workspace = path.join(runDirectory, relative);
-        if (nativeProcess)
-          nativeProcess.evaluationRoleWorkspace(workspace, inputText, instructions, schemaText, true, 8_000_000);
-        else {
-          fs.mkdirSync(workspace, { mode: 0o700 });
-          writeMathFrozen(path.join(workspace, 'INPUT.json'), inputText);
-          writeMathFrozen(path.join(workspace, 'ROLE.md'), instructions);
-          writeMathFrozen(path.join(workspace, 'OUTPUT.schema.json'), schemaText);
-        }
+        fs.mkdirSync(workspace, { mode: 0o700 });
+        writeMathFrozen(path.join(workspace, 'INPUT.json'), inputText);
+        writeMathFrozen(path.join(workspace, 'ROLE.md'), instructions);
+        writeMathFrozen(path.join(workspace, 'OUTPUT.schema.json'), schemaText);
         const outputFile = path.join(workspace, 'OUTPUT.json');
         const attempt: Attempt = {
           id,
@@ -601,16 +569,7 @@ export async function runStructuredFormalizationReview(
         save();
         let currentTurn: z.infer<typeof turnSchema> | undefined;
         const updateUsage = (usage?: Record<string, unknown>) => {
-          if (nativeProcess) {
-            const updated = nativeProcess.evaluationReviewUsage(attempt, currentTurn?.messageId, usage) as Attempt;
-            attempt.usage = updated.usage;
-            attempt.usageIncomplete = updated.usageIncomplete;
-            if (currentTurn) {
-              const last = updated.turns!.at(-1)!;
-              currentTurn.usage = last.usage;
-              currentTurn.usageIncomplete = last.usageIncomplete;
-            }
-          } else if (usage) {
+          if (usage) {
             attempt.usage = usage;
             if (currentTurn) currentTurn.usage = usage;
           } else {
@@ -629,19 +588,6 @@ export async function runStructuredFormalizationReview(
           assertCurrent();
           checkWorkspace(workspace);
           const message = outputInstructions(outputValidationFeedback(cause, role));
-          if (nativeProcess) {
-            attempt.outputFeedback!.push(
-              nativeProcess.evaluationRoleFeedback(runDirectory, attempt, {
-                turnId,
-                trigger,
-                error: errorText(cause),
-                message,
-                outputText,
-              }),
-            );
-            save();
-            return message;
-          }
           const relative = 'output-feedback/' + id + '/' + crypto.randomUUID() + '.json';
           fs.mkdirSync(path.dirname(path.join(runDirectory, relative)), { recursive: true, mode: 0o700 });
           const contents = canonicalMathJson({
@@ -720,8 +666,7 @@ export async function runStructuredFormalizationReview(
               instructions,
               schemaText,
             );
-          if (nativeProcess) nativeProcess.evaluationReviewThread(state.attempts, attempt.id, session.threadId);
-          else if (
+          if (
             !session.threadId ||
             state.attempts.some(other => other !== attempt && other.threadId === session!.threadId)
           )

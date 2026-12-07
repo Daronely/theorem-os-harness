@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { nativeProcess } from '../math/nativeProcess';
 import { libraryHostConfigPath, resolveHostLibrary } from '../math/libraryHostConfig';
 import { canonicalMathJson, mathDigest, readMathFile } from '../math/mathRuntimeIo';
 import { MAX_LIBRARY_MODULE_BYTES } from '../math/libraryPacks';
@@ -22,18 +21,6 @@ export function buildAuthorizedLibraryKnowledge(
   const config = libraryHostConfigPath();
   if (!config || !problem.libraryBinding?.hostConfiguration || !problem.libraryHostTask)
     throw new Error('library_knowledge_host_binding_required');
-  if (nativeProcess)
-    return nativeProcess.buildAuthorizedKnowledge(config, {
-      workspace: problem.workspace,
-      projectRelative: problem.projectRelative,
-      libraryHostTask: problem.libraryHostTask,
-      libraryBinding: problem.libraryBinding,
-      frozenFiles: problem.frozenFiles,
-      trustedFiles: problem.trustedFiles,
-      contract: { problemId: problem.contract.problemId },
-      activeProblemPath: problem.activeProblemPath,
-      receiptDigest: problem.receiptDigest,
-    });
   const project = path.join(problem.workspace, problem.projectRelative);
   const read = (file: string) => {
     const absolute = path.join(project, file);
@@ -130,10 +117,6 @@ export function readAuthorizedKnowledgeCatalog(
     return loaded;
   }
   const expected = buildAuthorizedLibraryKnowledge(workspace, receiptFile);
-  if (nativeProcess) {
-    nativeProcess.verifyAuthorizedKnowledge(file, loaded.digest, expected);
-    return loaded;
-  }
   if (
     loaded.format !== 'v2' ||
     (fs.statSync(file).mode & 0o222) !== 0 ||

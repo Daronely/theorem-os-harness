@@ -1,4 +1,3 @@
-import { nativeProcess } from '../../src/math/nativeProcess';
 import { getLeanTaskEnvironment } from '../../src/math/leanTaskEnvironment';
 import {
   assertInformalizationEvidence,
@@ -388,9 +387,7 @@ export function savedExplanationDocument(
   proof: string,
   formalization?: FormalizationEvidence,
 ): WebExplanationDocument {
-  return nativeProcess
-    ? nativeProcess.informalizationDocument(evidence, proof, formalization)
-    : explanationDocument(evidence, proof, formalization);
+  return explanationDocument(evidence, proof, formalization);
 }
 
 export function explanationMarkdownFilename(runId: string, target: string, language: WebExplanationLanguage): string {

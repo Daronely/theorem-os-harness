@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
 import os from 'node:os';
 import path from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import { checkLeanType } from '../src/math/leanTypeDiagnostics';
 import { runLeanDiagnostics } from '../src/math/leanDiagnostics';
 import { readLeanResidualGoals } from '../src/math/leanResidualGoals';
@@ -257,11 +257,3 @@ it.skipIf(process.env.DEEPSCIENTIST_TEST_FUSE !== '1')(
   },
   60_000,
 );
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});

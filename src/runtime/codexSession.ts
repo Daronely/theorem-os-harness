@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import { createTurnEvidence } from './codexTurnEvidence';
 import { CodexRpc, codexObject as object, type CodexMessage as Json } from './codexRpc';
 import fs from 'node:fs';
@@ -121,7 +120,6 @@ export function mathWorkerPermissionConfig(
 }
 
 function threadDispatch(id: string, metadataOnly: boolean, settings: Json, tools?: readonly unknown[]) {
-  if (nativeProcess) return nativeProcess.codexThreadDispatch(id, metadataOnly, settings, tools);
   return {
     method: id ? 'thread/resume' : 'thread/start',
     params: {
@@ -973,37 +971,23 @@ async function openCodexMathSession(
         throw new Error(RESUME_HISTORY_TOO_LARGE, { cause: error });
       throw error;
     });
-    if (nativeProcess) {
-      threadId = nativeProcess.codexBindThread(
-        {
-          threadId: options.threadId ?? null,
-          model: options.model,
-          effort: options.effort,
-          providerId: providerId ?? null,
-          isolated: Boolean(isolated),
-          permissionProfile: MATH_WORKER_PERMISSION_PROFILE,
-        },
-        result,
-      );
-    } else {
-      const startedThreadId = object(result.thread).id;
-      if (typeof startedThreadId !== 'string' || !startedThreadId) throw new Error('math_codex_thread_missing');
-      threadId = startedThreadId;
-      if (options.threadId && threadId !== options.threadId) throw new Error('math_codex_session_binding_mismatch');
-      if (
-        result.model !== options.model ||
-        result.reasoningEffort !== options.effort ||
-        result.approvalPolicy !== 'never'
-      )
-        throw new Error('math_codex_session_binding_mismatch');
-      if (providerId && result.modelProvider !== providerId) throw new Error('math_codex_session_binding_mismatch');
-      if (
-        !isolated &&
-        !options.threadId &&
-        object(result.activePermissionProfile ?? {}).id !== MATH_WORKER_PERMISSION_PROFILE
-      )
-        throw new Error('math_codex_sandbox_profile_mismatch');
-    }
+    const startedThreadId = object(result.thread).id;
+    if (typeof startedThreadId !== 'string' || !startedThreadId) throw new Error('math_codex_thread_missing');
+    threadId = startedThreadId;
+    if (options.threadId && threadId !== options.threadId) throw new Error('math_codex_session_binding_mismatch');
+    if (
+      result.model !== options.model ||
+      result.reasoningEffort !== options.effort ||
+      result.approvalPolicy !== 'never'
+    )
+      throw new Error('math_codex_session_binding_mismatch');
+    if (providerId && result.modelProvider !== providerId) throw new Error('math_codex_session_binding_mismatch');
+    if (
+      !isolated &&
+      !options.threadId &&
+      object(result.activePermissionProfile ?? {}).id !== MATH_WORKER_PERMISSION_PROFILE
+    )
+      throw new Error('math_codex_sandbox_profile_mismatch');
     options.signal?.throwIfAborted();
     let skillsDispatched = false;
     return {
@@ -1160,42 +1144,30 @@ async function openCodexMathSession(
             turnOutput = await watchTurnOutput(() => checkpoint !== undefined, turn.reject, startController.signal);
           const started = await rpc.request(
             'turn/start',
-            nativeProcess
-              ? nativeProcess.codexTurnDispatch({
-                  threadId,
-                  messageId,
-                  cwd: isolated?.workspace ?? workspace,
-                  model: options.model,
-                  effort: options.effort,
-                  message,
-                  skills: skillsDispatched ? [] : skills,
-                  isolated: Boolean(isolated),
-                  ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
-                })
-              : {
-                  threadId,
-                  clientUserMessageId: messageId,
-                  cwd: isolated?.workspace ?? workspace,
-                  model: options.model,
-                  effort: options.effort,
-                  approvalPolicy: 'never',
-                  ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
-                  ...(isolated ? { sandboxPolicy: { type: 'dangerFullAccess' } } : {}),
-                  input: [
-                    { type: 'text', text: message, text_elements: [] },
-                    ...(!skillsDispatched
-                      ? skills.map(skill =>
-                          skill.loading === 'native'
-                            ? { type: 'skill', name: skill.name, path: skill.path }
-                            : {
-                                type: 'text',
-                                text: `Use the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand. This session uses explicit file loading, not native skill injection.`,
-                                text_elements: [],
-                              },
-                        )
-                      : []),
-                  ],
-                },
+            {
+              threadId,
+              clientUserMessageId: messageId,
+              cwd: isolated?.workspace ?? workspace,
+              model: options.model,
+              effort: options.effort,
+              approvalPolicy: 'never',
+              ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
+              ...(isolated ? { sandboxPolicy: { type: 'dangerFullAccess' } } : {}),
+              input: [
+                { type: 'text', text: message, text_elements: [] },
+                ...(!skillsDispatched
+                  ? skills.map(skill =>
+                      skill.loading === 'native'
+                        ? { type: 'skill', name: skill.name, path: skill.path }
+                        : {
+                            type: 'text',
+                            text: `Use the frozen ${skill.name} research skill. Read ${JSON.stringify(skill.path)} before research and follow its relevant references on demand. This session uses explicit file loading, not native skill injection.`,
+                            text_elements: [],
+                          },
+                    )
+                  : []),
+              ],
+            },
             startController.signal,
           );
           skillsDispatched = true;

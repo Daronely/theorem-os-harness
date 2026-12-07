@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { describeProofRoutes, parseProofRoutes, proofRouteReady, type ProofRoute } from '../src/solver/proofRoutes';
-import { markTaskAcceptance, taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 import { integratedProof } from './helpers/taskProof';
 
 function node(id: string, kind: CooperativeTask['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord {
@@ -262,14 +262,13 @@ describe('proof route evidence boundaries', () => {
     });
   });
 
-  it('requires fresh host acceptance for dispatch even if archived receipts are complete', () => {
+  it('describes readiness from complete archived receipts', () => {
     const { route, tasks, first, second, closing } = fixture();
     checked(first);
     checked(second);
     checked(closing, [first, second]);
     const restored: TaskRecord[] = JSON.parse(JSON.stringify(tasks));
-    expect(proofRouteReady(route, restored, 'environment')).toBe(false);
-    expect(proofRouteReady(route, restored, 'environment', false)).toBe(true);
+    expect(proofRouteReady(route, restored, 'environment')).toBe(true);
     expect(describeProofRoutes([route], restored, 'environment').routes[0].ready).toBe(true);
   });
 
@@ -287,7 +286,6 @@ describe('proof route evidence boundaries', () => {
       if (change === 'wrong-target') receipt.theoremName = 'Submission.unrelated';
       if (change === 'wrong-digest') receipt.statementHash = 'unrelated-version';
       if (change === 'missing-id') receipt.receiptId = '';
-      markTaskAcceptance(proof);
       expect(proofRouteReady(route, tasks)).toBe(false);
       expect(describeProofRoutes([route], tasks).routes[0].closingStatus).toBe('unverified');
     },
@@ -330,7 +328,6 @@ describe('proof route evidence boundaries', () => {
     expect(proofRouteReady(route, tasks)).toBe(false);
     expect(describeProofRoutes([route], tasks).routes[0].closingStatus).toBe('conditional');
     delete proof.conditions;
-    markTaskAcceptance(proof);
     closing.status = 'delivered';
     expect(proofRouteReady(route, tasks)).toBe(false);
     closing.status = 'integrated';
@@ -402,8 +399,7 @@ describe('proof route evidence boundaries', () => {
       if (invalid === 'root') restoredClosing.references!.root = {} as any;
       if (invalid === 'task-references') restoredClosing.references!.tasks = {} as any;
       if (invalid === 'declaration-references') restoredGoal.references!.proof = {} as any;
-      if (invalid !== 'declaration-references')
-        expect(proofRouteReady(route, restored, 'environment', false)).toBe(false);
+      if (invalid !== 'declaration-references') expect(proofRouteReady(route, restored, 'environment')).toBe(false);
       expect(describeProofRoutes([route], restored, 'environment').routes[0].connection).toBe(
         'awaiting-original-check',
       );

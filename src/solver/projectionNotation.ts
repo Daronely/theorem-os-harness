@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import {
   leanScopeCommands,
   leanScopeNamespace,
@@ -35,11 +34,6 @@ const name = /[\p{L}_][\p{L}\p{M}\p{N}_'?!]*/gu;
 /** Index the notation commands that can outlive declarations removed by a task projection.
  * This does not interpret syntax/macro/elab bodies or grant any proof acceptance. */
 export function inspectProjectionNotations(source: string, regions: readonly SourceRegion[]): ProjectionNotation[] {
-  if (nativeProcess)
-    return nativeProcess.leanProjectionNotations(
-      source,
-      regions.map(({ startOffset, endOffset }) => ({ startOffset, endOffset })),
-    );
   const cleaned = maskLeanCommentsAndStrings(source);
   const lines: { start: number; end: number; text: string; indentation: number }[] = [];
   let offset = 0;

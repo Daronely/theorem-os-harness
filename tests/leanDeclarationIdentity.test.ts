@@ -1,15 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from '../src/math/leanSource';
-import {
-  applyTaskChanges,
-  createTaskSourceProjector,
-  declarationStartWithDoc,
-  omitTaskHelpers,
-  taskChanges,
-} from '../src/solver/cooperativeProof';
+import { createTaskSourceProjector, declarationStartWithDoc, taskChanges } from '../src/solver/cooperativeProof';
 import { assertSolverSources, commitSolverSources, readSolverProblem, type SolverProblem } from '../src/solver/problem';
 import { frozenSourceContext } from '../src/solver/contextCompiler';
 import { captureProofReferences, proofReferencesUnchanged } from '../src/solver/proofReferences';
@@ -45,9 +39,9 @@ describe('punctuation in cooperative declaration identities', () => {
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it('projects each distinct helper and replays the changes without name collisions', () => {
+  it('projects and records each distinct helper without name collisions', () => {
     const names = ['probe?', 'probe', 'probe!'];
-    const { source, commit } = save(names.map(name => `lemma ${name} : True := by trivial\n`).join(''));
+    const { commit } = save(names.map(name => `lemma ${name} : True := by trivial\n`).join(''));
     const changes = taskChanges(problem, workspace, commit, helper('probe?'), { seedCommit: problem.baseCommit });
     expect(changes.map(change => change.name)).toEqual(names);
     const project = createTaskSourceProjector(problem, workspace, commit);
@@ -55,9 +49,6 @@ describe('punctuation in cooperative declaration identities', () => {
       const projected = project(helper(name), []).get('Submission.lean')!;
       expect(inspectLeanDeclarationRegions(projected).map(item => item.name)).toEqual(names);
     }
-    fs.writeFileSync(file, original);
-    applyTaskChanges(problem, workspace, changes);
-    expect(fs.readFileSync(file, 'utf8')).toBe(source);
   });
 
   it('still rejects genuine duplicate names when collecting changes or projecting a target', () => {
@@ -156,23 +147,6 @@ describe('punctuation in cooperative declaration identities', () => {
     ]);
   });
 
-  it.each(['?', '!'])('orders a conditional consumer after its exact %s input during integration', suffix => {
-    const input = `premise${suffix}`;
-    const before = 'theorem goal : True := by sorry\n',
-      after = `theorem goal : True := ${input}\n`;
-    fs.writeFileSync(file, original.replace('end Submission', `lemma ${input} : True := by trivial\nend Submission`));
-    applyTaskChanges(
-      problem,
-      workspace,
-      [{ file: 'Submission.lean', name: 'goal', before, after }],
-      [],
-      [helper(input)],
-    );
-    const integrated = fs.readFileSync(file, 'utf8');
-    expect(inspectLeanDeclarationRegions(integrated).map(item => item.name)).toEqual([input, 'goal']);
-    expect(integrated).toContain(after);
-  });
-
   it.each(['?', '!'])('fingerprints the exact %s dependency when deciding whether evidence is reusable', suffix => {
     const input = `premise${suffix}`;
     const { source, commit } = save(
@@ -231,50 +205,12 @@ describe('attribute and in-command prefixes of cooperative declarations', () => 
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it('replays a helper inserted before a prefixed declaration without taking its prefix', () => {
+  it('anchors a helper inserted before a prefixed declaration', () => {
     const source = original.replace('omit [Decidable p] in', 'lemma probe : True := by trivial\nomit [Decidable p] in');
     fs.writeFileSync(file, source);
     const commit = commitSolverSources(problem, workspace);
     const changes = taskChanges(problem, workspace, commit, helper('probe'), { seedCommit: problem.baseCommit });
     expect(changes).toMatchObject([{ name: 'probe', beforeName: 'side' }]);
-    fs.writeFileSync(file, original);
-    applyTaskChanges(problem, workspace, changes);
-    expect(fs.readFileSync(file, 'utf8')).toBe(source);
-  });
-
-  it('hides a helper together with its attribute and in-command lines', () => {
-    const hidden = 'omit [Decidable p] in\n@[simp]\nlemma hidden : True := by trivial\n';
-    const source = original.replace('end Submission', `${hidden}end Submission`);
-    expect(omitTaskHelpers(problem, 'Submission.lean', source, ['Submission.hidden'])).toBe(original);
-  });
-
-  it('moves a conditional consumer past a prefixed declaration without stranding its prefix', () => {
-    fs.writeFileSync(
-      file,
-      original
-        .replace('theorem goal', 'lemma consumer : True := by sorry\ntheorem goal')
-        .replace('end Submission', 'lemma premise : True := by trivial\nend Submission'),
-    );
-    applyTaskChanges(
-      problem,
-      workspace,
-      [
-        {
-          file: 'Submission.lean',
-          name: 'consumer',
-          before: 'lemma consumer : True := by sorry\n',
-          after: 'lemma consumer : True := premise\n',
-        },
-      ],
-      [],
-      [helper('premise')],
-    );
-    expect(fs.readFileSync(file, 'utf8')).toBe(
-      original.replace(
-        'end Submission',
-        'lemma premise : True := by trivial\nlemma consumer : True := premise\nend Submission',
-      ),
-    );
   });
 
   it('stops at the previous declaration and at commands that do not bind the next one', () => {
@@ -357,7 +293,7 @@ describe('statements that repeat a final name component', () => {
     );
   });
 
-  it('projects, collects and replays a goal proof and a helper beside repeated names', () => {
+  it('projects and records a goal proof and a helper beside repeated names', () => {
     const source = solved.replace('def size', 'lemma helper : True := trivial\ndef size');
     const commit = save(source);
     const projected = createTaskSourceProjector(problem, workspace, commit)(goal, []).get('Submission.lean')!;
@@ -369,12 +305,9 @@ describe('statements that repeat a final name component', () => {
     expect(compact).toContain('s.n + 2');
     const changes = taskChanges(problem, workspace, commit, goal, { seedCommit: problem.baseCommit });
     expect(changes).toMatchObject([{ name: 'goal' }, { name: 'helper', beforeName: 'size' }]);
-    fs.writeFileSync(file, original);
-    applyTaskChanges(problem, workspace, changes);
-    expect(fs.readFileSync(file, 'utf8')).toBe(source);
   });
 
-  it('replays a move past a repeated declaration by its qualified identity', () => {
+  it('records a move past a repeated declaration by its qualified identity', () => {
     const seeded = original.replace('end A', 'lemma probe : True := trivial\nend A');
     const seedCommit = save(seeded);
     const source = seeded
@@ -384,11 +317,8 @@ describe('statements that repeat a final name component', () => {
         'lemma probe : True := trivial\ndef step (s : State) : Nat := s.n + 1',
       );
     const commit = save(source);
-    const changes = taskChanges(problem, workspace, commit, undefined, { seedCommit });
+    const changes = taskChanges(problem, workspace, commit, goal, { seedCommit });
     expect(changes).toContainEqual(expect.objectContaining({ name: 'Submission.A.step', afterName: 'probe' }));
-    fs.writeFileSync(file, seeded);
-    applyTaskChanges(problem, workspace, changes);
-    expect(fs.readFileSync(file, 'utf8')).toBe(source);
   });
 
   it.each([
@@ -415,12 +345,4 @@ describe('statements that repeat a final name component', () => {
   ])('refuses to prepare %s', (_, source, code) => {
     expect(() => bootstrapLeanTask(path.join(directory, 'refused'), { source, task: 'Prove it.' })).toThrow(code);
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

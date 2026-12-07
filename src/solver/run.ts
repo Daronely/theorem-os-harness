@@ -40,7 +40,7 @@ import {
   type RuntimeSolverModules,
 } from './modules/runtime';
 import { researchModulePlanSchema, type ResearchModulePlan } from './modules/policy';
-import { concludeRun, type ResearchDriver } from './researchLoop';
+import { concludeRun } from './researchLoop';
 import { runResearchLead, type WorkerAccess } from './research';
 import { DEFAULT_TEAM_AGENTS } from './teamCapacity';
 import { getPreferredAgentTeamProfiles } from './agentTeamProfiles';
@@ -123,7 +123,6 @@ export async function runSolver(
     | 'cli'
     | { expectedBuild: { digest: string; mismatch: string }; leanOnly: boolean }
     | { onRejected: (reason: string) => void } = 'internal',
-  owner?: { drive: ResearchDriver; lockDescriptor: number; conclude: typeof concludeRun },
 ): Promise<number> {
   const autoLibrary = typeof launch === 'object' && 'expectedBuild' in launch ? launch : undefined;
   const onRejected = typeof launch === 'object' && 'onRejected' in launch ? launch.onRejected : undefined;
@@ -860,7 +859,6 @@ export async function runSolver(
         },
         () =>
           runResearchLead({
-            drive: owner?.drive,
             state,
             access: leadAccess,
             modules,
@@ -901,7 +899,7 @@ export async function runSolver(
       }
       state.phase = 'finished';
       save();
-      const { status, code } = (owner?.conclude ?? concludeRun)({
+      const { status, code } = concludeRun({
         aborted: signal.aborted,
         evaluation: String(evaluation.status),
         limited: tailStopped || Boolean(state.tokenBudget?.reason),
@@ -980,7 +978,6 @@ export async function runSolver(
         lockPath: path.join(directory, 'run.lock'),
         flockExecutable: '/usr/bin/flock',
         signal: controller.signal,
-        inheritedDescriptor: owner?.lockDescriptor,
       },
       runWithLease,
     );

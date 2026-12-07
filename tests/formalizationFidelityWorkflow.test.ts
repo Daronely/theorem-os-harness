@@ -1,4 +1,3 @@
-import { nativeProcess } from '../src/math/nativeProcess';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -468,7 +467,6 @@ describe('frozen fidelity policy and parallel formalization workflow', () => {
         'do not compile extra scratch copies merely to duplicate that host check.',
       );
       expect(agent.seen.find(item => item.role === 'generate')!.instructions).not.toContain('Mathlib.Data.Real.Basic');
-      if (nativeProcess) expect(nativeProcess.validateFormalizationEvidence(evidence)).toBe(true);
       expect(() => assertFormalizationEvidence(evidence)).not.toThrow();
     } finally {
       first.resolve();
@@ -606,12 +604,4 @@ describe('frozen fidelity policy and parallel formalization workflow', () => {
       }),
     ).rejects.toThrow('formalization_reference_evidence_invalid');
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const path = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!path) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, path);
-  return { nativeProcess: handle.exports };
 });

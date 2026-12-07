@@ -6,14 +6,9 @@ import { bootstrapLeanTask } from '../src/math/leanTask';
 import { inspectLeanDeclarationRegions } from '../src/math/leanSource';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { checkTaskProof, createTaskSourceProjector } from '../src/solver/cooperativeProof';
-import {
-  projectionDependencyConnections,
-  type ProjectionDependencyHint,
-} from '../src/solver/projectionDependencyHints';
 import { commitSolverSources, readSolverProblem } from '../src/solver/problem';
-import { freshlyAccepted, taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 import { localExample } from './helpers/solver';
-import { integratedProof } from './helpers/taskProof';
 import { temporaryDirectory } from './helpers/files';
 import { failedBatch, receiptBatch } from './helpers/verifier';
 
@@ -23,15 +18,6 @@ vi.mock('../src/math/verifier', async original => ({
   checkManyFormalVerifications: checker.verify,
 }));
 
-const goal: CooperativeTask = {
-  id: 'add',
-  kind: 'goal',
-  objective: 'Original target.',
-  theoremName: 'Tutorial.add_zero',
-  proofPath: 'Submission.lean',
-  dependsOn: [],
-  revision: 0,
-};
 const helper: CooperativeTask = {
   id: 'helper',
   kind: 'lemma',
@@ -42,12 +28,6 @@ const helper: CooperativeTask = {
   dependsOn: [],
   revision: 0,
 };
-const node = (task: CooperativeTask, status: TaskRecord['status'] = 'pending'): TaskRecord => ({
-  task,
-  status,
-  attempts: 0,
-});
-
 describe('projection dependency hints', () => {
   const cleanup: string[] = [];
   afterEach(() => {
@@ -85,64 +65,7 @@ describe('projection dependency hints', () => {
         }),
       ]),
     );
-    const accepted = node(goal);
-    integratedProof(accepted);
-    const tasks = [accepted, node(helper)];
-    const input = {
-      problemReceiptDigest: example.problem.receiptDigest,
-      sourceCommit: commit,
-      sourceDigest: hints[0]!.sourceDigest,
-      consumer: helper,
-      tasks,
-      isFreshlyAccepted: (candidate: TaskRecord) => freshlyAccepted(candidate, taskVersion(candidate.task)),
-    };
-    expect(projectionDependencyConnections(hints, input)).toEqual([
-      expect.objectContaining({
-        consumer: { taskId: 'helper', taskDigest: taskVersion(helper) },
-        dependency: { taskId: 'add', taskDigest: taskVersion(goal) },
-      }),
-    ]);
-    expect(projectionDependencyConnections(hints, { ...input, sourceCommit: 'stale' })).toEqual([]);
-    expect(projectionDependencyConnections(hints, { ...input, sourceDigest: 'stale' })).toEqual([]);
-    expect(projectionDependencyConnections(hints, { ...input, problemReceiptDigest: 'stale' })).toEqual([]);
-    expect(projectionDependencyConnections(hints, { ...input, isFreshlyAccepted: () => false })).toEqual([]);
-    expect(
-      projectionDependencyConnections(
-        hints.map(hint => ({ ...hint, root: { ...hint.root, name: 'Tutorial.wrong' } })),
-        input,
-      ),
-    ).toEqual([]);
-    expect(
-      projectionDependencyConnections(hints, { ...input, tasks: [accepted, node({ ...helper, dependsOn: ['add'] })] }),
-    ).toEqual([]);
-    expect(
-      projectionDependencyConnections(hints, {
-        ...input,
-        tasks: [accepted, node({ ...goal, id: 'duplicate' }), node(helper)],
-      }),
-    ).toEqual([]);
-    const privateRoot = node({ ...goal, sharing: 'group', groupId: 'private' });
-    integratedProof(privateRoot);
-    expect(projectionDependencyConnections(hints, { ...input, tasks: [privateRoot, node(helper)] })).toEqual([]);
-    const historicalRoot = node(goal);
-    integratedProof(historicalRoot, { accept: false });
-    expect(projectionDependencyConnections(hints, { ...input, tasks: [historicalRoot, node(helper)] })).toEqual([]);
     expect(projector.dependencyHints(helper, ['Tutorial.add_zero'])).toEqual([]);
-  });
-
-  it('ignores an invalid hint instead of manufacturing a connection', () => {
-    const hint = { id: 'bad' } as ProjectionDependencyHint;
-    const tasks = [node(goal), node(helper)];
-    expect(
-      projectionDependencyConnections([hint], {
-        problemReceiptDigest: 'receipt',
-        sourceCommit: 'commit',
-        sourceDigest: 'source',
-        consumer: helper,
-        tasks,
-        isFreshlyAccepted: () => true,
-      }),
-    ).toEqual([]);
   });
 
   it('preserves exact namespace identities through two frozen definitions', () => {
@@ -253,7 +176,7 @@ describe('projection dependency hints', () => {
     );
   });
 
-  it('keeps a removed draft advisory even if a caller offers an unrelated accepted task', () => {
+  it('records a removed draft as an advisory dependency', () => {
     const example = localExample('projection-hints-draft-');
     cleanup.push(example.directory);
     fs.writeFileSync(
@@ -268,17 +191,6 @@ describe('projection dependency hints', () => {
     const hints = createTaskSourceProjector(example.problem, example.workspace, commit).dependencyHints(helper, []);
     expect(hints).toHaveLength(1);
     expect(hints[0]!.root).toMatchObject({ name: 'Tutorial.draft', removedBecause: 'draft-declaration' });
-    const draft = node({ ...goal, id: 'draft', theoremName: 'Tutorial.draft', kind: 'lemma', type: 'True' });
-    expect(
-      projectionDependencyConnections(hints, {
-        problemReceiptDigest: example.problem.receiptDigest,
-        sourceCommit: commit,
-        sourceDigest: hints[0]!.sourceDigest,
-        consumer: helper,
-        tasks: [draft, node(helper)],
-        isFreshlyAccepted: () => true,
-      }),
-    ).toEqual([]);
   });
 
   it('retains the source-bound hint in the failed TaskProof returned through the existing checker', async () => {

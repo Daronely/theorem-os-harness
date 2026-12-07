@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { z } from 'zod';
 import { readInstalledLibrarySearchData } from '../math/frozenLibrarySearchData';
@@ -182,7 +181,6 @@ export function writeLibraryCatalog(
     retainedPack?: LibraryPack;
   },
 ) {
-  if (nativeProcess) return nativeProcess.writeLibraryRelease(directory, input);
   const environment = getLeanTaskEnvironment(input.environment),
     modules = new Map<string, LibraryPackModule>();
   for (const pack of input.packs) {
@@ -271,8 +269,6 @@ export function readLibraryCatalog(file: string, expectedDigest?: string) {
   if (expectedDigest !== undefined && expectedDigest !== digest) throw new Error('math_library_catalog_changed');
   const manifest = validateManifest(JSON.parse(text));
   // Hold the metadata read at open time, even if the on-disk release changes later.
-  let release: ReturnType<NonNullable<typeof nativeProcess>['openLibraryRelease']> | undefined;
-  const nativeRelease = () => (release ??= nativeProcess?.openLibraryRelease(absolute, text, digest));
   const modules = new Map(manifest.modules.map(module => [module.file, module]));
   const contexts = { [digest]: Object.fromEntries(manifest.modules.map(module => [module.file, module.sha256])) };
   const entries: TheoremKnowledgeEntry[] = manifest.modules.flatMap(module =>
@@ -365,8 +361,6 @@ export function readLibraryCatalog(file: string, expectedDigest?: string) {
     /** Additional modules whose exact frozen bytes the host checked against the current problem. */
     retainedSources?: Readonly<Record<string, string>>;
   }): LibrarySelection => {
-    const native = nativeRelease();
-    if (native) return native.select(input);
     if (input.environmentDigest !== manifest.environmentDigest)
       throw new Error('math_library_catalog_environment_changed');
     const rootLimit = input.automatic === false ? 0 : (input.rootLimit ?? 4);
@@ -484,8 +478,6 @@ export function readLibraryCatalog(file: string, expectedDigest?: string) {
     };
   };
   const materialize = (selection: LibrarySelection): LibraryPack | undefined => {
-    const native = nativeRelease();
-    if (native) return native.materialize(selection) ?? undefined;
     if (
       selection.schema !== 'theorem-os.library-selection.v1' ||
       selection.id !== identity.id ||

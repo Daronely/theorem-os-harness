@@ -1,21 +1,9 @@
-import { checkedSnapshot } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
-import {
-  captureObligationSnapshot as referencecaptureObligationSnapshot,
-  diffObligationProgress,
-} from '../src/solver/obligationProgress';
-import {
-  hasTaskAcceptance,
-  markTaskAcceptance,
-  taskVersion,
-  type RouteRecord,
-  type TaskRecord,
-} from '../src/solver/tasks';
+import { captureObligationSnapshot, diffObligationProgress } from '../src/solver/obligationProgress';
+import { taskVersion, type RouteRecord, type TaskRecord } from '../src/solver/tasks';
 import type { ProofRoute } from '../src/solver/proofRoutes';
 import type { RouteBlocker } from '../src/solver/routeControl';
 import { integratedProof } from './helpers/taskProof';
-
-const captureObligationSnapshot = checkedSnapshot(referencecaptureObligationSnapshot);
 
 const environmentDigest = 'environment';
 function node(id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord {
@@ -37,7 +25,6 @@ function node(id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn:
 function checked(item: TaskRecord, uses: TaskRecord[] = []) {
   return integratedProof(item, {
     uses,
-    accept: false,
     receiptId: 'receipt',
     sourceCommit: 'projection',
     environmentDigest,
@@ -84,8 +71,6 @@ describe('obligation snapshots and observed progress', () => {
       goalFrontiers: [],
       routes: [],
     });
-    expect(hasTaskAcceptance(input.integratedCheck!)).toBe(false);
-    expect(hasTaskAcceptance(goal.integratedCheck!)).toBe(false);
   });
 
   it('ignores dispatches, attempts, assignment metadata, route turns and mere task ordering', () => {
@@ -274,15 +259,12 @@ describe('obligation snapshots and observed progress', () => {
   it('preserves recorded progress on resume without authorizing fresh dispatch or acceptance', () => {
     const goal = node('goal', 'goal'),
       proof = checked(goal);
-    markTaskAcceptance(proof);
     const before = snapshot([goal]),
       restored: TaskRecord[] = JSON.parse(JSON.stringify([goal]));
-    expect(hasTaskAcceptance(restored[0].integratedCheck!)).toBe(false);
     const after = snapshot(restored);
     expect(after.digest).toBe(before.digest);
     expect(after.obligations[0].closed).toBe(true);
     expect(diffObligationProgress(JSON.parse(JSON.stringify(before)), after)).toBeUndefined();
-    expect(hasTaskAcceptance(restored[0].integratedCheck!)).toBe(false);
   });
 
   it('ignores receipts and commits changing during a replay of the same mathematical checkpoint', () => {
@@ -435,7 +417,6 @@ describe('proof-route progress', () => {
     expect(completed.routes[0].after!.connection).toBe('closed-by-original-check');
     expect(completed.goalFrontiers[0].after!.frontier).toEqual([]);
     expect(completed.acceptance).toBe('not-assessed');
-    expect(hasTaskAcceptance(goal.integratedCheck!)).toBe(false);
   });
 
   it('retains alternative frontiers and does not treat all alternative branches as mandatory', () => {

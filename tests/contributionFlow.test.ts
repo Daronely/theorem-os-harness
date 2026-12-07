@@ -1,51 +1,14 @@
-import { buildProofContinuation } from '../src/solver/progress';
-import { checkedMarkdown, checkedInspection } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
 import type { SolverRunState } from '../src/solver/archive';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import type { DeliveryRecord } from '../src/solver/deliveries';
 import {
-  buildResearchContributionFlow as referenceFlow,
+  buildResearchContributionFlow,
   contributionExecutionAttempts,
   type ContributionJournal,
 } from '../src/solver/contributionFlow';
-import {
-  assignmentDeliveryFile,
-  freshlyAccepted,
-  hasTaskAcceptance,
-  taskVersion,
-  type CooperativeTask,
-} from '../src/solver/tasks';
-import {
-  buildRunInspection as sourceInspection,
-  renderRunInspection as sourceMarkdown,
-} from '../src/solver/inspection';
-
-const renderRunInspection = checkedMarkdown(sourceMarkdown);
-const buildRunInspection = checkedInspection(sourceInspection);
-
-const buildResearchContributionFlow: typeof referenceFlow = (state, journal) => {
-  const expected = referenceFlow(state, journal);
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (addon) {
-    const handle = {
-      exports: {} as Pick<
-        NonNullable<typeof import('../src/math/nativeProcess').nativeProcess>,
-        'buildContributionFlow'
-      >,
-    };
-    process.dlopen(handle, addon);
-    const continuation = buildProofContinuation(state.cooperation?.tasks ?? [], {
-      groups: state.cooperation?.groups,
-      environmentDigest: state.environmentDigest,
-      proofRoutes: state.cooperation?.proofRoutes,
-    });
-    expect(handle.exports.buildContributionFlow(state, journal, continuation)).toEqual(
-      JSON.parse(JSON.stringify(expected)),
-    );
-  }
-  return expected;
-};
+import { assignmentDeliveryFile, taskVersion, type CooperativeTask } from '../src/solver/tasks';
+import { buildRunInspection, renderRunInspection } from '../src/solver/inspection';
 
 const seed = 'a'.repeat(40),
   snapshot = 'b'.repeat(40),
@@ -349,8 +312,6 @@ describe('research contribution flow', () => {
     expect(report.checks[0].storedAs.every(item => item.recordedProof === 'checked')).toBe(true);
     expect(report.unresolved).toEqual([]);
     expect(f.state).toEqual(before);
-    expect(hasTaskAcceptance(f.check)).toBe(false);
-    expect(freshlyAccepted(f.state.cooperation!.tasks[1], taskVersion(helper))).toBe(false);
   });
 
   it('does not use imported creation time as current publication', () => {
@@ -641,8 +602,6 @@ describe('research contribution flow', () => {
     });
     expect(report.unresolved).toEqual([]);
     expect(f.state).toEqual(before);
-    expect(hasTaskAcceptance(f.check)).toBe(false);
-    expect(freshlyAccepted(f.state.cooperation!.tasks[1], taskVersion(helper))).toBe(false);
   });
 
   it('leaves a failed ready check unbound without an exact journal observation or with conflicting stored receipts', () => {
@@ -776,7 +735,6 @@ describe('research contribution flow', () => {
       storedAs: [{ recordedProof: 'conditional' }, { recordedProof: 'conditional' }],
     });
     expect(report.obligations.find(item => item.taskId === helper.id)!.uses?.proofConsumers ?? []).toEqual([]);
-    expect(freshlyAccepted(f.state.cooperation!.tasks[1], taskVersion(helper))).toBe(false);
   });
 
   it.each(['proof', 'statement', 'conditional'] as const)(

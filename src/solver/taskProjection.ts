@@ -1,5 +1,4 @@
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from '../math/leanSource';
-import { nativeProcess } from '../math/nativeProcess';
 import { maskLeanComments } from '../math/leanSyntax';
 import type { SolverProblem } from './problem';
 import type { CooperativeTask } from './tasks';
@@ -19,16 +18,6 @@ export function compactTaskSources(
   retainedGoals: readonly string[],
   preserved: readonly { file: string; name: string }[] = [],
 ): Map<string, string> {
-  if (nativeProcess) {
-    const projected = nativeProcess.compactTaskSources(
-      problem.declarations,
-      Object.fromEntries(sources),
-      task,
-      retainedGoals,
-      preserved,
-    );
-    return new Map([...sources.keys()].map(file => [file, projected[file]!]));
-  }
   const files = [...sources]
     .filter(([file]) => file.endsWith('.lean'))
     .map(([file, raw]) => {

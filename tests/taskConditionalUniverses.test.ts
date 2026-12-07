@@ -161,11 +161,3 @@ describe.skipIf(!lean)('polymorphic conditional proof projection', () => {
     expect(JSON.stringify(proof.verification.results)).toContain('different type or additional assumptions');
   }, 60_000);
 });
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});

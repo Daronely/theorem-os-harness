@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import {
   AUTO_LIBRARY_DIRECTORY,
@@ -124,7 +123,7 @@ function legacyPlannerInput(input: PlannerOptions) {
 }
 export type AutoLibraryPlannerInput = ReturnType<typeof legacyPlannerInput>;
 export function autoLibraryPlannerInput(input: PlannerOptions): AutoLibraryPlannerInput {
-  return nativeProcess?.autoLibraryPlannerInput(JSON.stringify(input)) ?? legacyPlannerInput(input);
+  return legacyPlannerInput(input);
 }
 
 /** Host checks of a planner output beyond its schema; an empty list accepts it. */

@@ -1,46 +1,24 @@
-import { parseCooperationPlan, type CooperationPlanProblem } from './tasks';
-import { assertPlanTaskTypeContracts } from './taskTypeContract';
-import { type ProofCheck } from './modules/evidence';
-import { readMathResponse as block, type DeliveryRecord } from './deliveries';
-import { type TaskProof } from './cooperativeProof';
-import { type StatementReview } from './statementReview';
-import { type DeliveryArtifactManifest } from './deliveryArtifacts';
-import {
-  routeRetirementSchema,
-  type BlockerBasis,
-  type RouteBlocker,
-  type RetiredRoute,
-  type RouteRetirement,
-} from './routeControl';
-import { z } from 'zod';
-import { invalidPlanField, PlanValidationError, planFieldPath, type PlanIssue } from './planDiagnostics';
-import { type ProofRoute } from './proofRoutes';
-import { type ObligationSnapshot, type ObligationProgressReceipt } from './obligationProgress';
-import { type TaskConsumerProjection } from './taskConsumers';
-import { type ParallelQuestion } from './taskQuestions';
-import { mathematicalGaps } from './mathematicalGaps';
-import type { NextCheckRecord, NextCheckDecision } from './nextCheckContract';
-import { parseNextCheckDecisions } from './nextChecks';
+import type { ProofCheck } from './modules/evidence';
+import type { DeliveryRecord } from './deliveries';
+import type { TaskProof } from './cooperativeProof';
+import type { StatementReview } from './statementReview';
+import type { DeliveryArtifactManifest } from './deliveryArtifacts';
+import type { BlockerBasis, RouteBlocker, RetiredRoute } from './routeControl';
+import type { PlanIssue } from './planDiagnostics';
+import type { ProofRoute } from './proofRoutes';
+import type { ObligationSnapshot, ObligationProgressReceipt } from './obligationProgress';
+import type { mathematicalGaps } from './mathematicalGaps';
+import type { NextCheckRecord } from './nextCheckContract';
 import type { DeliveryReceipt } from './deliveryReceipts';
 import type { ProofReadyRecord } from './proofReady';
 import type { ProofImportRecord } from './proofImportRecord';
 import type { ProofSearchRecord } from './proofSearchRecords';
 import type { ResearchRecord } from './researchRecords';
 import type { ResearchCheckpoint } from './researchCheckpoints';
-import type { ResearchDecision } from './researchDecisions';
 import type { ContextCheckpointRejection } from './contextCheckpoint';
 import type { HumanGuidanceRecord } from './humanGuidance';
-import { expandPlanPatch, isPlanPatch, liftNestedPlanPatch, type PlanPatchBase } from './planPatch';
-import { applyGoalPathDecisions, type GoalPathDecisions } from './goalPathDecisions';
-import type { GoalPathReview } from './goalPathReview';
-import { parseGoalProgressDecision, type GoalProgressDecision, type GoalProgressState } from './goalProgress';
-import {
-  leadPlanDeliveryFile,
-  type CooperativeTask,
-  type RouteRecord,
-  type TaskRecord,
-  type CooperativeAction,
-} from './tasks';
+import type { GoalProgressState } from './goalProgress';
+import type { CooperativeTask, RouteRecord, TaskRecord } from './tasks';
 
 export type ReviewRecord = {
   commit: string;
@@ -116,6 +94,41 @@ export type FailedTaskInput = {
   feedback: string;
   repair?: { taskId: string; taskDigest: string; workerId: string; pending: boolean; startedAttempt?: number };
 };
+/** A Lead answer is bound to one immutable publication, not merely its producer task. */
+export type ResearchDecision = {
+  deliveryId: string;
+  taskDigest?: string;
+  findingDigest?: string;
+  outcome: 'adopt' | 'source' | 'decline';
+  reason: string;
+  taskIds?: string[];
+  sourcePaths?: string[];
+  at: number;
+  planVersion: string;
+};
+
+type InvalidTaskTransition = {
+  taskId: string;
+  from: TaskRecord['status'];
+  to: TaskRecord['status'];
+  cause:
+    | 'dispatched'
+    | 'interrupted'
+    | 'reassigned'
+    | 'reopened'
+    | 'local-repair'
+    | 'rejected'
+    | 'input-blocked'
+    | 'proof-checked'
+    | 'research-completed'
+    | 'integrated'
+    | 'invalidated'
+    | 'expired'
+    | 'route-retired'
+    | 'reconstructed';
+  at: number;
+};
+
 export type CooperationState = {
   tasks: TaskRecord[];
   groups?: RouteRecord[];
@@ -134,14 +147,10 @@ export type CooperationState = {
   }[];
   /** Context-only notes actually delivered to this worker; decisions remain separate from proof state. */
   humanGuidance?: HumanGuidanceRecord[];
-  /** Context-only reverse uses, projected from the full archive without expanding execution visibility. */
-  consumerInterfaces?: TaskConsumerProjection;
   /** Scoped advisory history, derived from immutable delivery records. */
   mathematicalGaps?: ReturnType<typeof mathematicalGaps>;
   /** Durable scoped investigations and explicit Lead decisions; all outcomes remain advisory. */
   nextChecks?: NextCheckRecord[];
-  /** Context-only public in-flight metadata, without expanding task/source visibility. */
-  parallelQuestions?: readonly ParallelQuestion[];
   history?: {
     task: CooperativeTask;
     producer?: string;
@@ -154,11 +163,6 @@ export type CooperationState = {
   cursors?: Record<string, number>;
   edits?: HumanEditRecord[];
   researchDecisions?: ResearchDecision[];
-  /** Exact research publications shown in this Lead dispatch; later arrivals wait for the next turn. */
-  leadResearchInputIds?: string[];
-  leadResearchInputCount?: number;
-  /** Context-only current requirements, derived from the exact inputs presented to this Lead dispatch. */
-  leadDecisionInstruction?: string;
   deliveryReceipts?: DeliveryReceipt[];
   proofReadyRecords?: ProofReadyRecord[];
   proofImports?: ProofImportRecord[];
@@ -186,7 +190,7 @@ export type CooperationState = {
   /** Durable Lead wake-ups; a restart re-asks those whose dispatch did not settle. */
   leadWakes?: import('./leadWakes').LeadWakes;
   /** Status changes their named cause does not admit; recorded for diagnosis, never repaired. */
-  invalidTaskTransitions?: import('./taskLifecycle').InvalidTaskTransition[];
+  invalidTaskTransitions?: InvalidTaskTransition[];
   /** A saved unfinished Lead turn waits for changed inputs; it is not a completed decision. */
   lastLeadPauseInputDigest?: string;
   /** Human approval of the first accepted plan, when the run requires it (state.planApproval). */
@@ -216,8 +220,6 @@ export type CooperationState = {
   };
   /** Host observation of started worker time without new checked inputs on each frozen goal's path. */
   goalProgress?: GoalProgressState;
-  /** Context-only host review, including candidates bound to fresh source evidence. */
-  goalPathReview?: GoalPathReview;
   /** Durable mathematical input/method tombstones, independent of scheduling and plan revisions. */
   capacityExplorationInputs?: {
     inputDigest: string;
@@ -254,134 +256,6 @@ export type CooperationState = {
   >;
   recheck?: { canonicalCommit: string; total: number; completed: number; taskId?: string };
   initialPlanFallback?: { at: number; reason: string };
-  /** What the last started Lead turn saw; the next Lead context reports changes since then. */
+  /** What the last started Lead turn saw. */
   leadInboxBasis?: import('./leadInbox').LeadInboxBasis;
-  /** Context-only bounded index of changes since leadInboxBasis. */
-  leadInbox?: import('./leadInbox').LeadInbox;
 };
-/** The current dispatch owns both the JSONL destination and its event envelope. */
-export function leadPlanPublicationTarget(action: CooperativeAction | undefined) {
-  if (action?.kind !== 'lead') return;
-  const file = leadPlanDeliveryFile(action),
-    nonce = action.initialPlanNonce ?? action.planNonce;
-  if (!file || !nonce || !action.planVersion) return;
-  return { file, kind: 'plan' as const, dispatchNonce: nonce, baseVersion: action.planVersion };
-}
-
-export const LEAD_PLAN_REPAIR_INSTRUCTION =
-  'Use plan-apply from the generated Lead tool help to validate and submit the corrected .scratch/plan.json.';
-
-/** Reuse the saved diagnostic across turns while always targeting the current dispatch. */
-export function leadPlanPublicationFeedback(
-  action: CooperativeAction | undefined,
-  state: Pick<CooperationState, 'planVersion' | 'planPublicationRejection'>,
-): string | undefined {
-  const rejection = state.planPublicationRejection,
-    target = leadPlanPublicationTarget(action);
-  if (!target || !rejection || rejection.baseVersion !== state.planVersion) return;
-  return (
-    'Host rejected a Lead publication before accepting it:\n' +
-    JSON.stringify(rejection) +
-    '\n' +
-    'Correct the reported error and use plan-apply --publish for the current dispatch. ' +
-    'Only the first valid publication in a dispatch is accepted. ' +
-    LEAD_PLAN_REPAIR_INSTRUCTION
-  );
-}
-export const deliveryInputFields = (record: DeliveryRecord) => ({
-  taskId: record.taskId,
-  taskDigest: record.taskDigest,
-  kind: record.kind,
-  status: record.status,
-  summary: record.summary,
-  evidenceRefs: record.evidenceRefs,
-  dependencies: record.dependencies,
-  remainingObligations: record.remainingObligations,
-  lemmaRequests: record.lemmaRequests,
-  findingDigest: record.findingDigest,
-  leadDecisionRequested: record.leadDecisionRequested,
-  mathematicalGap: record.mathematicalGap,
-  mathematicalGapScope: record.mathematicalGapScope,
-  checkOutcome: record.checkOutcome,
-  checkOutcomeScope: record.checkOutcomeScope,
-  sourceUses: record.sourceUses,
-  searchCheckpoint: record.searchCheckpoint,
-});
-export type LeadPlan = ReturnType<typeof parseCooperationPlan> & {
-  fromPatch?: boolean;
-  goalPathDecisions?: GoalPathDecisions;
-  goalProgressDecision?: GoalProgressDecision;
-  researchDecisions?: unknown;
-  nextCheckDecisions?: NextCheckDecision[];
-  retireRoutes?: RouteRetirement[];
-};
-type LeadPlanOptions = Parameters<typeof expandPlanPatch>[2] & { goalPath?: GoalPathReview; restoring?: boolean };
-/**
- * Model proposes tasks or a revision of the accepted graph; the host validates coverage, exact targets and an acyclic
- * dependency graph. A revision may answer the current goal-path review, whose mechanical candidates expand first.
- */
-export function parseLeadPlan(
-  problem: CooperationPlanProblem,
-  value: unknown,
-  base?: PlanPatchBase,
-  options: LeadPlanOptions = {},
-): LeadPlan {
-  const { goalPath, restoring, ...patchOptions } = options;
-  value = liftNestedPlanPatch(value);
-  const retirement =
-    value && typeof value === 'object' && 'retireRoutes' in value
-      ? z.array(routeRetirementSchema).min(1).max(32).safeParse(value.retireRoutes)
-      : undefined;
-  if (retirement && !retirement.success) {
-    const issues = retirement.error.issues.map(issue => ({
-      path: planFieldPath(['retireRoutes', ...issue.path]),
-      message: issue.message,
-    }));
-    throw new PlanValidationError(
-      'math_plan_invalid_retire_routes',
-      issues.map(issue => `${issue.path}: ${issue.message}`).join('\n'),
-      issues,
-    );
-  }
-  if (retirement?.success) {
-    const routes = retirement.data.map(item => item.routeId);
-    const repeated = routes.findIndex((route, index) => routes.indexOf(route) !== index);
-    if (repeated >= 0)
-      throw invalidPlanField(
-        'math_plan_invalid_retire_routes',
-        `retireRoutes[${repeated}].routeId`,
-        'Each retired route ID may appear only once.',
-      );
-  }
-  const progressDecision = parseGoalProgressDecision(value, restoring);
-  const nextCheckDecisions = parseNextCheckDecisions(value);
-  const answered = applyGoalPathDecisions(value, goalPath, base);
-  const decisions = {
-    ...(answered.decisions ? { goalPathDecisions: answered.decisions } : {}),
-    ...(progressDecision ? { goalProgressDecision: progressDecision } : {}),
-    ...(value && typeof value === 'object' && 'researchDecisions' in value
-      ? { researchDecisions: (value as { researchDecisions: unknown }).researchDecisions }
-      : {}),
-    ...(nextCheckDecisions ? { nextCheckDecisions } : {}),
-  };
-  const patched = isPlanPatch(answered.value);
-  const plan = parseCooperationPlan(
-    problem,
-    isPlanPatch(answered.value) ? expandPlanPatch(answered.value, base, patchOptions) : answered.value,
-  );
-  assertPlanTaskTypeContracts(plan.tasks, base?.tasks);
-  return {
-    ...plan,
-    ...(patched ? { fromPatch: true } : {}),
-    ...decisions,
-    ...(retirement?.success ? { retireRoutes: retirement.data } : {}),
-  };
-}
-export function readCooperationPlan(
-  problem: CooperationPlanProblem,
-  worktree: string,
-  base?: PlanPatchBase,
-  options?: LeadPlanOptions,
-): LeadPlan {
-  return parseLeadPlan(problem, block(worktree, 'math-plan'), base, options);
-}

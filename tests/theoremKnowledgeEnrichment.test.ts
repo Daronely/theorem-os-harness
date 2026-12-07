@@ -21,14 +21,6 @@ import {
   type KnowledgeEnrichment,
 } from '../src/solver/theoremKnowledgeEnrichment';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 const host = vi.hoisted(() => ({ collect: vi.fn() }));
 vi.mock('../src/math/leanKnowledgeEnrichment', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/math/leanKnowledgeEnrichment')>()),

@@ -1,22 +1,9 @@
-import { checkedContinuation } from './helpers/inspectionMarkdownNative';
-import { checkedSnapshot } from './helpers/inspectionMarkdownNative';
 import { describe, expect, it } from 'vitest';
-import {
-  buildProofContinuation as referencebuildProofContinuation,
-  createRecordedTaskSettlement,
-  recordedTaskProofStatus,
-} from '../src/solver/progress';
-import { markTaskAcceptance, taskVersion, type TaskRecord } from '../src/solver/tasks';
+import { buildProofContinuation, createRecordedTaskSettlement, recordedTaskProofStatus } from '../src/solver/progress';
+import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 import type { ProofRoute } from '../src/solver/proofRoutes';
-import { originalGoalTaskFocus, readyResearchTasks } from '../src/solver/modules/search';
-import {
-  captureObligationSnapshot as referencecaptureObligationSnapshot,
-  diffObligationProgress,
-} from '../src/solver/obligationProgress';
+import { captureObligationSnapshot, diffObligationProgress } from '../src/solver/obligationProgress';
 import { integratedProof } from './helpers/taskProof';
-
-const buildProofContinuation = checkedContinuation(referencebuildProofContinuation);
-const captureObligationSnapshot = checkedSnapshot(referencecaptureObligationSnapshot);
 
 function node(id: string, kind: TaskRecord['task']['kind'] = 'lemma', dependsOn: string[] = []): TaskRecord {
   return {
@@ -38,7 +25,6 @@ function checked(item: TaskRecord, uses: TaskRecord[] = [], statementOnly = fals
   return integratedProof(item, {
     uses,
     statementOnly,
-    accept: false,
     receiptId: 'receipt',
     sourceCommit: 'projection',
   });
@@ -186,14 +172,10 @@ describe('recorded proof continuation', () => {
       expect(before.goals[0].frontier).toEqual(['core']);
       expect(report.goals[0].frontier).toEqual(['core']);
       expect(report.frontier[0]).toMatchObject({ taskId: 'core', checkedInputs: ['input'], goalIds: ['goal'] });
-      expect([...originalGoalTaskFocus(tasks).frontier]).toEqual(['core']);
       expect(report.continuationCandidates).toEqual(['core']);
-      expect(readyResearchTasks(tasks)).not.toContain(goal);
 
       checked(core);
       expect(buildProofContinuation(tasks).goals[0].frontier).toEqual(['goal']);
-      expect([...originalGoalTaskFocus(tasks).frontier]).toEqual(['goal']);
-      expect(readyResearchTasks(tasks)).toContain(goal);
       expect(goal.integratedCheck).toBeUndefined();
     },
   );
@@ -210,7 +192,6 @@ describe('recorded proof continuation', () => {
     expect(report.goals[0].missingDependencies).toEqual(['missing']);
     expect(report.continuationCandidates).not.toContain('goal');
     expect(createRecordedTaskSettlement(tasks).settled(advisory)).toBe(false);
-    expect(readyResearchTasks(tasks)).not.toContain(goal);
   });
 
   it('fails closed on cyclic completed investigations in a malformed restored graph', () => {
@@ -228,7 +209,6 @@ describe('recorded proof continuation', () => {
     expect(settled(restored[1])).toBe(false);
     expect(settled(restored[2])).toBe(false);
     expect(buildProofContinuation(restored).continuationCandidates).not.toContain('goal');
-    expect(readyResearchTasks(restored).map(item => item.task.id)).not.toContain('goal');
     expect(restored[3].integratedCheck).toBeUndefined();
   });
 
@@ -246,7 +226,6 @@ describe('recorded proof continuation', () => {
     expect(report.goals[0].frontier).toEqual(['goal']);
     expect(report.goals[0].missingDependencies).toEqual([]);
     expect(createRecordedTaskSettlement(tasks).settled(advisory)).toBe(true);
-    expect([...originalGoalTaskFocus(tasks).frontier]).toEqual(['goal']);
     expect(JSON.stringify(report)).not.toContain('private_implementation');
   });
 
@@ -274,7 +253,6 @@ describe('recorded proof continuation', () => {
       },
     ]);
     expect(buildProofContinuation(restored).goals[0].frontier).toEqual(['core']);
-    expect([...originalGoalTaskFocus(restored).frontier]).toEqual(['core']);
     expect(restored[0].feedback).toBe(core.feedback);
     expect(restored.map(item => item.status)).toEqual(['blocked', 'completed', 'completed', 'pending']);
   });
@@ -293,7 +271,6 @@ describe('recorded proof continuation', () => {
     const tasks = [first, second, closeFirst, closeSecond, goal];
 
     expect(buildProofContinuation(tasks).goals[0].frontier).toEqual(['first', 'second']);
-    expect([...originalGoalTaskFocus(tasks).frontier]).toEqual(['second']);
     expect(buildProofContinuation(tasks).goals[0].alternatives![0]).toMatchObject({ parkedBy: ['local-obstruction'] });
   });
 
@@ -317,8 +294,8 @@ describe('recorded proof continuation', () => {
       closingTaskId: otherClosing.task.id,
     };
     goal.alternativeRoutes = [route, other];
-    markTaskAcceptance(checked(input));
-    markTaskAcceptance(checked(closing, [input]));
+    checked(input);
+    checked(closing, [input]);
     goal.parkedRoutes = { first: ['local-blocker'] };
     const report = buildProofContinuation(tasks, { environmentDigest: 'environment' });
     expect(report.goals[0].alternatives).toEqual([
@@ -326,15 +303,12 @@ describe('recorded proof continuation', () => {
       { routeId: 'other', frontier: ['other_input'], missingDependencies: [], parkedBy: [] },
     ]);
     expect(report.continuationCandidates).not.toContain('goal');
-    expect(readyResearchTasks(tasks)).not.toContain(goal);
-    markTaskAcceptance(checked(otherInput));
-    markTaskAcceptance(checked(otherClosing, [otherInput]));
+    checked(otherInput);
+    checked(otherClosing, [otherInput]);
     const unblockedAlternative = buildProofContinuation(tasks, { environmentDigest: 'environment' });
     expect(unblockedAlternative.continuationCandidates).toContain('goal');
-    expect(readyResearchTasks(tasks)).toContain(goal);
     goal.parkedRoutes.other = ['other-blocker'];
     expect(buildProofContinuation(tasks).continuationCandidates).not.toContain('goal');
-    expect(readyResearchTasks(tasks)).not.toContain(goal);
   });
 
   it('keeps a parked branch unmet frontier visible and reports its parking separately from mathematical movement', () => {

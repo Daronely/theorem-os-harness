@@ -1,7 +1,4 @@
-import { nativeProcess } from '../math/nativeProcess';
-
 export function createTurnEvidence() {
-  if (nativeProcess) return new nativeProcess.CodexTurnEvidence();
   let active: string | undefined,
     output = false;
   const early = new Set<string>();

@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess, type ReceiptBinding } from '../../math/nativeProcess';
 import path from 'node:path';
 import {
   checkManyFormalVerifications,
@@ -54,54 +53,12 @@ export function solverProofIsCurrent(problem: SolverProblem, worktree: string, c
   );
 }
 
-// Keep events, proof text and compiler output on the host when checking identities.
-function receiptArguments(
-  verification: MathematicsVerifierBatchResult,
-  commit: string,
-  items: readonly MathematicsVerifierBatchItem[],
-) {
-  const { schema, status, sessionId, targetCommit } = verification;
-  const receipts = verification.results.map(
-    ({
-      proofPath,
-      theoremName,
-      statementHash,
-      leanStatementHash,
-      sourceDeclarationHash,
-      targetCommit,
-      claim,
-      status,
-      sessionId,
-      checkId,
-      receiptId,
-      error,
-      cleanupError,
-    }): ReceiptBinding => ({
-      proofPath,
-      theoremName,
-      statementHash,
-      leanStatementHash,
-      sourceDeclarationHash,
-      targetCommit,
-      claim,
-      status,
-      sessionId,
-      checkId,
-      receiptId,
-      error,
-      cleanupFailed: Boolean(cleanupError),
-    }),
-  );
-  return [{ schema, status, sessionId, targetCommit }, commit, items, receipts] as const;
-}
-
 /** Match every receipt, in target order, to the exact committed proof request. */
 export function proofReceiptsMatch(
   verification: MathematicsVerifierBatchResult,
   commit: string,
   items: readonly MathematicsVerifierBatchItem[],
 ): boolean {
-  if (nativeProcess) return nativeProcess.proofReceiptsMatch(...receiptArguments(verification, commit, items));
   return (
     verification.status === 'kernel_verified' &&
     verification.targetCommit === commit &&
@@ -128,30 +85,6 @@ export function attributeProofEvidence(
   commit: string,
   items: readonly MathematicsVerifierBatchItem[],
 ): AttributedProofCheck[] {
-  if (nativeProcess) {
-    const rows = nativeProcess.attributeProofReceipts(...receiptArguments(verification, commit, items));
-    if (!rows)
-      throw new VerifierFailureError(
-        { stage: 'batch-receipt-attribution', sourceCommit: commit, verification },
-        undefined,
-        'math_task_check_identity_changed',
-      );
-    return rows.map(({ status, passed, bound }, index) => {
-      const result = verification.results[index];
-      const view = { ...verification, status, results: result ? [result] : [] };
-      return {
-        verification: view,
-        passed,
-        attributable:
-          bound &&
-          (passed ||
-            status === 'unavailable' ||
-            status === 'blocked' ||
-            hasDeterministicLeanFailure(view) ||
-            (items.length === 1 && hasLeanResourceLimitFailure(view))),
-      };
-    });
-  }
   const matches = (index: number) => {
     const result = verification.results[index],
       item = items[index];

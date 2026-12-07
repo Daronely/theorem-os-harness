@@ -1,5 +1,4 @@
 import prelude from '../../resources/lean/ConditionalProjection.lean?raw';
-import { nativeProcess } from '../math/nativeProcess';
 
 export type ConditionalDependency = Readonly<{ theoremName: string; type: string }>;
 
@@ -14,7 +13,6 @@ export type ConditionalProjectionInput = Readonly<{
 export const conditionalProjectionPrelude: string = prelude;
 
 export function conditionalProjection(input: ConditionalProjectionInput): { source: string; prelude: string } {
-  if (nativeProcess) return { source: nativeProcess.conditionalTaskSource(input), prelude };
   const match = /^(noncomputable\s+)?(theorem|lemma|def|abbrev)\s/u.exec(input.declaration.trimStart());
   const kind = match?.[2],
     prefix = match?.[1] ?? '';
@@ -42,7 +40,6 @@ export function conditionalExpectedType(
   taskType: string,
   dependencies: readonly ConditionalDependency[],
 ): string {
-  if (nativeProcess) return nativeProcess.conditionalTaskExpected(theoremName, taskType, dependencies);
   return (
     'theorem_os_conditional_expected% ' +
     JSON.stringify(theoremName) +

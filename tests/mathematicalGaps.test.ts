@@ -1,15 +1,7 @@
 import { expect, it } from 'vitest';
-import { deliveryDetails, type DeliveryRecord } from '../src/solver/deliveries';
-import {
-  bindMathematicalGap,
-  mathematicalGapContext,
-  mathematicalGaps,
-  mathematicalGapVisible,
-  MATHEMATICAL_GAP_CONTEXT_MAX_BYTES,
-  MATHEMATICAL_GAP_ENTRY_MAX_BYTES,
-  type MathematicalGap,
-} from '../src/solver/mathematicalGaps';
-import { markTaskReferences, taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
+import type { DeliveryRecord } from '../src/solver/deliveries';
+import { bindMathematicalGap, mathematicalGaps, type MathematicalGap } from '../src/solver/mathematicalGaps';
+import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 
 const source: CooperativeTask = {
   id: 'core',
@@ -69,16 +61,16 @@ function fixture() {
   };
   return { tasks, deliveries: [delivery] };
 }
-it('retains quantified gaps across serialization, compaction and revisions without asserting equivalence', () => {
+it('retains quantified gaps across serialization and revisions', () => {
   const state = JSON.parse(JSON.stringify(fixture()));
   expect(mathematicalGaps(state, identity)[0].scopeStatus).toBe('current-contracts');
   state.tasks[0].task = { ...source, objective: 'Tensor reformulation', revision: 1 };
   state.deliveries[0].status = 'superseded';
   const history = mathematicalGaps(state, identity);
-  expect(history[0].scopeStatus).toBe('historical-scope');
-  expect(mathematicalGapContext(history).entries[0]).toMatchObject({
+  expect(history[0]).toMatchObject({
+    scopeStatus: 'historical-scope',
+    deliveryId: 'finding',
     remaining: gap.remaining,
-    read: { file: 'COOPERATION.json', collection: 'mathematicalGaps', deliveryId: 'finding' },
   });
   const updated = { ...gap, previousDeliveryId: 'finding', reduced: 'New exact bound' };
   expect(bindMathematicalGap(updated, state.tasks[0].task, state, identity).source.revision).toBe(1);
@@ -149,60 +141,14 @@ it('captures the selected route inputs without adding the unselected alternative
   expect(scope.dependencies.map(dependency => dependency.taskId)).toEqual([input.id, selected.task.id]);
 });
 
-it('uses freshly checked task references when they narrow an intermediate input contract', () => {
-  const state = fixture(),
-    deep = node({ ...input, id: 'deep' }),
-    unused = node({ ...input, id: 'unused' });
-  state.tasks.push(deep, unused);
-  const helper = state.tasks[2];
-  helper.task = { ...helper.task, dependsOn: [unused.task.id] };
-  helper.status = 'integrated';
-  helper.integratedCheck = {
-    commit: 'checked',
-    seedCommit: 'seed',
-    sourceDigest: 'source',
-    changes: [],
-    passed: true,
-    taskDigest: taskVersion(helper.task),
-    verification: {
-      schema: 'deepscientist.mathematics.verification-batch/v1',
-      status: 'kernel_verified',
-      targetCommit: 'checked',
-      sessionId: 'test',
-      events: [],
-      startedAt: 1,
-      checkedAt: 2,
-      durationMs: 1,
-      results: [],
-    },
-    references: {
-      tasks: [{ taskId: deep.task.id, taskDigest: taskVersion(deep.task) }],
-      inputs: [],
-      contextDigest: 'context',
-      sourceCommit: 'checked',
-      environmentDigest: 'env',
-      root: { name: 'Input', file: 'Submission.lean' },
-      statement: [],
-      proof: [],
-    },
-  };
-  markTaskReferences(helper.integratedCheck);
-  expect(bindMathematicalGap(gap, source, state, identity).dependencies.map(dependency => dependency.taskId)).toEqual([
-    input.id,
-    deep.task.id,
-  ]);
-});
-
 it('rejects a missing deep input rather than recording an incomplete current scope', () => {
   const state = fixture();
   state.tasks[2].task = { ...input, dependsOn: ['missing'] };
   expect(() => bindMathematicalGap(gap, source, state, identity)).toThrow('gap_dependency');
 });
 
-it('keeps private route history scoped and rejects private or stale consumer selectors', () => {
-  const state = fixture(),
-    other = { ...source, id: 'other', groupId: 'other' };
-  expect(mathematicalGaps(state, identity, other)).toEqual([]);
+it('rejects private or stale consumer selectors', () => {
+  const state = fixture();
   expect(() =>
     bindMathematicalGap({ ...gap, consumer: { ...gap.consumer, taskDigest: 'f'.repeat(64) } }, source, state, identity),
   ).toThrow('gap_consumer');
@@ -219,12 +165,6 @@ it('keeps private route history scoped and rejects private or stale consumer sel
     ),
   ).toThrow('gap_consumer');
 });
-it('validates optional gap reports without changing legacy deliveries', () => {
-  expect(deliveryDetails({ summary: 'ordinary' })).toEqual({ summary: 'ordinary', evidenceRefs: [] });
-  expect(deliveryDetails({ mathematicalGap: gap }).mathematicalGap).toEqual(gap);
-  expect(() => deliveryDetails({ mathematicalGap: { ...gap, remaining: '' } })).toThrow('math_delivery_invalid');
-});
-
 it('keeps a private consumer private even when its source is public or its current sharing changed', () => {
   const state = fixture(),
     delivery = state.deliveries[0],
@@ -237,14 +177,6 @@ it('keeps a private consumer private even when its source is public or its curre
   };
   delivery.taskDigest = taskVersion(state.tasks[0].task);
   delivery.mathematicalGapScope = bindMathematicalGap(delivery.mathematicalGap, state.tasks[0].task, state, identity);
-  expect(mathematicalGapVisible(delivery, state, other)).toBe(false);
-  state.tasks[1].task = { ...consumer, sharing: 'problem' };
-  expect(mathematicalGapVisible(delivery, state, other)).toBe(false);
-  delivery.mathematicalGapScope = { ...delivery.mathematicalGapScope, consumer: state.tasks[1].task };
-  expect(mathematicalGapVisible(delivery, state, other)).toBe(true);
-  state.tasks[1].task = { ...consumer, sharing: 'group' };
-  expect(mathematicalGapVisible(delivery, state, other)).toBe(false);
-  delivery.mathematicalGapScope = { ...delivery.mathematicalGapScope, consumer: state.tasks[1].task };
   state.tasks[1].task = { ...consumer, sharing: 'problem' };
   expect(() =>
     bindMathematicalGap(
@@ -258,48 +190,4 @@ it('keeps a private consumer private even when its source is public or its curre
       identity,
     ),
   ).toThrow('gap_previous');
-});
-
-it('bounds escaped and Unicode text, evidence and dependency lists by encoded JSON bytes', () => {
-  const records = Array.from({ length: 12 }, (_, index) => {
-    const state = fixture(),
-      delivery = state.deliveries[0];
-    delivery.id = `finding-${index}`;
-    delivery.createdAt = index;
-    const route = { ...source, groupId: `route-${index}`, sharing: 'problem' as const };
-    state.tasks[0].task = route;
-    delivery.taskDigest = taskVersion(route);
-    delivery.mathematicalGap = {
-      ...gap,
-      previousGap: '\u0000'.repeat(12000),
-      reduced: '量😀'.repeat(3000),
-      remaining: '\\"'.repeat(6000),
-      evidenceScope: 'x'.repeat(12000),
-      reconsiderWhen: Array(32).fill('量'.repeat(4000)),
-    };
-    delivery.evidenceRefs = Array(256).fill('x'.repeat(2000));
-    delivery.mathematicalGapScope = {
-      ...bindMathematicalGap(delivery.mathematicalGap, route, state, identity),
-      dependencies: Array.from({ length: 100 }, (_, i) => ({ taskId: `dependency-${i}`, taskDigest: 'f'.repeat(64) })),
-    };
-    return mathematicalGaps(state, identity)[0];
-  });
-  const packet = mathematicalGapContext(records);
-  expect(Buffer.byteLength(JSON.stringify(packet))).toBeLessThanOrEqual(MATHEMATICAL_GAP_CONTEXT_MAX_BYTES);
-  expect(packet.complete).toBe(false);
-  expect(packet.shown).toBeGreaterThan(0);
-  expect(packet.omittedRoutes).toBe(12 - packet.shown);
-  expect(packet.omittedForBudget).toBeGreaterThan(0);
-  for (const entry of packet.entries) {
-    expect(Buffer.byteLength(JSON.stringify(entry))).toBeLessThanOrEqual(MATHEMATICAL_GAP_ENTRY_MAX_BYTES);
-    expect(entry).toMatchObject({
-      complete: false,
-      omittedRetryConditions: 28,
-      omittedEvidenceRefs: 252,
-      omittedDependencies: 96,
-      evidenceRefsDigest: expect.stringMatching(/^[a-f0-9]{64}$/u),
-      read: { file: 'COOPERATION.json', collection: 'mathematicalGaps', deliveryId: entry.deliveryId },
-    });
-    expect(entry.remaining).toMatchObject({ complete: false, sha256: expect.stringMatching(/^[a-f0-9]{64}$/u) });
-  }
 });

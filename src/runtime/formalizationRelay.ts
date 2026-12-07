@@ -5,13 +5,11 @@ import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isIP, type AddressInfo } from 'node:net';
 import { parse as parseToml } from 'smol-toml';
-import { nativeProcess } from '../math/nativeProcess';
 import { assertMathCanonicalPath } from '../math/paths';
 import { mathDigest } from '../math/mathRuntimeIo';
-import { isBoundedResponsesRequest, referenceResponsesAdmission } from './responsesAdmissionReference';
+import { referenceResponsesAdmission } from './responsesAdmissionReference';
 import { runMathProcess } from '../math/mathProcess';
 import { SUB2API_PROVIDER } from './sub2api';
-import { sub2apiHttp, type RelayFetch, type RelayRequestInit } from './sub2apiHttp';
 import { createBoundedSseParser } from './boundedSseParser';
 import {
   normalizeModelRequestUsage,
@@ -65,23 +63,7 @@ function nativeRequestThread(body: Record<string, unknown>, request: IncomingMes
 
 /** Observe the existing Responses wire stream without changing its bytes or accepting model claims. */
 export function responseUsageObserver(streaming: boolean, onProgress?: () => void) {
-  // Use the same per-event byte limit even when a packaged process addon is enabled.
-  if (nativeProcess && !streaming) {
-    const observer = new nativeProcess.ResponseUsageObserver(false);
-    return {
-      accept(chunk: Uint8Array) {
-        const count = observer.accept(chunk);
-        if (onProgress) for (let index = 0; index < count; index++) onProgress();
-      },
-      finish(failure?: ModelRequestMissingReason): ModelRequestReceipt {
-        const receipt = observer.finish(failure);
-        return { usage: receipt.usage, providerRequestId: receipt.providerRequestId, ...receipt };
-      },
-      get terminal() {
-        return observer.terminal;
-      },
-    };
-  }
+  // Bound the size of each usage event.
   let usage: ModelRequestReceipt['usage'],
     outcome: ModelRequestReceipt['outcome'],
     providerRequestId: string | undefined;
@@ -206,25 +188,8 @@ export class RelayError extends Error {
 }
 const upstreamIdleTimeout = new RelayError(504, 'upstream_request_timeout');
 type AuthCommand = { command: string; args: string[]; timeoutMs: number; refreshMs: number };
+type RelayRequestInit = RequestInit & { timeout: false };
 type Profile = { providerId: 'sub2api' | 'web_provider'; endpoint: string; envKey?: string; command?: AuthCommand };
-
-function admitNativeResponsesJson(
-  body: Record<string, unknown>,
-  model: string,
-  effort: string,
-  outputSchema?: Record<string, unknown>,
-  json?: string,
-): Record<string, unknown> {
-  if (!isBoundedResponsesRequest(body)) throw new RelayError(400, 'unsupported_responses_request');
-  const error = nativeProcess!.responsesAdmissionError(
-    json ?? JSON.stringify(body),
-    model,
-    effort,
-    outputSchema && JSON.stringify(outputSchema),
-  );
-  if (error) throw new RelayError(400, error);
-  return body;
-}
 
 export function admitResponsesRequest(
   body: Record<string, unknown>,
@@ -232,7 +197,6 @@ export function admitResponsesRequest(
   effort: string,
   outputSchema?: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (nativeProcess) return admitNativeResponsesJson(body, model, effort, outputSchema);
   const admitted = referenceResponsesAdmission(body, model, effort, outputSchema);
   if (typeof admitted === 'string') throw new RelayError(400, admitted);
   return admitted;
@@ -428,10 +392,6 @@ export async function startFormalizationRelay(input: {
 }): Promise<FormalizationRelay> {
   const loopback = input.transport === 'loopback-http';
   const profile = readProfile(input.profile, input.model, loopback);
-  const fetchUpstream: RelayFetch =
-    profile.providerId === 'sub2api' && nativeProcess
-      ? sub2apiHttp(Number(new URL(ENDPOINT).port))
-      : (endpoint, init) => globalThis.fetch(endpoint, init);
   const efforts =
     loopback && profile.providerId === 'web_provider'
       ? ['low', 'medium', 'high', 'xhigh', 'max']
@@ -460,24 +420,6 @@ export async function startFormalizationRelay(input: {
   const apiKey = randomBytes(32).toString('hex'),
     expectedAuth = Buffer.from('Bearer ' + apiKey);
   const env = { ...(input.env ?? process.env) };
-  const nativeCredential =
-    profile.providerId === 'sub2api' && nativeProcess
-      ? new nativeProcess.Sub2ApiCredential(
-          profile.envKey ? env[profile.envKey] : undefined,
-          profile.command
-            ? {
-                executable: profile.command.command,
-                profile: input.profile,
-                args: profile.command.args,
-                environment: Object.fromEntries(
-                  Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
-                ),
-                timeoutMs: profile.command.timeoutMs,
-                refreshMs: profile.command.refreshMs,
-              }
-            : undefined,
-        )
-      : undefined;
   const active = new Set<AbortController>(),
     tasks = new Set<Promise<void>>();
   const authController = new AbortController();
@@ -491,7 +433,6 @@ export async function startFormalizationRelay(input: {
     if (loading) return loading;
     const attempt = (async () => {
       try {
-        if (nativeCredential) return await nativeCredential.load();
         let key: string;
         if (profile.envKey) key = credential(env[profile.envKey]);
         else {
@@ -590,9 +531,7 @@ export async function startFormalizationRelay(input: {
     try {
       const requestBody = await readRequest(request);
       controller.signal.throwIfAborted();
-      const body = nativeProcess
-        ? admitNativeResponsesJson(requestBody.body, input.model, input.effort, input.outputSchema, requestBody.json)
-        : admitResponsesRequest(requestBody.body, input.model, input.effort, input.outputSchema);
+      const body = admitResponsesRequest(requestBody.body, input.model, input.effort, input.outputSchema);
       key = await loadCredential();
       await input.requestGate?.beforeRequest?.(controller.signal);
       controller.signal.throwIfAborted();
@@ -620,7 +559,7 @@ export async function startFormalizationRelay(input: {
       };
       upstreamAttempted = true;
       renewIdleTimeout();
-      const upstream = await fetchUpstream(profile.endpoint, upstreamInit);
+      const upstream = await globalThis.fetch(profile.endpoint, upstreamInit);
       controller.signal.throwIfAborted();
       if (!upstream.ok) {
         failure = 'upstream-http-error';
@@ -747,7 +686,6 @@ export async function startFormalizationRelay(input: {
     (closing ??= (async () => {
       closed = true;
       cached = undefined;
-      nativeCredential?.close();
       authController.abort();
       input.signal?.removeEventListener('abort', stop);
       for (const controller of active) controller.abort();

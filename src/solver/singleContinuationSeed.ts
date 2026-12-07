@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -129,26 +128,24 @@ type DeclarationArchive = {
 };
 
 const configurationDigest = (state: SolverRunState) =>
-  nativeProcess
-    ? nativeProcess.seedConfiguration(state)
-    : mathDigest(
-        canonicalMathJson({
-          runId: state.runId,
-          taskDigest: state.taskDigest,
-          buildDigest: state.buildDigest,
-          environmentDigest: state.environmentDigest,
-          methodDigest: state.methodDigest,
-          model: state.model,
-          effort: state.effort,
-          providerProfileDigest: state.providerProfileDigest,
-          researchMode: state.researchMode,
-          researchSkill: state.researchSkill,
-          commonResearchSkill: state.commonResearchSkill,
-          researchDelegation: state.researchDelegation,
-          workerCount: state.workerCount,
-          coordination: state.coordination,
-        }),
-      );
+  mathDigest(
+    canonicalMathJson({
+      runId: state.runId,
+      taskDigest: state.taskDigest,
+      buildDigest: state.buildDigest,
+      environmentDigest: state.environmentDigest,
+      methodDigest: state.methodDigest,
+      model: state.model,
+      effort: state.effort,
+      providerProfileDigest: state.providerProfileDigest,
+      researchMode: state.researchMode,
+      researchSkill: state.researchSkill,
+      commonResearchSkill: state.commonResearchSkill,
+      researchDelegation: state.researchDelegation,
+      workerCount: state.workerCount,
+      coordination: state.coordination,
+    }),
+  );
 const textFile = (file: string) => {
   assertMathCanonicalPath(file);
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readMathFile(file, 16_000_000).bytes);
@@ -194,44 +191,41 @@ function declarationArchiveIndex(text: string, source: SingleSource, sourceDiges
 }
 
 function assertPrepared(state: SolverRunState, stateFile: string, seeded: boolean) {
-  if (nativeProcess) nativeProcess.seedPrepared(state, stateFile, seeded);
-  else {
-    if (
-      state.phase !== 'prepared' ||
-      state.turns !== 0 ||
-      state.solveStartedAt !== undefined ||
-      state.solveFinishedAt !== undefined ||
-      state.threadId ||
-      state.previousThreadIds?.length ||
-      state.workers?.length ||
-      (state.workerCount ?? 1) !== 1 ||
-      state.cooperation ||
-      state.coordination !== 'independent' ||
-      state.researchMode !== 'skill' ||
-      state.check ||
-      state.candidate ||
-      state.winningWorker ||
-      state.writerStopUnconfirmed ||
-      state.lastActivity ||
-      state.lastFailure ||
-      state.lastContextManifest ||
-      state.failures?.length ||
-      state.usage ||
-      state.usageBeforeThread ||
-      state.usageAccounting ||
-      state.requestUsageAccounting ||
-      Object.values(state.dispatchCounts ?? {}).some(value => value !== 0) ||
-      state.worktree !== path.join(path.dirname(stateFile), 'worktree') ||
-      (!seeded && state.continuationDigest)
-    )
-      throw new Error('math_continuation_seed_requires_fresh_prepared_run');
-    const directory = path.dirname(stateFile);
-    assertMathCanonicalPath(directory);
-    assertMathCanonicalPath(state.worktree);
-    const stat = fs.statSync(directory);
-    if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid()))
-      throw new Error('math_state_directory_not_private');
-  }
+  if (
+    state.phase !== 'prepared' ||
+    state.turns !== 0 ||
+    state.solveStartedAt !== undefined ||
+    state.solveFinishedAt !== undefined ||
+    state.threadId ||
+    state.previousThreadIds?.length ||
+    state.workers?.length ||
+    (state.workerCount ?? 1) !== 1 ||
+    state.cooperation ||
+    state.coordination !== 'independent' ||
+    state.researchMode !== 'skill' ||
+    state.check ||
+    state.candidate ||
+    state.winningWorker ||
+    state.writerStopUnconfirmed ||
+    state.lastActivity ||
+    state.lastFailure ||
+    state.lastContextManifest ||
+    state.failures?.length ||
+    state.usage ||
+    state.usageBeforeThread ||
+    state.usageAccounting ||
+    state.requestUsageAccounting ||
+    Object.values(state.dispatchCounts ?? {}).some(value => value !== 0) ||
+    state.worktree !== path.join(path.dirname(stateFile), 'worktree') ||
+    (!seeded && state.continuationDigest)
+  )
+    throw new Error('math_continuation_seed_requires_fresh_prepared_run');
+  const directory = path.dirname(stateFile);
+  assertMathCanonicalPath(directory);
+  assertMathCanonicalPath(state.worktree);
+  const stat = fs.statSync(directory);
+  if (stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid()))
+    throw new Error('math_state_directory_not_private');
   if (
     continuationSourcePolicyDigest(readSolverProblem(state.problem.workspace, state.problem.activeProblemPath)) !==
     continuationSourcePolicyDigest(state.problem)
@@ -240,7 +234,6 @@ function assertPrepared(state: SolverRunState, stateFile: string, seeded: boolea
 }
 
 function captureSource(sourceStateFile: string, stateFile: string, state: SolverRunState): SingleSource {
-  if (nativeProcess) return sourceSchema.parse(nativeProcess.captureSeedSource(sourceStateFile, stateFile, state));
   const archivedBytes = readMathFile(sourceStateFile).bytes,
     archived = readSolverRunState(sourceStateFile);
   if (mathDigest(readMathFile(sourceStateFile).bytes) !== mathDigest(archivedBytes))
@@ -539,7 +532,6 @@ function bundleDocuments(documents: SingleSource['documents'], source: SingleSou
 }
 
 function freezeSource(source: SingleSource, sourceDigest: string, directory: string) {
-  if (nativeProcess) return nativeProcess.freezeSeedSource(source, sourceDigest, directory);
   const draft: SingleSource['documents'] = [
     {
       id: 'seed-canonical',
@@ -646,8 +638,7 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
         throw new Error('math_continuation_seed_source_not_frozen');
       source = sourceSchema.parse(readMathJson(sourceFile));
     } else source = captureSource(sourceStateFile, stateFile, state);
-    if (nativeProcess) nativeProcess.seedCaptureIdentity(source, state, stateFile, sourceStateFile);
-    else if (
+    if (
       source.taskDigest !== state.taskDigest ||
       source.problemReceiptDigest !== state.problem.receiptDigest ||
       source.sourcePolicyDigest !== continuationSourcePolicyDigest(state.problem) ||
@@ -661,19 +652,16 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
       throw new Error('math_continuation_seed_identity_changed');
     const previous =
       seeded && fs.existsSync(reportFile) ? (readMathJson(reportFile) as Partial<ContinuationSeedReport>) : undefined;
-    if (nativeProcess) nativeProcess.checkSeedCheckout(state, previous?.canonicalCommit, seeded);
-    else {
-      const head = git(state.worktree, ['rev-parse', 'HEAD']);
-      const notesFile = path.join(state.worktree, 'RESEARCH.md');
-      const actualNotes = fs.lstatSync(notesFile, { throwIfNoEntry: false }) ? textFile(notesFile) : null;
-      if (
-        ![state.problem.baseCommit, previous?.canonicalCommit].includes(head) ||
-        git(state.worktree, ['status', '--porcelain', '--untracked-files=no']) ||
-        actualNotes !== notesAt(state.worktree, head) ||
-        (!seeded && actualNotes !== null)
-      )
-        throw new Error('math_continuation_seed_destination_changed');
-    }
+    const head = git(state.worktree, ['rev-parse', 'HEAD']);
+    const notesFile = path.join(state.worktree, 'RESEARCH.md');
+    const actualNotes = fs.lstatSync(notesFile, { throwIfNoEntry: false }) ? textFile(notesFile) : null;
+    if (
+      ![state.problem.baseCommit, previous?.canonicalCommit].includes(head) ||
+      git(state.worktree, ['status', '--porcelain', '--untracked-files=no']) ||
+      actualNotes !== notesAt(state.worktree, head) ||
+      (!seeded && actualNotes !== null)
+    )
+      throw new Error('math_continuation_seed_destination_changed');
     const sourceDigest = mathDigest(canonicalMathJson(source));
     lease.assertHeld();
     if (!seeded) writeMathJsonDurable(sourceFile, source, 0o400);
@@ -703,38 +691,34 @@ export async function seedSingleSolverContinuation(options: ContinuationSeedOpti
       if (state.continuationDigest && state.continuationDigest !== snapshot.digest)
         throw new Error('math_continuation_seed_destination_changed');
       saveReport();
-      const canonical = nativeProcess
-        ? nativeProcess.prepareSeedCheckout(state, source, previous?.canonicalCommit)
-        : (previous?.canonicalCommit ??
-          (await withSolverWorktree(state.worktree, state.problem.baseCommit, async checkout => {
-            for (const [file, text] of Object.entries(source.canonicalSources)) {
-              const target = path.join(checkout, state.problem.projectRelative, file);
-              assertMathCanonicalPath(target);
-              fs.mkdirSync(path.dirname(target), { recursive: true });
-              fs.writeFileSync(target, text);
-            }
-            if (source.canonicalNotes !== null)
-              fs.writeFileSync(path.join(checkout, 'RESEARCH.md'), source.canonicalNotes);
-            assertSolverSources(state.problem, checkout);
-            const commit = commitSolverSources(state.problem, checkout);
-            git(state.worktree, ['update-ref', `refs/math/${state.runId}/continuation/source`, commit]);
-            return commit;
-          })));
-      if (!nativeProcess) {
-        for (const [file, text] of Object.entries(source.canonicalSources))
-          if (committedSource(state.worktree, canonical, `${state.problem.projectRelative}/${file}`) !== text)
-            throw new Error('math_continuation_seed_destination_changed');
-        if (notesAt(state.worktree, canonical) !== source.canonicalNotes)
+      const canonical =
+        previous?.canonicalCommit ??
+        (await withSolverWorktree(state.worktree, state.problem.baseCommit, async checkout => {
+          for (const [file, text] of Object.entries(source.canonicalSources)) {
+            const target = path.join(checkout, state.problem.projectRelative, file);
+            assertMathCanonicalPath(target);
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, text);
+          }
+          if (source.canonicalNotes !== null)
+            fs.writeFileSync(path.join(checkout, 'RESEARCH.md'), source.canonicalNotes);
+          assertSolverSources(state.problem, checkout);
+          const commit = commitSolverSources(state.problem, checkout);
+          git(state.worktree, ['update-ref', `refs/math/${state.runId}/continuation/source`, commit]);
+          return commit;
+        }));
+      for (const [file, text] of Object.entries(source.canonicalSources))
+        if (committedSource(state.worktree, canonical, `${state.problem.projectRelative}/${file}`) !== text)
           throw new Error('math_continuation_seed_destination_changed');
-      }
+      if (notesAt(state.worktree, canonical) !== source.canonicalNotes)
+        throw new Error('math_continuation_seed_destination_changed');
       report.canonicalCommit = canonical;
       report.stage = 'installing';
       saveReport();
       state.continuationDigest = snapshot.digest;
       writeSolverRunState(stateFile, state);
       lease.signal.throwIfAborted();
-      if (nativeProcess) nativeProcess.installSeedCheckout(state, canonical);
-      else git(state.worktree, ['reset', '--hard', canonical]);
+      git(state.worktree, ['reset', '--hard', canonical]);
       assertSolverSources(state.problem, state.worktree);
       report.sourcesInstalled = true;
       saveReport();

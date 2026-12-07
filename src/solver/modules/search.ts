@@ -1,29 +1,10 @@
 import type { SolverRunState } from '../archive';
-import { nativeProcess } from '../../math/nativeProcess';
 import type { MathAgentFailureDiagnostic } from '../../runtime/failureDiagnostic';
 import type { ModelRequestStopReason } from '../../runtime/modelRequest';
-import { canonicalMathJson, mathDigest } from '../../math/mathRuntimeIo';
 import type { ResearchOperation } from './value';
-import { proofRouteReady, type ProofRoute } from '../proofRoutes';
-import { createRecordedTaskSettlement } from '../progress';
+import type { ProofRoute } from '../proofRoutes';
 import { createProofRoutePriority } from '../routePriority';
-import { automaticTaskConnection, freshTaskConnection } from '../taskConnections';
-import {
-  allRoutesParked,
-  assumableLemma,
-  checkedUnconditionally,
-  groupOpen,
-  isAdvisoryTask,
-  isFeasibilityReview,
-  isFinalCandidateReview,
-  openRoutes,
-  taskGroup,
-  taskReferenceDependencies,
-  taskVersion,
-  type TaskRecord,
-  type RouteRecord,
-  type CooperativeAction,
-} from '../tasks';
+import { openRoutes, type TaskRecord } from '../tasks';
 
 export type ResearchBudget = Readonly<{ maxTurns: number; remainingMs: number; aborted: boolean }>;
 export type ActionPlan = Readonly<{
@@ -31,555 +12,23 @@ export type ActionPlan = Readonly<{
   reason: 'continue' | 'budget-exhausted' | 'no-operation';
 }>;
 
-/** Select dependency-ready work; worker identities belong to M5. */
-export function routeAllowsTask(
-  task: TaskRecord['task'],
-  tasks: readonly TaskRecord[],
-  groups?: readonly RouteRecord[],
-): boolean {
-  if ((task.status ?? 'active') !== 'active') return false;
-  const node = tasks.find(node => node.task.id === task.id);
-  if (node && (node.pendingValidation || node.routeParking?.length || allRoutesParked(node))) return false;
-  if (!groups) return true;
-  const route = groups.find(record => record.group.id === taskGroup(task));
-  return (
-    groupOpen(route) &&
-    (route.busy ?? tasks.filter(node => node.status === 'running' && taskGroup(node.task) === route.group.id).length) <
-      (route.group.maxConcurrent ?? 3)
-  );
-}
-
-function dispatchRouteReady(route: ProofRoute, tasks: readonly TaskRecord[]) {
-  if (!proofRouteReady(route, tasks)) return false;
-  const nodes = new Map(tasks.map(node => [node.task.id, node])),
-    visited = new Set<string>();
-  const available = (id: string): boolean => {
-    if (visited.has(id)) return true;
-    visited.add(id);
-    const node = nodes.get(id);
-    return Boolean(
-      node &&
-      !node.pendingValidation &&
-      (taskReferenceDependencies(node)?.map(reference => reference.taskId) ?? node.task.dependsOn).every(available),
-    );
-  };
-  return [route.closingTaskId, ...route.prerequisiteTaskIds].every(available);
-}
-
-/** Select one OR branch; ordinary dependsOn remains an AND requirement. */
-export function selectedTaskRoute(
-  node: TaskRecord,
-  tasks: readonly TaskRecord[],
-  priority?: ReturnType<typeof createProofRoutePriority>,
-): ProofRoute | undefined {
+/** Resolve the recorded branch used to describe historical gap dependencies. */
+function recordedTaskRoute(node: TaskRecord, tasks: readonly TaskRecord[]): ProofRoute | undefined {
   if (!node.alternativeRoutes?.length) return;
   const assigned = node.alternativeRoutes?.find(route => route.id === node.assignment?.routeId);
-  const recoveringFailure = node.status === 'blocked' && node.feedback?.startsWith('math_task_repeated_failed_input\n');
-  // Keep the route fixed during proof and delivery. A blocked failure can
-  // reconsider its inputs when a freshly checked route is available.
-  if (assigned && node.status !== 'pending' && !recoveringFailure) return assigned;
-  const routes = openRoutes(node),
-    ready = routes.filter(route => dispatchRouteReady(route, tasks));
-  const readyRoute = ready.find(route => route.id === assigned?.id) ?? ready[0];
-  if (readyRoute || (recoveringFailure && assigned)) return readyRoute ?? assigned;
-  const compare = (priority ?? createProofRoutePriority(tasks)).compareRoutes;
+  if (assigned && node.status !== 'pending') return assigned;
+  const routes = openRoutes(node);
+  const compare = createProofRoutePriority(tasks).compareRoutes;
   const ranked = routes.toSorted(
     (a, b) => compare(a, b) || Number(b.id === node.assignment?.routeId) - Number(a.id === node.assignment?.routeId),
   );
   return ranked[0];
 }
 export function plannedTaskDependencyIds(node: TaskRecord, tasks: readonly TaskRecord[]): readonly string[] {
-  const route = selectedTaskRoute(node, tasks);
+  const route = recordedTaskRoute(node, tasks);
   return route
     ? [...new Set([...node.task.dependsOn, ...route.prerequisiteTaskIds, route.closingTaskId])]
     : node.task.dependsOn;
-}
-
-/** The same transitive inputs are used by dispatch, proof checking and continuation. */
-export function taskDependencyRecords(task: TaskRecord['task'], tasks: readonly TaskRecord[]): TaskRecord[] {
-  const nodes = new Map(tasks.map(node => [node.task.id, node]));
-  const found = new Set<string>();
-  const ids = (node: TaskRecord) =>
-    taskReferenceDependencies(node)?.map(reference => reference.taskId) ?? plannedTaskDependencyIds(node, tasks);
-  const visit = (id: string) => {
-    if (found.has(id)) return;
-    const node = nodes.get(id);
-    if (!node) throw new Error('math_plan_dependency_missing');
-    found.add(id);
-    ids(node).forEach(visit);
-  };
-  const node = nodes.get(task.id);
-  (node?.task === task ? ids(node) : task.dependsOn).forEach(visit);
-  return [...found].map(id => nodes.get(id)!);
-}
-
-/** Memoization lasts only for this selection; mutable task state never enters a global cache. */
-function taskReadiness(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]) {
-  const nodes = new Map(tasks.map(node => [node.task.id, node]));
-  const checked = new Map<TaskRecord['task'], boolean>(),
-    available = new Map<string, boolean>();
-  const versions = new Map<TaskRecord['task'], string>();
-  const version = (task: TaskRecord['task']) => {
-    if (!versions.has(task)) versions.set(task, taskVersion(task));
-    return versions.get(task)!;
-  };
-  const dependenciesReady = (task: TaskRecord['task']): boolean => {
-    if (checked.has(task)) return checked.get(task)!;
-    checked.set(task, false); // Cyclic or malformed restored plans fail closed.
-    const node = nodes.get(task.id);
-    if (node?.pendingValidation) return false;
-    const references = node?.task === task ? taskReferenceDependencies(node) : undefined;
-    const dependencies = references ?? task.dependsOn.map(taskId => ({ taskId }));
-    const ready =
-      dependencies.every(reference => {
-        const dependency = nodes.get(reference.taskId);
-        return Boolean(
-          dependency &&
-          (!('taskDigest' in reference) || reference.taskDigest === version(dependency.task)) &&
-          ['integrated', 'completed'].includes(dependency.status) &&
-          dependenciesReady(dependency.task),
-        );
-      }) &&
-      (!node?.alternativeRoutes?.length ||
-        Boolean(references) ||
-        node.status === 'integrated' ||
-        openRoutes(node).some(route => dispatchRouteReady(route, tasks)));
-    checked.set(task, ready);
-    return ready;
-  };
-  const dependencyAvailable = (id: string): boolean => {
-    if (available.has(id)) return available.get(id)!;
-    available.set(id, false);
-    const dependency = nodes.get(id);
-    const ready = Boolean(
-      dependency &&
-      !dependency.pendingValidation &&
-      (['integrated', 'completed'].includes(dependency.status) || assumableLemma(dependency.task)) &&
-      dependency.task.dependsOn.every(dependencyAvailable),
-    );
-    available.set(id, ready);
-    return ready;
-  };
-  const canStart = (task: TaskRecord['task']): boolean => {
-    if (isFinalCandidateReview(task)) return false; // These are requests for the fixed-candidate Reviewer.
-    const node = nodes.get(task.id);
-    if (
-      node?.pendingValidation ||
-      (node?.alternativeRoutes?.length && !openRoutes(node).some(route => dispatchRouteReady(route, tasks)))
-    )
-      return false;
-    return (
-      isAdvisoryTask(task) ||
-      dependenciesReady(task) ||
-      Boolean(
-        (task.conditional || automaticTaskConnection(task, tasks, groups)) && task.dependsOn.every(dependencyAvailable),
-      )
-    );
-  };
-  return { dependenciesReady, canStart };
-}
-
-export function taskDependenciesReady(task: TaskRecord['task'], tasks: readonly TaskRecord[]): boolean {
-  return taskReadiness(tasks).dependenciesReady(task);
-}
-
-/** A dependency wait is productive only when every missing premise reaches a current host-owned activity. */
-export function runningTaskDependencies(
-  node: TaskRecord,
-  tasks: readonly TaskRecord[],
-  activeTaskIds: ReadonlySet<string>,
-): string[] | undefined {
-  const nodes = new Map(tasks.map(item => [item.task.id, item]));
-  const running = new Set<string>(),
-    visiting = new Set<string>();
-  const visit = (current: TaskRecord): boolean => {
-    if (visiting.has(current.task.id)) return false;
-    if (['integrated', 'completed'].includes(current.status) && taskDependenciesReady(current.task, tasks)) return true;
-    if (activeTaskIds.has(current.task.id)) {
-      running.add(current.task.id);
-      return true;
-    }
-    visiting.add(current.task.id);
-    const references = taskReferenceDependencies(current);
-    const ids = references?.map(ref => ref.taskId) ?? plannedTaskDependencyIds(current, tasks);
-    const valid =
-      ids.length > 0 &&
-      ids.every(id => {
-        const dependency = nodes.get(id),
-          reference = references?.find(ref => ref.taskId === id);
-        return Boolean(
-          dependency && (!reference || reference.taskDigest === taskVersion(dependency.task)) && visit(dependency),
-        );
-      });
-    visiting.delete(current.task.id);
-    return valid;
-  };
-  // The waiting task itself is not a dependency, even if stale restored state labels it running.
-  const references = taskReferenceDependencies(node);
-  const ids = references?.map(ref => ref.taskId) ?? plannedTaskDependencyIds(node, tasks);
-  if (
-    !ids.length ||
-    !ids.every(id => {
-      const dependency = nodes.get(id),
-        reference = references?.find(ref => ref.taskId === id);
-      return Boolean(
-        dependency && (!reference || reference.taskDigest === taskVersion(dependency.task)) && visit(dependency),
-      );
-    }) ||
-    !running.size
-  )
-    return;
-  return [...running];
-}
-
-/** Fixed lemma statements can be assumed while constructing a conditional parent. */
-export function taskCanStart(
-  task: TaskRecord['task'],
-  tasks: readonly TaskRecord[],
-  groups?: readonly RouteRecord[],
-): boolean {
-  return taskReadiness(tasks, groups).canStart(task);
-}
-
-export function readyResearchTasks(tasks: readonly TaskRecord[], groups?: readonly RouteRecord[]): TaskRecord[] {
-  const readiness = taskReadiness(tasks, groups);
-  const priority = createProofRoutePriority(tasks, { groups });
-  const checked = new Set(tasks.filter(checkedUnconditionally).map(node => node.task.id));
-  const groupRecords = groups && new Map(groups.map(record => [record.group.id, record]));
-  const consumed = new Set(
-    tasks
-      .filter(node => {
-        if (
-          isAdvisoryTask(node.task) ||
-          node.status === 'integrated' ||
-          (node.task.status ?? 'active') !== 'active' ||
-          node.routeParking?.length ||
-          allRoutesParked(node)
-        )
-          return false;
-        return !groupRecords || groupOpen(groupRecords.get(taskGroup(node.task)));
-      })
-      .flatMap(node => [
-        ...node.task.dependsOn,
-        ...openRoutes(node).flatMap(route => [...route.prerequisiteTaskIds, route.closingTaskId]),
-      ]),
-  );
-  const rank = (node: TaskRecord) =>
-    isAdvisoryTask(node.task) || !readiness.dependenciesReady(node.task)
-      ? 0
-      : node.task.kind === 'goal'
-        ? 2
-        : consumed.has(node.task.id) && node.task.dependsOn.some(id => checked.has(id))
-          ? 1
-          : 0;
-  const ready = tasks.filter(
-    node => node.status === 'pending' && routeAllowsTask(node.task, tasks, groups) && readiness.canStart(node.task),
-  );
-  const compare = (a: TaskRecord, b: TaskRecord) => rank(b) - rank(a) || priority.compareTasks(a, b);
-  const ranked = ready.toSorted(compare);
-  // A yielded investigation must not repeatedly hide equally ranked, untried work.
-  // Reorder advisory slots within one priority tier first. A pairwise advisory-only
-  // tie-break would be non-transitive across proof tasks.
-  for (let start = 0; start < ranked.length;) {
-    let end = start + 1;
-    while (end < ranked.length && compare(ranked[start], ranked[end]) === 0) end++;
-    const advisory = ranked
-      .slice(start, end)
-      .filter(node => isAdvisoryTask(node.task))
-      .toSorted((a, b) => a.attempts - b.attempts);
-    let next = 0;
-    for (let index = start; index < end; index++)
-      if (isAdvisoryTask(ranked[index].task)) ranked[index] = advisory[next++];
-    // A resumed investigation also yields to executable inputs of planned proofs.
-    // Keep fresh investigations and conditional drafts in their existing slots.
-    const sharesProofSlot = (node: TaskRecord) =>
-      isAdvisoryTask(node.task)
-        ? node.attempts > 0
-        : Boolean(node.task.type?.trim() && consumed.has(node.task.id) && readiness.dependenciesReady(node.task));
-    const proofWork = ranked
-      .slice(start, end)
-      .filter(sharesProofSlot)
-      .toSorted((a, b) => Number(isAdvisoryTask(a.task)) - Number(isAdvisoryTask(b.task)));
-    let nextProof = 0;
-    for (let index = start; index < end; index++)
-      if (sharesProofSlot(ranked[index])) ranked[index] = proofWork[nextProof++];
-    start = end;
-  }
-  return prioritizeEarlyRouteChecks(ranked, tasks, groups);
-}
-
-/** Offer one fresh route check before investing in its still-unproved inputs. */
-function prioritizeEarlyRouteChecks(
-  ready: TaskRecord[],
-  tasks: readonly TaskRecord[],
-  groups?: readonly RouteRecord[],
-): TaskRecord[] {
-  if (
-    tasks.some(
-      node =>
-        node.status === 'running' &&
-        (isFeasibilityReview(node.task) ||
-          ((node.task.conditional || node.assignment?.connectionCheck) && !node.proof)),
-    )
-  )
-    return ready;
-  const review = ready.find(node => !node.attempts && isFeasibilityReview(node.task));
-  const bridge = ready.find(
-    node =>
-      freshTaskConnection(node, tasks, groups) &&
-      !isAdvisoryTask(node.task) &&
-      node.task.dependsOn.some(id =>
-        tasks.some(input => input.task.id === id && input.task.kind === 'lemma' && input.status !== 'integrated'),
-      ) &&
-      (node.task.kind === 'goal' ||
-        tasks.some(
-          consumer =>
-            consumer.task.dependsOn.includes(node.task.id) ||
-            consumer.alternativeRoutes?.some(route => route.closingTaskId === node.task.id),
-        )),
-  );
-  const check = review ?? bridge;
-  if (!check) return ready;
-  const readiness = taskReadiness(tasks, groups);
-  const consuming = ready
-    .slice(0, ready.indexOf(check))
-    .filter(
-      node =>
-        !isAdvisoryTask(node.task) &&
-        readiness.dependenciesReady(node.task) &&
-        (node.task.kind === 'goal' ||
-          node.task.dependsOn.some(id => checkedUnconditionally(tasks.find(candidate => candidate.task.id === id)))),
-    );
-  return [...consuming, check, ...ready.filter(node => node !== check && !consuming.includes(node))];
-}
-
-type GoalTaskFocus = Readonly<{
-  proofPath: ReadonlySet<string>;
-  frontier: ReadonlySet<string>;
-  proofGoals: ReadonlyMap<string, ReadonlySet<string>>;
-  frontierGoals: ReadonlyMap<string, ReadonlySet<string>>;
-  targetedResearch: ReadonlySet<string>;
-  support: ReadonlySet<string>;
-}>;
-export type OriginalGoalTaskFocus = GoalTaskFocus & Readonly<{ preferred: GoalTaskFocus }>;
-
-function collectOriginalGoalTaskFocus(
-  tasks: readonly TaskRecord[],
-  groups?: readonly RouteRecord[],
-  priority?: ReturnType<typeof createProofRoutePriority>,
-  environmentDigest?: string,
-  includeParkedTasks = false,
-): GoalTaskFocus {
-  const nodes = new Map(tasks.map(node => [node.task.id, node]));
-  const active = (node: TaskRecord) => {
-    if (
-      (node.task.status ?? 'active') !== 'active' ||
-      (!includeParkedTasks && (node.routeParking?.length || allRoutesParked(node)))
-    )
-      return false;
-    return !groups || groupOpen(groups.find(record => record.group.id === taskGroup(node.task)));
-  };
-  const { settled } = createRecordedTaskSettlement(tasks, { includeParkedRoutes: false, environmentDigest });
-  const routes = (node: TaskRecord) => {
-    const open = openRoutes(node);
-    if (!priority) return open;
-    const selected = selectedTaskRoute(node, tasks, priority);
-    return selected && open.some(route => route.id === selected.id) ? [selected] : [];
-  };
-  const inputs = (node: TaskRecord) => [
-    ...new Set([
-      ...node.task.dependsOn,
-      ...routes(node).flatMap(route => [...route.prerequisiteTaskIds, route.closingTaskId]),
-    ]),
-  ];
-  const proofPath = new Set<string>(),
-    frontier = new Set<string>(),
-    proofGoals = new Map<string, Set<string>>();
-  const visitPath = (id: string, goalId: string) => {
-    if (proofGoals.get(id)?.has(goalId)) return;
-    const node = nodes.get(id);
-    if (!node || !active(node)) return;
-    proofPath.add(id);
-    const goals = proofGoals.get(id) ?? new Set<string>();
-    goals.add(goalId);
-    proofGoals.set(id, goals);
-    if (isAdvisoryTask(node.task) || !settled(node)) inputs(node).forEach(dependency => visitPath(dependency, goalId));
-  };
-  const frontierGoals = new Map<string, Set<string>>();
-  const visitFrontier = (id: string, goalId: string, visited: Set<string>) => {
-    if (visited.has(id)) return;
-    visited.add(id);
-    const node = nodes.get(id);
-    if (!node || !active(node) || settled(node)) return;
-    const open = node.task.dependsOn.filter(dependency => !settled(nodes.get(dependency)));
-    const alternatives = routes(node);
-    if (
-      alternatives.length &&
-      !alternatives.some(route =>
-        [...route.prerequisiteTaskIds, route.closingTaskId].every(dependency => settled(nodes.get(dependency))),
-      )
-    )
-      open.push(
-        ...alternatives
-          .flatMap(route => [...route.prerequisiteTaskIds, route.closingTaskId])
-          .filter(dependency => !settled(nodes.get(dependency))),
-      );
-    if (open.length) open.forEach(dependency => visitFrontier(dependency, goalId, visited));
-    else {
-      frontier.add(id);
-      const goals = frontierGoals.get(id) ?? new Set<string>();
-      goals.add(goalId);
-      frontierGoals.set(id, goals);
-    }
-  };
-  for (const node of tasks)
-    if (node.task.kind === 'goal' && active(node) && !settled(node)) {
-      visitPath(node.task.id, node.task.id);
-      visitFrontier(node.task.id, node.task.id, new Set());
-    }
-  const reachesFrontier = (id: string, visited = new Set<string>()): boolean => {
-    if (frontier.has(id)) return true;
-    if (visited.has(id)) return false;
-    visited.add(id);
-    const node = nodes.get(id);
-    // A shared checked helper does not connect every later investigation to its old planned inputs.
-    return Boolean(
-      node &&
-      active(node) &&
-      !(!isAdvisoryTask(node.task) && settled(node)) &&
-      inputs(node).some(dependency => reachesFrontier(dependency, visited)),
-    );
-  };
-  // Advisory attribution is not a proof prerequisite. It can still identify research for an
-  // active unfinished original goal, including when that research has no typed inputs yet.
-  const servesGoal = (node: TaskRecord) =>
-    node.task.consumerGoalIds?.some(id => {
-      const goal = nodes.get(id);
-      return Boolean(
-        goal &&
-        goal.task.kind === 'goal' &&
-        proofPath.has(id) &&
-        !settled(goal) &&
-        (taskGroup(node.task) === taskGroup(goal.task) || goal.task.sharing !== 'group'),
-      );
-    });
-  const targetedResearch = new Set(
-    tasks
-      .filter(
-        node =>
-          isAdvisoryTask(node.task) &&
-          active(node) &&
-          (servesGoal(node) || inputs(node).some(id => reachesFrontier(id))),
-      )
-      .map(node => node.task.id),
-  );
-  const support = new Set(proofPath);
-  const visitSupport = (id: string) => {
-    if (support.has(id)) return;
-    const node = nodes.get(id);
-    if (!node || !active(node)) return;
-    support.add(id);
-    if (isAdvisoryTask(node.task) || !settled(node)) inputs(node).forEach(visitSupport);
-  };
-  targetedResearch.forEach(visitSupport);
-  return { proofPath, frontier, proofGoals, frontierGoals, targetedResearch, support };
-}
-
-/** Preserve every active frontier, with a separate evidence-ranked focus for allocation. */
-export function originalGoalTaskFocus(
-  tasks: readonly TaskRecord[],
-  groups?: readonly RouteRecord[],
-  environmentDigest?: string,
-  options: {
-    /** Diagnose the parked obligation without reopening its proof or traversing parked OR branches. */
-    includeParkedTasks?: boolean;
-  } = {},
-): OriginalGoalTaskFocus {
-  const full = collectOriginalGoalTaskFocus(tasks, groups, undefined, environmentDigest, options.includeParkedTasks);
-  return {
-    ...full,
-    preferred: tasks.some(node => node.alternativeRoutes?.length)
-      ? collectOriginalGoalTaskFocus(
-          tasks,
-          groups,
-          createProofRoutePriority(tasks, { groups, environmentDigest }),
-          environmentDigest,
-          options.includeParkedTasks,
-        )
-      : full,
-  };
-}
-
-export function originalGoalFrontierSnapshot(focus: OriginalGoalTaskFocus) {
-  const taskIds = [...focus.frontier],
-    preferredTaskIds = [...focus.preferred.frontier];
-  return {
-    evidence: 'recorded-not-replayed' as const,
-    count: taskIds.length,
-    digest: mathDigest(canonicalMathJson(taskIds)),
-    taskIds,
-    preferredTaskIds,
-  };
-}
-
-/** Candidate roots may be scoped; their prerequisites still use the complete task graph. */
-export function researchCanAdvance(
-  tasks: readonly TaskRecord[],
-  groups: readonly RouteRecord[] | undefined,
-  liveWorkers: ReadonlySet<string>,
-  canAssign?: (node: TaskRecord) => boolean,
-  candidateIds?: ReadonlySet<string>,
-  stopped?: ReadonlySet<string>,
-): boolean {
-  const nodes = new Map(tasks.map(node => [node.task.id, node]));
-  const memo = new Map<string, boolean>();
-  const readiness = taskReadiness(tasks, groups);
-  const visit = (id: string): boolean => {
-    if (memo.has(id)) return memo.get(id)!;
-    memo.set(id, false);
-    const node = nodes.get(id);
-    if (!node || node.status === 'blocked' || isFinalCandidateReview(node.task)) return false;
-    if (node.status === 'completed' && isAdvisoryTask(node.task)) {
-      const ready = node.task.dependsOn.every(visit);
-      memo.set(id, ready);
-      return ready;
-    }
-    if (['integrated', 'completed', 'delivered', 'running'].includes(node.status)) {
-      memo.set(id, true);
-      return true;
-    }
-    if (node.status !== 'conditional') {
-      const engineerId =
-        node.task.kind === 'goal'
-          ? groups?.find(route => route.group.id === taskGroup(node.task))?.group.engineerId
-          : undefined;
-      // Pins of a worker stopped in this process are released, except its own capacity exploration.
-      const owners = [node.task.ownerId, node.assignment?.workerId, engineerId].filter(
-        (id): id is string => Boolean(id) && !(stopped?.has(id!) && !node.capacityExploration),
-      );
-      if (
-        owners.some(id => !liveWorkers.has(id) || id !== owners[0]) ||
-        !routeAllowsTask(node.task, tasks, groups) ||
-        (canAssign && !canAssign(node))
-      )
-        return false;
-    }
-    // Reuse future-progress traversal before checking whether assumed inputs allow an earlier start.
-    const ready =
-      (isAdvisoryTask(node.task) ||
-        node.task.dependsOn.every(visit) ||
-        (node.status !== 'conditional' && readiness.canStart(node.task))) &&
-      (!node.alternativeRoutes?.length ||
-        openRoutes(node).some(route => [...route.prerequisiteTaskIds, route.closingTaskId].every(visit)));
-    memo.set(id, ready);
-    return ready;
-  };
-  return tasks.some(
-    node =>
-      (!candidateIds || candidateIds.has(node.task.id)) &&
-      ['pending', 'blocked'].includes(node.status) &&
-      visit(node.task.id),
-  );
 }
 
 /** M3 chooses actions; a selected action never changes mathematical acceptance. */
@@ -587,7 +36,6 @@ export function selectResearchAction(
   state: Readonly<SolverRunState>,
   options: readonly ResearchOperation[],
   budget: ResearchBudget,
-  _assignment?: CooperativeAction,
 ): ActionPlan {
   if (budget.aborted || budget.remainingMs <= 0 || state.turns >= budget.maxTurns)
     return { operation: 'stop', reason: 'budget-exhausted' };
@@ -700,7 +148,6 @@ export function researchFailureDetail(
 
 export const recoverableResearchFailure = (error?: string): boolean => {
   const reason = researchFailureReason(error);
-  if (nativeProcess) return nativeProcess.researchRecoverable(reason);
   return [
     'math_model_concurrency_limit',
     'math_model_request_failed',
@@ -759,17 +206,6 @@ export function planResearchRetry(
   budget: ResearchBudget,
 ): Readonly<{ attempt: number; delayMs: number; reason: string }> | undefined {
   const reason = researchFailureReason(error);
-  if (nativeProcess) {
-    const delayMs = nativeProcess.researchRetryDelay(
-      reason,
-      attempts,
-      state.turns,
-      budget.maxTurns,
-      budget.remainingMs,
-      budget.aborted,
-    );
-    return delayMs == null ? undefined : { attempt: attempts + 1, delayMs, reason };
-  }
   if (
     !recoverableResearchFailure(error) ||
     attempts >= 3 ||
@@ -788,17 +224,6 @@ export function planResearchCooldown(
   budget: ResearchBudget,
 ): Readonly<{ cycle: number; delayMs: number; reason: string }> | undefined {
   const reason = researchFailureReason(error);
-  if (nativeProcess) {
-    const delayMs = nativeProcess.researchCooldownDelay(
-      reason,
-      error === 'math_codex_transport_closed:frame_too_large',
-      cycles,
-      budget.maxTurns,
-      budget.remainingMs,
-      budget.aborted,
-    );
-    return delayMs == null ? undefined : { cycle: cycles + 1, delayMs, reason };
-  }
   if (
     budget.maxTurns !== Infinity ||
     budget.remainingMs !== Infinity ||
@@ -825,7 +250,5 @@ export function researchCooldownWait(
   maxTurns: number,
   remainingMs: number,
 ): number | undefined {
-  if (nativeProcess)
-    return nativeProcess.researchCooldownWait(nextRetryAt, now, allowed, turns, maxTurns, remainingMs) ?? undefined;
   return !allowed || remainingMs <= 0 || turns >= maxTurns ? undefined : Math.max(0, nextRetryAt - now);
 }

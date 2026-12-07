@@ -1,17 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { taskCanStart } from '../src/solver/modules/search';
 import type { SolverProblem } from '../src/solver/problem';
 import { parseProofRoutes } from '../src/solver/proofRoutes';
 import { closeTaskByTactics } from '../src/solver/tacticBattery';
-import { automaticTaskConnection } from '../src/solver/taskConnections';
 import {
   assumableLemma,
   isDefinitionTask,
   parseCooperationPlan,
   taskProofContractVersion,
   taskVersion,
-  type CooperativeTask,
-  type TaskRecord,
 } from '../src/solver/tasks';
 
 const problem = {
@@ -47,11 +43,6 @@ const goal = {
   dependsOn: ['coprime_symm'],
 };
 const plan = (...tasks: object[]) => parseCooperationPlan(problem, { tasks });
-const records = (
-  tasks: readonly CooperativeTask[],
-  status: (task: CooperativeTask) => TaskRecord['status'] = () => 'pending',
-): TaskRecord[] => tasks.map(task => ({ task, status: status(task), attempts: 0 }));
-
 describe('definition tasks', () => {
   it('accepts a typed lemma definition and binds the declaration kind into both task versions', () => {
     const { tasks } = plan(concept, uses, goal);
@@ -74,37 +65,6 @@ describe('definition tasks', () => {
   ])('rejects %s and names the declaration field', (_name, task) => {
     const tasks = task.id === 'goal' ? [concept, uses, task] : [task, { ...uses, dependsOn: [] }, goal];
     expect(() => plan(...tasks)).toThrow(`math_plan_invalid_task: {"taskId":"${task.id}","field":"declaration"}`);
-  });
-
-  it('starts consumers only after the definition body is integrated, even when they could assume typed inputs', () => {
-    const { tasks } = plan(concept, { ...uses, conditional: true }, goal);
-    const pending = records(tasks);
-    expect(taskCanStart(tasks[0], pending)).toBe(true);
-    expect(taskCanStart(tasks[1], pending)).toBe(false);
-    expect(taskCanStart(tasks[2], pending)).toBe(false);
-    expect(automaticTaskConnection(tasks[2], pending)).toBe(false);
-    // The same graph with a proposition in place of the concept may start conditionally.
-    const proposition = records([{ ...tasks[0], declaration: undefined }, ...tasks.slice(1)]);
-    expect(taskCanStart(tasks[1], proposition)).toBe(true);
-    const integrated = records(tasks, task => (task.id === concept.id ? 'integrated' : 'pending'));
-    expect(taskCanStart(tasks[1], integrated)).toBe(true);
-  });
-
-  it('never offers a definition an early connection check against assumed typed inputs', () => {
-    const base = {
-      id: 'base',
-      kind: 'lemma',
-      objective: 'A typed input.',
-      theoremName: 'Submission.base',
-      type: 'True',
-    };
-    const { tasks } = plan(base, { ...concept, dependsOn: ['base'] }, uses, goal);
-    const pending = records(tasks);
-    expect(automaticTaskConnection(tasks[1], pending)).toBe(false);
-    expect(taskCanStart(tasks[1], pending)).toBe(false);
-    // A proposition in the same position, with the same consumer, is offered the early check.
-    const proposition = records([tasks[0], { ...tasks[1], declaration: undefined }, ...tasks.slice(2)]);
-    expect(automaticTaskConnection(proposition[1].task, proposition)).toBe(true);
   });
 
   it('allows a definition as a route prerequisite but not as the closing proposition', () => {

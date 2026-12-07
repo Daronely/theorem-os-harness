@@ -17,13 +17,6 @@ import { localExample } from './helpers/solver';
 import { failedBatch, receiptBatch } from './helpers/verifier';
 
 const host = vi.hoisted(() => ({ verify: vi.fn() }));
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
 vi.mock('../src/math/verifier', async importOriginal => ({
   ...(await importOriginal<typeof import('../src/math/verifier')>()),
   checkManyFormalVerifications: host.verify,

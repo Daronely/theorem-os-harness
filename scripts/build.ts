@@ -27,20 +27,13 @@ const option = (name: string): string | undefined => {
   return value;
 };
 if (args.includes('--help') || args.includes('-h')) {
-  console.log(
-    'Usage: bun run build [--state-root DIRECTORY] [--native-process ABSOLUTE_LIBRARY]\nBuilds the isolated mathematics solver. On Linux, --native-process bundles the specified Rust process backend.',
-  );
+  console.log('Usage: bun run build [--state-root DIRECTORY]\nBuilds the isolated mathematics solver.');
 } else {
   const startedAt = new Date().toISOString();
   const stateRoot = path.resolve(
     option('--state-root') || path.join(root, '..', '.deepscientist-math-standalone-state'),
   );
   if (isMathPathWithin(root, stateRoot)) throw new Error('math_build_state_root_must_be_external');
-  const nativePath = option('--native-process');
-  if (nativePath && (process.platform !== 'linux' || !path.isAbsolute(nativePath)))
-    throw new Error('math_native_process_requires_absolute_linux_path');
-  const nativeBytes = nativePath ? fs.readFileSync(nativePath) : undefined;
-  const nativeDigest = nativeBytes ? crypto.createHash('sha256').update(nativeBytes).digest('hex') : undefined;
   const source = mathBuildSource(root);
   const output = path.join(root, 'out');
   const bundleRoot = path.join(output, 'main');
@@ -57,10 +50,7 @@ if (args.includes('--help') || args.includes('-h')) {
       bundle: true,
       metafile: true,
       platform: 'node',
-      define: {
-        ...buildMathResources(root, candidate),
-        ...(nativeDigest && { __THEOREMOS_NATIVE_PROCESS_SHA256__: JSON.stringify(nativeDigest) }),
-      },
+      define: buildMathResources(root, candidate),
       loader: { '.py': 'text', '.lean': 'text' },
       tsconfig: path.join(root, 'tsconfig.json'),
       logLevel: 'silent',
@@ -69,14 +59,7 @@ if (args.includes('--help') || args.includes('-h')) {
       format: 'cjs',
     });
     const agentToolsDirectory = path.join(candidate, MATH_AGENT_TOOLS_DIRECTORY);
-    const toolMetafile = await buildAgentTools(root, agentToolsDirectory, { addon: nativeBytes });
-    if (nativeBytes) {
-      fs.writeFileSync(path.join(candidate, 'theoremos-process.node'), nativeBytes, { flag: 'wx', mode: 0o444 });
-      fs.writeFileSync(path.join(candidate, 'theoremos-process.sha256'), nativeDigest + '\n', {
-        flag: 'wx',
-        mode: 0o444,
-      });
-    }
+    const toolMetafile = await buildAgentTools(root, agentToolsDirectory);
     const knownInputs = new Set(source.inputs.map(entry => entry.path));
     const bundledPaths = [...Object.keys(metafile.inputs), ...Object.keys(toolMetafile.inputs)]
       .filter(file => file !== '<define:__THEOREMOS_RESOURCE_DIGESTS__>')

@@ -16,14 +16,6 @@ import { copyKnowledgeSnapshot, readKnowledgeCatalog, writePackedKnowledge } fro
 import { getKnowledgeTheorem, searchTheoremKnowledge, theoremKnowledgeStats } from '../src/solver/theoremKnowledge';
 import { getKnowledgeMetadata } from '../src/solver/theoremKnowledgeMetadata';
 
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
-
 describe('installed Library knowledge authorization', () => {
   let root: string;
   const source = 'import Mathlib\ntheorem knowledge_goal : True := by sorry\n';

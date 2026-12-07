@@ -1,9 +1,7 @@
-import { nativeProcess } from '../math/nativeProcess';
-
-export type ResearchStep = 'poll' | 'approve' | 'recover' | 'admit' | 'dispatch' | 'settle' | 'verify' | 'done';
+type ResearchStep = 'poll' | 'approve' | 'recover' | 'admit' | 'dispatch' | 'settle' | 'verify' | 'done';
 export type DispatchOutcome = 'stopped' | 'rebuild';
 export type SettlementOutcome = 'planning' | 'unsupported' | 'rejected' | 'helpers' | 'draft';
-export type ResearchObservation =
+type ResearchObservation =
   | { after: 'poll'; aborted: boolean; review: boolean }
   | { after: 'approve'; released: boolean }
   | { after: 'recover'; winner: boolean }
@@ -12,10 +10,9 @@ export type ResearchObservation =
   | { after: 'settle'; outcome: SettlementOutcome | 'proof' }
   | { after: 'verify' };
 
-// Source-mode equivalent of the native scheduler. An observation describes one
-// completed effect; the host takes a fresh budget reading after recovery.
-export function nextResearchStep(event: ResearchObservation): ResearchStep {
-  if (nativeProcess) return nativeProcess.nextResearchStep(event);
+// An observation describes one completed effect; the host takes a fresh
+// budget reading after recovery.
+function nextResearchStep(event: ResearchObservation): ResearchStep {
   switch (event.after) {
     case 'poll':
       return event.aborted ? 'done' : event.review ? 'approve' : 'recover';
@@ -34,21 +31,19 @@ export function nextResearchStep(event: ResearchObservation): ResearchStep {
   }
 }
 
-export type ResearchEffect = (step: Exclude<ResearchStep, 'done'>) => Promise<ResearchObservation>;
-export type ResearchDriver = (execute: ResearchEffect) => Promise<void>;
+type ResearchEffect = (step: Exclude<ResearchStep, 'done'>) => Promise<ResearchObservation>;
 
-export const driveResearch: ResearchDriver = async execute => {
+export async function driveResearch(execute: ResearchEffect): Promise<void> {
   let step: ResearchStep = 'poll';
   while (step !== 'done') step = nextResearchStep(await execute(step));
-};
+}
 
-export type SettlementReport = { aborted: boolean; evaluation: string; limited: boolean };
-export type RunConclusion = {
+type SettlementReport = { aborted: boolean; evaluation: string; limited: boolean };
+type RunConclusion = {
   status: 'evaluated_passed' | 'evaluated_failed' | 'runtime_error' | 'limit_reached' | 'incomplete';
   code: number;
 };
 export function concludeRun(report: SettlementReport): RunConclusion {
-  if (nativeProcess) return nativeProcess.solverConclusion(report);
   if (report.aborted) return { status: 'limit_reached', code: 4 };
   if (report.evaluation === 'passed') return { status: 'evaluated_passed', code: 0 };
   if (report.evaluation === 'failed') return { status: 'evaluated_failed', code: 2 };

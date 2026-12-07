@@ -1,19 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { parseLeadPlan } from '../src/solver/cooperationShared';
-import { formatPlanJson } from '../src/solver/planPatch';
 import { type SolverProblem } from '../src/solver/problem';
-import { reviewGoalPaths } from '../src/solver/goalPathReview';
-import type { SolverRunState } from '../src/solver/archive';
-import { buildResearchContext } from '../src/solver/modules/context';
-import { taskCanStart } from '../src/solver/modules/search';
-import {
-  collapseTaskFamilies,
-  familyParent,
-  familyRanges,
-  familyType,
-  MAX_FAMILY_MEMBERS,
-} from '../src/solver/taskFamilies';
-import { parseCooperationPlan, taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
+import { familyRanges, familyType, MAX_FAMILY_MEMBERS } from '../src/solver/taskFamilies';
+import { parseCooperationPlan, taskVersion } from '../src/solver/tasks';
 
 const problem = {
   ownedFiles: ['Submission.lean'],
@@ -132,7 +120,7 @@ describe('family lemma tasks', () => {
 
   it('rederives members from a reparsed accepted graph without changing any task version', () => {
     const first = parseCooperationPlan(problem, { tasks: tasks() });
-    const again = parseCooperationPlan(problem, JSON.parse(formatPlanJson(first)));
+    const again = parseCooperationPlan(problem, JSON.parse(JSON.stringify(first)));
     expect(again.tasks).toEqual(first.tasks);
     expect(again.tasks.map(taskVersion)).toEqual(first.tasks.map(taskVersion));
   });
@@ -232,100 +220,5 @@ describe('family lemma tasks', () => {
     });
     expect(largest.tasks).toHaveLength(3 + MAX_FAMILY_MEMBERS);
     expect(largest.tasks.at(-2)!.id).toBe(`${'c'.repeat(59)}_c${MAX_FAMILY_MEMBERS - 1}`);
-  });
-
-  it('shows the Lead a collapsed graph whose revisions rederive members', () => {
-    const accepted = parseCooperationPlan(problem, { tasks: tasks() });
-    const collapsed = collapseTaskFamilies(accepted.tasks);
-    expect(collapsed.map(task => task.id)).toEqual(['base', 'cases', 'goal']);
-    expect(collapsed[1]!.dependsOn).toEqual(['base']);
-    const base = { version: 'v1', tasks: collapsed, groups: accepted.groups };
-    const revised = byId(
-      parseLeadPlan(problem, { baseVersion: 'v1', upsert: [{ id: 'cases', status: 'paused' }] }, base),
-    );
-    expect([...revised.keys()]).toEqual(['base', 'cases', 'cases_c0', 'cases_c1', 'cases_c2', 'goal']);
-    for (const id of ['cases', 'cases_c0', 'cases_c1', 'cases_c2']) expect(revised.get(id)!.status).toBe('paused');
-    expect(revised.get('cases')!.dependsOn).toEqual(['base', 'cases_c0', 'cases_c1', 'cases_c2']);
-    expect(
-      caught(() =>
-        parseLeadPlan(
-          problem,
-          {
-            baseVersion: 'v1',
-            upsert: [
-              { id: 'cases_c0', kind: 'lemma', objective: 'Mine.', theoremName: 'Submission.mine', type: 'True' },
-            ],
-          },
-          base,
-        ),
-      ),
-    ).toContain('math_plan_family_member_edited');
-    // Without a family task its members are gone, so a consumer of a member is a dangling reference.
-    expect(
-      caught(() =>
-        parseCooperationPlan(problem, {
-          tasks: [
-            ...accepted.tasks.filter(task => task.id !== 'cases'),
-            {
-              id: 'reader',
-              kind: 'lemma',
-              objective: 'Read a member.',
-              theoremName: 'Submission.reader',
-              type: 'True',
-              dependsOn: ['cases_c1'],
-            },
-          ].map(task => (task.id === 'goal' ? { ...task, dependsOn: [] } : task)),
-        }),
-      ),
-    ).toContain('cases_c1');
-    expect(familyParent(collapsed, 'cases_c2')?.id).toBe('cases');
-    expect(familyParent(collapsed, 'cases_c3')).toBeUndefined();
-    expect(familyParent(collapsed, 'base_c0')).toBeUndefined();
-  });
-
-  it('redirects a goal-path resume of a paused member to its family task', () => {
-    const accepted = parseCooperationPlan(problem, { tasks: tasks({ status: 'paused', dependsOn: [] }) });
-    const review = reviewGoalPaths(accepted.tasks.map(task => ({ task, status: 'pending', attempts: 0 })));
-    expect(review.stalledGoalIds).toEqual(['goal']);
-    expect(review.goals[0]!.frontier.map(item => [item.taskId, item.state])).toEqual(
-      [0, 1, 2].map(index => [`cases_c${index}`, 'paused']),
-    );
-    const candidates = review.goals[0]!.candidates.map(candidate => [candidate.id, candidate.mechanical]);
-    expect(candidates).toEqual([
-      ...[0, 1, 2].map(index => [`resume:cases_c${index}`, true]),
-      ...[0, 1, 2].map(index => [`decompose:cases_c${index}`, false]),
-    ]);
-    const base = { version: 'v1', tasks: collapseTaskFamilies(accepted.tasks), groups: accepted.groups };
-    // Every member answer becomes the same edit of the family task, so adopting them together is consistent.
-    for (const adopt of [['resume:cases_c1'], ['resume:cases_c0', 'resume:cases_c1', 'resume:cases_c2']]) {
-      const resumed = parseLeadPlan(problem, { baseVersion: 'v1', goalPath: { adopt } }, base, { goalPath: review });
-      for (const id of ['cases', 'cases_c0', 'cases_c1', 'cases_c2'])
-        expect(byId(resumed).get(id)!.status).toBe('active');
-      expect(resumed.goalPathDecisions!.adopted.map(item => item.taskId)).toEqual(
-        adopt.map(id => id.slice('resume:'.length)),
-      );
-    }
-    expect(
-      caught(() =>
-        parseLeadPlan(
-          problem,
-          { baseVersion: 'v1', upsert: [{ id: 'cases', status: 'stopped' }], goalPath: { adopt: ['resume:cases_c2'] } },
-          base,
-          { goalPath: review },
-        ),
-      ),
-    ).toContain('math_plan_goal_path_conflict');
-  });
-
-  it('lets a conditional family start before its members are proved, but not an unconditional one', () => {
-    const records = (extra: Record<string, unknown>) =>
-      parseCooperationPlan(problem, { tasks: tasks(extra) }).tasks.map((task): TaskRecord => ({
-        task,
-        status: task.id === 'base' ? 'integrated' : 'pending',
-        attempts: 0,
-      }));
-    const start = (nodes: TaskRecord[]) => taskCanStart(nodes.find(node => node.task.id === 'cases')!.task, nodes);
-    expect(start(records({}))).toBe(true);
-    expect(start(records({ conditional: false }))).toBe(false);
   });
 });

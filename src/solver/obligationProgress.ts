@@ -156,7 +156,7 @@ export function captureObligationSnapshot(
         kind: node.task.kind as 'lemma' | 'goal',
         groupId: taskGroup(node.task),
         recordedProof,
-        closed: recorded.settled(node.task.id, false),
+        closed: recorded.settled(node.task.id),
         conditions: references(proof?.conditions ?? []),
         referenceCoverage: refs?.tasks ? 'available' : 'missing',
         ...(evidence ? { evidenceDigest: hash(evidence) } : {}),

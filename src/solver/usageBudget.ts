@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { nativeProcess } from '../math/nativeProcess';
 import {
   normalizeModelRequestUsage,
   type ModelRequestReceipt,
@@ -57,27 +56,6 @@ type UsageRecord = {
 };
 
 /** The scheduling decision needs counters and the known total, not the full receipt journal. */
-export type NativeBudgetObservation = {
-  started: number;
-  reported: number;
-  pending: number;
-  incomplete: boolean;
-  requests: boolean;
-  tokens?: number;
-};
-
-function budgetObservation(record: UsageRecord): NativeBudgetObservation {
-  const r = record.requestUsageAccounting;
-  const t = record.usageAccounting;
-  return {
-    started: r ? r.startedRequests : (t?.startedTurns ?? record.turns),
-    reported: r ? r.reportedRequests : (t?.reportedTurns ?? 0),
-    pending: r ? r.pendingRequests : Number(t?.pending ?? false),
-    incomplete: Boolean(r ? r.incomplete : t?.incomplete),
-    requests: Boolean(r),
-    tokens: reportedTotalTokens(record.usage) ?? undefined,
-  };
-}
 
 const count = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -375,7 +353,6 @@ export function buildTokenBudget(
   enforcement: TokenBudget['enforcement'] = 'provider-observed-dispatch-limit',
 ): TokenBudget {
   if (!count(maxTotalTokens)) throw new Error('invalid --max-total-tokens');
-  if (nativeProcess) return nativeProcess.buildTokenBudget(maxTotalTokens, records.map(budgetObservation), enforcement);
   let total = 0;
   let reported = false;
   let worked = false;

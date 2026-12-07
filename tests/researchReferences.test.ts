@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { prepareResearchDelivery } from '../src/solver/researchAdmission';
-import { deliveryDetails } from '../src/solver/deliveries';
 import { taskVersion, type CooperativeTask, type TaskRecord } from '../src/solver/tasks';
 
 const research: CooperativeTask = {
@@ -51,8 +50,6 @@ describe('source-specific mathematical research', () => {
       before = structuredClone(current);
     const result = prepareResearchDelivery({ kind: 'event', value }, current);
     expect(result).toMatchObject({ status: 'admitted', finding: value });
-    if (result.status !== 'admitted') throw new Error('Expected admitted reference');
-    expect(deliveryDetails(result.finding).sourceUses).toEqual(value.sourceUses);
     expect(current).toEqual(before);
     expect(current.tasks.every(node => !node.proof && !node.integratedCheck)).toBe(true);
   });

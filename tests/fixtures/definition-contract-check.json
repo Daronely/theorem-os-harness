@@ -1,0 +1,55 @@
+{
+  "record": {
+    "origin": "definition-contract",
+    "id": "7294c0801be574bd6f206e494b15c8e71d58e8e23d11cc872fb25c13a146aa14",
+    "taskId": "contract_check_7294c0801be574bd6f206e494b15c8e71d58e8e2",
+    "taskDigest": "9a8c1a6721ebee56e45a4893de2af202b76502984a2398fc479d30e30f6419ad",
+    "check": {
+      "action": "construction-check",
+      "targetTaskId": "witness",
+      "objective": "Test the realizability of the exact definition interface witness before its consumers expand it.\nDeclaration: witness; file: Main.lean.\nType preview:\nℕ\nRead the complete exact type in COOPERATION.json tasks[].task for id witness, digest 50eca342e57f813a72f59f5e25e98fee5f9a10a2ab2b7cfe55c21870cff58e34.\nOriginal consumer: goal. Inspect the actual definitions and inferred structures in this pinned environment. Start with one small or boundary instance that can distinguish a valid construction from an impossible interface. Unfold the relevant argument positions and check the required map, norm, measure or algebraic laws as applicable. A type that elaborates need not be inhabited; an existing theorem name does not establish its application. Report a scoped counterexample, an actual small-instance construction, or the precise unresolved condition. Do not solve the full original problem or duplicate an existing investigation.",
+      "expectedEvidence": "Retained Lean probe code and its actual result for the critical inference, including exact assumptions and argument bindings. A #check result alone is only name/type evidence. Distinguish refuted, supporting and inconclusive; a failed proof attempt is not a refutation and a special case does not prove the general interface."
+    },
+    "scope": {
+      "problemReceiptDigest": "problem",
+      "environmentDigest": "environment",
+      "parent": {
+        "taskId": "witness",
+        "taskDigest": "50eca342e57f813a72f59f5e25e98fee5f9a10a2ab2b7cfe55c21870cff58e34"
+      },
+      "target": {
+        "taskId": "witness",
+        "taskDigest": "50eca342e57f813a72f59f5e25e98fee5f9a10a2ab2b7cfe55c21870cff58e34"
+      },
+      "consumer": {
+        "taskId": "goal",
+        "taskDigest": "a2a18566084169407eed4070e0fe5c23d7d632ac6a5170f5566742ec39d7ab1b"
+      },
+      "dependencies": [],
+      "gapScopeDigest": "a6ce41b0ebd1eab0fdd440d33bdfc48e696346b092596ae3277b520572e8da67"
+    },
+    "status": "pending",
+    "createdAt": 10
+  },
+  "node": {
+    "task": {
+      "id": "contract_check_7294c0801be574bd6f206e494b15c8e71d58e8e2",
+      "kind": "research",
+      "revision": 0,
+      "reviewScope": "feasibility",
+      "objective": "Test the realizability of the exact definition interface witness before its consumers expand it.\nDeclaration: witness; file: Main.lean.\nType preview:\nℕ\nRead the complete exact type in COOPERATION.json tasks[].task for id witness, digest 50eca342e57f813a72f59f5e25e98fee5f9a10a2ab2b7cfe55c21870cff58e34.\nOriginal consumer: goal. Inspect the actual definitions and inferred structures in this pinned environment. Start with one small or boundary instance that can distinguish a valid construction from an impossible interface. Unfold the relevant argument positions and check the required map, norm, measure or algebraic laws as applicable. A type that elaborates need not be inhabited; an existing theorem name does not establish its application. Report a scoped counterexample, an actual small-instance construction, or the precise unresolved condition. Do not solve the full original problem or duplicate an existing investigation.\nRequired discriminating evidence: Retained Lean probe code and its actual result for the critical inference, including exact assumptions and argument bindings. A #check result alone is only name/type evidence. Distinguish refuted, supporting and inconclusive; a failed proof attempt is not a refutation and a special case does not prove the general interface.\nPublish checkOutcome for checkId 7294c0801be574bd6f206e494b15c8e71d58e8e23d11cc872fb25c13a146aa14; this is advisory and grants no proof acceptance.",
+      "dependsOn": [
+        "witness",
+        "goal"
+      ],
+      "consumerGoalIds": [
+        "goal"
+      ],
+      "groupId": "main",
+      "sharing": "group"
+    },
+    "status": "pending",
+    "attempts": 0,
+    "nextCheckId": "7294c0801be574bd6f206e494b15c8e71d58e8e23d11cc872fb25c13a146aa14"
+  }
+}

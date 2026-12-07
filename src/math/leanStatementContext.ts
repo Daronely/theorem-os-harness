@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { nativeProcess } from './nativeProcess';
 import type { LeanDeclarationReferences } from './leanReferences';
 import {
   LEAN_STATEMENT_CONTEXT_BYTES,
@@ -73,19 +72,6 @@ export type LeanStatementContext = {
   /** Direct fields of the imported structures actually exported in constants. */
   structures?: LeanStatementStructures;
 };
-
-/** The type is parsed as one term; the generated declaration exists only in the advisory query. */
-export function leanStatementTypeCommands(name: string, type: string) {
-  return [
-    'set_option autoImplicit false',
-    'run_cmd do',
-    `  let parsed <- match Lean.Parser.runParserCategory (<- Lean.getEnv) (Lean.Name.mkSimple "term") ${JSON.stringify(type)} with`,
-    '    | .ok stx => pure stx',
-    '    | .error message => throwError "{message}"',
-    '  let parsed : Lean.TSyntax `term := ⟨parsed⟩',
-    `  Lean.Elab.Command.elabCommand (← \`(axiom $(Lean.mkIdent (${JSON.stringify('_root_.' + name)}.toName)) : $parsed))`,
-  ].join('\n');
-}
 
 /** Follow local definitions and two levels of imported definitions; expose all bounds explicitly. */
 export function leanStatementContextCommands(
@@ -317,10 +303,6 @@ export function parseLeanStatementContexts(
   ids: readonly string[],
   options?: { boundedLibraryContext?: boolean },
 ): Map<string, LeanStatementContext> {
-  if (nativeProcess)
-    return new Map(
-      JSON.parse(nativeProcess.parseLeanStatementContexts(text, ids, options?.boundedLibraryContext === true)),
-    );
   const invalid = () => {
     throw new Error('math_statement_elaboration_invalid');
   };

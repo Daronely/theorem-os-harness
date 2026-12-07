@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { readSolverRunState, type DispatchWaitObservation, type SolverRunState } from './archive';
 import { canonicalMathJson, mathDigest, readMathJson } from '../math/mathRuntimeIo';
@@ -436,8 +435,6 @@ export function buildRunInspection(
   result?: Record<string, unknown>,
   options: InspectionOptions = {},
 ): InspectionBase {
-  if (nativeProcess && options.teamWorkerLimit === undefined && options.snapshot === undefined)
-    return nativeProcess.buildInspectionBase(state, result);
   return sourceRunInspection(state, result, options);
 }
 
@@ -794,7 +791,6 @@ function renderContributionFlow(flow: ResearchContributionFlow): string {
 }
 
 export function renderRunInspection(report: Inspection): string {
-  if (nativeProcess) return nativeProcess.renderInspectionReport(report);
   const skillMode = report.configuration.researchMode === 'skill' && report.configuration.workers === 1;
   let text =
     '# Mathematics research run\n\nStored evidence only; this report does not rerun Lean or grant proof acceptance.\n';

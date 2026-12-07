@@ -6,7 +6,6 @@ import {
   updateLeanScopes,
   type LeanScope,
 } from './leanSyntax';
-import { nativeProcess } from './nativeProcess';
 import { mathDigest } from './mathRuntimeIo';
 
 export const inspectLeanSource = (source: string): { sorryCount: number; admitCount: number; axioms: string[] } => {
@@ -590,11 +589,7 @@ const cachedLeanSourceDeclarations = (
     leanSourceDeclarationCache.set(key, cached);
     return cached;
   }
-  const declarations = Object.freeze(
-    nativeProcess
-      ? nativeProcess.scanLeanDeclarations(source, mode).map(item => Object.freeze(item))
-      : [...leanSourceDeclarations(source, mode)],
-  );
+  const declarations = Object.freeze([...leanSourceDeclarations(source, mode)]);
   leanSourceDeclarationCache.set(key, declarations);
   while (leanSourceDeclarationCache.size > LEAN_SOURCE_DECLARATION_CACHE_MAX_ENTRIES) {
     const oldest = leanSourceDeclarationCache.keys().next().value;
@@ -713,7 +708,6 @@ function leanSourceDeclarationRegion(
 /** Projection also tracks anonymous instances by source position, without inventing Lean names.
  * Named declaration, hash and construction-edit indexes retain their existing contract. */
 export function inspectLeanProjectionDeclarations(source: string) {
-  if (nativeProcess) return nativeProcess.leanProjectionScopes(source);
   const cleaned = maskLeanCommentsAndStrings(source);
   const scopes: LeanScope[] = [],
     commands = leanScopeCommands(cleaned);

@@ -12,16 +12,9 @@ import {
   readContinuationInput,
   type ContinuationSnapshot,
 } from '../src/solver/continuationInput';
-import {
-  buildResearchContext,
-  buildStatementReviewContext,
-  finalizeResearchDispatch,
-  type ContextBundle,
-} from '../src/solver/modules/context';
+import { buildResearchContext, finalizeResearchDispatch, type ContextBundle } from '../src/solver/modules/context';
 import { readSolverProblem, type SolverProblem } from '../src/solver/problem';
 import { researchSkillIdentity } from '../src/solver/researchSkill';
-import type { StatementAction, StatementReview } from '../src/solver/statementReview';
-import { taskVersion, type CooperativeAction, type CooperativeTask } from '../src/solver/tasks';
 
 describe('explicit continuation context', () => {
   let directory: string,
@@ -31,29 +24,7 @@ describe('explicit continuation context', () => {
     snapshot: ContinuationSnapshot;
   const taskText = 'Keep the full controls.\n# Historical heading\nThis text remains mandatory and verbatim.\n';
   const body = 'HISTORICAL_PROOF_BODY_MUST_BE_READ_ON_DEMAND\n'.repeat(1000);
-  const helper: CooperativeTask = {
-    id: 'helper',
-    kind: 'lemma',
-    objective: 'Prove helper',
-    dependsOn: [],
-    revision: 0,
-    proofPath: 'Submission.lean',
-    theoremName: 'Tutorial.helper',
-    type: 'True',
-  };
-  const research: CooperativeTask = {
-    id: 'research',
-    kind: 'research',
-    objective: 'Investigate one missing inference',
-    dependsOn: [],
-    revision: 0,
-  };
-  const actionFor = (task: CooperativeTask): CooperativeAction => ({
-    kind: 'task',
-    task,
-    assignment: { taskId: task.id, taskDigest: taskVersion(task), workerId: task.id, seedCommit: problem.baseCommit },
-  });
-  const build = (action: CooperativeAction, continuation: ContinuationSnapshot | undefined, attached = true) =>
+  const build = (continuation: ContinuationSnapshot | undefined, attached = true) =>
     buildResearchContext(
       problem,
       { ...state, continuationDigest: attached ? snapshot.digest : undefined },
@@ -63,7 +34,6 @@ describe('explicit continuation context', () => {
         environment: {},
         taskText,
         continuation,
-        assignment: action,
         retrievalRoot: workspace,
         maxOptionalContextBytes: 0,
         frozenContexts: Object.fromEntries(
@@ -143,51 +113,26 @@ describe('explicit continuation context', () => {
       phase: 'running',
       turns: 0,
       continuationDigest: snapshot.digest,
-      cooperation: {
-        canonicalCommit: problem.baseCommit,
-        tasks: [
-          helper,
-          research,
-          ...problem.targets.map((target, index) => ({
-            id: `goal_${index}`,
-            kind: 'goal' as const,
-            objective: 'Original goal',
-            theoremName: target.theoremName,
-            proofPath: target.proofPath,
-            dependsOn: [],
-            revision: 0,
-          })),
-        ].map(task => ({ task, status: 'pending', attempts: 0 })),
-      },
     };
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it.each(['lead', 'engineer', 'researcher', 'reviewer'] as const)(
-    'retains a mandatory attachment index for %s without injecting historical bodies or changing the original problem',
-    role => {
-      const action: CooperativeAction =
-        role === 'lead'
-          ? { kind: 'lead', seedCommit: problem.baseCommit }
-          : role === 'reviewer'
-            ? { kind: 'review', seedCommit: problem.baseCommit, sourceDigest: 'fixed-source' }
-            : actionFor(role === 'engineer' ? helper : research);
-      const attached = build(action, snapshot),
-        plain = build(action, undefined, false);
-      expect(attached.message).toContain('continuation read --snapshot');
-      expect(attached.message).toContain(snapshot.digest);
-      expect(attached.message).toContain('old-proof');
-      expect(attached.message).not.toContain(body.slice(0, 100));
-      expect(
-        attached.manifest!.included.some(
-          item => item.required && item.kind === 'continuation' && section(attached, item.id).includes(snapshot.digest),
-        ),
-      ).toBe(true);
-      expect(section(attached, 'original-problem')).toBe(section(plain, 'original-problem'));
-      expect(section(attached, 'original-problem')).toContain(taskText);
-      expect(attached.instructions).toBe(plain.instructions);
-    },
-  );
+  it('retains a mandatory attachment index without injecting historical bodies or changing the original problem', () => {
+    const attached = build(snapshot),
+      plain = build(undefined, false);
+    expect(attached.message).toContain('continuation read --snapshot');
+    expect(attached.message).toContain(snapshot.digest);
+    expect(attached.message).toContain('old-proof');
+    expect(attached.message).not.toContain(body.slice(0, 100));
+    expect(
+      attached.manifest!.included.some(
+        item => item.required && item.kind === 'continuation' && section(attached, item.id).includes(snapshot.digest),
+      ),
+    ).toBe(true);
+    expect(section(attached, 'original-problem')).toBe(section(plain, 'original-problem'));
+    expect(section(attached, 'original-problem')).toContain(taskText);
+    expect(attached.instructions).toBe(plain.instructions);
+  });
 
   it('keeps historical attachments in full solo dispatches and current feedback in same-thread dispatches', () => {
     const skill = readMathAgentSkill(path.resolve('skills/theoremos-research/SKILL.md'));
@@ -195,7 +140,6 @@ describe('explicit continuation context', () => {
       problem,
       {
         ...state,
-        cooperation: undefined,
         researchMode: 'skill',
         researchSkillWorkflow: 'full',
         compactSoloResearch: true,
@@ -233,15 +177,12 @@ describe('explicit continuation context', () => {
     const blob = path.join(path.dirname(snapshot.file), snapshot.manifest.attachments[0]!.contentPath);
     fs.unlinkSync(blob);
     fs.writeFileSync(blob, body.replace('HISTORICAL', 'XISTORICAL'), { mode: 0o400 });
-    expect(() => build({ kind: 'lead', seedCommit: problem.baseCommit }, snapshot)).toThrow(
-      'math_continuation_content_changed',
-    );
+    expect(() => build(snapshot)).toThrow('math_continuation_content_changed');
   });
 
   it('rejects a missing or changed attachment identity instead of silently dropping the mandatory index', () => {
-    const action: CooperativeAction = { kind: 'lead', seedCommit: problem.baseCommit };
-    expect(() => build(action, undefined, true)).toThrow('math_continuation_identity_missing');
-    expect(() => build(action, { ...snapshot, digest: mathDigest('another-snapshot') })).toThrow(
+    expect(() => build(undefined, true)).toThrow('math_continuation_identity_missing');
+    expect(() => build({ ...snapshot, digest: mathDigest('another-snapshot') })).toThrow(
       'math_continuation_identity_changed',
     );
     expect(() =>
@@ -258,19 +199,5 @@ describe('explicit continuation context', () => {
         },
       ),
     ).toThrow();
-  });
-
-  it('withholds the attachment index and content from blind statement review', () => {
-    const action = { kind: 'backtranslate', reviewId: 'fixed-review' } as StatementAction;
-    const context = buildStatementReviewContext(
-      { intendedStatement: 'WITHHELD_INTENT', premises: [] } as unknown as StatementReview,
-      action,
-      problem.receiptDigest,
-    );
-    expect(context.scope).toBe('fixed-statement');
-    expect(context.message).not.toContain(snapshot.digest);
-    expect(context.message).not.toContain('old-proof');
-    expect(context.message).not.toContain('WITHHELD_INTENT');
-    expect(context.message).not.toContain('HISTORICAL_PROOF_BODY');
   });
 });

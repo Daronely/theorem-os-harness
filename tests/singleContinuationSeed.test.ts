@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import * as processBackend from '../src/math/nativeProcess';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
@@ -8,7 +7,7 @@ import { projectMathematicsRuntimeEnvironment } from '../src/math/mathRuntimeEnv
 import type { MathematicsVerifierBatchRequest } from '../src/math/verifier';
 import { LEAN_EVAL_BENCHMARK_COMMIT } from '../src/math/leanEvalCatalogAdapter';
 import { readSolverRunState, writeSolverRunState } from '../src/solver/archive';
-import { saveAgentTeamResearchArtifact } from '../src/solver/agentTeamResearch';
+import { writeArchivedAgentTeamResearch } from './helpers/agentTeamResearch';
 import { searchContinuation } from '../src/solver/continuationSearch';
 import { seedSingleSolverContinuation } from '../src/solver/singleContinuationSeed';
 import {
@@ -300,16 +299,6 @@ function addHistoricalHelper(f: ReturnType<typeof fixture>, name: string, type =
 }
 
 describe('single researcher continuation', () => {
-  it.runIf(process.env.THEOREMOS_TEST_PROCESS_ADDON)('captures the same frozen source as the legacy host', async () => {
-    const f = fixture();
-    const captured = processBackend.nativeProcess!.captureSeedSource(f.sourceStateFile, f.stateFile, f.state);
-    vi.spyOn(processBackend, 'nativeProcess', 'get').mockReturnValue(undefined);
-    await f.seed();
-    const legacy = JSON.parse(fs.readFileSync(path.join(f.directory, 'continuation-single-source.json'), 'utf8'));
-    legacy.source.capturedAt = expect.any(Number);
-    expect(captured).toEqual(legacy);
-  });
-
   it('imports canonical bytes, records drafts and costs, and independently checks helpers without restoring a task graph', async () => {
     const f = fixture(),
       oldState = fs.readFileSync(f.sourceStateFile),
@@ -480,36 +469,6 @@ describe('single researcher continuation', () => {
         targetCommit: artifact.proof.verification.targetCommit,
         statementHash: artifact.declarationDigest,
       });
-    },
-    120_000,
-  );
-
-  it.runIf(process.env.THEOREMOS_TEST_SEED_LEAN && process.env.THEOREMOS_TEST_PROCESS_ADDON)(
-    'interrupts publication if the frozen projection changes before its native check',
-    async () => {
-      const f = fixture('theorem');
-      const backend = processBackend.nativeProcess!;
-      const verifier = await vi.importActual<typeof import('../src/math/verifier')>('../src/math/verifier');
-      host.verify.mockImplementation(verifier.checkManyFormalVerifications);
-      const checked = vi.fn();
-      class ChangedProjection {
-        private readonly compiler = new backend.SeedDeclarationVerifier();
-        cancel() {
-          this.compiler.cancel();
-        }
-        run(...args: Parameters<InstanceType<typeof backend.SeedDeclarationVerifier>['run']>) {
-          checked();
-          fs.appendFileSync(path.join(args[0], 'Submission.lean'), '\n-- source changed\n');
-          return this.compiler.run(...args);
-        }
-      }
-      vi.spyOn(processBackend, 'nativeProcess', 'get').mockReturnValue({
-        ...backend,
-        SeedDeclarationVerifier: ChangedProjection,
-      });
-      await expect(f.seed()).rejects.toThrow('math_declaration_artifact_source_changed');
-      expect(checked).toHaveBeenCalledOnce();
-      expect(readDeclarationArtifacts(f.directory, readSolverRunState(f.stateFile))).toHaveLength(0);
     },
     120_000,
   );
@@ -832,22 +791,22 @@ describe('single researcher continuation', () => {
     f.archived.workerCount = 1;
     const directory = path.join(f.oldDirectory, 'agent-team/research'),
       privateSummary = 'private-terminal-response';
-    const save = (taskId: string, commit: string) =>
-      saveAgentTeamResearchArtifact({
+    const save = (taskId: string, commit: string, text?: string) =>
+      writeArchivedAgentTeamResearch({
         state: f.archived,
         directory,
-        worktree: f.peer,
         agentId: 'researcher',
         taskId,
         commit,
         summary: privateSummary,
         status: 'interrupted',
+        text,
       });
     const missing = save('no-notes', f.problem.baseCommit);
     fs.writeFileSync(path.join(f.peer, 'RESEARCH.md'), text);
     const commit = commitSolverSources(f.problem, f.peer),
-      first = save('endpoint', commit),
-      second = save('boundary', commit);
+      first = save('endpoint', commit, text),
+      second = save('boundary', commit, text);
     fs.writeFileSync(path.join(f.peer, 'RESEARCH.md'), 'new unpublished draft');
     f.archived.agentTeam = {
       schema: 'theorem-os.agent-team.v1',
@@ -950,12 +909,11 @@ describe('single researcher continuation', () => {
 
   it('rejects a member note reference outside the host archive before creating the frozen seed', async () => {
     const f = fixture();
-    const ref = saveAgentTeamResearchArtifact({
+    const ref = writeArchivedAgentTeamResearch({
       state: f.archived,
       directory: path.join(f.oldDirectory, 'alternate'),
       agentId: 'researcher',
       taskId: 'archived',
-      worktree: f.sourceWorktree,
       commit: f.canonical,
       summary: 'Terminal response',
       status: 'completed',
@@ -1062,16 +1020,4 @@ describe('single researcher continuation', () => {
     for (const privateValue of [privateCard, privateTurn, 'old-engineer']) expect(saved).not.toContain(privateValue);
     expect(fs.readFileSync(f.sourceStateFile)).toEqual(sourceBytes);
   });
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return {
-    get nativeProcess() {
-      return handle.exports;
-    },
-  };
 });

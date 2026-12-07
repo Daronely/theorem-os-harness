@@ -176,7 +176,7 @@ jobs:
           THEOREMOS_TEST_REFERENCE_LEAN=1 bunx vitest run tests/informalizationLean.test.ts
           THEOREMOS_TEST_RECOVERY_LEAN=1 bunx vitest run tests/recovery.test.ts
           THEOREMOS_TEST_SEED_LEAN=1 bunx vitest run tests/singleContinuationSeed.test.ts
-          bunx vitest run tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/exactSourceIntegration.test.ts tests/leanDeclarationIdentity.test.ts tests/declarationArtifacts.test.ts tests/solverSourceRecovery.test.ts
+          bunx vitest run tests/solverCompactProjection.test.ts tests/taskSourceProjection.test.ts tests/leanDeclarationIdentity.test.ts tests/declarationArtifacts.test.ts tests/solverSourceRecovery.test.ts
       - name: Verify dependency snapshots and receipt cache bindings
         run: bunx vitest run --maxWorkers=4 tests/verifierSealedEnvironmentCache.test.ts tests/mathProofEnvironment.test.ts tests/leanProbeSnapshot.test.ts
       - name: Install the standard Codex CLI used by the Web worker
@@ -197,4 +197,4 @@ jobs:
         if: matrix.lean == '4.36.0'
         run: bunx vitest run --maxWorkers=4 tests/standalone.test.ts tests/autoLibraryHost.test.ts tests/autoLibraryCli.test.ts
       - name: Verify definition contracts, conditional publication and research continuation
-        run: bunx vitest run --maxWorkers=4 tests/conditionalProjectionElaborator.test.ts tests/customSolverModules.test.ts tests/definitionContractChecks.test.ts tests/nextCheckNegativeDecisions.test.ts tests/planResearchConnections.test.ts tests/solver.test.ts tests/taskConditionalUniverses.test.ts tests/taskSourceConditionalContext.test.ts tests/webModuleIdentity.test.ts
+        run: bunx vitest run --maxWorkers=4 tests/conditionalProjectionElaborator.test.ts tests/customSolverModules.test.ts tests/definitionContractChecks.test.ts tests/nextCheckExecution.test.ts tests/solver.test.ts tests/taskConditionalUniverses.test.ts tests/taskSourceConditionalContext.test.ts tests/webModuleIdentity.test.ts

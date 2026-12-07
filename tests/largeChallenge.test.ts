@@ -162,7 +162,6 @@ describe('large frozen Lean challenge', () => {
       environment: {},
       taskText: 'Prove the frozen target.',
       retrievalRoot: directory,
-      assignment: { kind: 'lead', seedCommit: problem.baseCommit },
     });
     expect(context.manifest!.usedBytes).toBeLessThanOrEqual(512 * 1024);
     expect(context.manifest!.maxBytes).toBe(512 * 1024);
@@ -191,7 +190,7 @@ describe('large frozen Lean challenge', () => {
         environment: {},
         taskText: 'Prove the frozen target.',
         retrievalRoot: directory,
-        assignment: { kind: 'lead', seedCommit: problem.baseCommit },
+
         maxContextBytes: 1024,
       }),
     ).toThrow('math_context_mandatory_overflow');

@@ -15,8 +15,6 @@ import {
   type ResearchModuleSlot,
 } from '../src/solver/modules/policy';
 import type { SolverProblem } from '../src/solver/problem';
-import type { StatementAction, StatementReview } from '../src/solver/statementReview';
-import { taskVersion, type CooperativeTask } from '../src/solver/tasks';
 
 const custom = (
   slot: ResearchModuleSlot = 'M1',
@@ -255,85 +253,34 @@ describe('configured solver strategy rules without inference or Lean calls', () 
     ).toThrow('math_context_mandatory_overflow');
   });
 
-  it('keeps mandatory dependency interfaces and original mathematics in essential context while omitting advisory material', () => {
+  it('keeps frozen sources and current proof feedback in essential context', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const prerequisite: CooperativeTask = {
-      id: 'base',
-      kind: 'lemma',
-      objective: 'Prove base',
-      dependsOn: [],
-      revision: 0,
-      theoremName: 'Original.base',
-      proofPath: 'Submission.lean',
-      type: '∀ n : Nat, n = n',
-    };
-    const consumer: CooperativeTask = {
-      ...prerequisite,
-      id: 'consumer',
-      theoremName: 'Original.consumer',
-      dependsOn: ['base'],
-    };
     const context = configurableSolverModules(plan([custom('M4')], { context: 'essential' })).M4.build(
       problem,
-      state({
-        cooperation: {
-          tasks: [
-            { task: consumer, status: 'pending', attempts: 0 },
-            { task: prerequisite, status: 'pending', attempts: 0, finding: 'ADVISORY_FINDING' },
-          ],
-        },
-      }),
-      access({
-        sourceFeedback: 'CURRENT_HOST_DIAGNOSTIC',
-        assignment: {
-          kind: 'task',
-          task: consumer,
-          assignment: {
-            taskId: consumer.id,
-            taskDigest: taskVersion(consumer),
-            workerId: 'researcher-1',
-            seedCommit: 'fixed-source-commit',
-          },
-        },
-      }),
+      state({ problem }),
+      access({ sourceFeedback: 'CURRENT_HOST_DIAGNOSTIC' }),
     );
     expect(context.manifest?.maxOptionalBytes).toBe(0);
     expect(context.manifest?.optionalBytes).toBe(0);
-    expect(context.manifest?.requiredTaskIds).toEqual(['consumer', 'base']);
-    expect(context.manifest?.included.find(item => item.id === 'task-interfaces')?.required).toBe(true);
+    for (const id of ['original-assumptions', 'frozen-sources', 'original-targets', 'current-feedback']) {
+      expect(context.manifest?.included.find(item => item.id === id)?.required).toBe(true);
+    }
     expect(context.message).toContain(formal);
-    expect(context.message).toContain(prerequisite.type);
+    expect(context.message).toContain('Original.target');
     expect(context.message).toContain('n is a natural number');
     expect(context.message).toContain('generated/p/Submission.lean');
-    expect(context.message).not.toContain('ADVISORY_FINDING');
     expect(context.message).toContain('CURRENT_HOST_DIAGNOSTIC');
-    expect(context.manifest?.included.find(item => item.id === 'current-feedback')?.required).toBe(true);
     expect(context.instructions).toContain('CUSTOM_M4_INSTRUCTIONS');
-    expect(context.manifest?.omitted).toContainEqual({
-      id: 'finding:base',
-      kind: 'finding',
-      reason: 'optional-budget',
-    });
   });
 
-  it('leaves blind fixed-statement review and checkers unchanged', () => {
+  it('keeps execution and proof checkers unchanged', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const modules = configurableSolverModules(
       plan([custom('M1'), custom('M4', { instructions: 'PRIVATE_TASK_STRATEGY' })]),
     );
-    expect(modules.M4.statement).toBe(directSolverModules.M4.statement);
     expect(modules.M2).toBe(directSolverModules.M2);
     expect(modules.M1.open).toBe(directSolverModules.M1.open);
     expect(modules.M1.execute).toBe(directSolverModules.M1.execute);
-    const review = {
-      intendedStatement: 'PRIVATE_INTENDED_MATHEMATICS',
-      premises: ['PRIVATE_PREMISE'],
-    } as unknown as StatementReview;
-    const action = { kind: 'backtranslate', taskId: 'goal' } as StatementAction;
-    const context = modules.M4.statement(review, action, problem.receiptDigest);
-    expect(context.scope).toBe('fixed-statement');
-    expect(context.message).not.toMatch(/PRIVATE_TASK_STRATEGY|PRIVATE_INTENDED_MATHEMATICS|PRIVATE_PREMISE/);
-    expect(context.instructions).not.toContain('CUSTOM_M1_INSTRUCTIONS');
     expect(log).not.toHaveBeenCalled();
   });
 
@@ -420,18 +367,12 @@ describe('configured solver strategy rules without inference or Lean calls', () 
     expect(solverMethodDigest(modules, 'cooperative')).toBe(digest);
   });
 
-  it('applies M5 rules only when multiple cooperative workers actually have a cooperation context', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  it('excludes M5 rules from the identity of a solo run', () => {
     const configuration = plan([custom('M5')]);
     expect(configurableSolverModules(configuration, 'independent', 4)).toBe(directSolverModules);
     expect(configurableSolverModules(configuration, 'cooperative', 1)).toBe(directSolverModules);
     const modules = configurableSolverModules(configuration, 'cooperative', 2);
-    const noCooperation = modules.M4.build(problem, state(), access());
-    expect(noCooperation.instructions).not.toContain('CUSTOM_M5_INSTRUCTIONS');
-    expect(log).not.toHaveBeenCalled();
-    const cooperative = modules.M4.build(problem, state({ cooperation: { tasks: [] } }), access());
-    expect(cooperative.instructions).toContain('CUSTOM_M5_INSTRUCTIONS');
-    expect(log).toHaveBeenCalledTimes(1);
+    expect(solverMethodDigest(modules, 'cooperative')).not.toBe(solverMethodDigest(directSolverModules, 'cooperative'));
   });
 
   it('emits bounded rule application observations only after successful compilation, without private text', () => {

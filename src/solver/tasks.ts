@@ -4,7 +4,6 @@ import { isSimpleLeanName } from '../math/leanSyntax';
 import type { DeliveryRecord } from './deliveries';
 import type { TaskProof } from './cooperativeProof';
 import type { StatementAction } from './statementReview';
-import type { TaskTypePreflight } from './taskTypePreflight';
 import { parseProofRoutes, type ProofRoute } from './proofRoutes';
 import type { CapacityExploration } from './capacityExploration';
 import type { ResearchBasis, ResearchRecord } from './researchRecords';
@@ -100,6 +99,25 @@ export type TaskAssignment = {
   /** Actual prompt inputs, frozen when a research turn starts. */
   researchBasis?: ResearchBasis;
 };
+/** Saved advisory result from the retired host scheduler. */
+type TaskTypePreflight = {
+  status: 'elaborated' | 'invalid' | 'deferred' | 'unavailable';
+  inputDigest: string;
+  reason: string;
+  taskDigest: string;
+  context?: string;
+  type?: string;
+  artifact?: { path: string; digest: string };
+  evidence: 'advisory-type-elaboration';
+  proofAcceptance: 'not-assessed';
+  projectionReuse?: {
+    originInputDigest: string;
+    originSourceDigest: string;
+    sourceDigest: string;
+    projectionDigest: string;
+  };
+};
+
 export type TaskRecord = {
   task: CooperativeTask;
   readonly status: 'pending' | 'running' | 'blocked' | 'conditional' | 'delivered' | 'integrated' | 'completed';
@@ -173,133 +191,14 @@ export const taskVersion = (task: CooperativeTask) => {
   } = task;
   return mathDigest(canonicalMathJson(mathematics));
 };
-const objectiveWords = (objective: string) => objective.replace(/\s+/gu, ' ').trim();
-/**
- * A revised plan that only re-spaces an accepted objective keeps the accepted wording, so the task keeps its version and
- * its running assignment; any other change, a bumped revision included, still produces a new version.
- */
-export function keepRespacedObjectives(
-  tasks: readonly CooperativeTask[],
-  accepted: ReadonlyMap<string, CooperativeTask>,
-) {
-  return tasks.map(task => {
-    const previous = accepted.get(task.id);
-    if (
-      !previous ||
-      previous.objective === task.objective ||
-      objectiveWords(previous.objective) !== objectiveWords(task.objective)
-    )
-      return task;
-    const kept = { ...task, objective: previous.objective };
-    return taskVersion(kept) === taskVersion(previous) ? kept : task;
-  });
-}
 /** Planning revisions still supersede assignments; checked sources can be revalidated separately. */
 export const taskProofContractVersion = (task: CooperativeTask) => {
   if (isAdvisoryTask(task)) return taskVersion(task);
   const { objective: _objective, revision: _revision, ...contract } = task;
   return taskVersion(contract as CooperativeTask);
 };
-// Object identity is process-local: archived references never authorize narrower dependency checks.
-const checkedReferences = new WeakSet<TaskProof>();
-export function taskReferenceDependencies(node: TaskRecord): DeliveryRecord['dependencies'] | undefined {
-  const proof = node.integratedCheck,
-    references = proof?.references;
-  return !node.pendingValidation &&
-    node.status === 'integrated' &&
-    proof?.passed &&
-    !proof.conditions?.length &&
-    proof.taskDigest === taskVersion(node.task) &&
-    checkedReferences.has(proof) &&
-    references?.tasks &&
-    references.inputs.every(input => input.name)
-    ? references.tasks
-    : undefined;
-}
-export const markTaskReferences = (proof: TaskProof) => checkedReferences.add(proof);
-export const hasTaskReferences = (proof: TaskProof) => checkedReferences.has(proof);
-// Archived receipts do not count as task acceptances in the current process.
-const freshTaskAcceptances = new WeakMap<TaskProof, string>();
-const acceptanceIdentity = (proof: TaskProof) =>
-  canonicalMathJson({
-    commit: proof.commit,
-    sourceDigest: proof.sourceDigest,
-    taskDigest: proof.taskDigest,
-    conditions: proof.conditions,
-    projection: proof.projection,
-    verification: proof.verification && {
-      status: proof.verification.status,
-      targetCommit: proof.verification.targetCommit,
-      receipts: proof.verification.results.map(result => [result.receiptId, result.status, result.targetCommit]),
-    },
-  });
-export const markTaskAcceptance = (proof: TaskProof) => {
-  if (proof.passed && proof.verification?.status === 'kernel_verified')
-    freshTaskAcceptances.set(proof, acceptanceIdentity(proof));
-};
-export const hasTaskAcceptance = (proof: TaskProof) => freshTaskAcceptances.get(proof) === acceptanceIdentity(proof);
-/** A passed, unconditional integration of exactly `taskDigest` that this host process accepted. */
-export const freshlyAccepted = (node: TaskRecord | undefined, taskDigest: string): boolean =>
-  node?.status === 'integrated' &&
-  !!node.integratedCheck?.passed &&
-  node.integratedCheck.taskDigest === taskDigest &&
-  !node.integratedCheck.conditions?.length &&
-  hasTaskAcceptance(node.integratedCheck);
-/** Integrated with a passing, unconditional check of the current task version; no acceptance receipt is required. */
-export const checkedUnconditionally = (node: TaskRecord | undefined): boolean =>
-  node?.status === 'integrated' &&
-  !!node.integratedCheck?.passed &&
-  node.integratedCheck.taskDigest === taskVersion(node.task) &&
-  !node.integratedCheck.conditions?.length;
 export const openRoutes = (node: TaskRecord) =>
   node.alternativeRoutes?.filter(route => !node.parkedRoutes?.[route.id]?.length) ?? [];
-/** Every OR branch is parked; false for a task without branches. */
-export const allRoutesParked = (node: TaskRecord): boolean =>
-  Boolean(
-    node.alternativeRoutes?.length && node.alternativeRoutes.every(route => node.parkedRoutes?.[route.id]?.length),
-  );
-/** The route group is active and below its turn cap. */
-export const groupOpen = (record: RouteRecord | undefined): record is RouteRecord =>
-  Boolean(record && record.group.status === 'active' && record.turns < (record.group.maxTurns ?? Infinity));
-
-/** Compute invalidation before changing assignments or emitting any notifications. */
-export function invalidatedTaskIds(
-  previous: readonly TaskRecord[],
-  tasks: readonly CooperativeTask[],
-  changedGroups: ReadonlySet<string>,
-  dependencies: ReadonlyMap<string, readonly string[]>,
-  changedTasks: ReadonlySet<string> = new Set(),
-  version: (task: CooperativeTask) => string = taskVersion,
-): Set<string> {
-  const proposed = new Map(tasks.map(task => [task.id, version(task)]));
-  const invalidated = new Set(
-    previous
-      .filter(
-        node =>
-          changedTasks.has(node.task.id) ||
-          changedGroups.has(taskGroup(node.task)) ||
-          proposed.get(node.task.id) !== version(node.task),
-      )
-      .map(node => node.task.id),
-  );
-  const consumers = new Map<string, string[]>();
-  for (const task of tasks)
-    for (const id of dependencies.get(task.id) ?? task.dependsOn) {
-      const list = consumers.get(id) ?? [];
-      list.push(task.id);
-      consumers.set(id, list);
-    }
-  const queue = [...invalidated];
-  for (let i = 0; i < queue.length; i++)
-    for (const id of consumers.get(queue[i]) ?? []) {
-      if (!invalidated.has(id)) {
-        invalidated.add(id);
-        queue.push(id);
-      }
-    }
-  return invalidated;
-}
-
 export const assignmentDeliveryFile = (assignment: TaskAssignment) =>
   `DELIVERIES-${mathDigest(
     canonicalMathJson({
@@ -310,35 +209,6 @@ export const assignmentDeliveryFile = (assignment: TaskAssignment) =>
     }),
   )}.jsonl`;
 
-/** An explicit initial-plan event is scoped to one host-created Lead dispatch. */
-export const initialPlanDeliveryFile = (action: CooperativeAction) =>
-  action.kind === 'lead' && action.initialPlanNonce
-    ? `DELIVERIES-${mathDigest(
-        canonicalMathJson({
-          kind: 'initial-plan',
-          nonce: action.initialPlanNonce,
-          seedCommit: action.seedCommit,
-          planVersion: action.planVersion,
-          planningInputDigest: action.planningInputDigest,
-        }),
-      )}.jsonl`
-    : undefined;
-
-/** Later plans also publish once per frozen dispatch, with an explicit compare-and-swap base. */
-export const leadPlanDeliveryFile = (action: CooperativeAction) =>
-  initialPlanDeliveryFile(action) ??
-  (action.kind === 'lead' && action.planNonce
-    ? `DELIVERIES-${mathDigest(
-        canonicalMathJson({
-          kind: 'plan',
-          nonce: action.planNonce,
-          seedCommit: action.seedCommit,
-          planVersion: action.planVersion,
-          planningInputDigest: action.planningInputDigest,
-        }),
-      )}.jsonl`
-    : undefined);
-
 export const isAdvisoryTask = (task: CooperativeTask) => task.kind === 'research' || task.kind === 'sketch';
 export const isDefinitionTask = (task: CooperativeTask) => task.kind === 'lemma' && task.declaration === 'definition';
 /** A typed proposition whose fixed statement a conditional consumer may bind before it is proved. Definitions are not
@@ -347,36 +217,6 @@ export const assumableLemma = (task: CooperativeTask | undefined): boolean =>
   Boolean(task && task.kind === 'lemma' && task.type?.trim() && !isDefinitionTask(task));
 export const isFinalCandidateReview = (task: CooperativeTask) =>
   isAdvisoryTask(task) && (task.reviewScope === 'final-candidate' || task.id === 'independent_candidate_review');
-export const isActiveFinalCandidateReview = (task: CooperativeTask) =>
-  isFinalCandidateReview(task) && (task.status ?? 'active') === 'active';
-export const isFeasibilityReview = (task: CooperativeTask) =>
-  isAdvisoryTask(task) && task.reviewScope === 'feasibility' && !isFinalCandidateReview(task);
-/** Pin a deferred decision's `waitsOn` ids to their current typed, non-advisory task versions. `invalid` rejects a malformed
- * list; `invalidTask` prefixes the id that names no such task. */
-export function parseWaitsOn(
-  value: unknown,
-  deferred: boolean,
-  task: (id: string) => CooperativeTask | undefined,
-  invalid: string,
-  invalidTask: string,
-): { taskId: string; taskDigest: string }[] | undefined {
-  if (value === undefined) return undefined;
-  if (
-    !deferred ||
-    !Array.isArray(value) ||
-    !value.length ||
-    new Set(value).size !== value.length ||
-    value.some(id => typeof id !== 'string')
-  )
-    throw new Error(invalid);
-  return value.map((taskId: string) => {
-    const proposed = task(taskId);
-    if (!proposed || isAdvisoryTask(proposed) || (proposed.kind === 'lemma' && !proposed.type?.trim()))
-      throw new Error(invalidTask + taskId);
-    return { taskId, taskDigest: taskVersion(proposed) };
-  });
-}
-
 const validId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/u.test(value);
 /** Blueprint prose travels with every plan copy, so it stays short; full sources belong in references. */
 export const MAX_INFORMAL_PROOF_CHARS = 2000,

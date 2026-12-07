@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { isSimpleLeanName, maskLeanComments, maskLeanCommentsAndStrings } from '../math/leanSyntax';
@@ -19,28 +18,13 @@ import {
   git,
   originalDeclarationRegions,
   solverProofImports,
-  sourceReadError,
   withSolverWorktree,
   type SolverProblem,
 } from './problem';
-import { attributeProofEvidence, checkProjectedDeclarations, type ProofCheck } from './modules/evidence';
-import {
-  assumableLemma,
-  isDefinitionTask,
-  taskVersion,
-  type CooperativeTask,
-  type TaskAssignment,
-  type TaskRecord,
-} from './tasks';
+import { checkProjectedDeclarations, type ProofCheck } from './modules/evidence';
+import { assumableLemma, isDefinitionTask, taskVersion, type CooperativeTask, type TaskAssignment } from './tasks';
 import { captureProofReferences, type ProofReferences } from './proofReferences';
-import { hasDeterministicLeanFailure, proofReuseEnvironment, verificationFailureInput } from './proofReuse';
-import { TaskProofCache, type TaskVerificationArtifact } from './taskProofCache';
-import {
-  formalVerificationToolIdentity,
-  type MathematicsVerifierBatchItem,
-  type MathematicsVerifierBatchResult,
-} from '../math/verifier';
-import { VerifierFailureError } from './verifierFailure';
+import { hasDeterministicLeanFailure } from './proofReuse';
 import { hasTaskConnectionCheck } from './taskConnections';
 import { compactTaskSources } from './taskProjection';
 import {
@@ -50,61 +34,10 @@ import {
 } from './projectionDependencyHints';
 import { assertTaskTypeContract } from './taskTypeContract';
 import { inspectProjectionNotations, type ProjectionNotation } from './projectionNotation';
-import { declarationStartWithDoc } from './taskDeclarationStart';
 export { declarationStartWithDoc } from './taskDeclarationStart';
-import { nativeTaskSourceProjector } from './taskSourceSnapshot';
 import { taskOpenBindings, openedNames } from './taskOpenBindings';
 import { renderTaskFile, type TaskFileProjection } from './taskProjectionFile';
 import { conditionalExpectedType } from './conditionalProjection';
-
-export { TaskProofCache } from './taskProofCache';
-
-/** Source observations only order/recover checks; callers must separately establish fresh acceptance.
- * Possible source context is not a plan edge or an unambiguous dependency hint. */
-export function projectedGoalInputs(
-  project: ReturnType<typeof createTaskSourceProjector>,
-  task: CooperativeTask,
-  tasks: readonly TaskRecord[],
-  conditions: readonly CooperativeTask[] = [],
-  unavailable?: (task: CooperativeTask, error: unknown) => void,
-): TaskRecord[] {
-  const found = new Set<TaskRecord>(),
-    visited = new Set<string>(),
-    pending = [task];
-  for (const current of pending) {
-    if (visited.has(current.id)) continue;
-    visited.add(current.id);
-    const inputs = current === task ? conditions : [];
-    let roots: ProjectionDeclaration[];
-    try {
-      roots = [
-        ...project
-          .dependencyHints(current, [], inputs)
-          .filter(hint => hint.root.removedBecause === 'excluded-original-target')
-          .map(hint => hint.root),
-        ...project.possibleContextGoals(current, [], inputs),
-      ];
-    } catch (error) {
-      // An invalid or missing branch cannot establish more inputs, but must not
-      // discard observations already made for independent source goals.
-      unavailable?.(current, error);
-      continue;
-    }
-    for (const root of roots) {
-      const matches = tasks.filter(
-        node =>
-          node.task.kind === 'goal' &&
-          node.task.id !== task.id &&
-          node.task.proofPath === root.file &&
-          node.task.theoremName?.replace(/^_root_\./u, '') === root.name,
-      );
-      if (matches.length !== 1 || found.has(matches[0])) continue;
-      found.add(matches[0]);
-      pending.push(matches[0].task);
-    }
-  }
-  return [...found];
-}
 
 /** `afterName` moves an existing declaration after that sibling, or inserts a new one after it. */
 export type DeclarationChange = {
@@ -116,21 +49,6 @@ export type DeclarationChange = {
   afterName?: string;
   tail?: string;
 };
-export class TaskIntegrationMissingDeclarationError extends Error {
-  constructor(
-    readonly declaration: Pick<DeclarationChange, 'name' | 'file'>,
-    readonly role: 'edited' | 'anchor' = 'edited',
-  ) {
-    super(role === 'anchor' ? 'math_task_integration_missing_context' : 'math_task_integration_missing_declaration');
-  }
-}
-export type TaskProjectionReuse = Readonly<{
-  schema: 'theorem-os.task-projection-reuse.v1';
-  projectionCommit: string;
-  checkedProjectionCommit: string;
-  projectionTree: string;
-  inputDigest: string;
-}>;
 export type TaskProof = ProofCheck & {
   taskDigest: string;
   seedCommit: string;
@@ -138,7 +56,6 @@ export type TaskProof = ProofCheck & {
   /** Host-attributed projection choice; restored or modified records cannot authorize it. */
   projectionMode?: 'compact';
   imports?: { file: string; module: string }[];
-  projectionReuse?: TaskProjectionReuse;
   /** Set by the host after checking the exact projection and its receipts. */
   projection?: Readonly<{ environmentDigest: string; problemReceiptDigest: string; sourceDigest: string }>;
   /** Source-bound reasons a projection removed a potential dependency; advisory, never a proof receipt. */
@@ -153,22 +70,10 @@ export type TaskProofRequest = {
   conditions?: readonly CooperativeTask[];
 };
 const attributedProofs = new WeakMap<TaskProof, string>();
-const reusedProjections = new WeakMap<TaskProof, string>();
 
 /** Only unchanged task views attributed by this process may suppress a batch fallback. */
 export const isAttributedTaskProof = (proof: TaskProof): boolean =>
   attributedProofs.get(proof) === mathDigest(canonicalMathJson(proof));
-
-/** A restored, cloned or edited proof cannot authorize a receipt from another commit. */
-export function trustedTaskProjectionReuse(proof: TaskProof): TaskProjectionReuse | undefined {
-  try {
-    if (proof.projectionReuse && reusedProjections.get(proof) === mathDigest(canonicalMathJson(proof)))
-      return proof.projectionReuse;
-  } catch {
-    /* Invalid caller data cannot restore process-local trust. */
-  }
-  return undefined;
-}
 
 const local = (name: string) => name.split('.').at(-1)!;
 /** Regions with the identity a DeclarationChange records: the written name, or the qualified name of a repeated final component. */
@@ -176,8 +81,6 @@ const keyedRegions = (source: string) => {
   const keys = leanDeclarationKeys(source);
   return inspectLeanDeclarationRegions(source).map(region => ({ ...region, key: keys.get(region.startOffset)! }));
 };
-
-export { committedSource } from './problem';
 
 export function ownedSourceDigest(
   problem: SolverProblem,
@@ -189,31 +92,12 @@ export function ownedSourceDigest(
   return mathDigest(canonicalMathJson(problem.ownedFiles.map(file => [file, mathDigest(readSource(commit, file))])));
 }
 
-/** Omit helper artifacts outside a task's visible scope while preserving every original declaration. */
-export function omitTaskHelpers(
-  problem: SolverProblem,
-  file: string,
-  source: string,
-  names: readonly string[],
-): string {
-  if (nativeProcess) return nativeProcess.omitTaskHelpers(source, problem.declarations[file] ?? [], names);
-  const originals = new Set((problem.declarations[file] ?? []).map(item => item.name));
-  const hidden = new Set(names.map(local));
-  const regions = inspectLeanDeclarationRegions(source);
-  for (const [index, region] of [...regions.entries()].reverse())
-    if (hidden.has(local(region.name)) && !originals.has(region.name)) {
-      const start = declarationStartWithDoc(source, region.startOffset, index ? regions[index - 1]!.endOffset : 0);
-      source = source.slice(0, start) + source.slice(region.endOffset);
-    }
-  return source;
-}
-
 /** Freeze edits while preserving original goals, helper statements, and definition bodies. */
 export function taskChanges(
   problem: SolverProblem,
   worktree: string,
   sourceCommit: string,
-  task: CooperativeTask | undefined,
+  task: CooperativeTask,
   assignment: Pick<TaskAssignment, 'seedCommit'>,
   readSource = (commit: string, file: string) =>
     committedSource(worktree, commit, `${problem.projectRelative}/${file}`),
@@ -225,26 +109,13 @@ export function taskChanges(
     const before = readSource(assignment.seedCommit, file),
       after = readSource(sourceCommit, file);
     if (before === after) continue;
-    if (task && (['research', 'sketch'].includes(task.kind) || !file.endsWith('.lean')))
+    if (['research', 'sketch'].includes(task.kind) || !file.endsWith('.lean'))
       throw new Error('math_task_source_outside_scope');
     if (Object.hasOwn(problem.frozenFiles ?? {}, file))
       throw new Error(
         `math_library_module_changed\nFile: ${problem.projectRelative}/${file}\n` +
           `This Submission/Library module is a frozen host library. Restore it with git show ${assignment.seedCommit}:${problem.projectRelative}/${file}, import it and add new helpers in another owned file.`,
       );
-    if (nativeProcess) {
-      for (const change of nativeProcess.taskFileChanges(
-        file,
-        problem.projectRelative,
-        problem.declarations[file] ?? [],
-        before,
-        after,
-        assignment.seedCommit,
-        task,
-      ))
-        changes.push(change);
-      continue;
-    }
     const originals = keyedRegions(before),
       updated = keyedRegions(after);
     // Only the statement's own repeated final components may repeat; each copy keeps its qualified identity.
@@ -268,13 +139,13 @@ export function taskChanges(
       const oldText = text(before, region),
         newText = text(after, current);
       if (oldText === newText) continue;
-      const assigned = file === task?.proofPath && local(region.name) === local(task.theoremName!);
+      const assigned = file === task.proofPath && local(region.name) === local(task.theoremName!);
       const proofRepair =
         !fromStatement.has(region.startOffset) &&
         /^(?:theorem|lemma)\s/u.test(before.slice(region.startOffset, region.bodyOffset)) &&
         /^(?:theorem|lemma)\s/u.test(after.slice(current.startOffset, current.bodyOffset)) &&
         region.declarationType === current.declarationType;
-      if (task && !assigned && !proofRepair)
+      if (!assigned && !proofRepair)
         throw new Error(
           `math_task_existing_declaration_changed\nFile: ${problem.projectRelative}/${file}\nDeclaration: ${region.key}\n` +
             `Restore this declaration's exact name, parameters, proof and namespace/section placement from git show ${assignment.seedCommit}:${problem.projectRelative}/${file}. ` +
@@ -338,7 +209,6 @@ export function taskChanges(
 }
 
 function bindingInfo(header: string, parametersOffset: number, startOffset: number) {
-  if (nativeProcess) return nativeProcess.taskBindingInfo(header, parametersOffset - startOffset, startOffset);
   // Only declaration parameters bind throughout the remaining declaration.
   // A parameter is not in scope in its own type, and `(value : Type)` in
   // the result is a type ascription rather than another parameter.
@@ -405,15 +275,6 @@ export function createTaskSourceProjector(
       committedSource(worktree, sourceCommit, `${problem.projectRelative}/${file}`),
     ]),
   );
-  if (nativeProcess)
-    return nativeTaskSourceProjector(
-      nativeProcess.TaskSourceSnapshot,
-      problem,
-      worktree,
-      sourceCommit,
-      sourceSnapshot,
-      options,
-    );
   const regions = new Map(
     [...sourceSnapshot]
       .filter(([file]) => file.endsWith('.lean'))
@@ -516,11 +377,7 @@ export function createTaskSourceProjector(
     task: CooperativeTask,
     retainedGoals: readonly string[],
     conditions: readonly CooperativeTask[] = [],
-    observe?: (
-      hints: readonly ProjectionDependencyHint[],
-      context: readonly ProjectionDeclaration[],
-      closure: readonly ProjectionDeclaration[],
-    ) => void,
+    observe?: (hints: readonly ProjectionDependencyHint[]) => void,
   ): Map<string, string> => {
     assertTaskTypeContract(task);
     conditions.forEach(assertTaskTypeContract);
@@ -939,8 +796,6 @@ export function createTaskSourceProjector(
     // it could turn an identifier in the target's type into a new autoImplicit parameter.
     const syntaxConsumers = declarations.filter(item => keep.has(item.id));
     const visitedSyntax = new Set(syntaxConsumers.map(item => item.id));
-    const syntaxDependencies = observe ? new Map<string, Set<string>>() : undefined;
-    const conditionalContext = observe ? new Set<string>() : undefined;
     for (const consumer of syntaxConsumers) {
       const conditionTypes = consumer.id === target ? conditions.map(input => input.type ?? '').join('\n') : '';
       // Host assumptions precede the original parameters. A same-named parameter
@@ -951,14 +806,9 @@ export function createTaskSourceProjector(
       const references = conditionReferences.length
         ? [...consumer.references, ...conditionReferences]
         : consumer.references;
-      if (conditionalContext)
-        for (const reference of conditionReferences)
-          for (const group of referenceGroups(consumer, reference)) for (const id of group) conditionalContext.add(id);
-      const dependencies = new Set<string>();
       for (const reference of references)
         for (const group of referenceGroups(consumer, reference))
           for (const id of group) {
-            dependencies.add(id);
             if (!visitedSyntax.has(id)) {
               const dependency = byId.get(id);
               if (dependency) {
@@ -981,14 +831,12 @@ export function createTaskSourceProjector(
             isSimpleLeanName(token) ? references.some(reference => reference.name === token) : text.includes(token),
           )
         ) {
-          dependencies.add(candidate.id);
           requiredNotations.add(candidate.id);
           if (!visitedSyntax.has(candidate.id)) {
             visitedSyntax.add(candidate.id);
             syntaxConsumers.push(candidate);
           }
         }
-      syntaxDependencies?.set(consumer.id, dependencies);
     }
     // Source lookup cannot rule out imported providers or tactic-local synthesis.
     // Only prune implicit wrappers outside the retained target's possible class context.
@@ -1119,26 +967,7 @@ export function createTaskSourceProjector(
           }
         }
       }
-      // Ordinary consumers need the same conservative source closure as syntax and
-      // injected assumption types: receiver fields can have several possible owners.
-      // These observations only discover original inputs; callers must freshly accept
-      // each one before retaining its source for another independent kernel check.
-      const context: ProjectionDeclaration[] = [],
-        pendingContext = [target, ...requiredNotations, ...conditionalContext!],
-        visitedContext = new Set<string>();
-      for (const id of pendingContext) {
-        if (visitedContext.has(id)) continue;
-        visitedContext.add(id);
-        const item = unique.get(id);
-        if (!item) continue;
-        const reason = removalRoots!.get(id);
-        if (reason) {
-          if (reason === 'excluded-original-target' && item.name) context.push(describe(item));
-          continue;
-        }
-        pendingContext.push(...(syntaxDependencies!.get(id) ?? []));
-      }
-      observe(hints, context, syntaxConsumers.filter(item => item.name && unique.has(item.id)).map(describe));
+      observe(hints);
       // Hint callers consume only observations. Building and compacting acceptance sources here
       // repeats every owned-file edit for each transitive original input, then discards the result.
       return sources;
@@ -1229,20 +1058,13 @@ export function createTaskSourceProjector(
     }
     return options.compact ? compactTaskSources(problem, sources, task, retainedGoals, options.preserved) : sources;
   };
-  const observations = new Map<
-    string,
-    {
-      hints: readonly ProjectionDependencyHint[];
-      context: readonly ProjectionDeclaration[];
-      closure: readonly ProjectionDeclaration[];
-    }
-  >();
+  const observations = new Map<string, readonly ProjectionDependencyHint[]>();
   const observe = (task: CooperativeTask, retainedGoals: readonly string[], conditions: readonly CooperativeTask[]) => {
     const key = canonicalMathJson({ task, retainedGoals, conditions });
     let value = observations.get(key);
     if (!value) {
-      project(task, retainedGoals, conditions, (hints, context, closure) => {
-        value = { hints, context, closure };
+      project(task, retainedGoals, conditions, hints => {
+        value = hints;
       });
       observations.set(key, value!);
     }
@@ -1259,19 +1081,7 @@ export function createTaskSourceProjector(
         conditions: readonly CooperativeTask[] = [],
       ): readonly ProjectionDependencyHint[] {
         // Failed-proof metadata and other consumers may edit their copy of a hint.
-        return structuredClone(observe(task, retainedGoals, conditions).hints);
-      },
-      /** Possible source context only. The host must freshly accept each input before retaining it. */
-      possibleContextGoals(
-        task: CooperativeTask,
-        retainedGoals: readonly string[],
-        conditions: readonly CooperativeTask[] = [],
-      ): readonly ProjectionDeclaration[] {
-        return structuredClone(observe(task, retainedGoals, conditions).context);
-      },
-      /** Source-based selection for a standalone helper. Independent proof checking is still required. */
-      helperClosure(task: CooperativeTask): readonly ProjectionDeclaration[] {
-        return structuredClone(observe(task, [], []).closure);
+        return structuredClone(observe(task, retainedGoals, conditions));
       },
       expectedType(task: CooperativeTask, conditions: readonly CooperativeTask[]): string | undefined {
         return task.kind === 'lemma'
@@ -1297,7 +1107,6 @@ export async function checkTaskProof(
   timeoutMs = 180_000,
   conditions: readonly CooperativeTask[] = [],
   environmentDigest = mathDigest(canonicalMathJson(env)),
-  cache?: TaskProofCache,
 ): Promise<TaskProof> {
   return (
     await checkTaskProofs(
@@ -1309,7 +1118,6 @@ export async function checkTaskProof(
       signal,
       timeoutMs,
       environmentDigest,
-      cache,
     )
   )[0]!;
 }
@@ -1324,7 +1132,6 @@ export async function checkTaskProofs(
   signal: AbortSignal,
   timeoutMs = 180_000,
   environmentDigest = mathDigest(canonicalMathJson(env)),
-  cache?: TaskProofCache,
 ): Promise<TaskProof[]> {
   // Keep multi-target checks on their shared full projection. Single-target checks can
   // omit unrelated plain helpers without fragmenting the existing 32-target batches.
@@ -1337,32 +1144,23 @@ export async function checkTaskProofs(
     signal,
     timeoutMs,
     environmentDigest,
-    cache,
     requests.length === 1,
   );
   // Automatic tactics may discover declarations absent from their source text.
   // Retry only Lean elaboration failures; forbidden-axiom and draft-source
   // rejections cannot be repaired by restoring unrelated helpers.
   if (
-    nativeProcess
-      ? nativeProcess.shouldRetryFullTaskProjection(
-          proofs.map(({ projectionMode, passed, verification }) => ({
-            projectionMode,
-            passed,
-            verification: verificationFailureInput(verification),
-          })),
-        )
-      : proofs.some(
-          proof =>
-            proof.projectionMode === 'compact' &&
-            !proof.passed &&
-            hasDeterministicLeanFailure(proof.verification) &&
-            proof.verification.results.some(
-              result =>
-                result.status === 'failed' &&
-                (!result.error || /^Lean exited with status 1\.?$/u.test(result.error.trim())),
-            ),
-        )
+    proofs.some(
+      proof =>
+        proof.projectionMode === 'compact' &&
+        !proof.passed &&
+        hasDeterministicLeanFailure(proof.verification) &&
+        proof.verification.results.some(
+          result =>
+            result.status === 'failed' &&
+            (!result.error || /^Lean exited with status 1\.?$/u.test(result.error.trim())),
+        ),
+    )
   )
     return checkTaskProofsWithProjection(
       problem,
@@ -1373,7 +1171,6 @@ export async function checkTaskProofs(
       signal,
       timeoutMs,
       environmentDigest,
-      cache,
       false,
     );
   return proofs;
@@ -1388,7 +1185,6 @@ async function checkTaskProofsWithProjection(
   signal: AbortSignal,
   timeoutMs: number,
   environmentDigest: string,
-  cache: TaskProofCache | undefined,
   compact: boolean,
 ): Promise<TaskProof[]> {
   signal.throwIfAborted();
@@ -1404,33 +1200,29 @@ async function checkTaskProofsWithProjection(
     assertSolverSources(problem, checkout);
     const projectSources = createTaskSourceProjector(problem, checkout, sourceCommit);
     const prepared = requests.map(({ task, assignment, retainedGoals, conditions = [] }) => {
-      if (nativeProcess)
-        nativeProcess.checkTaskInputs(task, assignment, conditions, environmentDigest, problem.receiptDigest);
-      else {
-        const connection = hasTaskConnectionCheck(task, assignment);
-        if (
-          assignment.connectionCheck &&
-          (!connection ||
-            assignment.connectionCheck.environmentDigest !== environmentDigest ||
-            assignment.connectionCheck.problemReceiptDigest !== problem.receiptDigest)
+      const connection = hasTaskConnectionCheck(task, assignment);
+      if (
+        assignment.connectionCheck &&
+        (!connection ||
+          assignment.connectionCheck.environmentDigest !== environmentDigest ||
+          assignment.connectionCheck.problemReceiptDigest !== problem.receiptDigest)
+      )
+        throw new Error('math_task_condition_version_invalid');
+      if (
+        conditions.some(
+          dependency =>
+            !(task.conditional || connection) ||
+            !assumableLemma(dependency) ||
+            (connection &&
+              !(assignment.connectionCheck!.assumedInputs ?? assignment.connectionCheck!.inputs).some(
+                input => input.taskId === dependency.id && input.taskDigest === taskVersion(dependency),
+              )) ||
+            !assignment.dependencies?.some(
+              version => version.taskId === dependency.id && version.taskDigest === taskVersion(dependency),
+            ),
         )
-          throw new Error('math_task_condition_version_invalid');
-        if (
-          conditions.some(
-            dependency =>
-              !(task.conditional || connection) ||
-              !assumableLemma(dependency) ||
-              (connection &&
-                !(assignment.connectionCheck!.assumedInputs ?? assignment.connectionCheck!.inputs).some(
-                  input => input.taskId === dependency.id && input.taskDigest === taskVersion(dependency),
-                )) ||
-              !assignment.dependencies?.some(
-                version => version.taskId === dependency.id && version.taskDigest === taskVersion(dependency),
-              ),
-          )
-        )
-          throw new Error('math_task_condition_version_invalid');
-      }
+      )
+        throw new Error('math_task_condition_version_invalid');
       const changes = taskChanges(problem, checkout, sourceCommit, task, assignment);
       // Assumed children are supplied by their own checked deliveries, never by this parent's draft.
       const assumed = new Set(
@@ -1511,123 +1303,17 @@ async function checkTaskProofsWithProjection(
       digest: taskDigest,
       missingError: 'math_task_missing_declaration',
     }));
-    const sourceProject = path.join(worktree, problem.projectRelative);
-    const environment = cache ? proofReuseEnvironment(sourceProject, env) : undefined;
-    const tools = environment && formalVerificationToolIdentity(project, environment.env);
-    let observedVerification: MathematicsVerifierBatchResult | undefined;
-    const failureContext = (stage: string) => ({
-      stage,
-      sourceCommit,
-      seedCommit: requests[0]!.assignment.seedCommit,
-      taskId: requests[0]!.task.id,
-      taskDigest: taskVersion(requests[0]!.task),
-      projectionMode: compacted ? ('compact' as const) : ('full' as const),
-      conditions: (requests[0]!.conditions ?? []).map(task => ({ taskId: task.id, taskDigest: taskVersion(task) })),
-      verification: observedVerification,
-    });
-    const assertStableEnvironment = () => {
-      signal.throwIfAborted();
-      if (!environment) return;
-      const after = proofReuseEnvironment(sourceProject, env);
-      const changes = {
-        reusable: after.reusable !== environment.reusable,
-        digest: after.digest !== environment.digest,
-        environment: canonicalMathJson(after.env) !== canonicalMathJson(environment.env),
-        tools: formalVerificationToolIdentity(project, after.env) !== tools,
-      };
-      if (Object.values(changes).some(Boolean))
-        throw new VerifierFailureError({ ...failureContext('environment-stability'), changes });
-    };
-    const run = async () => {
-      try {
-        const checked = await checkProjectedDeclarations(problem, checkout, worktree, commit, targets, {
-          env: environment?.env ?? env,
-          signal,
-          timeoutMs,
-          ...execution,
-        });
-        observedVerification = checked.verification;
-        return checked;
-      } finally {
-        assertStableEnvironment();
-      }
-    };
     let attributions: Awaited<ReturnType<typeof checkProjectedDeclarations>>['attributions'];
-    let projectionReuse: TaskProjectionReuse | undefined;
-    if (cache && environment?.reusable && tools) {
-      const projectionTree = git(checkout, ['rev-parse', `${commit}^{tree}`]);
-      const items: MathematicsVerifierBatchItem[] = targets.map(target => ({
-        proofPath: target.proofPath,
-        theoremName: target.theoremName,
-        statementHash: target.digest,
-        leanStatementHash: target.digest,
-        claim: 'statement',
-        expectedSourceDeclarationHash: hashMathFormalSourceDeclaration(
-          sources.get(target.proofPath)!,
-          target.theoremName,
-        ),
+    try {
+      ({ attributions } = await checkProjectedDeclarations(problem, checkout, worktree, commit, targets, {
+        env,
+        signal,
+        timeoutMs,
+        ...execution,
       }));
-      const inputDigest = mathDigest(
-        canonicalMathJson({
-          repository: git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
-          projectionTree,
-          problem,
-          targets: items,
-          environment: environment.digest,
-          tools,
-          environmentDigest,
-          execution: {
-            ...execution,
-            timeoutMs: timeoutMs === Infinity ? 'unlimited' : timeoutMs,
-            batchTimeoutMs: timeoutMs === Infinity ? 'unlimited' : 'default',
-            trustedLakePackagesRoots: (environment.env.DEEPSCIENTIST_MATH_TRUSTED_CACHE_ROOTS || '')
-              .split(path.delimiter)
-              .filter(Boolean),
-          },
-          requests: prepared.map(({ taskDigest, assignment, retainedGoals, conditions }) => {
-            const { seedCommit: _seed, basisDigest: _basis, ...connection } = assignment.connectionCheck ?? {};
-            return {
-              taskDigest,
-              dependencies: assignment.dependencies ?? [],
-              retainedGoals,
-              connectionCheck: assignment.connectionCheck ? connection : undefined,
-              conditions: conditions.map(taskVersion),
-            };
-          }),
-        }),
-      );
-      const valid = ({ projectionCommit, verification }: TaskVerificationArtifact) => {
-        try {
-          if (git(worktree, ['rev-parse', `${projectionCommit}^{tree}`]) !== projectionTree) return false;
-          return attributeProofEvidence(verification, projectionCommit, items).every(
-            attribution =>
-              !attribution.verification.results.some(result => result.cleanupError) &&
-              (attribution.passed ||
-                (attribution.attributable && hasDeterministicLeanFailure(attribution.verification))),
-          );
-        } catch {
-          return false;
-        }
-      };
-      let artifact: TaskVerificationArtifact;
-      try {
-        artifact = await cache.check(inputDigest, signal, valid, async () => {
-          const checked = await run();
-          return { projectionCommit: commit, verification: checked.verification };
-        });
-      } finally {
-        assertStableEnvironment();
-      }
-      attributions = attributeProofEvidence(artifact.verification, artifact.projectionCommit, items);
-      if (artifact.projectionCommit !== commit)
-        projectionReuse = {
-          schema: 'theorem-os.task-projection-reuse.v1',
-          projectionCommit: commit,
-          checkedProjectionCommit: artifact.projectionCommit,
-          projectionTree,
-          inputDigest,
-        };
-    } else attributions = (await run()).attributions;
+    } finally {
+      signal.throwIfAborted();
+    }
     const sourceDigest = ownedSourceDigest(problem, checkout, sourceCommit);
     return prepared.map(({ task, assignment, taskDigest, changes, imports, retainedGoals, conditions }, index) => {
       const { passed, verification, attributable } = attributions[index]!;
@@ -1654,7 +1340,6 @@ async function checkTaskProofsWithProjection(
         changes,
         ...(imports.length ? { imports } : {}),
         ...(compacted ? { projectionMode: 'compact' as const } : {}),
-        ...(projectionReuse ? { projectionReuse: { ...projectionReuse } } : {}),
         ...(projectionDependencyHints.length ? { projectionDependencyHints } : {}),
         ...(references ? { references } : {}),
         ...(conditions.length
@@ -1667,213 +1352,7 @@ async function checkTaskProofsWithProjection(
           : {}),
       };
       if (attributable) attributedProofs.set(proof, mathDigest(canonicalMathJson(proof)));
-      if (projectionReuse) reusedProjections.set(proof, mathDigest(canonicalMathJson(proof)));
       return proof;
     });
   });
-}
-
-/** Discharge saved assumptions against declarations that may have arrived after the old insertion anchor. */
-function orderConditionalChanges(
-  source: string,
-  file: string,
-  changes: readonly DeclarationChange[],
-  conditions: readonly CooperativeTask[],
-): string {
-  const names = new Set(changes.filter(change => change.file === file).map(change => change.name)),
-    keys = leanDeclarationKeys(source);
-  const ordered = inspectScopedLeanDeclarations(source).filter(declaration =>
-    names.has(keys.get(declaration.startOffset)!),
-  );
-  const previous = new Map<string, string>();
-  for (const original of ordered) {
-    const declarations = inspectScopedLeanDeclarations(source),
-      regions = inspectLeanDeclarationRegions(source);
-    const declaration = declarations.find(item => item.qualifiedName === original.qualifiedName)!;
-    const region = regions.find(item => item.startOffset === declaration.startOffset)!;
-    const context = canonicalMathJson(leanDeclarationContextCommands(source, declaration.qualifiedName));
-    const text = source.slice(region.startOffset, region.endOffset);
-    const references = new Set(
-      [
-        ...maskLeanCommentsAndStrings(text).matchAll(
-          /[\p{L}_][\p{L}\p{M}\p{N}_'?!]*(?:\.[\p{L}_][\p{L}\p{M}\p{N}_'?!]*)*/gu,
-        ),
-      ].map(match => match[0].replace(/^_root_\./u, '')),
-    );
-    const inputs = conditions.filter(
-      input =>
-        input.proofPath === file && (references.has(input.theoremName!) || references.has(local(input.theoremName!))),
-    );
-    const candidates = declarations.filter(
-      item =>
-        item.qualifiedName === previous.get(context) ||
-        inputs.some(
-          input =>
-            item.qualifiedName === input.theoremName ||
-            (!input.theoremName!.includes('.') && item.name === input.theoremName),
-        ),
-    );
-    const anchor = candidates
-      .filter(item => item.startOffset > declaration.startOffset)
-      .toSorted((a, b) => b.startOffset - a.startOffset)[0];
-    previous.set(context, declaration.qualifiedName);
-    if (!anchor) continue;
-    const anchorRegion = regions.find(item => item.startOffset === anchor.startOffset)!;
-    // Scope equality alone omits variable/notation/attribute commands. Only cross declarations
-    // and comments; other context changes require an explicit source repair from the worker.
-    let between = source.slice(region.endOffset, anchorRegion.endOffset);
-    for (const crossed of regions
-      .filter(item => item.startOffset >= region.endOffset && item.endOffset <= anchorRegion.endOffset)
-      .reverse()) {
-      const start = declarationStartWithDoc(source, crossed.startOffset) - region.endOffset,
-        end = crossed.endOffset - region.endOffset;
-      between = between.slice(0, start) + between.slice(end);
-    }
-    if (
-      canonicalMathJson(leanDeclarationContextCommands(source, anchor.qualifiedName)) !== context ||
-      maskLeanComments(between).trim()
-    )
-      throw new Error(
-        'math_task_integration_missing_context\nA conditional consumer precedes its checked input across context commands. ' +
-          'Move the consumer and its supporting helpers after that input while preserving the frozen source context.',
-      );
-    const start = declarationStartWithDoc(source, region.startOffset);
-    const moved = source.slice(start, region.endOffset);
-    source =
-      source.slice(0, start) +
-      source.slice(region.endOffset, anchorRegion.endOffset) +
-      moved +
-      source.slice(anchorRegion.endOffset);
-  }
-  return source;
-}
-
-/** Merge disjoint declaration edits, including helpers sharing a file, without overwriting peer work. */
-export function applyTaskChanges(
-  problem: SolverProblem,
-  worktree: string,
-  changes: readonly DeclarationChange[],
-  imports: NonNullable<TaskProof['imports']> = [],
-  conditions: readonly CooperativeTask[] = [],
-  delivery?: Pick<TaskProof, 'commit' | 'seedCommit'>,
-): void {
-  const sources =
-    delivery && !conditions.length
-      ? problem.ownedFiles.map(file => ({
-          file,
-          before: committedSource(worktree, delivery.seedCommit, `${problem.projectRelative}/${file}`),
-          after: committedSource(worktree, delivery.commit, `${problem.projectRelative}/${file}`),
-        }))
-      : undefined;
-  if (nativeProcess) {
-    const project = path.join(worktree, problem.projectRelative);
-    const { ownedFiles, projectRelative, frozenFiles, sourceImports, declarations, trustedFiles } = problem;
-    const merged = nativeProcess.mergeTaskChanges(
-      project,
-      { ownedFiles, projectRelative, frozenFiles, sourceImports, declarations, trustedFiles },
-      changes,
-      imports,
-      conditions,
-      delivery && sources ? { seed: delivery.seedCommit, sources } : undefined,
-    );
-    if ('io' in merged) throw sourceReadError(merged.io);
-    if ('missing' in merged) {
-      const { file, name, role } = merged.missing;
-      throw new TaskIntegrationMissingDeclarationError({ file, name }, role);
-    }
-    for (const [file, text] of Object.entries(merged.files)) fs.writeFileSync(path.join(project, file), text);
-    assertSolverSources(problem, worktree);
-    return;
-  }
-  if (delivery && sources) {
-    const exactSeed = sources.every(
-      ({ file, before }) => fs.readFileSync(path.join(worktree, problem.projectRelative, file), 'utf8') === before,
-    );
-    const expectedImports = sources
-      .filter(({ file }) => file.endsWith('.lean'))
-      .flatMap(({ file, before, after }) =>
-        solverProofImports(problem, after)
-          .filter(module => !solverProofImports(problem, before).includes(module))
-          .map(module => ({ file, module })),
-      );
-    // A byte-preserving copy is safe only for the complete authorized patch on its unchanged seed.
-    // Concurrent edits and discharged assumptions continue through the original declaration merger.
-    if (
-      exactSeed &&
-      canonicalMathJson(taskChanges(problem, worktree, delivery.commit, undefined, delivery)) ===
-        canonicalMathJson(changes) &&
-      canonicalMathJson(expectedImports) === canonicalMathJson(imports)
-    ) {
-      for (const { file, after } of sources)
-        fs.writeFileSync(path.join(worktree, problem.projectRelative, file), after);
-      assertSolverSources(problem, worktree);
-      return;
-    }
-  }
-  const files = new Map<string, string>();
-  for (const change of changes) {
-    if (!problem.ownedFiles.includes(change.file)) throw new Error('math_task_source_outside_scope');
-    let source =
-      files.get(change.file) ?? fs.readFileSync(path.join(worktree, problem.projectRelative, change.file), 'utf8');
-    const regions = keyedRegions(source);
-    const named = (items: typeof regions, name: string) =>
-      items.find(region => region.key === name) ?? items.find(region => region.name === name);
-    const existing = named(regions, change.name);
-    if (existing) {
-      const start = source.lastIndexOf('\n', existing.startOffset - 1) + 1;
-      const actual = source.slice(start, existing.endOffset).trimEnd() + '\n';
-      if (actual !== change.after && (!change.before || actual !== change.before))
-        throw new Error('math_task_integration_conflict');
-      if (change.afterName && change.before) {
-        const anchor = named(regions, change.afterName);
-        if (!anchor)
-          throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: change.afterName }, 'anchor');
-        if (
-          canonicalMathJson(leanDeclarationContextCommands(source, change.name)) !==
-          canonicalMathJson(leanDeclarationContextCommands(source, change.afterName))
-        )
-          throw new Error('math_task_integration_missing_context');
-        const moveStart = declarationStartWithDoc(source, existing.startOffset);
-        const documentation = source.slice(moveStart, start);
-        if (actual === change.after && anchor.endOffset === moveStart) continue;
-        source = source.slice(0, moveStart) + source.slice(existing.endOffset);
-        const offset = named(keyedRegions(source), change.afterName)!.endOffset;
-        source = source.slice(0, offset) + documentation + change.after + source.slice(offset);
-      } else {
-        if (actual === change.after) continue;
-        source = source.slice(0, start) + change.after + source.slice(existing.endOffset);
-      }
-    } else {
-      if (change.before) throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: change.name });
-      const anchor = change.beforeName && named(regions, change.beforeName);
-      const sibling = change.afterName && named(regions, change.afterName);
-      const offset = anchor
-        ? declarationStartWithDoc(source, anchor.startOffset)
-        : sibling
-          ? sibling.endOffset
-          : change.tail !== undefined && source.endsWith(change.tail)
-            ? source.length - change.tail.length
-            : -1;
-      if (offset < 0) {
-        const missing = change.beforeName ?? change.afterName;
-        if (missing) throw new TaskIntegrationMissingDeclarationError({ file: change.file, name: missing }, 'anchor');
-        throw new Error('math_task_integration_missing_context');
-      }
-      const separator = sibling && offset > 0 && source[offset - 1] !== '\n' ? '\n' : '';
-      source = source.slice(0, offset) + separator + change.after + source.slice(offset);
-    }
-    files.set(change.file, source);
-  }
-  for (const { file, module } of imports) {
-    if (!problem.ownedFiles.includes(file) || !solverProofImports(problem, `import ${module}\n`).includes(module))
-      throw new Error('math_task_source_outside_scope');
-    const source = files.get(file) ?? fs.readFileSync(path.join(worktree, problem.projectRelative, file), 'utf8');
-    if (!solverProofImports(problem, source).includes(module)) files.set(file, `import ${module}\n` + source);
-  }
-  for (const [file, source] of files)
-    fs.writeFileSync(
-      path.join(worktree, problem.projectRelative, file),
-      conditions.length && file.endsWith('.lean') ? orderConditionalChanges(source, file, changes, conditions) : source,
-    );
-  assertSolverSources(problem, worktree);
 }

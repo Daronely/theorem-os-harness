@@ -22,7 +22,6 @@ import {
 } from '../src/solver/continuationSearch';
 import { buildResearchContext, type ContextBundle } from '../src/solver/modules/context';
 import { readSolverProblem, type SolverProblem } from '../src/solver/problem';
-import { taskVersion, type CooperativeAction, type CooperativeTask } from '../src/solver/tasks';
 
 type Attachment = { id: string; kind: string; text: string };
 
@@ -354,19 +353,9 @@ describe('automatic reference passages in research context', () => {
     state: SolverRunState,
     identity: ContinuationIdentity;
   const taskText = 'Prove the zero laws for natural number addition.\n';
-  const helper: CooperativeTask = {
-    id: 'helper',
-    kind: 'lemma',
-    objective: 'Prove that adding zero on the right is the identity',
-    dependsOn: [],
-    revision: 0,
-    proofPath: 'Submission.lean',
-    theoremName: 'Tutorial.helper',
-    type: 'True',
-  };
   const zeroLaws = `Chapter 1. Adding zero on the right leaves a natural number unchanged; induction on n proves the law. ${filler('peano')}`;
   const unrelated = `Chapter 2. Compactness of ultrafilters. ${filler('ultrafilter')}`;
-  const build = (action: CooperativeAction, continuation: ContinuationSnapshot) =>
+  const build = (continuation: ContinuationSnapshot) =>
     buildResearchContext(
       problem,
       { ...state, continuationDigest: continuation.digest },
@@ -376,7 +365,6 @@ describe('automatic reference passages in research context', () => {
         environment: {},
         taskText,
         continuation,
-        assignment: action,
         retrievalRoot: workspace,
         frozenContexts: Object.fromEntries(
           problem.ownedFiles.map(file => [
@@ -422,31 +410,16 @@ describe('automatic reference passages in research context', () => {
       worktree: workspace,
       phase: 'running',
       turns: 0,
-      cooperation: {
-        canonicalCommit: problem.baseCommit,
-        tasks: [
-          helper,
-          ...problem.targets.map((target, index) => ({
-            id: `goal_${index}`,
-            kind: 'goal' as const,
-            objective: 'Original goal',
-            theoremName: target.theoremName,
-            proofPath: target.proofPath,
-            dependsOn: [],
-            revision: 0,
-          })),
-        ].map(task => ({ task, status: 'pending', attempts: 0 })),
-      },
     };
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it('adds the ranked reference passage and its exact read command for the Lead and an assigned task', () => {
+  it('adds the ranked reference passage and its exact read command for the original problem', () => {
     const snapshot = freezeAttachments(directory, identity, [
       { id: 'book', kind: 'reference', text: `${zeroLaws}\n\n${unrelated}` },
     ]);
-    const lead = build({ kind: 'lead', seedCommit: problem.baseCommit }, snapshot),
-      found = references(lead);
+    const context = build(snapshot),
+      found = references(context);
     expect(found?.item).toMatchObject({ kind: 'continuation', required: false });
     expect(found!.text).toContain('not proof acceptance');
     const packet = JSON.parse(found!.text.slice(found!.text.indexOf('\n') + 1));
@@ -460,28 +433,10 @@ describe('automatic reference passages in research context', () => {
     ]);
     expect(packet.hits[0].readCommand).toContain(`continuation read --snapshot '${snapshot.file}'`);
     expect(packet.hits[0].readCommand).toContain('--offset 0');
-    expect(lead.message).toContain('continuation search --snapshot');
-    const task = build(
-      {
-        kind: 'task',
-        task: helper,
-        assignment: {
-          taskId: helper.id,
-          taskDigest: taskVersion(helper),
-          workerId: 'helper',
-          seedCommit: problem.baseCommit,
-        },
-      },
-      snapshot,
-    );
-    expect(JSON.parse(references(task)!.text.split('\n')[1]!).hits[0]).toMatchObject({
-      id: 'book',
-      startOffset: 0,
-      matchedTerms: ['adding', 'zero', 'right'],
-    });
+    expect(context.message).toContain('continuation search --snapshot');
   });
 
-  it('adds nothing without reference attachments, without a match, or for a review', () => {
+  it('adds nothing without reference attachments or a match', () => {
     const plain = freezeAttachments(
       directory,
       identity,
@@ -494,18 +449,7 @@ describe('automatic reference passages in research context', () => {
       [{ id: 'book', kind: 'reference', text: unrelated }],
       'unmatched',
     );
-    const matched = freezeAttachments(
-      directory,
-      identity,
-      [{ id: 'book', kind: 'reference', text: zeroLaws }],
-      'matched',
-    );
-    const lead: CooperativeAction = { kind: 'lead', seedCommit: problem.baseCommit };
-    for (const bundle of [
-      build(lead, plain),
-      build(lead, unmatched),
-      build({ kind: 'review', seedCommit: problem.baseCommit, sourceDigest: 'fixed-source' }, matched),
-    ]) {
+    for (const bundle of [build(plain), build(unmatched)]) {
       expect(references(bundle)).toBeUndefined();
       expect(bundle.manifest!.omitted.some(item => item.id.startsWith('continuation-references:'))).toBe(false);
     }

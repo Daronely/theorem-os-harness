@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import { describeProofRoutes, proofRouteReady, type ProofRoute } from '../src/solver/proofRoutes';
 import { createProofRoutePriority } from '../src/solver/routePriority';
-import { hasTaskAcceptance, markTaskAcceptance, taskVersion, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 
 function fixture() {
   const premise: TaskRecord = {
@@ -83,12 +83,11 @@ function fixture() {
     },
   } as TaskProof;
   closing.proof = proof;
-  markTaskAcceptance(proof);
   return { premise, closing, goal, proof, route, tasks: [premise, closing, goal] };
 }
 
 describe('conditional projection identity', () => {
-  it('shares host-verified conditional evidence between scheduler and environment-specific context', () => {
+  it('keeps recorded conditional evidence advisory', () => {
     const { goal, premise, proof, route, tasks } = fixture();
     expect(proof.references).toBeUndefined();
     const scheduled = createProofRoutePriority(tasks).routes[0];
@@ -96,7 +95,7 @@ describe('conditional projection identity', () => {
     expect(contextual).toEqual(scheduled);
     expect(contextual).toMatchObject({
       closingStatus: 'conditional',
-      closingEvidence: 'conditional',
+      closingEvidence: 'none',
       checkedInputIds: [],
     });
     expect(describeProofRoutes([route], tasks, 'environment').routes[0]).toMatchObject({
@@ -120,7 +119,6 @@ describe('conditional projection identity', () => {
   it('does not infer an environment from old conditional records lacking projection identity', () => {
     const { proof, route, tasks } = fixture();
     delete proof.projection;
-    markTaskAcceptance(proof);
     expect(describeProofRoutes([route], tasks, 'environment').routes[0].closingStatus).toBe('unverified');
     expect(createProofRoutePriority(tasks, { environmentDigest: 'environment' }).routes[0].closingEvidence).toBe(
       'none',
@@ -136,7 +134,6 @@ describe('conditional projection identity', () => {
     closing.status = 'integrated';
     closing.integratedCheck = proof;
     route.prerequisiteTaskIds = [];
-    markTaskAcceptance(proof);
     expect(describeProofRoutes([route], tasks, 'environment').routes[0].closingStatus).toBe('unverified');
     expect(createProofRoutePriority(tasks, { environmentDigest: 'environment' }).routes[0].closingEvidence).toBe(
       'none',
@@ -170,7 +167,6 @@ describe('conditional projection identity', () => {
       statement: [],
       proof: [],
     };
-    markTaskAcceptance(proof);
     expect(describeProofRoutes([route], tasks).routes[0].closingStatus).toBe('unverified');
     expect(createProofRoutePriority(tasks).routes[0].closingEvidence).toBe('none');
   });
@@ -178,17 +174,15 @@ describe('conditional projection identity', () => {
   it('rejects malformed duplicate conditional inputs', () => {
     const { proof, route, tasks } = fixture();
     proof.conditions = [...proof.conditions!, ...proof.conditions!];
-    markTaskAcceptance(proof);
     expect(describeProofRoutes([route], tasks, 'environment').routes[0].closingStatus).toBe('unverified');
     expect(createProofRoutePriority(tasks).routes[0].closingEvidence).toBe('none');
   });
 
-  it('retains recorded identity after JSON restore without restoring fresh acceptance', () => {
+  it('retains recorded conditional identity after JSON restore', () => {
     const { route, tasks } = fixture();
     const restored = JSON.parse(JSON.stringify(tasks)) as TaskRecord[];
     const restoredProof = restored.find(node => node.task.id === 'closing')!.proof!;
     expect(restoredProof.projection?.environmentDigest).toBe('environment');
-    expect(hasTaskAcceptance(restoredProof)).toBe(false);
     expect(describeProofRoutes([route], restored, 'environment').routes[0].closingStatus).toBe('conditional');
     expect(createProofRoutePriority(restored).routes[0].closingEvidence).toBe('none');
     expect(createProofRoutePriority(restored, { environmentDigest: 'environment' }).routes[0].closingEvidence).toBe(
@@ -196,15 +190,4 @@ describe('conditional projection identity', () => {
     );
     expect(proofRouteReady(route, restored, 'environment')).toBe(false);
   });
-
-  it.each(['environmentDigest', 'problemReceiptDigest', 'sourceDigest'] as const)(
-    'drops fresh acceptance if the host projection %s changes',
-    field => {
-      const { proof, tasks } = fixture();
-      expect(hasTaskAcceptance(proof)).toBe(true);
-      proof.projection = { ...proof.projection!, [field]: 'changed' };
-      expect(hasTaskAcceptance(proof)).toBe(false);
-      expect(createProofRoutePriority(tasks).routes[0].closingEvidence).toBe('none');
-    },
-  );
 });

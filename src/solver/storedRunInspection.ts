@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { z } from 'zod';
 import { mathDigest, parseMathJson, readMathFile, readMathText } from '../math/mathRuntimeIo';
@@ -333,15 +332,6 @@ function readInspectionJournal(
   options?: StoredRunInspectionOptions,
 ): { journal: StoredInspectionJournal; events: JournalEvent[] } {
   const source = options?.journal;
-  if (nativeProcess) {
-    const { journal, eventsJson } = nativeProcess.readInspectionJournal(
-      runId,
-      outputFile,
-      source && 'batchFile' in source ? source.batchFile : undefined,
-      source && 'logFile' in source ? source.logFile : undefined,
-    );
-    return { journal, events: JSON.parse(eventsJson) as JournalEvent[] };
-  }
   const journal: StoredInspectionJournal = {
     source: !source ? 'none' : 'batchFile' in source ? 'batch' : 'log',
     status: 'absent',
@@ -431,12 +421,8 @@ export async function inspectStoredRun(run: string, options?: StoredRunInspectio
     stateFile: stored.stateFile,
     ...(resultFile ? { resultFile } : {}),
     journal,
-    ...(nativeProcess
-      ? nativeProcess.inspectStoredArtifacts(stored.stateFile, stored.state)
-      : {
-          continuation: readInspectionContinuation(stored.stateFile, stored.state),
-          declarations: readInspectionDeclarations(stored.stateFile, stored.state),
-        }),
+    continuation: readInspectionContinuation(stored.stateFile, stored.state),
+    declarations: readInspectionDeclarations(stored.stateFile, stored.state),
   };
   return {
     ...buildRunInspection(stored.state, stored.result),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { proofRouteReady, type ProofRoute } from '../src/solver/proofRoutes';
 import { createProofRoutePriority } from '../src/solver/routePriority';
-import { markTaskAcceptance, taskVersion, type RouteRecord, type TaskRecord } from '../src/solver/tasks';
+import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 import { integratedProof } from './helpers/taskProof';
 
 const node = (id: string, dependsOn: string[] = [], kind: 'lemma' | 'goal' = 'lemma'): TaskRecord => ({
@@ -28,7 +28,6 @@ function conditional(item: TaskRecord, inputs: TaskRecord[]) {
   item.proof = proof;
   delete proof.references;
   proof.conditions = inputs.map(input => ({ taskId: input.task.id, taskDigest: taskVersion(input.task) }));
-  markTaskAcceptance(proof);
   return proof;
 }
 function fixture() {
@@ -47,62 +46,23 @@ function fixture() {
 }
 
 describe('evidence-based alternative route priority', () => {
-  it('uses checked progress on a later route to order its remaining ready work', () => {
+  it('ranks a later route using its checked progress', () => {
     const { a, b, c, routes, tasks } = fixture();
     checked(b);
-    const priority = createProofRoutePriority(tasks),
-      ready = [a, c];
+    const priority = createProofRoutePriority(tasks);
     expect(routes.toSorted(priority.compareRoutes).map(route => route.id)).toEqual(['route_b', 'route_a']);
-    expect(ready.toSorted(priority.compareTasks)).toEqual([c, a]);
-    expect(new Set(ready.toSorted(priority.compareTasks))).toEqual(new Set(ready));
     expect(priority.routes[1].checkedInputIds).toEqual(['b']);
     expect(priority.routes[1].frontierTaskIds).toEqual(['c']);
   });
 
-  it('uses a freshly checked conditional connection without claiming its premises or original goal', () => {
-    const { b, c, closeB, goal, routes, tasks } = fixture();
-    conditional(closeB, [b, c]);
-    const priority = createProofRoutePriority(tasks);
-    expect(priority.routes[1].closingEvidence).toBe('conditional');
-    expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-    expect(priority.routes[1].checkedInputIds).toEqual([]);
-    expect(proofRouteReady(routes[1], tasks)).toBe(false);
-    expect(goal.status).toBe('pending');
-    expect(goal.integratedCheck).toBeUndefined();
-  });
-
-  it.each(['condition', 'closing', 'references'] as const)(
-    'drops conditional priority after a %s version changes',
-    change => {
-      const { b, c, closeB, routes, tasks } = fixture();
-      const proof = conditional(closeB, [b, c]);
-      if (change === 'condition') b.task = { ...b.task, revision: 1 };
-      if (change === 'closing') closeB.task = { ...closeB.task, revision: 1 };
-      if (change === 'references')
-        proof.references = {
-          sourceCommit: 'canonical',
-          environmentDigest: 'environment',
-          contextDigest: 'context',
-          inputs: [],
-          root: { name: closeB.task.theoremName!, file: 'Submission.lean' },
-          proof: [],
-          statement: [],
-          tasks: [{ taskId: b.task.id, taskDigest: 'old-version' }],
-        };
-      const priority = createProofRoutePriority(tasks);
-      expect(priority.routes[1].closingEvidence).toBe('none');
-      expect(priority.compareRoutes(routes[1], routes[0])).toBe(0);
-    },
-  );
-
-  it('does not give restored conditional receipts current-process priority', () => {
+  it('keeps a restored conditional receipt out of route readiness', () => {
     const { b, c, closeB, tasks } = fixture();
     conditional(closeB, [b, c]);
     const restored = JSON.parse(JSON.stringify(tasks)) as TaskRecord[];
     expect(createProofRoutePriority(restored).routes[1].closingEvidence).toBe('none');
   });
 
-  it('uses recorded unconditional evidence only for ordering after restore', () => {
+  it('reads unconditional evidence for ordering and readiness after restore', () => {
     const { b, c, closeB, routes, tasks } = fixture();
     checked(b);
     checked(c);
@@ -111,7 +71,7 @@ describe('evidence-based alternative route priority', () => {
       priority = createProofRoutePriority(restored);
     expect(priority.routes[1].closingEvidence).toBe('checked');
     expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-    expect(proofRouteReady(routes[1], restored)).toBe(false);
+    expect(proofRouteReady(routes[1], restored)).toBe(true);
   });
 
   it('drops checked priority after exact prerequisite versions change', () => {
@@ -173,7 +133,6 @@ describe('evidence-based alternative route priority', () => {
     let priority = createProofRoutePriority(tasks);
     expect(priority.compareRoutes(routes[0], revised)).toBeLessThan(0);
     expect(priority.routes[1].blockedInputIds).toEqual(['c']);
-    expect([independent, a].toSorted(priority.compareTasks)).toEqual([a, independent]);
     expect(independent.status).toBe('pending');
     c.status = 'pending';
     priority = createProofRoutePriority(tasks);
@@ -216,7 +175,6 @@ describe('evidence-based alternative route priority', () => {
     const priority = createProofRoutePriority(tasks);
     expect(priority.routes[0].runningInputIds).toEqual(['a']);
     expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-    expect(priority.compareTasks(c, a)).toBeLessThan(0);
   });
 
   it('keeps checked progress ahead of diversity at the same obstruction level', () => {
@@ -225,10 +183,9 @@ describe('evidence-based alternative route priority', () => {
     c.status = 'running';
     const priority = createProofRoutePriority(tasks);
     expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-    expect(priority.compareTasks(c, a)).toBeLessThan(0);
   });
 
-  it('uses the best eligible consumer route for a helper shared by alternatives', () => {
+  it('records a running helper shared by alternatives', () => {
     const { a, b, c, closeA, closeB, goal, tasks } = fixture(),
       shared = node('shared');
     a.task = { ...a.task, dependsOn: ['shared'] };
@@ -238,8 +195,6 @@ describe('evidence-based alternative route priority', () => {
     const priority = createProofRoutePriority([...tasks, shared]);
     expect(priority.routes[0].runningInputIds).toEqual(['shared']);
     expect(priority.routes[1].runningInputIds).toEqual(['shared']);
-    expect(priority.compareTasks(shared, c)).toBe(0);
-    expect(priority.compareTasks(shared, closeA)).toBeLessThan(0);
     expect(goal.alternativeRoutes).toHaveLength(2);
     expect(closeB.task.dependsOn).toEqual(['b', 'c']);
   });
@@ -253,17 +208,6 @@ describe('evidence-based alternative route priority', () => {
     const priority = createProofRoutePriority([...tasks, shared]);
     expect(priority.routes.map(route => route.runningInputIds)).toEqual([['shared'], ['shared']]);
     expect(priority.compareRoutes(routes[0], routes[1])).toBe(0);
-  });
-
-  it('keeps a shared helper eligible through an unparked consumer route', () => {
-    const { a, b, c, goal, tasks } = fixture(),
-      shared = node('shared');
-    a.task = { ...a.task, dependsOn: ['shared'] };
-    b.task = { ...b.task, dependsOn: ['shared'] };
-    goal.parkedRoutes = { route_a: ['blocked-a-only'] };
-    const priority = createProofRoutePriority([...tasks, shared]);
-    expect(priority.compareTasks(shared, c)).toBe(0);
-    expect(priority.compareTasks(shared, a)).toBeLessThan(0);
   });
 
   it('records missing inputs without dropping a route or any remaining work', () => {
@@ -298,11 +242,9 @@ describe('evidence-based alternative route priority', () => {
     };
     const before = structuredClone(tasks),
       versions = tasks.map(item => taskVersion(item.task));
-    const priority = createProofRoutePriority(tasks),
-      ordered = tasks.toSorted(priority.compareTasks);
+    createProofRoutePriority(tasks);
     expect(tasks).toEqual(before);
     expect(tasks.map(item => taskVersion(item.task))).toEqual(versions);
-    expect(new Set(ordered)).toEqual(new Set(tasks));
     expect(goal.assignment.routeId).toBe('route_a');
     expect(proofRouteReady(routes[1], tasks)).toBe(false);
   });
@@ -311,104 +253,5 @@ describe('evidence-based alternative route priority', () => {
     const tasks = [node('first'), node('second')],
       priority = createProofRoutePriority(tasks);
     expect(priority.routes).toEqual([]);
-    expect(tasks.toSorted(priority.compareTasks)).toEqual(tasks);
-  });
-
-  it.each(['paused', 'stopped'] as const)('keeps %s goal routes visible without promoting their tasks', status => {
-    const { a, b, c, goal, routes, tasks } = fixture();
-    checked(b);
-    goal.task = { ...goal.task, status };
-    const priority = createProofRoutePriority(tasks);
-    expect(priority.routes).toHaveLength(2);
-    expect(priority.routes[1].checkedInputIds).toEqual(['b']);
-    expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-    expect(priority.compareTasks(c, a)).toBe(0);
-  });
-
-  it('keeps settled goal evidence visible without giving its unfinished alternative tasks priority', () => {
-    const { a, b, closeA, closeB, goal, routes, tasks } = fixture(),
-      other = node('other');
-    checked(a);
-    checked(closeA, [a]);
-    checked(goal, [closeA]);
-    checked(closeB);
-    const priority = createProofRoutePriority([...tasks, other]);
-    expect(priority.routes[1].closingEvidence).toBe('checked');
-    expect(priority.compareRoutes(routes[1], routes[0])).toBe(0);
-    expect(priority.compareTasks(b, other)).toBe(0);
-    expect(b.status).toBe('pending');
-  });
-
-  it.each(['paused', 'stopped', 'exhausted', 'missing'] as const)(
-    'ignores task priority from a %s target group while retaining its route report',
-    control => {
-      const { a, b, c, routes, tasks } = fixture();
-      checked(b);
-      const groups: RouteRecord[] =
-        control === 'missing'
-          ? []
-          : [
-              {
-                group: {
-                  id: 'main',
-                  objective: 'main',
-                  revision: 0,
-                  status: control === 'exhausted' ? 'active' : control,
-                  maxTurns: 2,
-                },
-                turns: control === 'exhausted' ? 2 : 0,
-              },
-            ];
-      const priority = createProofRoutePriority(tasks, { groups });
-      expect(priority.routes).toHaveLength(2);
-      expect(priority.compareRoutes(routes[1], routes[0])).toBeLessThan(0);
-      expect(priority.compareTasks(c, a)).toBe(0);
-    },
-  );
-
-  it('keeps an active group eligible before its configured turn limit', () => {
-    const { a, b, c, tasks } = fixture();
-    checked(b);
-    const groups: RouteRecord[] = [
-      { group: { id: 'main', objective: 'main', revision: 0, status: 'active', maxTurns: 2 }, turns: 1 },
-    ];
-    expect(createProofRoutePriority(tasks, { groups }).compareTasks(c, a)).toBeLessThan(0);
-  });
-
-  it('does not let a stopped consumer change the ordering of shared work for an active goal', () => {
-    const { a, b, tasks } = fixture(),
-      oldClosing = node('old_closing', ['b']),
-      stopped = node('stopped', [], 'goal');
-    stopped.task = { ...stopped.task, status: 'stopped' };
-    stopped.alternativeRoutes = [
-      { id: 'old_route', targetTaskId: 'stopped', prerequisiteTaskIds: ['b'], closingTaskId: 'old_closing' },
-    ];
-    checked(oldClosing);
-    const priority = createProofRoutePriority([...tasks, oldClosing, stopped]);
-    expect(priority.routes).toHaveLength(3);
-    expect(priority.routes[2].closingEvidence).toBe('checked');
-    expect(priority.compareTasks(b, a)).toBe(0);
-    expect([a, b].toSorted(priority.compareTasks)).toEqual([a, b]);
-  });
-
-  it('does not let a paused consumer group change the ordering of shared work for another active group', () => {
-    const { a, b, tasks } = fixture(),
-      oldClosing = node('old_closing', ['b']),
-      paused = node('paused', [], 'goal');
-    b.task = { ...b.task, sharing: 'problem' };
-    oldClosing.task = { ...oldClosing.task, groupId: 'other' };
-    paused.task = { ...paused.task, groupId: 'other' };
-    paused.alternativeRoutes = [
-      { id: 'paused_route', targetTaskId: 'paused', prerequisiteTaskIds: ['b'], closingTaskId: 'old_closing' },
-    ];
-    checked(oldClosing);
-    const groups: RouteRecord[] = ['main', 'other'].map(id => ({
-      group: { id, objective: id, revision: 0, status: id === 'main' ? 'active' : 'paused' },
-      turns: 0,
-    }));
-    const priority = createProofRoutePriority([...tasks, oldClosing, paused], { groups });
-    expect(priority.routes).toHaveLength(3);
-    expect(priority.routes[2].closingEvidence).toBe('checked');
-    expect(priority.compareTasks(b, a)).toBe(0);
   });
 });

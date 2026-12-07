@@ -3,9 +3,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bootstrapLeanTask } from '../src/math/leanTask';
-import { createTaskSourceProjector, projectedGoalInputs } from '../src/solver/cooperativeProof';
+import { createTaskSourceProjector } from '../src/solver/cooperativeProof';
 import { readSolverProblem } from '../src/solver/problem';
-import type { CooperativeTask, TaskRecord } from '../src/solver/tasks';
+import type { CooperativeTask } from '../src/solver/tasks';
 import { temporaryDirectory } from './helpers/files';
 import { newestLeanBinary } from './helpers/lean';
 
@@ -53,11 +53,6 @@ function fixture(notation = false, shadow = false) {
     dependsOn: [],
     revision: 0,
   };
-  const records: TaskRecord[] = problem.targets.map((item, index) => ({
-    task: { ...task, id: `original-${index}`, theoremName: item.theoremName, dependsOn: [], conditional: false },
-    status: 'pending',
-    attempts: 0,
-  }));
   const project = createTaskSourceProjector(problem, receipt.workspaceRoot, problem.baseCommit);
   const native = (text: string) => {
     if (!lean) throw new Error('Native Lean is required for conditional source-context regression checks.');
@@ -76,7 +71,7 @@ function fixture(notation = false, shadow = false) {
     expect(result.status, result.output).toBe(0);
     expect(result.output).not.toContain('sorryAx');
   };
-  return { source, problem, task, condition, records, project, native, accepted };
+  return { source, problem, task, condition, project, native, accepted };
 }
 
 describe('source context of host-injected closed conditional types', () => {
@@ -88,14 +83,8 @@ describe('source context of host-injected closed conditional types', () => {
       const missing = f.native(f.project(f.task, [], [f.condition]).get('Submission.lean')!);
       expect(missing.status, missing.output).not.toBe(0);
       f.accepted(f.project(f.task, [originalName], [f.condition]).get('Submission.lean')!);
-      expect(f.project.possibleContextGoals(f.task, [], [f.condition]).map(root => root.name)).toEqual([originalName]);
-      expect(
-        projectedGoalInputs(f.project, f.task, f.records, [f.condition]).map(node => node.task.theoremName),
-      ).toEqual([originalName]);
       // Short condition names are possible source context, never a guessed unique plan edge.
       expect(f.project.dependencyHints(f.task, [], [f.condition])).toEqual([]);
-      expect(f.project.possibleContextGoals(f.task, [originalName], [f.condition])).toEqual([]);
-      expect(f.project.possibleContextGoals(f.task, [])).toEqual([]);
     },
   );
 
@@ -106,9 +95,6 @@ describe('source context of host-injected closed conditional types', () => {
     expect(hints.map(hint => hint.root.name)).toEqual([originalName]);
     expect(hints[0]!.authority).toBe('unambiguous-source-reference');
     expect(hints[0]!.root.removedBecause).toBe('excluded-original-target');
-    expect(projectedGoalInputs(f.project, f.task, f.records, [f.condition]).map(node => node.task.theoremName)).toEqual(
-      [originalName],
-    );
     f.accepted(f.project(f.task, [originalName], [f.condition]).get('Submission.lean')!);
   });
 
@@ -127,12 +113,4 @@ describe('source context of host-injected closed conditional types', () => {
       f.accepted(source);
     },
   );
-});
-
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
 });

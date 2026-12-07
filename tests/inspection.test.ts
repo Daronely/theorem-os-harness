@@ -1,4 +1,3 @@
-import { checkedMarkdown, checkedInspection } from './helpers/inspectionMarkdownNative';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,20 +9,12 @@ import {
   type DispatchWaitObservation,
   type SolverRunState,
 } from '../src/solver/archive';
-import {
-  buildRunInspection as sourceInspection,
-  exportRunPlan,
-  readRunInspection,
-  renderRunInspection as sourceMarkdown,
-} from '../src/solver/inspection';
+import { buildRunInspection, exportRunPlan, readRunInspection, renderRunInspection } from '../src/solver/inspection';
 import { inspectStoredRun } from '../src/solver/storedRunInspection';
 import { taskVersion, type TaskRecord } from '../src/solver/tasks';
 import type { TaskProof } from '../src/solver/cooperativeProof';
 import { researchFailureCategory } from '../src/solver/modules/search';
 import type { RequestUsageAccounting } from '../src/solver/usageBudget';
-
-const renderRunInspection = checkedMarkdown(sourceMarkdown);
-const buildRunInspection = checkedInspection(sourceInspection);
 
 const roots: string[] = [];
 function fixture() {

@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { nativeProcess } from './nativeProcess';
 import {
   captureInstalledLeanSources,
   compareCodeUnits as compare,
@@ -162,13 +161,6 @@ function environmentIdentity(root: string, relative: string) {
   }
 }
 
-// Keep TextDecoder's public error type when verification crosses the addon boundary.
-function retrievalError(error: unknown): never {
-  if (error instanceof Error && error.message === 'The encoded data was not valid for encoding utf-8')
-    throw new TypeError(error.message);
-  throw error;
-}
-
 const packagePrefix = '.lake/packages/';
 
 function sourceLocation(projectRoot: string, corpus: Pick<MathRetrievalCorpus, 'packageSourceRoot'>, relative: string) {
@@ -182,8 +174,6 @@ function sourceLocation(projectRoot: string, corpus: Pick<MathRetrievalCorpus, '
 }
 
 export async function createMathRetrievalCorpus(root: string, scopes: readonly string[]): Promise<MathRetrievalCorpus> {
-  if (nativeProcess)
-    return corpusSchema.parse(await nativeProcess.captureRetrievalCorpus(root, scopes).catch(retrievalError));
   const sources = await captureInstalledLeanSources(root, scopes);
   const environmentPaths = new Set(['lean-toolchain', 'lake-manifest.json', 'lakefile.toml', 'lakefile.lean']);
   for (const source of sources) {
@@ -256,14 +246,6 @@ function verifyMathRetrievalCorpusWithVisitor(
   capturedSources?: ReadonlyMap<string, string>,
 ) {
   const corpus = corpusSchema.parse(value);
-  if (nativeProcess && !visit && !capturedSources) {
-    try {
-      nativeProcess.verifyRetrievalCorpus(root, JSON.stringify(corpus));
-    } catch (error) {
-      retrievalError(error);
-    }
-    return corpus;
-  }
   const projectRoot = path.join(fs.realpathSync(root), corpus.projectSubdirectory ?? '');
   if (fs.realpathSync(projectRoot) !== projectRoot) throw new Error('math_corpus_project_path_invalid');
   if (
@@ -1088,23 +1070,6 @@ export function searchMathRetrievalCorpusBatch(
     compare(a.name, b.name) ||
     compare(a.sourceModule, b.sourceModule) ||
     compare(a.sourceFile, b.sourceFile);
-  if (nativeProcess) {
-    try {
-      const packet = nativeProcess.searchRetrievalCorpus(
-        root,
-        JSON.stringify(corpusSchema.parse(value)),
-        queries,
-        limit,
-        goal,
-        cache,
-      );
-      return JSON.parse(packet) as {
-        queries: { query: string; totalMatches: number; truncated: boolean; results: Match[] }[];
-      };
-    } catch (error) {
-      retrievalError(error);
-    }
-  }
   const rankGoal = goal === undefined ? undefined : goalRanker(goal);
   const parsed = queries.map(query => {
     const reference = leanLookupReference(query);

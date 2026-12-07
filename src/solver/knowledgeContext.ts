@@ -1,7 +1,5 @@
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
-import type { CooperationState } from './cooperationShared';
 import type { ContextSection } from './contextCompiler';
-import { originalGoalTaskFocus } from './modules/search';
 import type { SolverProblem } from './problem';
 import {
   isAdvisoryTask,
@@ -126,29 +124,12 @@ export function taskKnowledgeSearchTarget(problem: SolverProblem, task: Cooperat
   return target && { ...target, consumer: { ...target.consumer, taskId: task.id, taskDigest: taskVersion(task) } };
 }
 
-function searchTargets(
-  problem: SolverProblem,
-  cooperation?: CooperationState,
-  action?: CooperativeAction,
-  environmentDigest?: string,
-): SearchTarget[] {
-  if (action?.kind === 'task') {
+type TaskSearchAction = Extract<CooperativeAction, { kind: 'task' }>;
+
+function searchTargets(problem: SolverProblem, action?: TaskSearchAction): SearchTarget[] {
+  if (action) {
     const target = taskKnowledgeSearchTarget(problem, action.task);
     return target ? [target] : [];
-  }
-  if (action && action.kind !== 'lead') return [];
-  if (action?.kind === 'lead' && cooperation?.tasks.length) {
-    const focus = originalGoalTaskFocus(cooperation.tasks, cooperation.groups, environmentDigest);
-    const targets = cooperation.tasks
-      .filter(node => focus.frontier.has(node.task.id))
-      .toSorted(
-        (a, b) => Number(focus.preferred.frontier.has(b.task.id)) - Number(focus.preferred.frontier.has(a.task.id)),
-      )
-      .flatMap(node => {
-        const target = taskKnowledgeSearchTarget(problem, node.task);
-        return target ? [target] : [];
-      });
-    if (targets.length) return targets.slice(0, maxTargets);
   }
   return problem.targets
     .flatMap(target => {
@@ -158,13 +139,8 @@ function searchTargets(
     .slice(0, maxTargets);
 }
 
-export function knowledgeContextConsumers(
-  problem: SolverProblem,
-  cooperation?: CooperationState,
-  action?: CooperativeAction,
-  environmentDigest?: string,
-): LeanResidualGoalConsumer[] {
-  return searchTargets(problem, cooperation, action, environmentDigest).flatMap(({ consumer }) =>
+export function knowledgeContextConsumers(problem: SolverProblem): LeanResidualGoalConsumer[] {
+  return searchTargets(problem).flatMap(({ consumer }) =>
     consumer.theoremName && consumer.proofPath
       ? [{ ...consumer, theoremName: consumer.theoremName, proofPath: consumer.proofPath }]
       : [],
@@ -174,8 +150,7 @@ export function knowledgeContextConsumers(
 /** Search exact assigned inputs; hits never become task dependencies, checks or accepted proofs. */
 export function knowledgeContextSections(input: {
   problem: SolverProblem;
-  cooperation?: CooperationState;
-  action?: CooperativeAction;
+  action?: TaskSearchAction;
   knowledge: KnowledgeContextSnapshot;
   environmentDigest?: string;
   installedLibrary?: KnowledgeContextSnapshot;
@@ -217,7 +192,7 @@ export function knowledgeContextSections(input: {
         hint.scope.challengeDigest === challengeDigest,
     ),
   );
-  const targets = searchTargets(problem, input.cooperation, input.action, input.environmentDigest).map(original => {
+  const targets = searchTargets(problem, input.action).map(original => {
     const residuals = input.residualGoals?.filter(
       goal =>
         canonicalMathJson(goal.consumer) === canonicalMathJson(original.consumer) &&

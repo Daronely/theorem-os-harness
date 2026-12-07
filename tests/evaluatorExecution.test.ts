@@ -5,13 +5,6 @@ import type { ProofCheck } from '../src/solver/modules/evidence';
 import type { SolverProblem } from '../src/solver/problem';
 
 const host = vi.hoisted(() => ({ run: vi.fn(), check: vi.fn(), git: vi.fn(), official: vi.fn() }));
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
 vi.mock('../src/math/verifier', () => ({ runMathematicsSandboxedCommand: host.run }));
 vi.mock('../src/solver/modules/evidence', () => ({ checkSolverProof: host.check }));
 vi.mock('../src/solver/problem', () => ({

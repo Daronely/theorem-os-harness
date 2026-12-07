@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from '../math/nativeProcess';
 import path from 'node:path';
 import { eraseFormalizationProofs, formalizationTargets } from '../math/formalizationSource';
 import { getLeanTaskEnvironment, type LeanTaskEnvironment } from '../math/leanTaskEnvironment';
@@ -179,27 +178,20 @@ export async function elaborateFormalization(
   writeMathFrozen(path.join(project, 'Formalization.lean'), source);
   const queryFile = 'FormalizationContext.lean',
     contextFile = '.lake/formalization-context.json';
-  const contextOptions = {
-    detailedContext: options.detailedContext === true,
-    semanticContext: options.semanticContext === true,
-    structureContext: options.structureContext === true,
-    boundedLibraryContext: options.boundedLibraryContext === true,
-  };
-  const query = nativeProcess
-    ? nativeProcess.formalizationContextQuery(contextOptions, targets)
-    : 'import Lean\nimport Formalization\n' +
-      leanStatementContextCommands(
-        targets.map(target => ({ id: target.name, name: target.name })),
-        [{ module: 'Formalization', file: 'Formalization.lean' }],
-        contextFile,
-        {
-          detailedContext: options.detailedContext,
-          semanticContext: options.semanticContext,
-          structureContext: options.structureContext,
-          ...(options.boundedLibraryContext === true ? { boundedLibraryContext: true } : {}),
-        },
-      ) +
-      '\n';
+  const query =
+    'import Lean\nimport Formalization\n' +
+    leanStatementContextCommands(
+      targets.map(target => ({ id: target.name, name: target.name })),
+      [{ module: 'Formalization', file: 'Formalization.lean' }],
+      contextFile,
+      {
+        detailedContext: options.detailedContext,
+        semanticContext: options.semanticContext,
+        structureContext: options.structureContext,
+        ...(options.boundedLibraryContext === true ? { boundedLibraryContext: true } : {}),
+      },
+    ) +
+    '\n';
   writeMathFrozen(path.join(project, queryFile), query);
   let proofEnvironment: Awaited<ReturnType<typeof prepareMathProofEnvironment>> | undefined;
   let diagnostics: Awaited<ReturnType<typeof runFormalizationDiagnostics>> | undefined;
@@ -249,78 +241,64 @@ export async function elaborateFormalization(
           : diagnostics.stderr || diagnostics.stdout || 'Lean did not finish elaborating the declarations.';
         throw new Error('formalization_elaboration_failed: ' + detail.slice(0, 2000));
       }
-      if (nativeProcess) {
-        compiled = JSON.parse(
-          nativeProcess.finishFormalizationElaboration(
-            directory,
-            source,
-            environment,
-            libraryFiles,
-            contextOptions,
-            diagnostics,
-            libraryPack,
-          ),
-        );
-      } else {
-        const retained = captureDiagnostics(
-          directory,
-          project,
-          source,
+      const retained = captureDiagnostics(
+        directory,
+        project,
+        source,
+        sourceSha256,
+        query,
+        config.files,
+        libraryFiles,
+        diagnostics,
+      );
+      const contextText = retained.contextExport.text;
+      const contexts = parseLeanStatementContexts(
+        contextText,
+        targets.map(target => target.name),
+        options,
+      );
+      if (
+        (options.detailedContext === true || options.structureContext === true) &&
+        [...contexts.values()].some(context => !context.bindings)
+      )
+        throw new Error('formalization_detailed_context_missing');
+      if (
+        (options.semanticContext === true || options.structureContext === true) &&
+        [...contexts.values()].some(context => !context.semantic)
+      )
+        throw new Error('formalization_semantic_context_missing');
+      if (options.structureContext === true && [...contexts.values()].some(context => !context.structures))
+        throw new Error('formalization_structure_context_missing');
+      const snapshot = {
+        schema: 'theorem-os.formalization-snapshot.v1',
+        source,
+        sourceSha256,
+        environment,
+        environmentDigest: config.dependencyDigest,
+        targets: targets.map(target => ({ ...target, context: contexts.get(target.name)! })),
+      };
+      const evidence = {
+        ...diagnostics,
+        ...(libraryPack ? { libraryPack } : {}),
+        ...retained,
+      };
+      if (Buffer.byteLength(canonicalMathJson(evidence)) > 8_000_000)
+        throw new Error('formalization_compilation_evidence_incomplete');
+      compiled = {
+        source,
+        sourceSha256,
+        environmentDigest: config.dependencyDigest,
+        targets,
+        snapshot,
+        snapshotDigest: mathDigest(canonicalMathJson(snapshot)),
+        compilation: {
+          exitCode: 0,
+          timedOut: false,
           sourceSha256,
-          query,
-          config.files,
-          libraryFiles,
-          diagnostics,
-        );
-        const contextText = retained.contextExport.text;
-        const contexts = parseLeanStatementContexts(
-          contextText,
-          targets.map(target => target.name),
-          options,
-        );
-        if (
-          (options.detailedContext === true || options.structureContext === true) &&
-          [...contexts.values()].some(context => !context.bindings)
-        )
-          throw new Error('formalization_detailed_context_missing');
-        if (
-          (options.semanticContext === true || options.structureContext === true) &&
-          [...contexts.values()].some(context => !context.semantic)
-        )
-          throw new Error('formalization_semantic_context_missing');
-        if (options.structureContext === true && [...contexts.values()].some(context => !context.structures))
-          throw new Error('formalization_structure_context_missing');
-        const snapshot = {
-          schema: 'theorem-os.formalization-snapshot.v1',
-          source,
-          sourceSha256,
-          environment,
-          environmentDigest: config.dependencyDigest,
-          targets: targets.map(target => ({ ...target, context: contexts.get(target.name)! })),
-        };
-        const evidence = {
-          ...diagnostics,
-          ...(libraryPack ? { libraryPack } : {}),
-          ...retained,
-        };
-        if (Buffer.byteLength(canonicalMathJson(evidence)) > 8_000_000)
-          throw new Error('formalization_compilation_evidence_incomplete');
-        compiled = {
-          source,
-          sourceSha256,
-          environmentDigest: config.dependencyDigest,
-          targets,
-          snapshot,
-          snapshotDigest: mathDigest(canonicalMathJson(snapshot)),
-          compilation: {
-            exitCode: 0,
-            timedOut: false,
-            sourceSha256,
-            environmentDigest: diagnostics.environmentDigest,
-            diagnostics: evidence,
-          },
-        };
-      }
+          environmentDigest: diagnostics.environmentDigest,
+          diagnostics: evidence,
+        },
+      };
     } finally {
       await proofEnvironment?.dispose();
     }

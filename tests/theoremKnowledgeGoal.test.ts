@@ -228,3 +228,33 @@ describe('top-level iff conclusions for direct library applications', () => {
     },
   );
 });
+
+describe('closed-type statement reading', () => {
+  it('numbers bound names by later use, so renamed binders and named hypotheses agree', () => {
+    const left = splitStatement('∀ {k : ℕ} (N : Matrix (Fin k) (Fin k) ℝ), k ≤ 29 → N.PosDef → IsUniversal N')!;
+    const right = splitStatement('∀ {n : ℕ} (M : Matrix (Fin n) (Fin n) ℝ) (h : n ≤ 29), M.PosDef → IsUniversal M')!;
+    expect(left.conclusion).toBe('IsUniversal _b1');
+    expect(left.parts.map(part => part.key)).toEqual(right.parts.map(part => part.key));
+    expect(left.conclusion).toBe(right.conclusion);
+    const dependentArrow = splitStatement(
+      '∀ {k : ℕ} (N : Matrix (Fin k) (Fin k) ℝ), (h : k ≤ 29) → N.PosDef → IsUniversal N',
+    )!;
+    expect(dependentArrow.parts.map(part => part.key)).toEqual(left.parts.map(part => part.key));
+    expect(dependentArrow.conclusion).toBe(left.conclusion);
+    expect(splitStatement('∀ x ∈ S, ∀ M, P x M -> Q M')).toMatchObject({ conclusion: 'Q _b1' });
+    // Qualified names that merely contain a bound name are not renamed.
+    expect(splitStatement('∀ (N : ℕ), Foo.N N')!.conclusion).toBe('Foo.N _b0');
+  });
+
+  it('keeps scoped arrows and iff conclusions intact and refuses shapes it does not read', () => {
+    expect(splitStatement('∀ n : ℕ, (∃ m, m → n) → P')!.parts.map(part => part.key)).toEqual(['ℕ', '∃ m, m → _b0']);
+    expect(splitStatement('A → ∃ x, B x → C')).toMatchObject({ parts: [{ key: 'A' }], conclusion: '∃ x, B x → C' });
+    expect(splitStatement('A → B ↔ C')).toMatchObject({ parts: [], conclusion: 'A → B ↔ C' });
+    expect(splitStatement('A → ∀ x, B x ↔ C')).toMatchObject({
+      parts: [{ key: 'A' }, { key: '?', binder: true }],
+      conclusion: 'B _b0 ↔ C',
+    });
+    expect(splitStatement('∀ ⟨a, b⟩ : ℕ × ℕ, a = b')).toBeUndefined();
+    expect(splitStatement('∀ x')).toBeUndefined();
+  });
+});

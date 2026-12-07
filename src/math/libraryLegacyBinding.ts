@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import { mathDigest } from './mathRuntimeIo';
 import {
@@ -113,26 +112,6 @@ export function validateLegacyLibraryBinding(
     hash.safeParse(expectedSha256).success && mathDigest(bytes) === expectedSha256,
     'binding_digest_mismatch',
   );
-  if (nativeProcess) {
-    const buffer = (name: keyof LegacyLibraryArtifacts) => {
-      const data = original[name];
-      requireLegacy(
-        data instanceof Uint8Array && data.byteLength <= legacyLibraryArtifactLimits[name],
-        'artifact_size',
-      );
-      return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    };
-    const files = {
-      'pack.json': buffer('pack.json'),
-      'library.json': buffer('library.json'),
-      'verification.json': buffer('verification.json'),
-    };
-    return nativeProcess.validateLegacyRelease(
-      files,
-      Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
-      expectedSha256,
-    );
-  }
   const binding = legacyBindingSchema.parse(parseLibraryJson(bytes));
   for (const [name, limit] of Object.entries(legacyLibraryArtifactLimits)) {
     const data = original[name as keyof LegacyLibraryArtifacts];

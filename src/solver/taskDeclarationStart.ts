@@ -1,6 +1,5 @@
 import { maskLeanComments } from '../math/leanSyntax';
 import { inspectLeanDeclarationRegions } from '../math/leanSource';
-import { nativeProcess } from '../math/nativeProcess';
 
 // Attribute lines and `omit/include/open/... in` commands bind to the next command, which is `end NS` once their declaration is removed.
 const modifiers =
@@ -22,7 +21,6 @@ function attributes(command: string): boolean {
 /** Move an attached document comment, attribute lines and `... in` prefix commands with their declaration
  * without changing archived patch text. The result never precedes `floor`, the previous declaration's end. */
 export function declarationStartWithDoc(source: string, startOffset: number, floor?: number): number {
-  if (nativeProcess) return nativeProcess.taskDeclarationStart(source, startOffset, floor);
   const lineStart = source.lastIndexOf('\n', startOffset - 1) + 1;
   const low = Math.min(
     lineStart,

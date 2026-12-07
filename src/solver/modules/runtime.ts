@@ -2,7 +2,7 @@ import { createCodexMathSession } from '../../runtime/codexSession';
 import { checkTaskProof } from '../cooperativeProof';
 import { prepareLibraryApplication } from '../libraryApplication';
 import { closeTaskByTactics } from '../tacticBattery';
-import { buildResearchContext, buildStatementReviewContext } from './context';
+import { buildResearchContext } from './context';
 import { checkSolverProof } from './evidence';
 import { executeResearch } from './execution';
 import {
@@ -27,7 +27,7 @@ export const directRuntimeModules = {
     applyLibrary: prepareLibraryApplication,
   },
   M3: { version: versions.M3!, select: selectResearchAction, retry: planResearchRetry },
-  M4: { version: versions.M4!, build: buildResearchContext, statement: buildStatementReviewContext },
+  M4: { version: versions.M4!, build: buildResearchContext },
   // Preserve the organization version used by saved method digests.
   M5: { version: versions.M5! },
 };
@@ -84,12 +84,13 @@ export function configurableRuntimeModules(
   } = configuredResearchModuleIdentity(plan, coordination, workers);
   const base = versionedRuntimeModules(identity);
   if (!customized || !configuration) return base;
+  // M5 rules still bind historical method identities. The retired dispatcher no longer uses them.
+  const applied = rules.filter(module => module.slot !== 'M5');
   return {
     ...base,
     M4: {
       ...base.M4,
       build: (problem, state, access) => {
-        const applied = rules.filter(module => module.slot !== 'M5' || Boolean(state.cooperation));
         const context = base.M4.build(problem, state, {
           ...access,
           customModuleRules: applied,

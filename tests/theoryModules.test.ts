@@ -8,14 +8,12 @@ import { LEAN_EVAL_BENCHMARK_COMMIT } from '../src/math/leanEvalCatalogAdapter';
 import { hashMathFormalSourceDeclaration } from '../src/math/leanSource';
 import { mathDigest } from '../src/math/mathRuntimeIo';
 import { theoryModuleFiles, theoryModuleSource } from '../src/math/theoryModules';
-import { applyTaskChanges, taskChanges } from '../src/solver/cooperativeProof';
+import { taskChanges } from '../src/solver/cooperativeProof';
 import type { SolverRunState } from '../src/solver/archive';
 import { buildResearchContext } from '../src/solver/modules/context';
-import { taskVersion } from '../src/solver/tasks';
 import {
   assertSolverSources,
   commitSolverSources,
-  committedSource,
   git,
   readSolverProblem,
   solverProofImports,
@@ -46,7 +44,6 @@ const goal: CooperativeTask = {
 describe('theory modules in owned slot files', () => {
   let directory: string, workspace: string, project: string, problem: SolverProblem;
   const write = (file: string, source: string) => fs.writeFileSync(path.join(project, file), source);
-  const read = (file: string) => fs.readFileSync(path.join(project, file), 'utf8');
 
   beforeEach(() => {
     directory = temporaryDirectory('theory-modules-');
@@ -116,7 +113,7 @@ describe('theory modules in owned slot files', () => {
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
 
-  it('keeps the namespace context frozen, allows imports between modules and replays a theory onto the seed', () => {
+  it('keeps the namespace context frozen, allows imports between modules and records their declarations', () => {
     expect(problem.ownedFiles).toEqual(['Submission.lean', t01, t02]);
     expect(problem.declarations[t01!]).toEqual([]);
     expect(solverProofImports(problem, 'import Submission.Theory.T01\nimport Submission.Theory.T99\n')).toEqual([
@@ -135,17 +132,6 @@ describe('theory modules in owned slot files', () => {
       [t01, 'Sq.f_zero'],
       [t02, 'Sq.f_two'],
     ]);
-    const imports = [
-      { file: 'Submission.lean', module: 'Submission.Theory.T02' },
-      { file: t02!, module: 'Submission.Theory.T01' },
-    ];
-    const delivered = Object.fromEntries(problem.ownedFiles.map(file => [file, read(file)]));
-    for (const file of problem.ownedFiles)
-      write(file, committedSource(workspace, problem.baseCommit, `generated/p/${file}`));
-    applyTaskChanges(problem, workspace, changes, imports);
-    const lines = (source: string) => source.split('\n').filter(line => line.trim());
-    for (const file of problem.ownedFiles) expect(lines(read(file))).toEqual(lines(delivered[file]!));
-
     write(t01!, 'import Submission.Theory.T02\n' + squares);
     expect(() => assertSolverSources(problem, workspace)).toThrow('math_local_module_import_cycle');
     for (const changed of [
@@ -203,69 +189,36 @@ describe('theory module guidance in research prompts', () => {
       declarations: Object.fromEntries(owned.map(file => [file, []])),
       contract: { formalStatement: 'theorem main : True := by sorry', assumptions: [] },
     }) as unknown as SolverProblem;
-  const lemma: CooperativeTask = {
-    id: 'api',
-    kind: 'lemma',
-    objective: 'Basic API',
-    theoremName: 'Submission.Theory.Sq.f_zero',
-    type: 'True',
-    proofPath: modules[0]!,
-    dependsOn: [],
-    revision: 0,
-  };
-  const build = (problem: SolverProblem, task?: CooperativeTask) =>
-    buildResearchContext(
-      problem,
-      { cooperation: { tasks: [{ task: lemma, status: 'pending', attempts: 0 }] } } as unknown as SolverRunState,
-      {
-        root: '/runtime',
-        worktree: '/proof',
-        environment: {},
-        taskText: 'Prove it',
-        retrievalRoot: '/library',
-        maxOptionalContextBytes: 0,
-        frozenContexts: Object.fromEntries(problem.ownedFiles.map(file => [file, ''])),
-        assignment: task
-          ? {
-              kind: 'task',
-              task,
-              assignment: {
-                taskId: task.id,
-                taskDigest: taskVersion(task),
-                workerId: 'worker',
-                seedCommit: 'fixed-commit',
-              },
-            }
-          : { kind: 'lead', seedCommit: 'fixed-commit' },
-      },
-    ).instructions;
+  const build = (problem: SolverProblem) =>
+    buildResearchContext(problem, {} as SolverRunState, {
+      root: '/runtime',
+      worktree: '/proof',
+      environment: {},
+      taskText: 'Prove it',
+      retrievalRoot: '/library',
+      maxOptionalContextBytes: 0,
+      frozenContexts: Object.fromEntries(problem.ownedFiles.map(file => [file, ''])),
+    }).instructions;
 
-  it('collapses theory modules, offers them as proof paths and asks for definition sanity lemmas', () => {
+  it('collapses theory modules and asks for definition sanity lemmas', () => {
     const owned = ['Submission.lean', ...modules, ...certificateSlotFiles(2)].toSorted();
-    const lead = build(fixture(owned));
-    expect(lead).toContain('Edit only /proof/RESEARCH.md, /proof/.scratch/plan.json.');
-    expect(lead).toContain('Leave all Lean source files, imports and environment configuration unchanged.');
-    const worker = build(fixture(owned), lemma);
+    const worker = build(fixture(owned));
     expect(worker).toContain(
       'Edit only /proof/Submission.lean, the 3 theory modules /proof/Submission/Theory/T01.lean … ' +
         '/proof/Submission/Theory/T03.lean, the 2 certificate modules /proof/Submission/Certificates/Part01.lean … ' +
-        '/proof/Submission/Certificates/Part02.lean, /proof/RESEARCH.md, ',
-    );
-    expect(lead).toContain(
-      `Choose proofPath from ${JSON.stringify(['Submission.lean', ...modules])}; workers generate ` +
-        'Submission/Certificates modules and import them from these files; place reusable theory in the Submission/Theory modules',
+        '/proof/Submission/Certificates/Part02.lean, /proof/RESEARCH.md.',
     );
     expect(worker).toContain(
       'Submission/Theory/T01.lean … Submission/Theory/T03.lean are owned theory-library modules',
     );
     expect(worker).toContain('a theorem named Foo.bar there is Submission.Theory.Foo.bar');
-    expect(lead).toContain('Pair each definition with a typed sanity lemma');
+    expect(worker).toContain('sanity lemma');
 
     const plain = build(fixture(['Submission.lean']));
-    expect(plain).toContain('Choose proofPath from ["Submission.lean"]; goals infer');
+    expect(plain).toContain('Edit only /proof/Submission.lean, /proof/RESEARCH.md.');
     expect(plain).not.toContain('theory-library');
-    expect(build(fixture(['Submission.lean', modules[0]!]), lemma)).toContain(
-      'Edit only /proof/Submission.lean, /proof/Submission/Theory/T01.lean, /proof/RESEARCH.md, ',
+    expect(build(fixture(['Submission.lean', modules[0]!]))).toContain(
+      'Edit only /proof/Submission.lean, /proof/Submission/Theory/T01.lean, /proof/RESEARCH.md.',
     );
   });
 });

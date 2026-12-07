@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,8 +12,6 @@ export function readLeanProbeSnapshotFile(
   target?: string,
   buffer?: Buffer,
 ): Readonly<{ digest: string; identity: string; bytes: number; mode: number }> {
-  if (nativeProcess)
-    return nativeProcess.copyProbeSnapshotFile(source, checkpoint, buffer?.byteLength ?? 1024 * 1024, target);
   buffer ??= Buffer.alloc(1024 * 1024);
   checkpoint();
   assertMathCanonicalPath(source);
@@ -110,7 +107,6 @@ export function listLeanProbePackageInputs(
   checkpoint: () => void,
   contents: 'complete' | 'sources' = 'complete',
 ): PackageInput[] {
-  if (nativeProcess) return nativeProcess.listProbePackageInputs(root, contents === 'sources', checkpoint);
   assertMathCanonicalPath(root);
   const files: PackageInput[] = [];
   const ancestors = new Set<string>();

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { nativeProcess } from '../math/nativeProcess';
 import { z } from 'zod';
 import {
   canonicalMathJson,
@@ -197,7 +196,6 @@ const rootId = (
 
 /** Validate frozen advisory output without starting Lean or requiring its old environment. */
 export function validateKnowledgeEnrichment(value: unknown): KnowledgeEnrichment {
-  if (nativeProcess) return nativeProcess.validateKnowledgeEnrichment(value);
   const parsed = enrichmentSchema.safeParse(value);
   if (!parsed.success) throw new Error('math_knowledge_enrichment_schema_invalid');
   const result = parsed.data,
@@ -450,7 +448,6 @@ export function readKnowledgeEnrichment(file: string, expectedSha256?: string): 
 
 /** Enrichment snapshots are immutable and retain the exact query and diagnostic bytes. */
 export function writeKnowledgeEnrichment(file: string, value: unknown) {
-  if (nativeProcess) return nativeProcess.writeKnowledgeEnrichment(file, value);
   const result = validateKnowledgeEnrichment(value),
     absolute = path.resolve(file);
   assertMathCanonicalPath(absolute);
@@ -676,19 +673,6 @@ export async function enrichAcceptedKnowledge(
   options: { env?: NodeJS.ProcessEnv; signal?: AbortSignal; timeoutMs?: number; retryFile?: string } = {},
 ): Promise<KnowledgeEnrichment> {
   options.signal?.throwIfAborted();
-  if (nativeProcess) {
-    const request = nativeProcess.prepareEnrichmentRequest(manifestFile, problemId, options.retryFile);
-    const collected = await collectLeanKnowledgeEnrichment({
-      projectRoot: request.projectRoot,
-      roots: request.roots,
-      ...(options.retryFile === undefined ? {} : { queryIndices: request.indices }),
-      env: options.env,
-      signal: options.signal,
-      timeoutMs: options.timeoutMs ?? Infinity,
-    });
-    options.signal?.throwIfAborted();
-    return nativeProcess.finishEnrichmentRequest(request, collected);
-  }
   const initial = acceptedSnapshot(manifestFile),
     prepared = initial.prepare(problemId);
   if (!prepared.binding.roots.length) throw new Error('math_knowledge_enrichment_no_roots');

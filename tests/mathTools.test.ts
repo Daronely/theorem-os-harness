@@ -287,7 +287,7 @@ describe('math tools in research context', () => {
       environment,
       taskText: 'Prove it.\n',
       retrievalRoot: workspace,
-      assignment: { kind: 'lead', seedCommit: problem.baseCommit },
+
       ...(mathTools ? { mathTools } : {}),
       frozenContexts: Object.fromEntries(
         problem.ownedFiles.map(file => [

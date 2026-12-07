@@ -39,7 +39,7 @@ import {
   researchFailureReason,
 } from './modules/search';
 import { buildTokenBudget, initializeUsageAccounting, modelDispatchAllowed } from './usageBudget';
-import { driveResearch, type ResearchDriver, type DispatchOutcome, type SettlementOutcome } from './researchLoop';
+import { driveResearch, type DispatchOutcome, type SettlementOutcome } from './researchLoop';
 import { ResearchUsage } from './researchUsage';
 import { inspectKnowledgeUses, type KnowledgeUse } from './knowledgeUsage';
 import { checkKnowledgeApplications } from './knowledgeApplications';
@@ -110,7 +110,6 @@ export async function runResearchLead(input: {
   proofTimeoutMs?: number;
   executionBudget?: { remainingMs(): number; setWaiting(waiting: boolean): void };
   softSlice?: SoftSliceSettings;
-  drive?: ResearchDriver;
   onTailStop?: () => void;
   save: () => void;
   emit: (event: string, details?: Record<string, unknown>) => void;
@@ -1231,7 +1230,7 @@ export async function runResearchLead(input: {
       }
       let dispatchedTurn!: DispatchedTurn;
       let proofTurn!: ProofTurn;
-      await (input.drive ?? driveResearch)(async step => {
+      await driveResearch(async step => {
         switch (step) {
           case 'poll':
             return { after: 'poll', aborted: signal.aborted, review: Boolean(nativePlanReview) };

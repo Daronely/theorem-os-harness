@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { readyResearchTasks, taskCanStart } from '../src/solver/modules/search';
 import {
   isFinalCandidateReview,
-  markTaskAcceptance,
   parseCooperationPlan,
-  taskVersion,
   type CooperativeTask,
   type TaskRecord,
 } from '../src/solver/tasks';
@@ -22,51 +19,19 @@ const node = (id: string, kind: CooperativeTask['kind']): TaskRecord => ({
   status: 'pending',
   attempts: 0,
 });
-function accepted(record: TaskRecord) {
-  record.status = 'integrated';
-  record.integratedCheck = {
-    passed: true,
-    taskDigest: taskVersion(record.task),
-    conditions: [],
-    commit: 'source',
-    sourceDigest: 'digest',
-    seedCommit: 'seed',
-    changes: [],
-    verification: {
-      schema: 'deepscientist.mathematics.verification-batch/v1',
-      status: 'kernel_verified',
-      targetCommit: 'projection',
-      sessionId: 'fixture',
-      startedAt: 1,
-      checkedAt: 2,
-      durationMs: 1,
-      events: [],
-      results: [],
-    },
-  };
-  markTaskAcceptance(record.integratedCheck);
-  return record;
-}
-
 describe('candidate review is reserved for the fixed Reviewer', () => {
-  it.each(['research', 'sketch', 'legacy'] as const)('never schedules a %s candidate review as ordinary work', kind => {
-    const goal = accepted(node('goal', 'goal'));
+  it.each(['research', 'sketch', 'legacy'] as const)('recognizes a %s candidate review', kind => {
     const review = node(
       kind === 'legacy' ? 'independent_candidate_review' : 'review',
       kind === 'sketch' ? 'sketch' : 'research',
     );
     review.task = { ...review.task, reviewScope: kind === 'legacy' ? 'feasibility' : 'final-candidate' };
-    const tasks = [goal, review];
     expect(isFinalCandidateReview(review.task)).toBe(true);
-    expect(taskCanStart(review.task, tasks)).toBe(false);
-    expect(readyResearchTasks(tasks)).not.toContain(review);
   });
 
   it('keeps mathematical feasibility research available before its proof dependencies', () => {
-    const goal = node('goal', 'goal'),
-      research = node('route_audit', 'research');
+    const research = node('route_audit', 'research');
     research.task = { ...research.task, reviewScope: 'feasibility', dependsOn: ['goal'] };
-    expect(taskCanStart(research.task, [goal, research])).toBe(true);
     expect(isFinalCandidateReview(research.task)).toBe(false);
   });
 

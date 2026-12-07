@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +17,6 @@ import { leanDiagnosticEnvironmentIdentity } from './leanResidualGoals';
 
 /** Parse and elaborate a closed type as data; never splice a requested type into executable Lean commands. */
 export function leanTypeDiagnosticCommands(type: string, output: string, application?: string) {
-  if (nativeProcess) return nativeProcess.leanTypeQueryCommands(type, output, application);
   return [
     'set_option autoImplicit false',
     'set_option pp.fullNames true',
@@ -62,7 +60,6 @@ export function leanTypeDiagnosticProjection(input: {
   type: string;
   expression?: string;
 }) {
-  if (nativeProcess) return nativeProcess.leanTypeQueryProjection(input);
   const context = leanDeclarationContextCommands(
     input.files.find(file => file.file === input.file)!.source,
     input.context,

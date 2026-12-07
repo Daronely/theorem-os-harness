@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import { mathDigest } from './mathRuntimeIo';
 
 /** Project declarations in the elaborated type and proof, including implicit and transitive uses. */
@@ -57,8 +56,6 @@ export function leanReferenceCommands(
   marker: string,
   options?: LeanReferenceCollectionOptions,
 ): string[] {
-  if (nativeProcess)
-    return nativeProcess.leanReferenceCommands(theoremName, modules, marker, options && limits(options));
   if (options) return leanReferenceCommandsV2(theoremName, modules, marker, options);
   return [
     'run_cmd do',
@@ -177,7 +174,6 @@ export function parseLeanReferenceReport(
   options: LeanReferenceCollectionOptions = {},
 ): LeanReferenceReport {
   const bound = limits(options);
-  if (nativeProcess) return nativeProcess.leanReferenceReport(stdout, marker, files, { ...options, ...bound });
   const unavailable = (reason: LeanReferenceFailureReason): LeanReferenceReport => ({ status: 'unavailable', reason });
   const lines = stdout
     .split('\n')

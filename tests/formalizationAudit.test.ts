@@ -37,13 +37,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-vi.mock('../src/math/nativeProcess', async importOriginal => {
-  const addon = process.env.THEOREMOS_TEST_PROCESS_ADDON;
-  if (!addon) return importOriginal();
-  const handle = { exports: {} };
-  process.dlopen(handle, addon);
-  return { nativeProcess: handle.exports };
-});
 
 function fixture(padding = 0) {
   const parent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'formalization-audit-')));

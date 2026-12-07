@@ -53,7 +53,6 @@ export const teamDeclarationListSchema = z
   )
   .min(1);
 export const declarationSubmissionSchema = z.object({ declarations: teamDeclarationListSchema.max(32) }).strict();
-const teamDeclarationSubmissionSchema = z.object({ declarations: teamDeclarationListSchema }).strict();
 export type DeclarationSubmission = z.infer<typeof declarationSubmissionSchema>;
 export type DeclarationArtifactIdentity = Pick<SolverRunState, 'runId' | 'problem' | 'environmentDigest'>;
 export type DeclarationArtifact = Readonly<{
@@ -124,7 +123,6 @@ export const segmentSchema = z
   })
   .strict();
 
-const emptyDeclarationSubmission = z.object({ declarations: z.tuple([]) }).strict();
 const fail = (reason: string): never => {
   throw new Error(`math_declaration_artifact_${reason}`);
 };
@@ -151,8 +149,8 @@ const sameIdentity = (
 const submissionFail = (reason: string): never => {
   throw new DeclarationSubmissionError(`math_declaration_artifact_${reason}`);
 };
-function parseDeclarationSubmission(value: unknown, schema = declarationSubmissionSchema): DeclarationSubmission {
-  const parsed = schema.safeParse(value);
+function parseDeclarationSubmission(value: unknown): DeclarationSubmission {
+  const parsed = declarationSubmissionSchema.safeParse(value);
   if (!parsed.success)
     throw new DeclarationSubmissionError(`math_declaration_artifact_submission_invalid:${parsed.error.message}`, {
       cause: parsed.error,
@@ -169,10 +167,7 @@ function submissionContent<T>(operation: () => T, correctable: readonly string[]
   }
 }
 
-export function readDeclarationSubmission(
-  worktree: string,
-  options?: { allowEmpty?: boolean },
-): DeclarationSubmission | undefined {
+export function readDeclarationSubmission(worktree: string): DeclarationSubmission | undefined {
   const file = path.join(worktree, '.scratch', DECLARATION_SUBMISSION_FILE);
   if (!fs.existsSync(file)) return undefined;
   assertMathCanonicalPath(file);
@@ -185,7 +180,6 @@ export function readDeclarationSubmission(
       throw new DeclarationSubmissionError('math_declaration_artifact_submission_invalid_json', { cause: error });
     throw error;
   }
-  if (options?.allowEmpty && emptyDeclarationSubmission.safeParse(value).success) return undefined;
   return parseDeclarationSubmission(value);
 }
 
@@ -420,12 +414,6 @@ type DeclarationCheckInput = {
   signal: AbortSignal;
   timeoutMs?: number;
 };
-type TeamDeclarationCheckInput = DeclarationCheckInput & {
-  /** Checks writer shutdown, run identity and the exact commit of the input workspace. */
-  assertFrozenSource: () => void;
-  /** Only for host-selected declarations whose signature comes from independently checked source. */
-  inferredExpectedTypes?: ReadonlySet<string>;
-};
 type StoppedDeclarationCheckInput = DeclarationCheckInput & { assertWriterStopped: () => void };
 type DeclarationCheckSnapshot = { project?: ReturnType<typeof createTaskSourceProjector>; sourceDigest?: string };
 
@@ -458,13 +446,7 @@ export function createDeclarationArtifactChecker(input: Omit<StoppedDeclarationC
       return fail('source_changed');
   };
   const check = (declarations: DeclarationSubmission['declarations'], batchOnly = false) =>
-    checkArtifacts(
-      { ...input, declarations, assertFrozenSource },
-      declarationSubmissionSchema,
-      false,
-      snapshot,
-      batchOnly,
-    );
+    checkArtifacts({ ...input, declarations, assertFrozenSource }, snapshot, batchOnly);
   return Object.assign((declarations: DeclarationSubmission['declarations']) => check(declarations), {
     /** The continuation importer handles each candidate separately when a batch cannot be checked. */
     async tryBatch(declarations: DeclarationSubmission['declarations']) {
@@ -479,21 +461,12 @@ export function createDeclarationArtifactChecker(input: Omit<StoppedDeclarationC
   });
 }
 
-/** Host deliveries can include checked peer declarations in addition to a bounded member submission. */
-export async function checkTeamDeclarationArtifacts(
-  input: TeamDeclarationCheckInput,
-): Promise<readonly DeclarationArtifact[]> {
-  return checkArtifacts(input, teamDeclarationSubmissionSchema, true);
-}
-
 async function checkArtifacts(
-  input: TeamDeclarationCheckInput,
-  schema: typeof declarationSubmissionSchema,
-  allowAuxiliaryDefinitions: boolean,
-  snapshot: DeclarationCheckSnapshot = {},
+  input: DeclarationCheckInput & { assertFrozenSource: () => void },
+  snapshot: DeclarationCheckSnapshot,
   batchOnly = false,
 ) {
-  const declarations = parseDeclarationSubmission({ declarations: input.declarations }, schema).declarations;
+  const declarations = parseDeclarationSubmission({ declarations: input.declarations }).declarations;
   const { state, worktree, commit, signal, assertFrozenSource } = input,
     { problem } = state;
   commitHash.parse(commit);
@@ -514,70 +487,54 @@ async function checkArtifacts(
           () => locateKnowledgeDeclaration(source, declaration.name),
           ['math_knowledge_declaration_missing_or_ambiguous'],
         );
-        const definition = declaration.kind === 'definition';
-        if (definition) {
-          if (!allowAuxiliaryDefinitions) return submissionFail('requires_theorem');
-          if (
-            location.kind !== 'definition' ||
-            !/^(?:def|abbrev)\s/u.test(source.slice(location.startOffset, location.bodyOffset))
-          )
-            return submissionFail('requires_definition');
-        } else if (location.kind !== 'theorem') return submissionFail('requires_theorem');
+        if (declaration.kind === 'definition' || location.kind !== 'theorem') return submissionFail('requires_theorem');
         const declarationHash = mathDigest(location.declarationType);
         const declarationDigest = declarationIdentity(declaration, declarationHash);
         const name = leanNameWithoutRoot(declaration.name);
         const original = problem.targets.find(
           target => target.proofPath === declaration.file && leanNameWithoutRoot(target.theoremName) === name,
         );
-        if (definition && original) return submissionFail('definition_must_be_auxiliary');
         // A transient projection request reuses source isolation, not cooperation state or scheduling.
-        const checkHelperInDraft =
-          input.inferredExpectedTypes?.has(declaration.file + '\0' + declaration.name) === true;
-        const type = checkHelperInDraft ? undefined : declaration.type;
         const task: CooperativeTask = {
           id: `declaration-${declarationDigest}`,
           kind: original ? 'goal' : 'lemma',
-          ...(definition && { declaration: 'definition' }),
           objective: declaration.description || `Check ${declaration.name}`,
           proofPath: declaration.file,
           theoremName: original?.theoremName ?? name,
-          type,
+          type: declaration.type,
           dependsOn: [],
           revision: 0,
         };
-        return { declaration, declarationHash, declarationDigest, task, checkHelperInDraft };
+        return { declaration, declarationHash, declarationDigest, task };
       });
-      const { checkHelperInDraft, task } = prepared[0]!;
-      let checkedCommit = commit;
-      if (!checkHelperInDraft) {
-        const projector = batched
-          ? createTaskSourceProjector(problem, worktree, commit)
-          : (snapshot.project ??= createTaskSourceProjector(problem, worktree, commit, { compact: true }));
-        const project = (target: CooperativeTask) =>
-          submissionContent(
-            () => projector(target, []),
-            [
-              'math_task_type_invalid',
-              'math_task_missing_declaration',
-              'math_task_ambiguous_declaration',
-              'math_task_requires_theorem',
-              'math_task_requires_definition',
-              'math_task_helper_is_original_declaration',
-            ],
-          );
-        const sources = project(task);
-        // Full projections retain shared helpers. Only combine targets whose isolated inputs match.
-        for (const item of prepared.slice(1)) {
-          const other = project(item.task);
-          if (sources.size !== other.size || [...sources].some(([file, text]) => other.get(file) !== text)) return;
-        }
-        for (const [file, text] of sources) fs.writeFileSync(path.join(projectRoot, file), text);
-        checkedCommit = commitSolverProjection(
-          problem,
-          checkout,
-          batched ? 'Check declarations' : `Check declaration ${first.name}`,
+      const { task } = prepared[0]!;
+      const projector = batched
+        ? createTaskSourceProjector(problem, worktree, commit)
+        : (snapshot.project ??= createTaskSourceProjector(problem, worktree, commit, { compact: true }));
+      const project = (target: CooperativeTask) =>
+        submissionContent(
+          () => projector(target, []),
+          [
+            'math_task_type_invalid',
+            'math_task_missing_declaration',
+            'math_task_ambiguous_declaration',
+            'math_task_requires_theorem',
+            'math_task_requires_definition',
+            'math_task_helper_is_original_declaration',
+          ],
         );
+      const sources = project(task);
+      // Full projections retain shared helpers. Only combine targets whose isolated inputs match.
+      for (const item of prepared.slice(1)) {
+        const other = project(item.task);
+        if (sources.size !== other.size || [...sources].some(([file, text]) => other.get(file) !== text)) return;
       }
+      for (const [file, text] of sources) fs.writeFileSync(path.join(projectRoot, file), text);
+      const checkedCommit = commitSolverProjection(
+        problem,
+        checkout,
+        batched ? 'Check declarations' : `Check declaration ${first.name}`,
+      );
       const result = await checkProjectedDeclarations(
         problem,
         checkout,
@@ -600,8 +557,7 @@ async function checkArtifacts(
                 ),
               }
             : { expectedDeclarationType: task.type }),
-          prepareLocalDependencies: checkHelperInDraft || problem.kind === 'lean-eval',
-          ...(checkHelperInDraft ? { checkDeclarationsInDraft: true } : {}),
+          prepareLocalDependencies: problem.kind === 'lean-eval',
           collectDeclarationReferences: true,
           ...(input.continuation && { continuationDeclarations: true }),
         },
@@ -669,16 +625,7 @@ async function checkArtifacts(
     }
     return checked;
   };
-  // The verifier accepts at most 64 targets. Keep single-declaration and inferred-type checks
-  // on their existing path, including when an older team delivery exceeds the batch bound.
-  if (
-    (allowAuxiliaryDefinitions || batchOnly) &&
-    declarations.length > 1 &&
-    declarations.length <= 64 &&
-    declarations.every(
-      ({ file, name }) => file === declarations[0]!.file && !input.inferredExpectedTypes?.has(file + '\0' + name),
-    )
-  ) {
+  if (batchOnly && declarations.length > 1 && declarations.every(({ file }) => file === declarations[0]!.file)) {
     const checked = await check(declarations);
     if (checked) return checked;
   }

@@ -1,4 +1,3 @@
-import { nativeProcess } from '../math/nativeProcess';
 import { canonicalMathJson, mathDigest } from '../math/mathRuntimeIo';
 import { maskLeanComments } from '../math/leanSyntax';
 import type { LeanDeclarationReferences } from '../math/leanReferences';
@@ -46,7 +45,7 @@ function sourceSnapshot(problem: SolverProblem, worktree: string, sourceCommit: 
     file,
     committedSource(worktree, commit, `${problem.projectRelative}/${file}`),
   ]);
-  const snapshot = nativeProcess ? new nativeProcess.ProofReferenceSnapshot(entries) : indexSources(entries);
+  const snapshot = indexSources(entries);
   const { bytes } = snapshot;
   const limit = 16 * 1024 * 1024;
   if (bytes <= limit) {

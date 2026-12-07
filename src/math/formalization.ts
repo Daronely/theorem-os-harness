@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { nativeProcess } from './nativeProcess';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { agentHarnessIdentitySchema } from './agentHarnessIdentity';
@@ -782,10 +781,6 @@ function assertRequestWorkflow(request: FormalizationRequest): void {
 export function assertFormalizationEvidence(evidence: FormalizationEvidence): void {
   const e = formalizationEvidenceSchema.parse(evidence),
     r = e.request;
-  if (nativeProcess) {
-    nativeProcess.validateFormalizationEvidence(e);
-    return;
-  }
   assertRequestWorkflow(r);
   if (Boolean(r.retrieval) !== Boolean(e.generation.input.retrieval))
     throw new Error('formalization_retrieval_input_mismatch');
@@ -1064,11 +1059,6 @@ export function assertFormalizationCompiledCandidate(value: FormalizationCompile
 }
 
 function assertCompilationEvidence(e: FormalizationCompiledCandidate): void {
-  if (nativeProcess) {
-    nativeProcess.checkFormalizationCompilation(e);
-    const exported = e.compilation.diagnostics.contextExport as { text: string };
-    return assertExportedContexts(e, exported.text);
-  }
   const diagnostics = e.compilation.diagnostics,
     latest = diagnostics.latest as Record<string, unknown> | undefined;
   const config = requestEnvironment(e.request);
@@ -1200,7 +1190,6 @@ function assertExportedContexts(e: FormalizationCompiledCandidate, text: string)
 }
 
 export function writeFormalizationArtifact(directory: string, evidence: FormalizationEvidence): string {
-  if (nativeProcess) return nativeProcess.writeFormalizationArtifact(directory, canonicalMathJson(evidence));
   assertFormalizationEvidence(evidence);
   const artifact = path.resolve(directory, 'artifact');
   assertMathCanonicalPath(artifact);
@@ -1220,7 +1209,6 @@ export function writeFormalizationArtifact(directory: string, evidence: Formaliz
 }
 
 export function readFormalizationArtifact(artifact: string): FormalizationEvidence {
-  if (nativeProcess) return JSON.parse(nativeProcess.readFormalizationArtifact(artifact));
   artifact = path.resolve(artifact);
   for (const name of ['Statement.lean', 'original.txt', 'evidence.json'])
     assertMathCanonicalPath(path.join(artifact, name));
@@ -1241,7 +1229,6 @@ export function readFormalizationArtifact(artifact: string): FormalizationEviden
 
 /** Creates only a frozen proof task. Proof search and final S3 acceptance remain the native solver's responsibility. */
 export function bootstrapFormalizedProblem(directory: string, options: { libraryPack?: LibraryPack } = {}) {
-  if (nativeProcess) return nativeProcess.bootstrapFormalizedProblem(directory, options.libraryPack, process.env);
   const artifact = path.join(directory, 'artifact'),
     evidence = readFormalizationArtifact(artifact);
   if (evidence.request.statementOnly) throw new Error('formalization_statement_only_no_proof_task');

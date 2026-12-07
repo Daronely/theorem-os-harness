@@ -1,7 +1,6 @@
 import { inspectLeanDeclarationRegions, inspectScopedLeanDeclarations } from './leanSource';
 import { isSimpleLeanName, maskLeanComments, maskLeanCommentsAndStrings } from './leanSyntax';
 import { mathDigest } from './mathRuntimeIo';
-import { nativeProcess } from './nativeProcess';
 
 const keywords = (words: string) =>
   new RegExp(`(?<![\\p{L}\\p{M}\\p{N}_'])(?:${words})(?![\\p{L}\\p{M}\\p{N}_'])`, 'gu');
@@ -174,7 +173,6 @@ function inspectFormalizationSource(source: string) {
  * Existing theorem proofs may be supplied, but never count as solver evidence.
  */
 export function formalizationTargets(source: string): { name: string; declarationHash: string }[] {
-  if (nativeProcess) return nativeProcess.formalizationTargets(source);
   return inspectFormalizationSource(source).targets.map(item => ({
     name: item.qualifiedName,
     declarationHash: mathDigest(item.declarationType),
@@ -183,7 +181,6 @@ export function formalizationTargets(source: string): { name: string; declaratio
 
 /** Check statement-only theorem bodies without changing submitted source bytes. */
 export function hasErasedFormalizationProofs(source: string): boolean {
-  if (nativeProcess) return nativeProcess.hasErasedFormalizationProofs(source);
   const inspected = inspectFormalizationSource(source);
   // Keep the existing comment-free contract. Inspect only theorem bodies so
   // whitespace inside definitions, strings and statement types stays significant.
@@ -199,7 +196,6 @@ export function hasErasedFormalizationProofs(source: string): boolean {
 
 /** Remove comments and every theorem proof before elaboration or blind review. */
 export function eraseFormalizationProofs(source: string): string {
-  if (nativeProcess) return nativeProcess.eraseFormalizationProofs(source);
   const inspected = inspectFormalizationSource(source);
   let result = inspected.statement;
   for (const region of [...inspected.theoremRegions].reverse()) {

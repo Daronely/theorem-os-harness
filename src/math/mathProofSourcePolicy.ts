@@ -1,5 +1,3 @@
-import { nativeProcess } from './nativeProcess';
-
 /** Candidate proofs may use Submission.lean; reference and evaluator trees are not construction inputs. */
 const excludedSegments = new Set([
   '.git',
@@ -26,7 +24,6 @@ const excludedSegments = new Set([
 ]);
 
 export function isAllowedMathProofSource(relative: string): boolean {
-  if (nativeProcess) return nativeProcess.allowedLeanSource(relative);
   const normalized = relative.replaceAll('\\', '/');
   return (
     normalized.endsWith('.lean') &&

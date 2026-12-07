@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import runtimeKeys from './runtimeEnvironmentKeys.json';
-import { nativeProcess } from './nativeProcess';
 
 const SECRET_KEY = /(?:API[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE[_-]?KEY)/iu;
 const RESOLVED_ENVIRONMENT = Symbol('resolved mathematics environment');
@@ -80,7 +79,6 @@ function readEnvFile(file: string, base: NodeJS.ProcessEnv): Record<string, stri
 
 /** Only mathematics tool settings may enter a solver-visible environment file. */
 export function projectMathematicsRuntimeEnvironment(source: NodeJS.ProcessEnv): Readonly<Record<string, string>> {
-  if (nativeProcess) return Object.freeze(nativeProcess.projectMathEnvironment(source));
   return Object.freeze(
     Object.fromEntries([
       ...[...ENV_FILE_KEYS].toSorted().map(key => [key, source[key] ?? '']),
@@ -121,10 +119,6 @@ export function resolveMathematicsRuntimeEnvironment(
   // The symbol survives host-side spreads but never enters subprocess env strings.
   if ((source as NodeJS.ProcessEnv & { [RESOLVED_ENVIRONMENT]?: string })[RESOLVED_ENVIRONMENT] === envFile)
     return Object.freeze({ ...withoutSecrets(source), [RESOLVED_ENVIRONMENT]: envFile });
-  if (nativeProcess) {
-    const resolved = nativeProcess.resolveMathEnvironment(source, envFile, [process.env.HOME ?? '', os.homedir()]);
-    return Object.freeze({ ...resolved, [RESOLVED_ENVIRONMENT]: envFile });
-  }
   // Apply system defaults before a local file expands an unset PATH.
   const defaultPath = process.platform === 'linux' ? '/usr/bin:/bin' : '';
   const values = readEnvFile(envFile, { ...source, PATH: source.PATH ?? defaultPath });

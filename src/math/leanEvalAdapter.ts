@@ -7,7 +7,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { nativeProcess } from './nativeProcess';
 import { mathGitBytes, mathGitText } from './mathGit';
 import { mathDigest as sha256 } from './mathRuntimeIo';
 import { parse as parseToml } from 'smol-toml';
@@ -436,7 +435,7 @@ export const prepareLeanEvalProblemBinding = (request: LeanEvalProblemBindingReq
 
   const challengeSource = filesByProblemPath.get('Challenge.lean')!.contents.toString('utf8').trim();
   const submissionTemplateSource = filesByProblemPath.get('Submission.lean')!.contents.toString('utf8');
-  const { holeNames, publicObligations } = (nativeProcess?.leanEvalObligations ?? inspectLeanEvalObligations)(
+  const { holeNames, publicObligations } = inspectLeanEvalObligations(
     problemId,
     filesByProblemPath.get('config.json')!.contents.toString('utf8'),
     filesByProblemPath.get('holes.json')!.contents.toString('utf8'),

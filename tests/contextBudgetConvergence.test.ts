@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { canonicalMathJson, mathDigest } from '../src/math/mathRuntimeIo';
-import { compileTaskContext, type TaskContextInput } from '../src/solver/contextCompiler';
+import { compileResearchContext, type ResearchContextInput } from '../src/solver/contextCompiler';
 import type { SolverProblem } from '../src/solver/problem';
 
 const problem = {
@@ -13,7 +13,7 @@ const problem = {
   targets: [],
   contract: { formalStatement: 'True', assumptions: [] },
 } as unknown as SolverProblem;
-const input = (instructions = ''): TaskContextInput => ({
+const input = (instructions = ''): ResearchContextInput => ({
   problem,
   instructions,
   taskText: 'Prove the target.',
@@ -23,10 +23,10 @@ const input = (instructions = ''): TaskContextInput => ({
 const inline = (message: string) => JSON.parse(message.split('Context compilation manifest:\n')[1]);
 
 it.each([10000, 100000])('converges both byte fields across the %s digit boundary', boundary => {
-  const baseline = compileTaskContext(input()).manifest.usedBytes;
+  const baseline = compileResearchContext(input()).manifest.usedBytes;
   const results = Array.from({ length: 12 }, (_, index) => {
     const request = input('x'.repeat(boundary - baseline - 6 + index));
-    const result = compileTaskContext(request);
+    const result = compileResearchContext(request);
     const recorded = inline(result.message);
     expect(result.manifest.usedBytes).toBe(Buffer.byteLength(request.instructions) + Buffer.byteLength(result.message));
     expect(result.manifest.mandatoryBytes).toBe(result.manifest.usedBytes);
@@ -47,7 +47,7 @@ it.each([16, 17, 99])('preserves the full %s-item omission set while sizing its 
       text: '\u6570\ud83d\ude42',
     })),
   };
-  const result = compileTaskContext(request),
+  const result = compileResearchContext(request),
     recorded = inline(result.message);
   expect(result.manifest.omitted).toEqual(
     request.optional.map(item => ({ id: item.id, kind: item.kind, reason: 'optional-budget' })),
@@ -65,7 +65,7 @@ it.each([16, 17, 99])('preserves the full %s-item omission set while sizing its 
 
 it.each([8, 9, 10])('counts UTF-8 optional text and its separator against a %s-byte allowance', allowance => {
   const text = '\u6570\ud83d\ude42';
-  const result = compileTaskContext({
+  const result = compileResearchContext({
     ...input(),
     maxOptionalContextBytes: allowance,
     optional: [{ id: 'utf8', kind: 'finding', text }],
@@ -78,13 +78,13 @@ it.each([8, 9, 10])('counts UTF-8 optional text and its separator against a %s-b
 
 it.each([99999, 999999])('enforces an exact UTF-8 hard byte boundary below %s', maxBytes => {
   const request = { ...input('\u6570'.repeat(Math.floor(maxBytes / 12))), maxContextBytes: maxBytes };
-  const baseline = compileTaskContext(request);
-  expect(compileTaskContext({ ...request, maxContextBytes: baseline.manifest.usedBytes })).toEqual({
+  const baseline = compileResearchContext(request);
+  expect(compileResearchContext({ ...request, maxContextBytes: baseline.manifest.usedBytes })).toEqual({
     ...baseline,
     manifest: { ...baseline.manifest, maxBytes: baseline.manifest.usedBytes },
     message: baseline.message.replace(`"maxBytes":${maxBytes}`, `"maxBytes":${baseline.manifest.usedBytes}`),
   });
-  expect(() => compileTaskContext({ ...request, maxContextBytes: baseline.manifest.usedBytes - 1 })).toThrow(
+  expect(() => compileResearchContext({ ...request, maxContextBytes: baseline.manifest.usedBytes - 1 })).toThrow(
     'math_context_mandatory_overflow',
   );
 });

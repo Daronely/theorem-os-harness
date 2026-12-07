@@ -1,12 +1,4 @@
-import {
-  hasTaskAcceptance,
-  isDefinitionTask,
-  planError,
-  taskGroup,
-  taskVersion,
-  type CooperativeTask,
-  type TaskRecord,
-} from './tasks';
+import { isDefinitionTask, planError, taskGroup, taskVersion, type CooperativeTask, type TaskRecord } from './tasks';
 import type { TaskProof } from './cooperativeProof';
 
 /** Routes are alternatives; the prerequisites within one route are conjunctive. */
@@ -237,7 +229,7 @@ export function routeEvidence(tasks: readonly TaskRecord[], environmentDigest?: 
     statuses.set(id, result);
     return result;
   };
-  const settled = (id: string, fresh: boolean, forbiddenId?: string, visiting = new Set<string>()): boolean => {
+  const settled = (id: string, forbiddenId?: string, visiting = new Set<string>()): boolean => {
     const node = nodes.get(id),
       proof = node?.integratedCheck;
     if (
@@ -246,24 +238,18 @@ export function routeEvidence(tasks: readonly TaskRecord[], environmentDigest?: 
       !node ||
       node.status !== 'integrated' ||
       !proof ||
-      status(id) !== 'checked' ||
-      (fresh && !hasTaskAcceptance(proof))
+      status(id) !== 'checked'
     )
       return false;
     const next = new Set(visiting);
     next.add(id);
-    return (proof.references?.tasks ?? []).every(input => settled(input.taskId, fresh, forbiddenId, next));
+    return (proof.references?.tasks ?? []).every(input => settled(input.taskId, forbiddenId, next));
   };
   return { nodes, status, settled };
 }
 
-/** A ready route enables an original-goal attempt; it never substitutes for that goal's check. */
-export function proofRouteReady(
-  route: ProofRoute,
-  tasks: readonly TaskRecord[],
-  environmentDigest?: string,
-  fresh = true,
-): boolean {
+/** Determine readiness from saved route evidence for inspection. */
+export function proofRouteReady(route: ProofRoute, tasks: readonly TaskRecord[], environmentDigest?: string): boolean {
   try {
     parseProofRoutes(
       [route],
@@ -273,9 +259,7 @@ export function proofRouteReady(
     return false;
   }
   const evidence = routeEvidence(tasks, environmentDigest);
-  return [route.closingTaskId, ...route.prerequisiteTaskIds].every(id =>
-    evidence.settled(id, fresh, route.targetTaskId),
-  );
+  return [route.closingTaskId, ...route.prerequisiteTaskIds].every(id => evidence.settled(id, route.targetTaskId));
 }
 
 const proofUsesClosing = (proof: TaskProof | undefined, closing: TaskRecord | undefined) =>
@@ -307,9 +291,9 @@ export function describeProofRoutes(
     routes: routes.map(route => {
       const closing = evidence.nodes.get(route.closingTaskId),
         target = evidence.nodes.get(route.targetTaskId);
-      const ready = proofRouteReady(route, tasks, environmentDigest, false);
+      const ready = proofRouteReady(route, tasks, environmentDigest);
       const connected =
-        ready && evidence.settled(route.targetTaskId, false) && proofUsesClosing(target?.integratedCheck, closing);
+        ready && evidence.settled(route.targetTaskId) && proofUsesClosing(target?.integratedCheck, closing);
       const inputs = [...new Set([...route.prerequisiteTaskIds, route.closingTaskId, route.targetTaskId])];
       return {
         evidence: 'recorded-not-replayed' as const,
@@ -319,9 +303,7 @@ export function describeProofRoutes(
         closingTaskId: route.closingTaskId,
         closingType: closing?.task.type ?? null,
         prerequisiteStatuses: route.prerequisiteTaskIds.map(taskId => ({ taskId, status: evidence.status(taskId) })),
-        remainingPrerequisiteTaskIds: route.prerequisiteTaskIds.filter(
-          id => !evidence.settled(id, false, route.targetTaskId),
-        ),
+        remainingPrerequisiteTaskIds: route.prerequisiteTaskIds.filter(id => !evidence.settled(id, route.targetTaskId)),
         closingStatus: evidence.status(route.closingTaskId),
         ready,
         targetStatus: evidence.status(route.targetTaskId),

@@ -1,4 +1,3 @@
-import { nativeProcess } from './nativeProcess';
 import { z } from 'zod';
 import { mathConstructionImportSpans } from './mathConstructionSources';
 import { mathDigest } from './mathRuntimeIo';
@@ -27,21 +26,6 @@ const limits = {
   'declaration-metadata.jsonl': 32 << 20,
   'search-index-manifest.json': 64 << 10,
 };
-/** N-API accepts Node buffers, including views into the original authority-selected bytes. */
-export function nativeReleaseArtifacts(artifacts: LibraryReleaseArtifacts): LibraryReleaseArtifacts {
-  const buffer = (name: keyof LibraryReleaseArtifacts) => {
-    const bytes = artifacts[name];
-    requireBinding(bytes instanceof Uint8Array && bytes.byteLength <= limits[name], 'artifact_size');
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  };
-  return {
-    'pack.json': buffer('pack.json'),
-    'library.json': buffer('library.json'),
-    'verification.json': buffer('verification.json'),
-    'declaration-metadata.jsonl': buffer('declaration-metadata.jsonl'),
-    'search-index-manifest.json': buffer('search-index-manifest.json'),
-  };
-}
 const setSchema = z.object({ count: z.number().int().nonnegative(), sha256: hash }).strict();
 export const manifestSchema = z
   .object({
@@ -252,10 +236,6 @@ export function validateLibraryRelease(
   artifacts: LibraryReleaseArtifacts,
   expectedManifestSha256: string,
 ): ValidatedLibraryRelease {
-  if (nativeProcess) {
-    const files = nativeReleaseArtifacts(artifacts);
-    return nativeProcess.validateHostRelease(files, expectedManifestSha256);
-  }
   for (const [name, limit] of Object.entries(limits)) {
     const bytes = artifacts[name as keyof LibraryReleaseArtifacts];
     requireBinding(bytes instanceof Uint8Array && bytes.byteLength <= limit, 'artifact_size');

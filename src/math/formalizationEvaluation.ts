@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { nativeProcess } from './nativeProcess';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -329,9 +328,7 @@ function prepareCases(
 
 /** Purely local preparation. Only the review/ subtree is intended to be shared with a reviewer. */
 export function prepareFormalizationEvaluation(options: PrepareFormalizationEvaluationOptions) {
-  return nativeProcess
-    ? nativeProcess.prepareFormalEvaluation(options, repositoryRoot)
-    : prepareEvaluationLegacy(options);
+  return prepareEvaluationLegacy(options);
 }
 export function prepareEvaluationLegacy(options: PrepareFormalizationEvaluationOptions) {
   const input = prepareOptionsSchema.parse(options),
@@ -408,10 +405,7 @@ export function prepareEvaluationLegacy(options: PrepareFormalizationEvaluationO
 }
 
 export function readFormalizationEvaluationBundle(directory: string): ReturnType<typeof readEvaluationLegacy> {
-  if (!nativeProcess) return readEvaluationLegacy(directory);
-  const saved = nativeProcess.readFormalEvaluation(directory, repositoryRoot);
-  // Preserve the source row order of the host's Map independently of JSON object key ordering.
-  return { ...saved, inputs: new Map(saved.bundle.cases.map(item => [item.caseId, saved.inputs[item.caseId]!])) };
+  return readEvaluationLegacy(directory);
 }
 export function readEvaluationLegacy(directoryValue: string) {
   const directory = externalDirectory(directoryValue);
@@ -588,9 +582,7 @@ function metrics(cases: CaseMetadata[], decisions: Map<string, FormalizationEval
 
 /** Scores saved records only. It does not run a reviewer, Lean, a provider, or the proof solver. */
 export function scoreFormalizationEvaluation(directory: string, decisionsFile: string) {
-  return nativeProcess
-    ? nativeProcess.scoreFormalEvaluation(directory, repositoryRoot, decisionsFile)
-    : scoreEvaluationLegacy(directory, decisionsFile);
+  return scoreEvaluationLegacy(directory, decisionsFile);
 }
 export function scoreEvaluationLegacy(directory: string, decisionsFile: string) {
   const prepared = readFormalizationEvaluationBundle(directory);
