@@ -29,7 +29,7 @@ if (args[0] === '--expect-runtime-error') {
 }
 const directory = args[0];
 
-if (!directory) {
+if (!directory || args.length !== 1 || directory.startsWith('--')) {
   console.error('usage: smoke-example-replay.mjs [--expect-runtime-error] <run-directory>');
   process.exit(2);
 }
@@ -57,11 +57,15 @@ check('result.json exists after the replay', () => {
 
 let summary;
 let result;
-check('summary.json parses as JSON', () => {
-  summary = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+check('summary.json contains a JSON object', () => {
+  const value = JSON.parse(fs.readFileSync(summaryPath, 'utf8'));
+  assert.ok(value && typeof value === 'object' && !Array.isArray(value), 'expected a JSON object');
+  summary = value;
 });
-check('result.json parses as JSON', () => {
-  result = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+check('result.json contains a JSON object', () => {
+  const value = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+  assert.ok(value && typeof value === 'object' && !Array.isArray(value), 'expected a JSON object');
+  result = value;
 });
 
 if (summary && result) {
@@ -89,7 +93,8 @@ if (summary && result) {
   check(`summary.status is "${expectedStatus}"`, () => {
     assert.equal(summary.status, expectedStatus);
   });
-  check(`result.run_outcome is "${expectedStatus}"`, () => {
+  check(`result.status and result.run_outcome are "${expectedStatus}"`, () => {
+    assert.equal(result.status, expectedStatus);
     assert.equal(result.run_outcome, expectedStatus);
   });
   if (expectRuntimeError) {
@@ -97,8 +102,11 @@ if (summary && result) {
       assert.equal(result.reason, 'math_lean_toolchain_unavailable');
     });
   } else {
-    check('evaluator was not skipped (the Lean kernel ran)', () => {
-      assert.notEqual(result.evaluator?.status, 'skipped');
+    check('the local Lean evaluator passed all targets', () => {
+      assert.equal(result.evaluator?.status, 'passed');
+      assert.equal(result.evaluator.method, 'host-lean-kernel-all-targets');
+      assert.equal(result.evaluator.official, false);
+      assert.equal(result.evaluator.verification?.passed, true);
     });
   }
 }
